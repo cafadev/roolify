@@ -8,7 +8,7 @@
     <h1 class="page-title">{{ project.name }}</h1>
     {% if project.description %}<p class="page-sub">{{ project.description }}</p>{% endif %}
   </div>
-  <div class="page-actions"><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new">New app</a></div>
+  <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not grid %}aria-current="true" {% endif %}href="?">List</a><a {% if grid %}aria-current="true" {% endif %}href="?view=grid">Grid</a></nav><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new">New app</a></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% include "projects/_project_tiles.html" %}

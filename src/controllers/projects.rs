@@ -5,6 +5,7 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use sea_orm::{PaginatorTrait, QueryOrder};
+use serde::Deserialize;
 
 use crate::{
     engine::Engine,
@@ -13,6 +14,8 @@ use crate::{
         apps::FormErrors,
         projects::{Model as Project, ProjectForm, DEFAULT_ID},
     },
+    proxy::sslip_host,
+    settings::Settings,
     status::{self, AppState},
 };
 
@@ -63,12 +66,40 @@ pub async fn options(ctx: &AppContext, selected: i64) -> Result<Vec<serde_json::
         .collect())
 }
 
+/// How a project shows its apps: `?view=grid` for tiles, a table otherwise.
+#[derive(Debug, Default, Deserialize)]
+pub struct ViewQuery {
+    pub view: Option<String>,
+}
+
+impl ViewQuery {
+    fn grid(&self) -> bool {
+        self.view.as_deref() == Some("grid")
+    }
+}
+
+/// Where an app answers: its domain, else its sslip address.
+fn address(a: &apps::Model, settings: &Settings) -> Option<String> {
+    a.domain
+        .as_ref()
+        .map(|d| format!("https://{d}"))
+        .or_else(|| {
+            settings
+                .public_ip
+                .map(|ip| format!("http://{}", sslip_host(Some(&a.slug), ip)))
+        })
+}
+
 /// The data behind a tile grid: the whole panel, or one project.
-async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::Value> {
+async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<serde_json::Value> {
     let engine = ctx
         .shared_store
         .get::<Arc<dyn Engine>>()
         .ok_or_else(|| Error::string("engine missing"))?;
+    let settings = ctx
+        .shared_store
+        .get::<Settings>()
+        .ok_or_else(|| Error::string("settings missing"))?;
     let groups = with_apps(ctx).await?;
     let here: Vec<apps::Model> = groups
         .iter()
@@ -84,7 +115,7 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::V
             .find(|(p, _)| p.id == a.project_id)
             .map(|(p, _)| p.name.as_str());
         serde_json::json!({
-            "app": a, "project": project, "status": s,
+            "app": a, "project": project, "status": s, "address": address(a, &settings),
             "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
         })
     };
@@ -109,6 +140,7 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::V
         "summary": summary,
         "project": only,
         "is_default": only.is_some_and(|p| p.id == DEFAULT_ID),
+        "grid": grid,
     }))
 }
 
@@ -130,7 +162,7 @@ async fn index(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
 ) -> Result<Response> {
-    let data = tiles(&ctx, None).await?;
+    let data = tiles(&ctx, None, false).await?;
     format::render().view(&v, "projects/index.html", data)
 }
 
@@ -138,7 +170,7 @@ async fn index_tiles(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
 ) -> Result<Response> {
-    let data = tiles(&ctx, None).await?;
+    let data = tiles(&ctx, None, false).await?;
     format::render().view(&v, "projects/_overview_tiles.html", data)
 }
 
@@ -146,9 +178,10 @@ async fn project_tiles(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
     Path(slug): Path<String>,
+    Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
-    let data = tiles(&ctx, Some(&p)).await?;
+    let data = tiles(&ctx, Some(&p), q.grid()).await?;
     format::render().view(&v, "projects/_project_tiles.html", data)
 }
 
@@ -182,6 +215,7 @@ struct ShowState<'a> {
     errors: &'a FormErrors,
     notice: Option<&'a str>,
     status: StatusCode,
+    grid: bool,
 }
 
 async fn show_view(
@@ -190,7 +224,7 @@ async fn show_view(
     project: &Project,
     s: ShowState<'_>,
 ) -> Result<Response> {
-    let mut data = tiles(ctx, Some(project)).await?;
+    let mut data = tiles(ctx, Some(project), s.grid).await?;
     data["form"] = serde_json::to_value(s.form).map_err(Error::wrap)?;
     data["errors"] = serde_json::to_value(s.errors).map_err(Error::wrap)?;
     data["notice"] = serde_json::to_value(s.notice).map_err(Error::wrap)?;
@@ -210,6 +244,7 @@ async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
     Path(slug): Path<String>,
+    Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let form = form_of(&p);
@@ -218,6 +253,7 @@ async fn show(
         errors: &FormErrors::new(),
         notice: None,
         status: StatusCode::OK,
+        grid: q.grid(),
     };
     show_view(&ctx, &v, &p, state).await
 }
@@ -242,6 +278,7 @@ async fn update(
                 errors: &errors,
                 notice: None,
                 status: StatusCode::UNPROCESSABLE_ENTITY,
+                grid: false,
             };
             show_view(&ctx, &v, &p, state).await
         }
@@ -275,6 +312,7 @@ async fn delete(
             errors: &FormErrors::new(),
             notice: Some(why),
             status: StatusCode::UNPROCESSABLE_ENTITY,
+            grid: false,
         };
         return show_view(&ctx, &v, &p, state).await;
     }

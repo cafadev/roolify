@@ -132,6 +132,11 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
 .appbar nav a:hover, .appbar nav a.on { color: var(--ink); }
 .appbar nav a.on { box-shadow: inset 2px 0 0 var(--brand); padding-left: 12px; }
 .scroll { overflow-x: auto; }
+/* A two-way view switch. */
+.seg { display: inline-flex; background: var(--tile-2); border-radius: var(--r-ctl); }
+.seg a { padding: 9px 12px; font: 600 10px/1 var(--f-body); letter-spacing: .18em; text-transform: uppercase; color: var(--ink-3); border-radius: var(--r-ctl); }
+.seg a:hover { color: var(--ink); }
+.seg a[aria-current="true"] { background: color-mix(in srgb, var(--ink) 16%, var(--tile-2)); color: var(--ink); }
 /* The label a rail icon stands for, on hover and on keyboard focus. */
 [data-tip]::after { content: attr(data-tip); position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 6px 9px; background: var(--tile-2); color: var(--ink); font: 600 10px/1 var(--f-body); letter-spacing: .18em; text-transform: uppercase; white-space: nowrap; border-radius: var(--r-ctl); opacity: 0; pointer-events: none; transition: opacity var(--dur-1); z-index: 5; }
 [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; }

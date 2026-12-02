@@ -285,3 +285,43 @@ async fn the_delete_panel_follows_the_default_project_not_its_slug() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn project_lists_apps_as_a_table_or_grid() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let id = shop(&server, &t, &ctx).await;
+        apps::ActiveModel {
+            slug: Set("blog".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            domain: Set(Some("blog.example.com".into())),
+            project_id: Set(id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let list = server.get("/projects/shop").await.text();
+        assert!(list.contains("<table class=\"data\""), "a table by default");
+        assert!(list.contains("href=\"/apps/blog\""));
+        assert!(list.contains("https://blog.example.com"), "address column");
+        assert!(
+            list.contains("aria-current=\"true\" href=\"?\""),
+            "List marked"
+        );
+        let grid = server.get("/projects/shop?view=grid").await.text();
+        assert!(!grid.contains("<table class=\"data\""));
+        assert!(grid.contains("class=\"mtile\" href=\"/apps/blog\""));
+        assert!(
+            grid.contains("aria-current=\"true\" href=\"?view=grid\""),
+            "Grid marked"
+        );
+        // The 15 s refresh keeps the view.
+        assert!(grid.contains("hx-get=\"/projects/shop/tiles?view=grid\""));
+        let tick = server.get("/projects/shop/tiles?view=grid").await.text();
+        assert!(!tick.contains("<table"));
+    })
+    .await;
+}

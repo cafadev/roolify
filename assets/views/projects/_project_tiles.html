@@ -1,5 +1,6 @@
-<div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
+<div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles{% if grid %}?view=grid{% endif %}" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
   {% include "projects/_alerts.html" %}
+  {% if grid %}
   {% for a in apps %}
   <a class="mtile" href="/apps/{{ a.app.slug }}">
     <span class="k">App</span>
@@ -10,4 +11,23 @@
   {% else %}
   <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">No apps in this project yet.</span></div>
   {% endfor %}
+  {% else %}
+  <div class="panel mtile--full">
+    {% if apps | length == 0 %}<p class="muted">No apps in this project yet.</p>{% else %}
+    <div class="scroll"><table class="data">
+      <thead><tr><th>App</th><th>State</th><th>Address</th><th>Last deploy</th></tr></thead>
+      <tbody>
+        {% for a in apps %}
+        <tr>
+          <td><a href="/apps/{{ a.app.slug }}">{{ a.app.slug }}</a></td>
+          <td>{% if a.deploying %}<span class="status status-deploying">Deploying</span>{% else %}<span class="status status-{{ a.state }}">{% if a.state == "up" %}Up{% elif a.state == "down" %}Down{% elif a.state == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span>{% endif %}</td>
+          <td>{% if a.address %}<a class="mono" href="{{ a.address }}">{{ a.address }}</a>{% else %}—{% endif %}</td>
+          <td>{% if a.status and a.status.latest %}<a href="/deployments/{{ a.status.latest.id }}">#{{ a.status.latest.id }}</a> · {{ a.status.latest.status }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
