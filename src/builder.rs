@@ -270,8 +270,8 @@ impl Builder for CliBuilder {
             Command::new("docker").args([
                 "image",
                 "ls",
-                "--filter",
-                &format!("label=roolify.app={slug}"),
+                // By name, not label: Railpack's frontend drops --label.
+                &format!("roolify/{slug}"),
                 "--format",
                 "{{.Repository}}:{{.Tag}}",
             ]),
