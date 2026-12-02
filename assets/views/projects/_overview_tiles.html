@@ -1,9 +1,12 @@
 <div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  <div class="mtile"><span class="k">Apps up</span><span class="v">{{ summary.apps_up }} / {{ summary.apps_total }}</span></div>
-  <div class="mtile"><span class="k">Deploys today</span><span class="v">{{ summary.deploys_today }}</span></div>
   {% include "projects/_alerts.html" %}
+  <div class="mtile"><span class="k">Apps up</span><span class="v">{{ summary.apps_up }} / {{ summary.apps_total }}</span></div>
+  <div class="mtile"><span class="k">Apps down</span><span class="v">{{ summary.apps_down }}</span></div>
+  <div class="mtile"><span class="k">Deploys today</span><span class="v">{{ summary.deploys_today }}</span></div>
+  <div class="mtile"><span class="k">Projects</span><span class="v">{{ projects | length }}</span></div>
+  <p class="label mtile--full">Projects</p>
   {% for row in projects %}
-  <a class="mtile mtile--wide" href="/projects/{{ row.project.slug }}">
+  <a class="mtile" href="/projects/{{ row.project.slug }}">
     <span class="k">Project</span>
     <span class="name">{{ row.project.name }}</span>
     {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}

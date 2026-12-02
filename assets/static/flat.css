@@ -279,3 +279,6 @@ select.input { appearance: none; cursor: pointer; }
 .steps { margin-bottom: 4px; }
 .steps .mtile { min-height: 84px; }
 @media (min-width: 1001px) { .steps { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+/* A section title inside a tile grid. */
+.grid > .label.mtile--full { margin: 18px 0 2px; }

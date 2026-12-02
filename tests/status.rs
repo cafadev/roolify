@@ -163,6 +163,14 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         assert_eq!(busy.matches("alert--run").count(), 1);
         assert_eq!(busy.matches("alert--down").count(), 1);
         assert!(busy.contains("1 / 2"));
+        // Alerts lead; the four counts fill one row; projects follow.
+        let (alert, stats, projects) = (
+            busy.find("alert--down").unwrap(),
+            busy.find("Apps up").unwrap(),
+            busy.find("class=\"label mtile--full\">Projects").unwrap(),
+        );
+        assert!(alert < stats && stats < projects);
+        assert!(busy.contains("<span class=\"k\">Apps down</span><span class=\"v\">1</span>"));
         assert!(busy.contains("gone is down: nothing is serving."));
         assert!(busy.contains("Project Default · Its container stopped."));
         assert!(busy.contains("Deploying up #"));

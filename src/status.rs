@@ -164,6 +164,7 @@ pub async fn states(
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Summary {
     pub apps_up: usize,
+    pub apps_down: usize,
     pub apps_total: usize,
     pub deploys_today: u64,
 }
@@ -183,6 +184,10 @@ pub async fn summary(db: &DatabaseConnection, states: &HashMap<i64, AppStatus>) 
         .await?;
     Ok(Summary {
         apps_up: states.values().filter(|s| s.state == AppState::Up).count(),
+        apps_down: states
+            .values()
+            .filter(|s| s.state == AppState::Down)
+            .count(),
         apps_total: states.len(),
         deploys_today,
     })
