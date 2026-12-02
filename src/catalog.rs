@@ -1,0 +1,222 @@
+//! One-click services from Coolify's compose templates (Apache-2.0, see
+//! NOTICE), vendored at a pinned commit by `scripts/vendor-templates.sh`.
+//! The bundle is parsed only when a catalog page asks for it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use base64::Engine as _;
+use loco_rs::{Error, Result};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+static BUNDLE: &[u8] = include_bytes!("../assets/catalog/coolify-templates.json");
+
+/// Templates checked to start in 150 MiB, each with a smoke test.
+pub const TESTED: [&str; 15] = [
+    "uptime-kuma",
+    "vaultwarden",
+    "gitea",
+    "ntfy",
+    "memos",
+    "it-tools",
+    "excalidraw",
+    "pocketbase",
+    "privatebin",
+    "linkding",
+    "freshrss",
+    "miniflux",
+    "umami",
+    "gotify",
+    "actualbudget",
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Template {
+    pub name: String,
+    pub slogan: String,
+    pub category: String,
+    /// The public port when the FQDN variable does not name one.
+    pub port: Option<u16>,
+    pub compose: String,
+    pub tested: bool,
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    compose: String,
+    #[serde(default)]
+    slogan: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    port: Option<serde_json::Value>,
+}
+
+fn template(name: String, raw: Raw) -> Option<Template> {
+    let compose = base64::engine::general_purpose::STANDARD
+        .decode(raw.compose.trim())
+        .ok()?;
+    let port = match raw.port {
+        Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+        Some(serde_json::Value::Number(n)) => n.as_u64().and_then(|p| u16::try_from(p).ok()),
+        _ => None,
+    };
+    Some(Template {
+        tested: TESTED.contains(&name.as_str()),
+        name,
+        slogan: raw.slogan.unwrap_or_default(),
+        category: raw.category.unwrap_or_default(),
+        port,
+        compose: String::from_utf8(compose).ok()?,
+    })
+}
+
+fn raw() -> Result<BTreeMap<String, Raw>> {
+    serde_json::from_slice(BUNDLE).map_err(|e| Error::string(&format!("catalog bundle: {e}")))
+}
+
+/// Every template, by name. One that does not decode is left out.
+///
+/// # Errors
+/// When the bundle is not valid JSON.
+pub fn all() -> Result<Vec<Template>> {
+    Ok(raw()?
+        .into_iter()
+        .filter_map(|(n, r)| template(n, r))
+        .collect())
+}
+
+/// # Errors
+/// When the bundle is not valid JSON.
+pub fn find(name: &str) -> Result<Option<Template>> {
+    Ok(raw()?
+        .remove(name)
+        .and_then(|r| template(name.to_string(), r)))
+}
+
+fn fqdn_re() -> Regex {
+    Regex::new(r"^SERVICE_(?:FQDN|URL)_[A-Z0-9_]+?(?:_(\d+))?$").expect("static regex")
+}
+
+/// Bare environment entries of each service, in file order: `- NAME` in a
+/// list or `NAME:` with no value in a map.
+fn bare_entries(compose: &str) -> Vec<(String, String)> {
+    let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(compose) else {
+        return Vec::new();
+    };
+    let Some(services) = doc.get("services").and_then(|s| s.as_mapping()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (name, svc) in services {
+        let Some(name) = name.as_str() else { continue };
+        match svc.get("environment") {
+            Some(serde_yaml_ng::Value::Sequence(items)) => out.extend(
+                items
+                    .iter()
+                    .filter_map(|i| i.as_str())
+                    .filter(|i| !i.contains('='))
+                    .map(|i| (name.to_string(), i.trim().to_string())),
+            ),
+            Some(serde_yaml_ng::Value::Mapping(m)) => out.extend(
+                m.iter()
+                    .filter(|(_, v)| v.is_null())
+                    .filter_map(|(k, _)| Some((name.to_string(), k.as_str()?.to_string()))),
+            ),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The service Caddy routes to and its port: the first service with a bare
+/// `SERVICE_FQDN_<NAME>[_<PORT>]` entry, its port from the suffix or else
+/// the template's port field.
+#[must_use]
+pub fn public(t: &Template) -> Option<(String, u16)> {
+    let re = fqdn_re();
+    bare_entries(&t.compose).into_iter().find_map(|(svc, var)| {
+        let c = re.captures(&var)?;
+        let port = c.get(1).and_then(|p| p.as_str().parse().ok()).or(t.port)?;
+        Some((svc, port))
+    })
+}
+
+const ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+fn random(len: usize, alphabet: &[u8]) -> String {
+    // Rejection sampling keeps every symbol equally likely.
+    let limit = 256 - 256 % alphabet.len();
+    let mut out = String::with_capacity(len);
+    let mut buf = [0u8; 64];
+    while out.len() < len {
+        getrandom::fill(&mut buf).expect("the OS has no random source");
+        for b in buf {
+            if usize::from(b) < limit && out.len() < len {
+                out.push(char::from(alphabet[usize::from(b) % alphabet.len()]));
+            }
+        }
+    }
+    out
+}
+
+fn value(kind: &str, size: Option<usize>) -> String {
+    match kind {
+        "USER" => random(size.unwrap_or(16), ALNUM),
+        "HEX" => random(size.unwrap_or(32), b"0123456789abcdef"),
+        "REALBASE64" => {
+            let mut bytes = vec![0u8; size.unwrap_or(32)];
+            getrandom::fill(&mut bytes).expect("the OS has no random source");
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        }
+        // PASSWORD and BASE64.
+        _ => random(size.unwrap_or(32), ALNUM),
+    }
+}
+
+/// A fresh value for every generated variable the file mentions:
+/// `SERVICE_{USER,PASSWORD,BASE64,HEX,REALBASE64}[_<size>]_<NAME>`.
+#[must_use]
+pub fn secrets(compose: &str) -> Vec<(String, String)> {
+    let re = Regex::new(
+        r"\bSERVICE_(USER|PASSWORD|BASE64|HEX|REALBASE64)(?:_(\d+))?_[A-Z0-9_]*[A-Z0-9]\b",
+    )
+    .expect("static regex");
+    let mut seen = BTreeSet::new();
+    re.captures_iter(compose)
+        .filter(|c| seen.insert(c[0].to_string()))
+        .map(|c| {
+            let size = c.get(2).and_then(|s| s.as_str().parse().ok());
+            (c[0].to_string(), value(&c[1], size))
+        })
+        .collect()
+}
+
+/// `SERVICE_FQDN_*` and `SERVICE_URL_*` the file mentions, all set to `url`.
+#[must_use]
+pub fn url_vars(compose: &str, url: &str) -> Vec<(String, String)> {
+    let re = Regex::new(r"\bSERVICE_(?:FQDN|URL)_[A-Z0-9_]*[A-Z0-9]\b").expect("static regex");
+    let names: BTreeSet<&str> = re.find_iter(compose).map(|m| m.as_str()).collect();
+    names
+        .into_iter()
+        .map(|n| (n.to_string(), url.to_string()))
+        .collect()
+}
+
+/// Drop keys Coolify understands and Compose rejects.
+///
+/// # Errors
+/// When the text is not YAML.
+pub fn normalize(compose: &str) -> Result<String> {
+    let mut doc: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(compose).map_err(|e| Error::string(&e.to_string()))?;
+    if let Some(services) = doc
+        .get_mut("services")
+        .and_then(serde_yaml_ng::Value::as_mapping_mut)
+    {
+        for svc in services.values_mut().filter_map(|s| s.as_mapping_mut()) {
+            svc.remove("exclude_from_hc");
+        }
+    }
+    serde_yaml_ng::to_string(&doc).map_err(|e| Error::string(&e.to_string()))
+}

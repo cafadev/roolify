@@ -2,3 +2,7 @@ Roolify
 Copyright 2026 The Roolify Authors
 
 This product includes software developed by the Loco project (https://loco.rs), Apache-2.0.
+
+The service catalog bundles compose templates from Coolify
+(https://github.com/coollabsio/coolify), Copyright Coolify Authors,
+Apache-2.0, vendored at the commit in assets/catalog/COOLIFY_COMMIT.

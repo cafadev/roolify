@@ -1,0 +1,94 @@
+//! Coolify templates: parsing, the public service, generated secrets.
+use roolify::catalog::{self, TESTED};
+
+#[test]
+fn the_bundle_holds_every_curated_template() {
+    let all = catalog::all().unwrap();
+    assert!(all.len() > 300, "{}", all.len());
+    for name in TESTED {
+        let t = catalog::find(name)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{name}"));
+        assert!(t.tested);
+        assert!(
+            catalog::public(&t).is_some(),
+            "{name} has no public service"
+        );
+    }
+    assert!(!catalog::find("n8n").unwrap().unwrap().tested);
+    assert!(catalog::find("nope").unwrap().is_none());
+}
+
+#[test]
+fn public_reads_the_bare_fqdn_entry() {
+    let t = |n| catalog::find(n).unwrap().unwrap();
+    assert_eq!(
+        catalog::public(&t("uptime-kuma")),
+        Some(("uptime-kuma".into(), 3001))
+    );
+    // No port in the variable: the template's own port field.
+    assert_eq!(
+        catalog::public(&t("vaultwarden")),
+        Some(("vaultwarden".into(), 80))
+    );
+    assert_eq!(catalog::public(&t("umami")), Some(("umami".into(), 3000)));
+}
+
+#[test]
+fn secrets_are_generated_once_per_name() {
+    let compose = "services:\n  a:\n    environment:\n      - 'U=$SERVICE_USER_POSTGRES'\n      - 'P=${SERVICE_PASSWORD_POSTGRES}'\n      - 'K=${SERVICE_PASSWORD_64_APP}'\n      - 'H=${SERVICE_HEX_32_KEY}'\n      - 'R=${SERVICE_REALBASE64_64_JWT}'\n      - 'B=${SERVICE_BASE64_128_X}'\n      - SERVICE_FQDN_A_80\n  b:\n    environment:\n      - 'P=${SERVICE_PASSWORD_POSTGRES}'\n      - 'T=${SERVICE_API_KEY}'\n";
+    let s: std::collections::BTreeMap<String, String> =
+        catalog::secrets(compose).into_iter().collect();
+    let keys: Vec<&str> = s.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "SERVICE_BASE64_128_X",
+            "SERVICE_HEX_32_KEY",
+            "SERVICE_PASSWORD_64_APP",
+            "SERVICE_PASSWORD_POSTGRES",
+            "SERVICE_REALBASE64_64_JWT",
+            "SERVICE_USER_POSTGRES"
+        ]
+    );
+    assert_eq!(s["SERVICE_USER_POSTGRES"].len(), 16);
+    assert_eq!(s["SERVICE_PASSWORD_POSTGRES"].len(), 32);
+    assert_eq!(s["SERVICE_PASSWORD_64_APP"].len(), 64);
+    assert_eq!(s["SERVICE_BASE64_128_X"].len(), 128);
+    assert!(s["SERVICE_PASSWORD_POSTGRES"]
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric()));
+    assert_eq!(s["SERVICE_HEX_32_KEY"].len(), 32);
+    assert!(s["SERVICE_HEX_32_KEY"]
+        .chars()
+        .all(|c| c.is_ascii_hexdigit()));
+    // Real base64 of 64 bytes.
+    assert_eq!(s["SERVICE_REALBASE64_64_JWT"].len(), 88);
+    let again: std::collections::BTreeMap<String, String> =
+        catalog::secrets(compose).into_iter().collect();
+    assert_ne!(
+        s["SERVICE_PASSWORD_POSTGRES"],
+        again["SERVICE_PASSWORD_POSTGRES"]
+    );
+}
+
+#[test]
+fn url_vars_cover_fqdn_and_url_forms() {
+    let compose = "services:\n  a:\n    environment:\n      - SERVICE_FQDN_A_3000\n      - 'D=${SERVICE_FQDN_A}'\n      - 'U=${SERVICE_URL_B}'\n";
+    let mut v = catalog::url_vars(compose, "http://blog.1-2-3-4.sslip.io");
+    v.sort();
+    let keys: Vec<&str> = v.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["SERVICE_FQDN_A", "SERVICE_FQDN_A_3000", "SERVICE_URL_B"]
+    );
+    assert!(v.iter().all(|(_, u)| u == "http://blog.1-2-3-4.sslip.io"));
+}
+
+#[test]
+fn normalize_strips_coolify_only_keys() {
+    let compose = "services:\n  a:\n    image: x\n    exclude_from_hc: true\n";
+    let out = catalog::normalize(compose).unwrap();
+    assert!(!out.contains("exclude_from_hc"));
+    assert!(out.contains("image: x"));
+}
