@@ -78,3 +78,7 @@ sha2 = "0.10"
 # the size of target/.
 [profile.dev.package."*"]
 debug = false
+
+# Release binaries ship without symbols: 44 MB unstripped.
+[profile.release]
+strip = true

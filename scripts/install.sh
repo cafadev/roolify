@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Install Roolify on a fresh Ubuntu 22.04/24.04 or Debian 12 server, as root:
+#
+#   curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash
+#
+# It installs Docker (with compose and buildx), git and railpack, adds 2 GiB
+# of swap below 2 GiB of RAM, verifies the release signature, writes the
+# systemd units and asks in the terminal for the admin and an optional panel
+# domain. Running it again keeps the data, the secrets and the admin, and
+# installs the release again.
+#
+# Overrides: ROOLIFY_REPO (owner/name), ROOLIFY_VERSION (a tag, default the
+# latest), ROOLIFY_TARBALL (a local release tarball, its .minisig beside it),
+# ROOLIFY_ADMIN_EMAIL, ROOLIFY_ADMIN_PASSWORD, ROOLIFY_PANEL_DOMAIN,
+# ROOLIFY_ACME_EMAIL (skip the questions).
+set -euo pipefail
+
+REPO=${ROOLIFY_REPO:-cafadev/roolify}
+VERSION=${ROOLIFY_VERSION:-latest}
+# The release signing key; the binary embeds the same one.
+PUBKEY=RWTZip8h/zwl1W6+67qaAAIfkOb+MmFL1FgOf99cuAEqOsxZMqpRPqw8
+RAILPACK=0.43.0
+RAILPACK_SHA256_ARM64=732ece14eb4f4676a43ebba19431f954edf7b130acb76159ef0f2ff86ac42ac9
+RAILPACK_SHA256_X86_64=248a8f60f36854aabed6124113631078a802de3461660855fc4de9c26065c1fb
+
+BIN=/usr/local/bin/roolify
+LIB=/usr/local/lib/roolify
+ETC=/etc/roolify
+DATA=/var/lib/roolify
+ENV_FILE=$ETC/roolify.env
+
+say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+die() { printf 'roolify install: %s\n' "$*" >&2; exit 1; }
+
+# Read an answer from the terminal, even when the script comes from a pipe.
+ask() {
+  local var=$1 prompt=$2 value=""
+  if [ -n "${!var:-}" ]; then return; fi
+  [ -r /dev/tty ] || die "no terminal to ask for $var; set it in the environment"
+  read -rp "$prompt" value </dev/tty
+  printf -v "$var" '%s' "$value"
+}
+
+[ "$(id -u)" = 0 ] || die "run it as root (sudo bash)"
+# shellcheck disable=SC1091
+. /etc/os-release
+case "$ID:$VERSION_ID" in
+  ubuntu:22.04 | ubuntu:24.04 | debian:12) ;;
+  *) die "unsupported system: $PRETTY_NAME (Ubuntu 22.04/24.04 or Debian 12)" ;;
+esac
+case "$(uname -m)" in
+  x86_64) ARCH=x86_64 RP_ARCH=x86_64 RP_SUM=$RAILPACK_SHA256_X86_64 ;;
+  aarch64) ARCH=aarch64 RP_ARCH=arm64 RP_SUM=$RAILPACK_SHA256_ARM64 ;;
+  *) die "unsupported CPU: $(uname -m)" ;;
+esac
+
+say "Installing packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq ca-certificates curl git openssh-client minisign >/dev/null
+
+if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
+  say "Installing Docker"
+  curl -fsSL https://get.docker.com | sh >/dev/null
+fi
+systemctl enable --now docker >/dev/null
+
+mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+if [ "$mem_kib" -lt $((2 * 1024 * 1024)) ] && [ -z "$(swapon --show --noheadings)" ]; then
+  say "Adding 2 GiB of swap"
+  [ -f /swapfile ] || { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null; }
+  swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
+fi
+
+if ! railpack --version 2>/dev/null | grep -q "$RAILPACK"; then
+  say "Installing railpack $RAILPACK"
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/railpack.tgz" \
+    "https://github.com/railwayapp/railpack/releases/download/v${RAILPACK}/railpack-v${RAILPACK}-${RP_ARCH}-unknown-linux-musl.tar.gz"
+  echo "$RP_SUM  $tmp/railpack.tgz" | sha256sum -c - >/dev/null || die "railpack checksum mismatch"
+  tar -xzf "$tmp/railpack.tgz" -C /usr/local/bin railpack
+  rm -rf "$tmp"
+fi
+
+say "Installing Roolify ($VERSION)"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+name=roolify-$ARCH-linux.tar.gz
+if [ -n "${ROOLIFY_TARBALL:-}" ]; then
+  cp "$ROOLIFY_TARBALL" "$tmp/$name"
+  cp "$ROOLIFY_TARBALL.minisig" "$tmp/$name.minisig"
+else
+  if [ "$VERSION" = latest ]; then
+    base=https://github.com/$REPO/releases/latest/download
+  else
+    base=https://github.com/$REPO/releases/download/$VERSION
+  fi
+  curl -fsSL -o "$tmp/$name" "$base/$name"
+  curl -fsSL -o "$tmp/$name.minisig" "$base/$name.minisig"
+fi
+# Nothing from the tarball is used before its signature checks out.
+minisign -Vq -P "$PUBKEY" -m "$tmp/$name" -x "$tmp/$name.minisig" || die "the release signature does not verify"
+mkdir -p "$tmp/x"
+tar -xzf "$tmp/$name" -C "$tmp/x"
+install -d -m 0755 "$ETC/config" "$LIB"
+install -d -m 0700 "$DATA"
+install -m 0755 "$tmp/x/roolify" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+install -m 0644 "$tmp/x/config/production.yaml" "$ETC/config/production.yaml"
+
+first_install=false
+if [ ! -f "$ENV_FILE" ]; then
+  first_install=true
+  ask ROOLIFY_PANEL_DOMAIN "Panel domain, pointed at this server (leave empty to use its IP): "
+  if [ -n "${ROOLIFY_PANEL_DOMAIN:-}" ]; then
+    ask ROOLIFY_ACME_EMAIL "Email for Let's Encrypt notices: "
+  fi
+  ip=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+  secret=$(head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  (
+    umask 077
+    cat >"$ENV_FILE" <<ENV
+LOCO_CONFIG_FOLDER=$ETC/config
+ROOLIFY_DATA_DIR=$DATA
+ROOLIFY_SESSION_SECRET=$secret
+ROOLIFY_PUBLIC_IP=$ip
+ROOLIFY_PANEL_DOMAIN=${ROOLIFY_PANEL_DOMAIN:-}
+ROOLIFY_ACME_EMAIL=${ROOLIFY_ACME_EMAIL:-}
+ENV
+  )
+fi
+
+# Caddy's container mounts /run/roolify, so systemd must not delete it on stop.
+echo 'd /run/roolify 0755 root root -' >/etc/tmpfiles.d/roolify.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/roolify.conf
+
+cat >"$LIB/rollback.sh" <<'SH'
+#!/bin/sh
+# Runs when roolify.service fails to start again and again. After an update
+# it puts back the previous binary, config and database; otherwise it does
+# nothing, so a plain crash is left for the admin to read in the journal.
+set -eu
+marker=/var/lib/roolify/updates/pending
+[ -f "$marker" ] || exit 0
+snapshot=$(cat "$marker")
+cp -f /usr/local/bin/roolify.prev /usr/local/bin/roolify
+[ -f /etc/roolify/config/production.yaml.prev ] && cp -f /etc/roolify/config/production.yaml.prev /etc/roolify/config/production.yaml
+if [ -f "$snapshot" ]; then
+  rm -f /var/lib/roolify/roolify.db-wal /var/lib/roolify/roolify.db-shm
+  cp -f "$snapshot" /var/lib/roolify/roolify.db
+fi
+rm -f "$marker"
+systemctl reset-failed roolify.service
+systemctl start --no-block roolify.service
+SH
+chmod 0755 "$LIB/rollback.sh"
+
+cat >/etc/systemd/system/roolify-rollback.service <<UNIT
+[Unit]
+Description=Put back the previous Roolify after a failed update
+
+[Service]
+Type=oneshot
+ExecStart=$LIB/rollback.sh
+UNIT
+
+cat >/etc/systemd/system/roolify.service <<UNIT
+[Unit]
+Description=Roolify panel
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+OnFailure=roolify-rollback.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+EnvironmentFile=$ENV_FILE
+WorkingDirectory=$DATA
+ExecStart=$BIN start --server-and-worker -e production
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+
+if $first_install; then
+  ask ROOLIFY_ADMIN_EMAIL "Admin email: "
+  say "Creating the admin (the password is asked here, never over the web)"
+  (
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+    cd "$DATA"
+    "$BIN" task create_admin "email:$ROOLIFY_ADMIN_EMAIL" -e production </dev/tty
+  )
+fi
+
+say "Starting Roolify"
+systemctl enable roolify.service >/dev/null
+systemctl restart roolify.service
+for _ in $(seq 1 60); do
+  [ -S /run/roolify/web.sock ] && break
+  sleep 1
+done
+[ -S /run/roolify/web.sock ] || die "the panel did not start; see: journalctl -u roolify -n 50"
+
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+if [ -n "${ROOLIFY_PANEL_DOMAIN:-}" ]; then
+  url=https://$ROOLIFY_PANEL_DOMAIN
+else
+  url=http://$(echo "$ROOLIFY_PUBLIC_IP" | tr . -).sslip.io
+fi
+say "Roolify is up: $url"
+if $first_install && [ -f "$DATA/secret.key" ]; then
+  echo
+  echo "Recovery key (shown once). Store it offline: with the S3 backup it restores the panel."
+  echo
+  echo "  $(base64 -w0 "$DATA/secret.key")"
+  echo
+fi
