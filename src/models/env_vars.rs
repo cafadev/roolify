@@ -1,4 +1,4 @@
-pub use super::_entities::env_vars::{ActiveModel, Entity, Model};
+pub use super::_entities::env_vars::{ActiveModel, Column, Entity, Model};
 use sea_orm::entity::prelude::*;
 pub type EnvVars = Entity;
 
@@ -18,14 +18,65 @@ impl ActiveModelBehavior for ActiveModel {
     }
 }
 
-// implement your read-oriented logic here
-impl Model {}
+/// An app's env vars, by key. Values stay sealed.
+///
+/// # Errors
+/// Database failure.
+pub async fn for_app(db: &DatabaseConnection, app_id: i64) -> Result<Vec<Model>, DbErr> {
+    use sea_orm::QueryOrder;
+    Entity::find()
+        .filter(Column::AppId.eq(app_id))
+        .order_by_asc(Column::Key)
+        .all(db)
+        .await
+}
 
-// implement your write-oriented logic here
-impl ActiveModel {}
+/// Insert or replace one env var.
+///
+/// # Errors
+/// Database failure.
+pub async fn upsert(
+    db: &DatabaseConnection,
+    app_id: i64,
+    key: &str,
+    sealed: Vec<u8>,
+) -> Result<(), DbErr> {
+    use sea_orm::ActiveValue::Set;
+    let existing = Entity::find()
+        .filter(Column::AppId.eq(app_id))
+        .filter(Column::Key.eq(key))
+        .one(db)
+        .await?;
+    match existing {
+        Some(row) => {
+            let mut row: ActiveModel = row.into();
+            row.value_sealed = Set(sealed);
+            row.update(db).await?;
+        }
+        None => {
+            ActiveModel {
+                app_id: Set(app_id),
+                key: Set(key.into()),
+                value_sealed: Set(sealed),
+                ..Default::default()
+            }
+            .insert(db)
+            .await?;
+        }
+    }
+    Ok(())
+}
 
-// implement your custom finders, selectors oriented logic here
-impl Entity {}
+/// # Errors
+/// Database failure.
+pub async fn remove(db: &DatabaseConnection, app_id: i64, key: &str) -> Result<(), DbErr> {
+    Entity::delete_many()
+        .filter(Column::AppId.eq(app_id))
+        .filter(Column::Key.eq(key))
+        .exec(db)
+        .await?;
+    Ok(())
+}
 
 use std::sync::LazyLock;
 
@@ -41,7 +92,7 @@ pub fn validate_key(key: &str) -> Result<(), FieldError> {
         Ok(())
     } else {
         Err(FieldError(
-            "use upper-case letters, digits and _, not starting with a digit",
+            "Use upper-case letters, digits and _, not starting with a digit.",
         ))
     }
 }

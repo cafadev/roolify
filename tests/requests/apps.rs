@@ -1,0 +1,232 @@
+use loco_rs::testing::prelude::*;
+use roolify::{
+    app::App,
+    models::_entities::{apps, env_vars},
+    secrets::SecretKey,
+    settings::Settings,
+};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use serial_test::serial;
+
+use super::support::{config, signed_in};
+
+fn form<'a>(token: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut f = vec![("authenticity_token", token)];
+    f.extend_from_slice(fields);
+    f
+}
+
+const BLOG: [(&str, &str); 3] = [
+    ("slug", "blog"),
+    ("image", "traefik/whoami:v1.11.0"),
+    ("port", "80"),
+];
+
+#[tokio::test]
+#[serial]
+async fn creates_an_app_and_redirects() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let res = server.post("/apps").form(&form(&t, &BLOG)).await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/apps/blog");
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(
+            (app.slug.as_str(), app.image.as_str(), app.port),
+            ("blog", "traefik/whoami:v1.11.0", 80)
+        );
+        let index = server.get("/apps").await;
+        index.assert_status_ok();
+        assert!(index.text().contains("/apps/blog"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn invalid_input_rerenders_with_422() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        for (fields, msg) in [
+            (
+                [("slug", "Blog"), ("image", "img"), ("port", "80")],
+                "Use 2 to 32 lowercase letters, digits or dashes, starting with a letter.",
+            ),
+            (
+                [("slug", "blog"), ("image", "img"), ("port", "0")],
+                "Port must be between 1 and 65535.",
+            ),
+            (
+                [("slug", "blog"), ("image", "bad image"), ("port", "80")],
+                "Image must not contain spaces.",
+            ),
+        ] {
+            let res = server.post("/apps").form(&form(&t, &fields)).await;
+            assert_eq!(res.status_code(), 422, "{fields:?}");
+            assert!(res.text().contains(msg), "{msg}");
+        }
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn slug_already_taken_is_refused() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let res = server.post("/apps").form(&form(&t, &BLOG)).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("blog is already taken."));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn domain_taken_by_another_app_or_the_panel_is_refused() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let mut settings = ctx.shared_store.get::<Settings>().unwrap();
+        settings.panel_domain = Some("panel.example.com".into());
+        ctx.shared_store.insert(settings);
+        let t = signed_in(&mut server, &ctx).await;
+        let a = [
+            ("slug", "a"),
+            ("image", "img"),
+            ("port", "80"),
+            ("domain", "x.example.com"),
+        ];
+        let a = [a[0], a[1], a[2], a[3]];
+        server
+            .post("/apps")
+            .form(&form(&t, &[("slug", "aa"), a[1], a[2], a[3]]))
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/apps")
+            .form(&form(&t, &[("slug", "bb"), a[1], a[2], a[3]]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("x.example.com is already used by aa."));
+        let res = server
+            .post("/apps")
+            .form(&form(
+                &t,
+                &[("slug", "bb"), a[1], a[2], ("domain", "panel.example.com")],
+            ))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        // the apostrophe comes back HTML-escaped
+        assert!(res.text().contains("panel.example.com is the panel&#"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn env_values_are_never_rendered() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/apps/blog/env")
+            .add_header("HX-Request", "true")
+            .form(&form(
+                &t,
+                &[("key", "API_TOKEN"), ("value", "s3cr3t-value")],
+            ))
+            .await;
+        res.assert_status_ok();
+        assert!(res.text().contains("API_TOKEN"));
+        assert!(!res.text().contains("s3cr3t-value"));
+        let page = server.get("/apps/blog").await.text();
+        assert!(page.contains("API_TOKEN"));
+        assert!(!page.contains("s3cr3t-value"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn invalid_env_key_is_refused() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/apps/blog/env")
+            .form(&form(&t, &[("key", "api-token"), ("value", "v")]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn env_upsert_and_delete() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        for v in ["first", "a=b\n\"c\" 🚀"] {
+            server
+                .post("/apps/blog/env")
+                .form(&form(&t, &[("key", "WEIRD"), ("value", v)]))
+                .await
+                .assert_status_ok();
+        }
+        let rows = env_vars::Entity::find().all(&ctx.db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let key = ctx.shared_store.get::<SecretKey>().unwrap();
+        assert_eq!(key.open(&rows[0].value_sealed).unwrap(), "a=b\n\"c\" 🚀");
+
+        let res = server
+            .delete("/apps/blog/env/WEIRD")
+            .add_header("X-CSRF-Token", &t)
+            .await;
+        res.assert_status_ok();
+        assert!(!res.text().contains("WEIRD"));
+        let left = env_vars::Entity::find()
+            .filter(env_vars::Column::Key.eq("WEIRD"))
+            .count(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn show_lists_the_default_address() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let page = server.get("/apps/blog").await;
+        page.assert_status_ok();
+        assert!(page.text().contains("http://blog.203-0-113-7.sslip.io"));
+        server.get("/apps/nope").await.assert_status_not_found();
+    })
+    .await;
+}

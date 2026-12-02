@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}{{ app.slug }} · Roolify{% endblock title %}
+{% block body %}
+{% include "_nav.html" %}
+<main>
+  <h1>{{ app.slug }}</h1>
+  <dl class="evh-card">
+    <dt>Image</dt><dd><code>{{ app.image }}</code></dd>
+    <dt>Port</dt><dd>{{ app.port }}</dd>
+    {% if address %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
+    {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
+    {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
+  </dl>
+  {% block deploys %}{% endblock deploys %}
+  {% include "apps/_env_list.html" %}
+</main>
+{% endblock body %}

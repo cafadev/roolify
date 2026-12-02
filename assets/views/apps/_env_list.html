@@ -1,0 +1,27 @@
+<section id="env" class="evh-card">
+  <h2>Environment variables</h2>
+  <p class="evh-muted">Values are encrypted and never shown again. Changes apply on the next deploy.</p>
+  {% if env | length > 0 %}
+  <ul class="stack">
+    {% for e in env %}
+    <li>
+      <code>{{ e.key }}</code> <span aria-label="hidden value">••••••</span> <small>updated {{ e.updated_at }}</small>
+      <button class="evh-btn evh-btn--ghost" hx-delete="/apps/{{ app.slug }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form hx-post="/apps/{{ app.slug }}/env" hx-target="#env" hx-swap="outerHTML">
+    {{ csrf_field() | safe }}
+    <label class="evh-field">
+      <span class="evh-field__label">Key</span>
+      <input class="evh-input" name="key" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
+      {% if env_error %}<span class="evh-tag evh-tag--danger">{{ env_error }}</span>{% endif %}
+    </label>
+    <label class="evh-field">
+      <span class="evh-field__label">Value</span>
+      <textarea class="evh-input" name="value" rows="1" autocomplete="off"></textarea>
+    </label>
+    <button class="evh-btn" type="submit">Save variable</button>
+  </form>
+</section>

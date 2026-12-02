@@ -1,0 +1,1867 @@
+/**
+ * Evoheim Design System
+ *
+ * The house look as plain HTML and CSS: no build step, no dependencies, no
+ * JavaScript. Every product in the ecosystem ships this file unchanged — the
+ * look is shared, not themed per app.
+ *
+ *   <link rel="stylesheet" href="evoheim.css">
+ *   <body class="evh-base"> … </body>
+ *
+ * ── Layout of this file ──
+ *   1. TOKENS      --evh-* values: colour, type, shape, motion. Light + dark.
+ *   2. COMPONENTS  .evh-* classes, written against those tokens and nothing else.
+ *
+ * ── The accent ──
+ * Amber is the ecosystem's accent, not a per-product setting. It is defined
+ * once, and every translucent accent surface derives from it with color-mix()
+ * rather than a hardcoded rgba(), so the day the ecosystem retunes its amber,
+ * it retunes in one line.
+ *
+ * ── Theming ──
+ * Dark applies when <html> (or any ancestor) carries [data-theme="dark"] or the
+ * class `dark`, and by default when the OS asks for dark and no theme is set.
+ * Force light with [data-theme="light"].
+ *
+ * ── State ──
+ * The sheet styles state, it does not manage it. Any framework can drive it:
+ *   .is-open  .is-selected  .is-active  .is-loading  .is-done  .is-disabled
+ */
+
+/* ═══════════════════════════════════════════════════════════════
+   1. TOKENS
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ─────────────────────────────────────────────
+     Primitives — neutrals
+     ───────────────────────────────────────────── */
+  --evh-neutral-50: #fafafa;
+  --evh-neutral-100: #f5f5f5;
+  --evh-neutral-200: #e5e5e5;
+  --evh-neutral-300: #d4d4d4;
+  --evh-neutral-400: #a3a3a3;
+  --evh-neutral-500: #737373;
+  --evh-neutral-600: #525252;
+  --evh-neutral-700: #404040;
+  --evh-neutral-800: #262626;
+  --evh-neutral-900: #171717;
+  --evh-neutral-950: #0a0a0a;
+
+  /* ─────────────────────────────────────────────
+     Accent — softened gold. Ecosystem-wide: do not fork this per product.
+     ───────────────────────────────────────────── */
+  --evh-accent: #e0b04a;
+  --evh-accent-strong: #d97706;
+  --evh-accent-soft: #fcd34d;
+
+  /* Accent derivatives. Written once here so no component rule below carries a
+     literal amber, and so the transparencies can be retuned in one place. */
+  --evh-accent-bg: color-mix(in srgb, var(--evh-accent) 15%, transparent);
+  --evh-accent-bg-hover: color-mix(in srgb, var(--evh-accent) 25%, transparent);
+  --evh-accent-bg-subtle: color-mix(in srgb, var(--evh-accent) 8%, transparent);
+  --evh-accent-border: color-mix(in srgb, var(--evh-accent) 30%, transparent);
+  --evh-accent-border-hover: color-mix(in srgb, var(--evh-accent) 50%, transparent);
+  --evh-accent-glow: color-mix(in srgb, var(--evh-accent) 25%, transparent);
+  --evh-accent-ring: color-mix(in srgb, var(--evh-accent) 15%, transparent);
+
+  /* Secondary — data viz and the "review" status */
+  --evh-secondary: #818cf8;
+
+  /* ─────────────────────────────────────────────
+     Feedback — muted on purpose. The saturated Tailwind-400 set reads as a
+     rainbow on a matte canvas; these keep the hue and drop the chroma.
+     ───────────────────────────────────────────── */
+  --evh-success: #5aad8f;
+  --evh-success-strong: #489a7d;
+  --evh-error: #cf7f8f;
+  --evh-error-strong: #bd6577;
+  --evh-info: #6f93bc;
+  --evh-info-strong: #5a80ab;
+  --evh-warning: #d6ac4f;
+  --evh-warning-strong: #c1963c;
+
+  /* ─────────────────────────────────────────────
+     Status palette — one hex per lifecycle status, for the places that draw a
+     status rather than tag it: meter segments, dots, timeline bars.
+     `on-hold` does not reuse --evh-warning: that is the same amber as the
+     accent and would be indistinguishable from `in-progress` in a meter.
+     `draft` is the dimmest — it reads as unfilled track.
+     ───────────────────────────────────────────── */
+  --evh-status-draft: #525252;
+  --evh-status-ready: #6f93bc;
+  --evh-status-in-progress: #d6ac4f;
+  --evh-status-review: #9a8fc4;
+  --evh-status-blocked: #cf7f8f;
+  --evh-status-on-hold: #b5824a;
+  --evh-status-done: #5aad8f;
+  --evh-status-cancelled: #525252;
+
+  /* ─────────────────────────────────────────────
+     Semantic surfaces — light mode
+     ───────────────────────────────────────────── */
+  --evh-page: #faf9f7;
+  --evh-surface: #ffffff;
+  --evh-surface-raised: #f4f3f0;
+
+  --evh-glass-bg: rgba(255, 252, 245, 0.7);
+  --evh-glass-bg-hover: rgba(255, 252, 245, 0.85);
+  --evh-glass-bg-heavy: rgba(255, 252, 245, 0.95);
+  --evh-glass-border: rgba(0, 0, 0, 0.1);
+  --evh-glass-border-hover: rgba(0, 0, 0, 0.15);
+
+  --evh-text-heading: #171717;
+  --evh-text-body: #525252;
+  --evh-text-subtle: #737373;
+  --evh-text-muted: #a3a3a3;
+
+  --evh-border: #e5e5e5;
+  --evh-border-subtle: #f5f5f5;
+
+  --evh-interactive-bg: #f4f3f0;
+  --evh-interactive-hover: #eae8e3;
+
+  /* Hover wash on a ghost control. Dark lifts with white, light sinks with
+     black — one token so components never branch on theme. */
+  --evh-wash: rgba(0, 0, 0, 0.04);
+  --evh-wash-strong: rgba(0, 0, 0, 0.07);
+
+  --evh-overlay-backdrop: rgba(0, 0, 0, 0.4);
+
+  --evh-card-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --evh-card-shadow-hover: 0 20px 40px -10px rgba(0, 0, 0, 0.12);
+  --evh-popover-shadow: 0 20px 60px -15px rgba(0, 0, 0, 0.25);
+  --evh-modal-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.25);
+  --evh-grid-line: rgba(0, 0, 0, 0.06);
+
+  --evh-scrollbar-thumb: #d4d4d4;
+  --evh-scrollbar-hover: #a3a3a3;
+
+  /* ─────────────────────────────────────────────
+     Typography
+     ───────────────────────────────────────────── */
+  --evh-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Oxygen, Ubuntu, Cantarell, sans-serif;
+  --evh-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
+
+  --evh-text-2xs: 0.625rem;  /* 10px — the uppercase meta line */
+  --evh-text-xs: 0.6875rem;
+  --evh-text-sm: 0.75rem;
+  --evh-text-base: 0.8125rem;
+  --evh-text-md: 0.875rem;
+  --evh-text-lg: 1.125rem;
+  --evh-text-xl: 1.25rem;
+  --evh-text-2xl: 1.5rem;
+
+  /* Executive typography leans on weight, not colour: 900 against 500. */
+  --evh-weight-medium: 500;
+  --evh-weight-semibold: 600;
+  --evh-weight-bold: 700;
+  --evh-weight-black: 900;
+
+  --evh-tracking-tighter: -0.025em;
+  --evh-tracking-wide: 0.02em;
+  --evh-tracking-widest: 0.1em;
+
+  /* ─────────────────────────────────────────────
+     Shape
+     ───────────────────────────────────────────── */
+  --evh-radius-sm: 0.5rem;
+  --evh-radius-md: 0.875rem;
+  --evh-radius-lg: 1.25rem;
+  --evh-radius-xl: 1.5rem;
+  --evh-radius-card: 2rem;
+  --evh-radius-pill: 9999px;
+
+  /* ─────────────────────────────────────────────
+     Motion — 300ms is the executive feel; 150ms for controls under the cursor.
+     ───────────────────────────────────────────── */
+  --evh-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --evh-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --evh-duration-fast: 150ms;
+  --evh-duration: 300ms;
+
+  --evh-blur: 16px;
+  --evh-blur-heavy: 32px;
+
+  color-scheme: light;
+}
+
+/* ─────────────────────────────────────────────
+   Dark — the default the product ships in.
+   A soft matte charcoal lifted off pure black, so the canvas reads as a flat
+   diffuse surface rather than a glossy void.
+   ───────────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --evh-page: #141416;
+    --evh-surface: #171717;
+    --evh-surface-raised: #262626;
+
+    --evh-glass-bg: rgba(40, 40, 44, 0.5);
+    --evh-glass-bg-hover: rgba(46, 46, 50, 0.65);
+    --evh-glass-bg-heavy: rgba(52, 52, 56, 0.82);
+    --evh-glass-border: rgba(255, 255, 255, 0.05);
+    --evh-glass-border-hover: rgba(255, 255, 255, 0.1);
+
+    --evh-text-heading: #cfcfcf;
+    --evh-text-body: #a3a3a3;
+    --evh-text-subtle: #737373;
+    --evh-text-muted: #525252;
+
+    --evh-border: #262626;
+    --evh-border-subtle: #171717;
+
+    --evh-interactive-bg: #171717;
+    --evh-interactive-hover: #262626;
+
+    --evh-wash: rgba(255, 255, 255, 0.05);
+    --evh-wash-strong: rgba(255, 255, 255, 0.08);
+
+    --evh-overlay-backdrop: rgba(0, 0, 0, 0.6);
+
+    --evh-card-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.3);
+    --evh-card-shadow-hover: 0 20px 40px -10px rgba(0, 0, 0, 0.5);
+    --evh-popover-shadow: 0 20px 60px -15px rgba(0, 0, 0, 0.9);
+    --evh-modal-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
+    --evh-grid-line: rgba(255, 255, 255, 0.06);
+
+    --evh-scrollbar-thumb: #262626;
+    --evh-scrollbar-hover: #404040;
+
+    color-scheme: dark;
+  }
+}
+
+/* Explicit dark. `.dark` is here so an app that already toggles `html.dark`
+   (Orkestrr does) drives this sheet without changing how it stores the theme. */
+:root[data-theme='dark'],
+:root.dark,
+[data-theme='dark'] {
+  --evh-page: #141416;
+  --evh-surface: #171717;
+  --evh-surface-raised: #262626;
+
+  --evh-glass-bg: rgba(40, 40, 44, 0.5);
+  --evh-glass-bg-hover: rgba(46, 46, 50, 0.65);
+  --evh-glass-bg-heavy: rgba(52, 52, 56, 0.82);
+  --evh-glass-border: rgba(255, 255, 255, 0.05);
+  --evh-glass-border-hover: rgba(255, 255, 255, 0.1);
+
+  --evh-text-heading: #cfcfcf;
+  --evh-text-body: #a3a3a3;
+  --evh-text-subtle: #737373;
+  --evh-text-muted: #525252;
+
+  --evh-border: #262626;
+  --evh-border-subtle: #171717;
+
+  --evh-interactive-bg: #171717;
+  --evh-interactive-hover: #262626;
+
+  --evh-wash: rgba(255, 255, 255, 0.05);
+  --evh-wash-strong: rgba(255, 255, 255, 0.08);
+
+  --evh-overlay-backdrop: rgba(0, 0, 0, 0.6);
+
+  --evh-card-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.3);
+  --evh-card-shadow-hover: 0 20px 40px -10px rgba(0, 0, 0, 0.5);
+  --evh-popover-shadow: 0 20px 60px -15px rgba(0, 0, 0, 0.9);
+  --evh-modal-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
+  --evh-grid-line: rgba(255, 255, 255, 0.06);
+
+  --evh-scrollbar-thumb: #262626;
+  --evh-scrollbar-hover: #404040;
+
+  color-scheme: dark;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   2. COMPONENTS — foundation
+   ═══════════════════════════════════════════════════════════════ */
+
+/* Put this on <body> (or any wrapper) to adopt the canvas. Optional: every
+   component below stands on its own. */
+.evh-base {
+  background-color: var(--evh-page);
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The canvas texture rides on .evh-base itself rather than a ::before overlay:
+   a fixed pseudo-element with z-index 0 paints over non-positioned text, which
+   is a whole class of "why is my page slightly grey" bugs. */
+
+/* Light mode: the amber glow, top-right and bottom-left. Dark mode gets none —
+   on the matte charcoal the amber competed with the content and muddied the
+   glass surfaces. */
+.evh-base {
+  background-image:
+    radial-gradient(circle at top right, var(--evh-accent-bg-subtle), transparent 20%),
+    radial-gradient(circle at bottom left, var(--evh-accent-bg-subtle), transparent 20%);
+  background-attachment: fixed;
+}
+
+/* Dark mode: a faint monochrome grain instead. Flat colour reads as glossy; a
+   diffusing texture is what makes a dark surface look matte. The alpha is baked
+   into the SVG, so no overlay element is needed. */
+[data-theme='dark'] .evh-base,
+.dark .evh-base {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E");
+  background-attachment: fixed;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .evh-base {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E");
+    background-attachment: fixed;
+  }
+}
+
+.evh-base ::selection {
+  background-color: color-mix(in srgb, var(--evh-accent) 30%, transparent);
+}
+
+.evh-base ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.evh-base ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.evh-base ::-webkit-scrollbar-thumb {
+  background-color: var(--evh-scrollbar-thumb);
+  border-radius: 3px;
+}
+
+.evh-base ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--evh-scrollbar-hover);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   TYPOGRAPHY
+   Executive style: heavy weights, tight tracking, uppercase meta lines.
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-title,
+.evh-heading,
+.evh-subheading {
+  margin: 0;
+  color: var(--evh-text-heading);
+  font-family: var(--evh-font-sans);
+  font-weight: var(--evh-weight-black);
+  letter-spacing: var(--evh-tracking-tighter);
+}
+
+.evh-title {
+  font-size: var(--evh-text-2xl);
+  line-height: 1;
+}
+
+.evh-heading {
+  font-size: var(--evh-text-xl);
+}
+
+.evh-subheading {
+  font-size: var(--evh-text-lg);
+}
+
+/* The meta line under a title, and the standalone meta label. Identical by
+   design — one is a <p>, the other a <span>. */
+.evh-subtitle,
+.evh-label {
+  margin: 0;
+  color: var(--evh-text-subtle);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-2xs);
+  font-weight: var(--evh-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: var(--evh-tracking-widest);
+}
+
+.evh-label {
+  display: inline-block;
+  color: var(--evh-text-muted);
+}
+
+.evh-text,
+.evh-muted {
+  margin: 0;
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-md);
+  font-weight: var(--evh-weight-medium);
+}
+
+.evh-text {
+  color: var(--evh-text-body);
+}
+
+.evh-muted {
+  display: inline;
+  color: var(--evh-text-subtle);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   BUTTON
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border: none;
+  border-radius: var(--evh-radius-sm);
+  background: none;
+  font-family: inherit;
+  font-size: var(--evh-text-sm);
+  font-weight: var(--evh-weight-bold);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.5rem 1rem;
+  color: var(--evh-text-subtle);
+  transition: all var(--evh-duration-fast) var(--evh-ease);
+}
+
+.evh-btn:disabled,
+.evh-btn.is-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.evh-btn__icon {
+  flex-shrink: 0;
+  width: 1em;
+  height: 1em;
+  font-size: 0.9em;
+}
+
+/* Ghost — the toolbar default */
+.evh-btn--ghost:hover:not(:disabled):not(.is-disabled) {
+  color: var(--evh-text-heading);
+  background: var(--evh-wash);
+}
+
+.evh-btn--ghost:active:not(:disabled):not(.is-disabled) {
+  background: var(--evh-wash-strong);
+}
+
+/* Link — an inline action inside prose */
+.evh-btn--link {
+  padding: 0;
+  color: var(--evh-accent);
+}
+
+.evh-btn--link:hover:not(:disabled):not(.is-disabled) {
+  text-decoration: underline;
+}
+
+/* Primary — the accent action */
+.evh-btn--primary {
+  background: var(--evh-accent-bg);
+  color: var(--evh-accent);
+  border: 1px solid var(--evh-accent-border);
+}
+
+.evh-btn--primary:hover:not(:disabled):not(.is-disabled) {
+  background: var(--evh-accent-bg-hover);
+  border-color: var(--evh-accent-border-hover);
+}
+
+.evh-btn--primary:active:not(:disabled):not(.is-disabled) {
+  background: color-mix(in srgb, var(--evh-accent) 30%, transparent);
+}
+
+/* Solid — the one button in a dialog that carries the decision */
+.evh-btn--solid {
+  background: var(--evh-accent);
+  color: var(--evh-neutral-950);
+  border-radius: var(--evh-radius-md);
+}
+
+.evh-btn--solid:hover:not(:disabled):not(.is-disabled) {
+  background: var(--evh-accent-soft);
+}
+
+.evh-btn--danger {
+  background: var(--evh-error-strong);
+  color: #ffffff;
+  border-radius: var(--evh-radius-sm);
+}
+
+.evh-btn--danger:hover:not(:disabled):not(.is-disabled) {
+  background: var(--evh-error);
+}
+
+.evh-btn--sm {
+  padding: 0.375rem 0.75rem;
+  font-size: var(--evh-text-xs);
+}
+
+.evh-btn--link.evh-btn--sm {
+  padding: 0;
+}
+
+.evh-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--evh-accent), 0 0 0 4px var(--evh-accent-ring);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   CARD & SURFACES
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-card {
+  position: relative;
+  overflow: hidden;
+  padding: 1.5rem;
+  border: 1px solid var(--evh-glass-border);
+  border-radius: var(--evh-radius-card);
+  background: var(--evh-glass-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--evh-card-shadow);
+}
+
+/* Same look, no backdrop-filter. A backdrop-filter creates a containing block
+   for fixed descendants, which traps any modal or popover rendered inside —
+   use this one for anything holding a table with row actions. */
+.evh-table-card {
+  position: relative;
+  padding: 1.5rem;
+  border: 1px solid var(--evh-glass-border);
+  border-radius: var(--evh-radius-card);
+  background: var(--evh-glass-bg);
+  box-shadow: var(--evh-card-shadow);
+}
+
+.evh-card--p-none,
+.evh-table-card--p-none { padding: 0; }
+.evh-card--p-sm,
+.evh-table-card--p-sm { padding: 1rem; }
+.evh-card--p-lg,
+.evh-table-card--p-lg { padding: 2rem; }
+
+.evh-card--interactive {
+  cursor: pointer;
+  transition: transform var(--evh-duration) ease-out, box-shadow var(--evh-duration) ease-out;
+}
+
+/* The accent wash only appears on hover — at rest the card is neutral. */
+.evh-card--interactive::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to bottom right, var(--evh-accent-bg-subtle), transparent);
+  transition: opacity var(--evh-duration) ease-out;
+}
+
+.evh-card--interactive:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--evh-card-shadow-hover), 0 0 30px -10px var(--evh-accent-glow);
+}
+
+.evh-card--interactive:hover::after {
+  opacity: 1;
+}
+
+/* Divider — an amber-tipped hairline, not a grey rule. */
+.evh-divider {
+  flex-shrink: 0;
+  border: none;
+  width: 100%;
+  height: 1px;
+  margin: 0.5rem 0.75rem;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--evh-accent-border) 20%,
+    var(--evh-glass-border-hover) 50%,
+    var(--evh-accent-border) 80%,
+    transparent 100%
+  );
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--evh-accent) 10%, transparent);
+}
+
+.evh-divider--vertical {
+  width: 1px;
+  height: 100%;
+  margin: 0 0.5rem;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--evh-accent-border) 20%,
+    var(--evh-glass-border-hover) 50%,
+    var(--evh-accent-border) 80%,
+    transparent 100%
+  );
+}
+
+.evh-divider--none { margin: 0; }
+.evh-divider--sm { margin: 0.25rem 0; }
+.evh-divider--vertical.evh-divider--sm { margin: 0 0.25rem; }
+.evh-divider--lg { margin: 0.75rem 1rem; }
+.evh-divider--vertical.evh-divider--lg { margin: 0 0.75rem; }
+
+/* ═══════════════════════════════════════════════════════════════
+   TAG
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--evh-radius-pill);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-sm);
+  font-weight: var(--evh-weight-semibold);
+  letter-spacing: var(--evh-tracking-wide);
+  white-space: nowrap;
+  transition: all 200ms var(--evh-ease);
+
+  /* Each variant sets --evh-tag-color; the surface is derived from it, so a new
+     variant is one line rather than three rules. */
+  --evh-tag-color: var(--evh-accent);
+  color: var(--evh-tag-color);
+  background-color: color-mix(in srgb, var(--evh-tag-color) 15%, transparent);
+  border-color: color-mix(in srgb, var(--evh-tag-color) 30%, transparent);
+}
+
+.evh-tag--xs { padding: 0.15rem 0.5rem; font-size: 0.6rem; }
+.evh-tag--sm { padding: 0.25rem 0.5rem; font-size: var(--evh-text-xs); }
+
+.evh-tag--primary { --evh-tag-color: var(--evh-accent); }
+.evh-tag--secondary { --evh-tag-color: var(--evh-secondary); }
+.evh-tag--success { --evh-tag-color: var(--evh-success); }
+.evh-tag--info { --evh-tag-color: var(--evh-info); }
+.evh-tag--warn { --evh-tag-color: var(--evh-warning); }
+.evh-tag--danger { --evh-tag-color: var(--evh-error); }
+
+.evh-tag--muted {
+  --evh-tag-color: var(--evh-neutral-500);
+  color: var(--evh-text-subtle);
+  background-color: var(--evh-interactive-bg);
+  border-color: var(--evh-border);
+}
+
+.evh-tag__dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--evh-radius-pill);
+  background-color: var(--evh-tag-color);
+}
+
+/* ── Status tag ──
+   Colour comes from the status, not the caller: set data-status and the label
+   and the hue can never describe different things. */
+.evh-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-sm);
+  font-weight: var(--evh-weight-semibold);
+  letter-spacing: var(--evh-tracking-wide);
+  color: var(--evh-status-color, var(--evh-text-subtle));
+}
+
+.evh-status[data-status='draft'] { --evh-status-color: var(--evh-status-draft); }
+.evh-status[data-status='ready'] { --evh-status-color: var(--evh-status-ready); }
+.evh-status[data-status='in-progress'] { --evh-status-color: var(--evh-status-in-progress); }
+.evh-status[data-status='review'] { --evh-status-color: var(--evh-status-review); }
+.evh-status[data-status='blocked'] { --evh-status-color: var(--evh-status-blocked); }
+.evh-status[data-status='on-hold'] { --evh-status-color: var(--evh-status-on-hold); }
+.evh-status[data-status='done'] { --evh-status-color: var(--evh-status-done); }
+.evh-status[data-status='cancelled'] { --evh-status-color: var(--evh-status-cancelled); }
+
+.evh-status__dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--evh-radius-pill);
+  background-color: var(--evh-status-color, var(--evh-neutral-500));
+}
+
+/* Switchable: the same status as a pill that opens a menu. */
+.evh-status--switchable {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--evh-status-color, var(--evh-neutral-500)) 30%, transparent);
+  border-radius: var(--evh-radius-pill);
+  background: color-mix(in srgb, var(--evh-status-color, var(--evh-neutral-500)) 15%, transparent);
+  cursor: pointer;
+  font-size: var(--evh-text-xs);
+  transition: all 200ms var(--evh-ease);
+}
+
+.evh-status--switchable:hover {
+  border-color: color-mix(in srgb, var(--evh-status-color, var(--evh-neutral-500)) 50%, transparent);
+}
+
+/* ── Task label ──
+   A user-assigned colour, so it arrives inline: style="--evh-label-color: #7c3aed". */
+.evh-task-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--evh-label-color, var(--evh-accent)) 30%, transparent);
+  border-radius: var(--evh-radius-pill);
+  background-color: color-mix(in srgb, var(--evh-label-color, var(--evh-accent)) 12%, transparent);
+  color: var(--evh-label-color, var(--evh-accent));
+  font-family: var(--evh-font-sans);
+  font-size: 0.6rem;
+  font-weight: var(--evh-weight-semibold);
+  white-space: nowrap;
+  transition: all var(--evh-duration-fast) var(--evh-ease);
+}
+
+.evh-task-label--md { padding: 0.2rem 0.625rem; font-size: 0.7rem; }
+
+.evh-task-label--clickable { cursor: pointer; }
+.evh-task-label--clickable:hover { filter: brightness(1.25); }
+
+.evh-task-label__remove {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 0.5rem;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity var(--evh-duration-fast) var(--evh-ease);
+}
+
+.evh-task-label__remove:hover { opacity: 1; }
+
+/* ═══════════════════════════════════════════════════════════════
+   DOTS
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background-color: var(--evh-neutral-500);
+}
+
+.evh-dot--xs { width: 0.375rem; height: 0.375rem; }
+.evh-dot--md { width: 0.75rem; height: 0.75rem; }
+
+.evh-dot--primary { background-color: var(--evh-accent); }
+.evh-dot--success { background-color: var(--evh-success); }
+.evh-dot--warn { background-color: var(--evh-warning); }
+.evh-dot--danger { background-color: var(--evh-error); }
+.evh-dot--muted { background-color: var(--evh-neutral-600); }
+
+/* Activity dot — a refresh that is not the first one should be felt, not read.
+   The box is always in the layout and only the dot inside it changes, so
+   nothing around it ever moves. */
+.evh-activity-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.375rem;
+  height: 0.375rem;
+  flex: none;
+}
+
+.evh-activity-dot.is-loading .evh-dot {
+  animation: evh-blink 1s ease-in-out infinite;
+}
+
+.evh-activity-dot.is-done .evh-dot {
+  animation: evh-settle 800ms ease-out forwards;
+}
+
+@keyframes evh-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+@keyframes evh-settle {
+  0%, 45% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* A blinking dot is exactly the kind of motion this setting is asking about. */
+@media (prefers-reduced-motion: reduce) {
+  .evh-activity-dot.is-loading .evh-dot { animation: none; opacity: 0.7; }
+  .evh-activity-dot.is-done .evh-dot { animation: none; }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PROGRESS & METERS
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-progress {
+  --evh-progress-color: var(--evh-accent);
+  width: 100%;
+}
+
+.evh-progress--success { --evh-progress-color: var(--evh-success); }
+.evh-progress--muted { --evh-progress-color: var(--evh-neutral-500); }
+.evh-progress--default { --evh-progress-color: var(--evh-text-heading); }
+
+.evh-progress__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.evh-progress__label {
+  color: var(--evh-text-muted);
+  font-size: var(--evh-text-2xs);
+  font-weight: var(--evh-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: var(--evh-tracking-widest);
+}
+
+.evh-progress__value {
+  color: var(--evh-progress-color);
+  font-size: var(--evh-text-md);
+  font-weight: var(--evh-weight-black);
+  letter-spacing: var(--evh-tracking-tighter);
+}
+
+.evh-progress__track {
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: var(--evh-radius-pill);
+  background-color: var(--evh-surface);
+}
+
+.evh-progress__bar {
+  height: 100%;
+  width: 0;
+  border-radius: var(--evh-radius-pill);
+  background-color: var(--evh-progress-color);
+  background-image: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.2));
+  box-shadow: 0 10px 30px -5px color-mix(in srgb, var(--evh-progress-color) 20%, transparent);
+  transition: width 500ms var(--evh-ease);
+}
+
+/* Meter group — a legend plus one track split by share. */
+.evh-meter { display: flex; flex-direction: column; gap: 0.5rem; }
+
+.evh-meter__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.evh-meter__item {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.evh-meter__item-label {
+  color: var(--evh-text-muted);
+  font-size: var(--evh-text-2xs);
+  font-weight: var(--evh-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: var(--evh-tracking-widest);
+}
+
+.evh-meter__item-value {
+  color: var(--evh-text-heading);
+  font-size: var(--evh-text-md);
+  font-weight: var(--evh-weight-black);
+  letter-spacing: var(--evh-tracking-tighter);
+}
+
+/* Bare segmented bar, no chrome: the segments are the whole message. Takes its
+   width from the container, so it fits a 7.5rem table cell or a header line. */
+.evh-status-meter,
+.evh-meter__track {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-surface);
+}
+
+.evh-status-meter__seg,
+.evh-meter__bar {
+  height: 100%;
+  background: var(--evh-seg-color, var(--evh-accent));
+  color: var(--evh-seg-color, var(--evh-accent));
+  transition: width 500ms var(--evh-ease);
+}
+
+/* Only the leading segment glows, so a bar with six statuses does not turn
+   into a smear of light. */
+.evh-status-meter__seg:first-child,
+.evh-meter__bar:first-child {
+  box-shadow: 0 0 20px -5px currentColor;
+}
+
+.evh-status-meter__seg[data-status='draft'] { --evh-seg-color: var(--evh-status-draft); }
+.evh-status-meter__seg[data-status='ready'] { --evh-seg-color: var(--evh-status-ready); }
+.evh-status-meter__seg[data-status='in-progress'] { --evh-seg-color: var(--evh-status-in-progress); }
+.evh-status-meter__seg[data-status='review'] { --evh-seg-color: var(--evh-status-review); }
+.evh-status-meter__seg[data-status='blocked'] { --evh-seg-color: var(--evh-status-blocked); }
+.evh-status-meter__seg[data-status='on-hold'] { --evh-seg-color: var(--evh-status-on-hold); }
+.evh-status-meter__seg[data-status='done'] { --evh-seg-color: var(--evh-status-done); }
+.evh-status-meter__seg[data-status='cancelled'] { --evh-seg-color: var(--evh-status-cancelled); }
+
+/* ═══════════════════════════════════════════════════════════════
+   STATS
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-stat { text-align: center; }
+
+.evh-stat__value {
+  color: var(--evh-text-heading);
+  font-size: var(--evh-text-2xl);
+  font-weight: var(--evh-weight-black);
+  letter-spacing: var(--evh-tracking-tighter);
+  line-height: 1;
+}
+
+.evh-stat--primary .evh-stat__value { color: var(--evh-accent); }
+.evh-stat--muted .evh-stat__value { color: var(--evh-text-subtle); }
+
+.evh-stat__label {
+  margin-top: 0.25rem;
+  color: var(--evh-text-muted);
+  font-size: var(--evh-text-2xs);
+  font-weight: var(--evh-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: var(--evh-tracking-widest);
+}
+
+.evh-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.evh-stats--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.evh-stats--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.evh-stats--gap-sm { gap: 0.5rem; }
+.evh-stats--gap-lg { gap: 1.5rem; }
+
+/* ═══════════════════════════════════════════════════════════════
+   LOADER — a staggered pulse over whatever shapes the app supplies.
+   The SVG lives in the app's markup, not here: this only animates the children
+   of .evh-loader, so each product loads its own mark.
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-loader {
+  display: inline-block;
+  height: 2.25rem;
+}
+
+.evh-loader--sm { height: 1rem; }
+.evh-loader--lg { height: 4rem; }
+
+.evh-loader svg {
+  display: block;
+  height: 100%;
+  aspect-ratio: 508 / 309;
+  overflow: visible;
+}
+
+.evh-loader__pill {
+  fill: var(--evh-accent);
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0.25;
+  animation: evh-loader-pulse 1.3s ease-in-out infinite;
+}
+
+.evh-loader__pill:nth-child(2) { animation-delay: 0.18s; }
+.evh-loader__pill:nth-child(3) { animation-delay: 0.36s; }
+
+@keyframes evh-loader-pulse {
+  0%, 70%, 100% { opacity: 0.25; transform: scale(1); }
+  30% { opacity: 1; transform: scale(1.04); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .evh-loader__pill { animation: none; opacity: 1; }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   AVATAR
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--evh-avatar-border, var(--evh-border));
+  border-radius: var(--evh-radius-pill);
+  background-color: var(--evh-avatar-bg, var(--evh-surface-raised));
+  color: var(--evh-avatar-fg, var(--evh-text-heading));
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-2xs);
+  font-weight: var(--evh-weight-black);
+  letter-spacing: var(--evh-tracking-tighter);
+  text-transform: uppercase;
+  overflow: hidden;
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+/* Per-person tint arrives inline:
+   style="--evh-avatar-bg: …; --evh-avatar-fg: …; --evh-avatar-border: …"
+   Without one the avatar keeps the neutral grey, which is right for a lone
+   placeholder. */
+
+.evh-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.evh-avatar--xs { width: 1.5rem; height: 1.5rem; font-size: 0.5rem; }
+.evh-avatar--sm { width: 2rem; height: 2rem; }
+.evh-avatar--lg { width: 3rem; height: 3rem; font-size: var(--evh-text-sm); }
+.evh-avatar--xl { width: 4rem; height: 4rem; font-size: var(--evh-text-md); }
+.evh-avatar--2xl { width: 5rem; height: 5rem; font-size: var(--evh-text-xl); }
+
+.evh-avatar--square { border-radius: var(--evh-radius-md); }
+
+.evh-avatar--primary {
+  background-color: var(--evh-accent-bg);
+  color: var(--evh-accent);
+  border-color: var(--evh-accent-border);
+  box-shadow: 0 0 20px -5px var(--evh-accent-glow);
+}
+
+.evh-avatar--muted {
+  background-color: var(--evh-surface);
+  color: var(--evh-text-subtle);
+  border-color: var(--evh-border);
+}
+
+.evh-avatar--ring {
+  box-shadow: 0 0 0 2px var(--evh-page), 0 0 0 4px var(--evh-accent);
+}
+
+.evh-avatar:hover { transform: scale(1.05); }
+
+.evh-avatar__status {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 25%;
+  height: 25%;
+  min-width: 0.5rem;
+  min-height: 0.5rem;
+  border: 2px solid var(--evh-page);
+  border-radius: 50%;
+  pointer-events: none;
+  background-color: var(--evh-neutral-500);
+}
+
+.evh-avatar__status--online { background-color: var(--evh-success); }
+.evh-avatar__status--away { background-color: var(--evh-warning); }
+.evh-avatar__status--busy { background-color: var(--evh-error); }
+.evh-avatar__status--offline { background-color: var(--evh-neutral-500); }
+
+/* Avatar group — front to back: the first face sits over the second, the second
+   over the third, and the trailing +N under them all. Paint order alone gives
+   the reverse, which reads as the list running backwards. */
+.evh-avatar-group {
+  display: flex;
+  align-items: center;
+  isolation: isolate;
+}
+
+.evh-avatar-group > * {
+  position: relative;
+  margin-left: -0.25rem;
+  z-index: 0;
+}
+
+.evh-avatar-group > *:first-child { margin-left: 0; }
+
+.evh-avatar-group > *:nth-child(1) { z-index: 6; }
+.evh-avatar-group > *:nth-child(2) { z-index: 5; }
+.evh-avatar-group > *:nth-child(3) { z-index: 4; }
+.evh-avatar-group > *:nth-child(4) { z-index: 3; }
+.evh-avatar-group > *:nth-child(5) { z-index: 2; }
+.evh-avatar-group > *:nth-child(6) { z-index: 1; }
+
+.evh-avatar-group--tight > * { margin-left: -0.375rem; }
+.evh-avatar-group--tight > *:first-child { margin-left: 0; }
+.evh-avatar-group--loose > * { margin-left: 0.25rem; }
+.evh-avatar-group--loose > *:first-child { margin-left: 0; }
+
+/* The separating ring sits outside the border rather than replacing it, so a
+   tinted avatar keeps its own edge underneath. */
+.evh-avatar-group .evh-avatar {
+  box-shadow: 0 0 0 2px var(--evh-surface);
+}
+
+/* The count is the one circle nothing covers: it carries a number to read, and
+   the face before it would eat the digits. */
+.evh-avatar-group .evh-avatar--count {
+  margin-left: -0.05rem;
+  z-index: 0;
+  color: var(--evh-text-subtle);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   MEMBER CHIPS
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-member-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.evh-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.25rem;
+  border: 1px solid var(--evh-glass-border);
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-wash);
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+.evh-member-chip__name {
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-base);
+  font-weight: var(--evh-weight-medium);
+  white-space: nowrap;
+}
+
+/* Present but quiet until the chip is hovered: a row of × marks reads as a
+   list of warnings rather than a list of people. */
+.evh-member-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: -0.125rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--evh-radius-pill);
+  background: transparent;
+  color: var(--evh-text-subtle);
+  font-size: 0.55rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 200ms var(--evh-ease);
+}
+
+.evh-member-chip:hover .evh-member-chip__remove,
+.evh-member-chip__remove:focus-visible {
+  opacity: 1;
+}
+
+.evh-member-chip__remove:hover {
+  background: color-mix(in srgb, var(--evh-error) 18%, transparent);
+  color: var(--evh-error);
+}
+
+.evh-member-chip--add {
+  padding: 0.3rem 0.7rem;
+  border-style: dashed;
+  background: transparent;
+  color: var(--evh-text-subtle);
+  cursor: pointer;
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-base);
+}
+
+.evh-member-chip--add:hover {
+  border-color: var(--evh-accent-border-hover);
+  color: var(--evh-accent);
+}
+
+.evh-member-chip--add .evh-member-chip__name { color: inherit; }
+
+/* ═══════════════════════════════════════════════════════════════
+   FIELDS, SELECT & PICKERS
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.evh-field__label {
+  color: var(--evh-text-subtle);
+  font-family: var(--evh-font-sans);
+  font-size: 0.72rem;
+  font-weight: var(--evh-weight-semibold);
+}
+
+.evh-input,
+.evh-select {
+  width: 100%;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--evh-border);
+  border-radius: var(--evh-radius-sm);
+  background: var(--evh-surface);
+  color: var(--evh-text-heading);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-base);
+  transition: border-color var(--evh-duration-fast) var(--evh-ease),
+    box-shadow var(--evh-duration-fast) var(--evh-ease);
+}
+
+.evh-input::placeholder { color: var(--evh-text-subtle); }
+
+.evh-input:focus,
+.evh-select:focus {
+  outline: none;
+  border-color: var(--evh-accent);
+  box-shadow: 0 0 0 3px var(--evh-accent-ring);
+}
+
+.evh-select {
+  appearance: none;
+  cursor: pointer;
+  /* The caret is painted here rather than left to the platform, so the control
+     looks identical on every OS. */
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 1rem top 55%, right 0.7rem top 55%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 2rem;
+}
+
+/* Picker trigger — the pill that opens a searchable list. */
+.evh-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--evh-glass-border-hover);
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-wash);
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-base);
+  font-weight: var(--evh-weight-medium);
+  cursor: pointer;
+  transition: border-color var(--evh-duration-fast) ease,
+    background-color var(--evh-duration-fast) ease;
+}
+
+.evh-picker:hover {
+  border-color: var(--evh-glass-border-hover);
+  background: var(--evh-wash-strong);
+}
+
+.evh-picker--empty .evh-picker__label { color: var(--evh-text-subtle); }
+
+.evh-picker__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evh-picker__caret {
+  flex-shrink: 0;
+  color: var(--evh-text-subtle);
+  font-size: 0.6rem;
+}
+
+.evh-search {
+  width: 100%;
+  padding: 0.25rem 0;
+  border: none;
+  background: transparent;
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-md);
+}
+
+.evh-search:focus { outline: none; }
+
+.evh-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: var(--evh-radius-md);
+  background: transparent;
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-md);
+  font-weight: var(--evh-weight-semibold);
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--evh-duration) var(--evh-ease-out);
+}
+
+.evh-option:hover { background: var(--evh-wash); }
+.evh-option.is-selected { background: var(--evh-accent-bg-subtle); }
+
+.evh-option__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.evh-option__description {
+  color: var(--evh-text-subtle);
+  font-size: var(--evh-text-sm);
+  font-weight: var(--evh-weight-medium);
+}
+
+.evh-option__check { color: var(--evh-accent); font-size: 0.7rem; }
+
+/* Date range — a compact pill sized for "yyyy-mm-dd → yyyy-mm-dd". Dashed
+   while empty, so an unset range reads as a blank to fill. */
+.evh-daterange {
+  width: 14.5rem;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--evh-glass-border-hover);
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-wash);
+  color: var(--evh-text-heading);
+  font-family: var(--evh-font-sans);
+  font-size: 0.8rem;
+  transition: border-color var(--evh-duration-fast) ease,
+    background-color var(--evh-duration-fast) ease;
+}
+
+.evh-daterange:placeholder-shown { border-style: dashed; }
+.evh-daterange::placeholder { color: var(--evh-text-subtle); }
+
+.evh-daterange:hover {
+  border-color: var(--evh-glass-border-hover);
+  background: var(--evh-wash-strong);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   FILTERS
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--evh-border);
+  border-radius: var(--evh-radius-pill);
+  background-color: transparent;
+  /* Neutral, not amber: Filters is a control, not an accent action. */
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  font-size: 0.8rem;
+  font-weight: var(--evh-weight-semibold);
+  cursor: pointer;
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+.evh-filter-btn:hover {
+  border-color: var(--evh-glass-border-hover);
+  background: linear-gradient(135deg, var(--evh-glass-bg) 0%, var(--evh-glass-bg-hover) 100%);
+  color: var(--evh-text-heading);
+}
+
+.evh-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-accent-bg);
+  color: var(--evh-accent);
+  font-size: 0.65rem;
+  font-weight: var(--evh-weight-bold);
+}
+
+.evh-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.evh-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--evh-accent) 20%, transparent);
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-accent-bg-subtle);
+  color: var(--evh-accent);
+  font-family: var(--evh-font-sans);
+  font-size: 0.7rem;
+  font-weight: var(--evh-weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 200ms var(--evh-ease);
+}
+
+.evh-filter-pill:hover {
+  border-color: var(--evh-accent-border-hover);
+  background: var(--evh-accent-bg);
+}
+
+.evh-filter-pill__label {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.evh-filter-pill__remove {
+  font-size: 0.55rem;
+  opacity: 0.6;
+  transition: opacity 200ms var(--evh-ease);
+}
+
+.evh-filter-pill:hover .evh-filter-pill__remove { opacity: 1; }
+
+.evh-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+  border: none;
+  border-radius: var(--evh-radius-pill);
+  background: transparent;
+  color: var(--evh-text-subtle);
+  font-family: var(--evh-font-sans);
+  font-size: 0.7rem;
+  font-weight: var(--evh-weight-semibold);
+  cursor: pointer;
+  transition: color 200ms var(--evh-ease);
+}
+
+.evh-filter-clear:hover { color: var(--evh-text-heading); }
+
+/* ═══════════════════════════════════════════════════════════════
+   POPOVER & MENU
+   One surface for every floating panel: the dropdown menu, the option picker,
+   the member picker, the filter panel. The Vue source carries three copies of
+   this recipe; here it is one class.
+
+   Open it by adding .is-open, or with the native popover attribute — both
+   selectors are honoured.
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-dropdown {
+  position: relative;
+  display: inline-flex;
+}
+
+.evh-popover {
+  position: absolute;
+  top: calc(100% + 0.75rem);
+  left: 0;
+  z-index: 50;
+  min-width: 14rem;
+  padding: 0.75rem;
+  border: none;
+  border-radius: var(--evh-radius-xl);
+  background: linear-gradient(135deg, var(--evh-glass-bg) 0%, var(--evh-glass-bg-hover) 100%);
+  backdrop-filter: blur(var(--evh-blur-heavy)) saturate(200%);
+  -webkit-backdrop-filter: blur(var(--evh-blur-heavy)) saturate(200%);
+  box-shadow: var(--evh-popover-shadow), 0 0 40px -10px var(--evh-accent-bg-subtle);
+
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-16px) scale(0.94);
+  transition: opacity 250ms cubic-bezier(0.4, 0, 1, 1),
+    transform 250ms cubic-bezier(0.4, 0, 1, 1), visibility 250ms;
+}
+
+.evh-popover.is-open,
+.evh-popover:popover-open,
+.evh-dropdown.is-open > .evh-popover {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  transition: opacity 350ms var(--evh-ease-out), transform 350ms var(--evh-ease-out);
+}
+
+.evh-popover--right { left: auto; right: 0; }
+.evh-popover--wide { min-width: 20rem; max-width: 24rem; }
+
+/* Native popover: the browser puts it in the top layer, where `position:
+   absolute` no longer resolves against the trigger. Anchor positioning puts it
+   back under the button; without support it falls back to the viewport's
+   inset-area, which is still usable. */
+.evh-popover[popover] {
+  margin: 0;
+  overflow: visible;
+  position: absolute;
+  position-anchor: --evh-anchor;
+  top: anchor(bottom);
+  left: anchor(left);
+  margin-top: 0.75rem;
+}
+
+.evh-popover__anchor { anchor-name: --evh-anchor; }
+
+.evh-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+}
+
+.evh-menu__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  padding: 0.875rem 1rem;
+  border: none;
+  border-radius: var(--evh-radius-md);
+  background: transparent;
+  color: var(--evh-text-body);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-md);
+  font-weight: var(--evh-weight-semibold);
+  letter-spacing: -0.01em;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  overflow: hidden;
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+.evh-menu__item::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--evh-accent) 12%, transparent) 0%,
+    var(--evh-accent-bg-subtle) 50%,
+    transparent 100%
+  );
+  transition: opacity var(--evh-duration) var(--evh-ease);
+}
+
+.evh-menu__item:hover {
+  color: var(--evh-text-heading);
+  background-color: var(--evh-glass-bg-hover);
+  box-shadow: 0 0 0 1px var(--evh-glass-border-hover), 0 4px 16px -2px rgba(0, 0, 0, 0.2);
+  transform: translateY(-1px);
+}
+
+.evh-menu__item:hover::before { opacity: 1; }
+
+.evh-menu__item:active { transform: scale(0.97); }
+
+.evh-menu__item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--evh-accent), 0 0 0 4px var(--evh-accent-ring);
+}
+
+.evh-menu__icon {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  color: var(--evh-text-subtle);
+  font-size: 1.125rem;
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+.evh-menu__item:hover .evh-menu__icon {
+  color: var(--evh-accent);
+  transform: scale(1.15);
+  filter: drop-shadow(0 0 8px var(--evh-accent-glow));
+}
+
+.evh-menu__text {
+  position: relative;
+  z-index: 1;
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+.evh-menu__item:hover .evh-menu__text {
+  transform: translateX(4px);
+  letter-spacing: 0.01em;
+}
+
+.evh-menu__separator {
+  height: 1px;
+  margin: 0.5rem 0.75rem;
+  border: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--evh-accent-border) 20%,
+    var(--evh-glass-border-hover) 50%,
+    var(--evh-accent-border) 80%,
+    transparent 100%
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   DROPDOWN BUTTON & USER MENU
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-dropdown-btn,
+.evh-user-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem 0.75rem 0.25rem 0.25rem;
+  border: 1px solid var(--evh-border);
+  border-radius: var(--evh-radius-pill);
+  background-color: transparent;
+  cursor: pointer;
+  font-family: var(--evh-font-sans);
+  transition: all var(--evh-duration) var(--evh-ease);
+}
+
+.evh-dropdown-btn--compact,
+.evh-user-btn--compact {
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+}
+
+.evh-dropdown-btn:hover,
+.evh-user-btn:hover {
+  border-color: var(--evh-glass-border-hover);
+  background: linear-gradient(135deg, var(--evh-glass-bg) 0%, var(--evh-glass-bg-hover) 100%);
+  box-shadow: 0 2px 8px -1px rgba(0, 0, 0, 0.2);
+}
+
+.evh-dropdown-btn:focus-visible,
+.evh-user-btn:focus-visible {
+  outline: none;
+  border-color: var(--evh-accent);
+  box-shadow: 0 0 0 1px var(--evh-accent), 0 0 0 4px var(--evh-accent-ring);
+}
+
+.evh-dropdown-btn:active,
+.evh-user-btn:active { transform: scale(0.98); }
+
+.evh-dropdown-btn__content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  flex: 1;
+}
+
+.evh-dropdown-btn__label {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--evh-text-heading);
+  font-size: var(--evh-text-md);
+  font-weight: var(--evh-weight-bold);
+  line-height: 1.25;
+}
+
+.evh-dropdown-btn__chevron {
+  flex-shrink: 0;
+  color: var(--evh-text-subtle);
+  font-size: var(--evh-text-2xs);
+  transition: color var(--evh-duration) var(--evh-ease),
+    transform var(--evh-duration-fast) var(--evh-ease);
+}
+
+.evh-dropdown-btn:hover .evh-dropdown-btn__chevron { color: var(--evh-text-body); }
+
+.evh-dropdown.is-open .evh-dropdown-btn__chevron { transform: rotate(180deg); }
+
+/* The user's own avatar carries a faint accent ring — it is the one face on
+   screen that is not somebody else's. */
+.evh-user-btn .evh-avatar {
+  box-shadow: 0 0 0 2px var(--evh-accent-ring);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   TOOLTIP — pure CSS, no positioning library
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-tooltip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.evh-tooltip__content {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.4rem);
+  z-index: 50;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--evh-glass-border-hover);
+  border-radius: var(--evh-radius-sm);
+  background: var(--evh-glass-bg-heavy);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.35);
+  color: var(--evh-text-heading);
+  font-family: var(--evh-font-sans);
+  font-size: var(--evh-text-2xs);
+  font-weight: var(--evh-weight-semibold);
+  letter-spacing: var(--evh-tracking-wide);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) translateY(4px);
+  transition: opacity var(--evh-duration-fast), transform var(--evh-duration-fast);
+}
+
+.evh-tooltip:hover .evh-tooltip__content,
+.evh-tooltip:focus-within .evh-tooltip__content {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.evh-tooltip--bottom .evh-tooltip__content {
+  top: calc(100% + 0.4rem);
+  bottom: auto;
+  transform: translateX(-50%) translateY(-4px);
+}
+
+/* For the icon rail, where there is no room above or below. Overrides the
+   shared left/transform, which assume horizontal centring. */
+.evh-tooltip--right .evh-tooltip__content {
+  left: calc(100% + 0.6rem);
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%) translateX(-4px);
+}
+
+.evh-tooltip--right:hover .evh-tooltip__content,
+.evh-tooltip--right:focus-within .evh-tooltip__content {
+  transform: translateY(-50%) translateX(0);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   MODAL & DIALOGS
+   Built on <dialog>, so the backdrop, the top layer and Escape are the
+   browser's job. Works as a plain div too — add .is-open.
+   ═══════════════════════════════════════════════════════════════ */
+
+.evh-modal {
+  width: 100%;
+  max-width: 26rem;
+  padding: 1.5rem;
+  border: 1px solid var(--evh-border);
+  border-radius: var(--evh-radius-lg);
+  background: var(--evh-surface);
+  color: var(--evh-text-body);
+  box-shadow: var(--evh-modal-shadow);
+  font-family: var(--evh-font-sans);
+}
+
+.evh-modal::backdrop {
+  background: var(--evh-overlay-backdrop);
+  backdrop-filter: blur(2px);
+}
+
+.evh-modal--center { text-align: center; }
+
+.evh-modal__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  margin: 0 auto 1rem;
+  border-radius: var(--evh-radius-pill);
+  background: var(--evh-accent-bg);
+  color: var(--evh-accent);
+  font-size: var(--evh-text-lg);
+}
+
+.evh-modal__icon--danger {
+  background: color-mix(in srgb, var(--evh-error) 15%, transparent);
+  color: var(--evh-error);
+}
+
+.evh-modal__title {
+  margin: 0 0 0.5rem;
+  color: var(--evh-text-heading);
+  font-size: var(--evh-text-lg);
+  font-weight: var(--evh-weight-bold);
+}
+
+.evh-modal__message {
+  margin: 0 0 1.5rem;
+  color: var(--evh-text-subtle);
+  font-size: var(--evh-text-md);
+}
+
+.evh-modal__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+/* Three outcomes, none of them safe to guess at, so they stack: save, discard,
+   keep editing — in that order of consequence. */
+.evh-modal__actions--stacked {
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.evh-modal__actions--stacked > .evh-btn {
+  width: 100%;
+  padding: 0.625rem 1rem;
+}
+
+/* A non-<dialog> overlay, for the cases where a modal library owns the top
+   layer already. */
+.evh-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: var(--evh-overlay-backdrop);
+  backdrop-filter: blur(2px);
+}
+
+.evh-overlay.is-open { display: flex; }

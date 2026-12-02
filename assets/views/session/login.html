@@ -4,7 +4,7 @@
 <main class="login">
   <form class="evh-card" method="post" action="/login">
     <h1>Roolify</h1>
-    {% if error %}<p class="evh-field__error" role="alert">{{ error }}</p>{% endif %}
+    {% if error %}<p class="evh-tag evh-tag--danger" role="alert">{{ error }}</p>{% endif %}
     {{ csrf_field() | safe }}
     <label class="evh-field">
       <span class="evh-field__label">Email</span>

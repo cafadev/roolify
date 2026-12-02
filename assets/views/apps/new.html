@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block title %}New app · Roolify{% endblock title %}
+{% block body %}
+{% include "_nav.html" %}
+<main>
+  <h1>New app</h1>
+  <form class="evh-card" method="post" action="/apps" hx-post="/apps" hx-target="body" hx-select="main" hx-swap="innerHTML">
+    {{ csrf_field() | safe }}
+    {% for f in fields %}
+    <label class="evh-field">
+      <span class="evh-field__label">{{ f.label }}</span>
+      <input class="evh-input" type="{{ f.type }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.error %} aria-invalid="true"{% endif %}>
+      {% if f.error %}<span class="evh-tag evh-tag--danger">{{ f.error }}</span>{% elif f.hint %}<span class="evh-muted">{{ f.hint }}</span>{% endif %}
+    </label>
+    {% endfor %}
+    <button class="evh-btn evh-btn--primary" type="submit">Create app</button>
+  </form>
+</main>
+{% endblock body %}

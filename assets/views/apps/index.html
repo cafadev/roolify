@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block title %}Apps · Roolify{% endblock title %}
+{% block body %}
+{% include "_nav.html" %}
+<main>
+  <div class="row">
+    <h1>Apps</h1>
+    <a class="evh-btn evh-btn--primary" href="/apps/new">New app</a>
+  </div>
+  {% if apps | length == 0 %}
+  <p class="evh-card">No apps yet. Create one from a Docker image.</p>
+  {% else %}
+  <ul class="stack">
+    {% for app in apps %}
+    <li class="evh-card"><a href="/apps/{{ app.slug }}">{{ app.slug }}</a> <code>{{ app.image }}</code></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</main>
+{% endblock body %}
