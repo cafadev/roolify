@@ -90,3 +90,9 @@ auth:
     secret: kvRDa62xtWolBqMQfbGC
     # Token expiration time in seconds
     expiration: 604800 # 7 days
+
+# Roolify settings (src/settings.rs)
+settings:
+  listen: tcp:127.0.0.1:8000
+  data_dir: target/test-data
+  health_timeout_secs: 2

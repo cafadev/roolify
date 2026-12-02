@@ -104,3 +104,8 @@ auth:
     # `from:` is one of Bearer, Cookie, Query. Cookie and Query also take a
     # `name:`. A YAML list of these tries each in order and uses the first
     # that yields a token. See https://loco.rs/docs/how-to/jwt-locations
+
+# Roolify settings (src/settings.rs)
+settings:
+  listen: tcp:127.0.0.1:8000
+  data_dir: .data

@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use loco_rs::{
     app::{AppContext, Hooks, Initializer},
     bgworker::{BackgroundWorker, Queue},
+    boot::ServeParams,
     boot::{create_app, BootResult, StartMode},
     config::Config,
     controller::AppRoutes,
@@ -41,6 +42,21 @@ impl Hooks for App {
         config: Config,
     ) -> Result<BootResult> {
         create_app::<Self, Migrator>(mode, environment, config).await
+    }
+
+    /// Serve on the listener from `settings.listen` (a Unix socket in
+    /// production) instead of Loco's TCP-only default.
+    async fn serve(app: axum::Router, ctx: &AppContext, _params: &ServeParams) -> Result<()> {
+        let settings = crate::settings::Settings::from_ctx(ctx)?;
+        tracing::info!(listen = ?settings.listen, "listening");
+        let ctx = ctx.clone();
+        let shutdown = async move {
+            loco_rs::boot::shutdown_signal().await;
+            tracing::info!("shutting down...");
+            Self::on_shutdown(&ctx).await;
+        };
+        crate::listen::serve(app, &settings.listen, shutdown).await?;
+        Ok(())
     }
 
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {

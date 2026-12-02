@@ -112,3 +112,8 @@ auth:
     secret: <%= get_env(name="JWT_SECRET") %>
     # Token expiration time in seconds
     expiration: 604800 # 7 days
+
+# Roolify settings (src/settings.rs)
+settings:
+  listen: unix:/run/roolify/web.sock
+  data_dir: /var/lib/roolify
