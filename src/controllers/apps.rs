@@ -71,6 +71,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "Pushes to this branch deploy. Defaults to main.",
             &form.git_branch,
         ),
+        (
+            "compose_service",
+            "Public service (optional)",
+            "text",
+            "The service Caddy routes to. Leave empty for a stack with no web page.",
+            &form.compose_service,
+        ),
         ("port", "Port the app listens on", "number", "", &form.port),
         (
             "domain",
@@ -118,7 +125,7 @@ async fn new_view(
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"fields": fields(form, errors), "git": form.is_git(), "projects": options, "project_error": errors.get("project_id"), "project": from}),
+        data!({"fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from}),
     )?;
     Ok((status, html).into_response())
 }
@@ -380,6 +387,9 @@ async fn settings_view(
     data["projects"] = serde_json::json!(super::projects::options(ctx, app.project_id).await?);
     data["fields"] = fields(form, errors);
     data["git"] = serde_json::json!(app.is_git());
+    data["compose"] = serde_json::json!(app.kind == "compose");
+    data["compose_text"] = serde_json::json!(form.compose);
+    data["compose_error"] = serde_json::json!(errors.get("compose"));
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes

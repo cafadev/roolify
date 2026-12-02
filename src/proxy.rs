@@ -157,7 +157,10 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
         .find_also_related(deployments::Entity)
         .all(db)
         .await?;
-    for (app, dep) in live.into_iter().filter(|(a, _)| a.kind == "app") {
+    for (app, dep) in live
+        .into_iter()
+        .filter(|(a, _)| a.kind == "app" || (a.kind == "compose" && a.compose_service.is_some()))
+    {
         // find_also_related joins on app_id; keep only the current deployment.
         let Some(dep) = dep.filter(|d| Some(d.id) == app.current_deployment_id) else {
             continue;
@@ -165,7 +168,13 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
         let Some(container) = dep.container_name else {
             continue;
         };
-        let upstream = Upstream::Dial(format!("{container}:{}", app.port));
+        // A Compose service keeps its alias across `compose up`.
+        let upstream = match &app.compose_service {
+            Some(service) if app.kind == "compose" => {
+                Upstream::Dial(format!("{}-{service}:{}", app.slug, app.port))
+            }
+            _ => Upstream::Dial(format!("{container}:{}", app.port)),
+        };
         if let Some(ip) = settings.public_ip {
             sites.push(Site {
                 host: sslip_host(Some(&app.slug), ip),

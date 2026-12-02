@@ -478,3 +478,43 @@ async fn every_app_is_reachable_by_its_name() {
     assert_eq!(c.aliases, ["blog"]);
     assert!(c.binds.is_empty());
 }
+
+const COMPOSE: &str =
+    "services:\n  web:\n    image: nginx:alpine\n  cache:\n    image: redis:7-alpine\n";
+
+#[tokio::test]
+#[serial]
+async fn a_compose_app_runs_up_and_routes_to_its_service() {
+    let w = world(healthy_port().await).await;
+    let compose = support::fake_compose::FakeCompose::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn roolify::compose::Compose>>(Arc::new(compose.clone()));
+    let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+    a.kind = Set("compose".into());
+    a.compose = Set(Some(COMPOSE.into()));
+    a.compose_service = Set(Some("web".into()));
+    a.update(&w.ctx.db).await.unwrap();
+    // The routed service answers through the fake engine's IP.
+    w.engine.add(ContainerSpec {
+        name: "roolify-blog-web-1".into(),
+        ..spec("roolify-blog-web-1")
+    });
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(
+        (d.status.as_str(), d.source.as_str()),
+        ("succeeded", "compose"),
+        "{:?}",
+        d.error
+    );
+    let calls = compose.calls();
+    assert!(calls[0].starts_with("up roolify-blog\n"), "{calls:?}");
+    assert!(calls[0].contains("nginx:alpine"));
+    assert!(calls[0].contains("blog-web") && calls[0].contains("external: true"));
+    let config = w.proxy.configs().last().unwrap().to_string();
+    assert!(config.contains(&format!("blog-web:{}", w.port)), "{config}");
+}

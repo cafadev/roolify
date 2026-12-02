@@ -47,6 +47,10 @@ pub struct AppForm {
     pub domain: String,
     #[serde(default)]
     pub health_path: String,
+    #[serde(default)]
+    pub compose: String,
+    #[serde(default)]
+    pub compose_service: String,
     /// Empty means the default project.
     #[serde(default)]
     pub project_id: String,
@@ -72,13 +76,20 @@ impl Model {
     pub fn form(&self) -> AppForm {
         AppForm {
             slug: self.slug.clone(),
-            source: if self.is_git() { "git" } else { "image" }.into(),
+            source: match (self.kind.as_str(), self.is_git()) {
+                ("compose", _) => "compose",
+                (_, true) => "git",
+                _ => "image",
+            }
+            .into(),
             image: self.image.clone(),
             git_url: self.git_url.clone().unwrap_or_default(),
             git_branch: self.git_branch.clone().unwrap_or_default(),
             port: self.port.to_string(),
             domain: self.domain.clone().unwrap_or_default(),
             health_path: self.health_path.clone().unwrap_or_default(),
+            compose: self.compose.clone().unwrap_or_default(),
+            compose_service: self.compose_service.clone().unwrap_or_default(),
             project_id: self.project_id.to_string(),
         }
     }
@@ -92,6 +103,11 @@ impl AppForm {
         self.source.trim() == "git"
     }
 
+    #[must_use]
+    pub fn is_compose(&self) -> bool {
+        self.source.trim() == "compose"
+    }
+
     /// Check what create and edit share: the source, port, domain and health
     /// path. `editing` is the app being edited, which may keep its domain.
     async fn check_runtime(
@@ -103,7 +119,32 @@ impl AppForm {
     ) -> Result<ActiveModel, DbErr> {
         use sea_orm::ActiveValue::Set;
         let mut row = <ActiveModel as Default>::default();
-        if self.is_git() {
+        let mut port_needed = true;
+        if self.is_compose() {
+            let services = match crate::compose::services(&self.compose) {
+                Ok(s) => s,
+                Err(e) => {
+                    errors.insert("compose", e);
+                    Vec::new()
+                }
+            };
+            let service = opt(&self.compose_service);
+            if let Some(s) = &service {
+                if !services.is_empty() && !services.contains(s) {
+                    errors.insert(
+                        "compose_service",
+                        format!("{s} is not a service in the file."),
+                    );
+                }
+            }
+            port_needed = service.is_some();
+            row.kind = Set("compose".into());
+            row.image = Set(String::new());
+            row.compose = Set(Some(self.compose.replace("\r\n", "\n")));
+            row.compose_service = Set(service);
+            row.git_url = Set(None);
+            row.git_branch = Set(None);
+        } else if self.is_git() {
             let url = self.git_url.trim();
             if url.is_empty() {
                 errors.insert("git_url", "Repository is required.".into());
@@ -129,7 +170,7 @@ impl AppForm {
             row.git_branch = Set(None);
         }
         let port = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0);
-        if port.is_none() {
+        if port.is_none() && (port_needed || !self.port.trim().is_empty()) {
             errors.insert("port", "Port must be between 1 and 65535.".into());
         }
         row.port = Set(i64::from(port.unwrap_or_default()));

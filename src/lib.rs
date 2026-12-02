@@ -1,6 +1,7 @@
 pub mod app;
 pub mod boot;
 pub mod builder;
+pub mod compose;
 pub mod controllers;
 pub mod data;
 pub mod deploy;

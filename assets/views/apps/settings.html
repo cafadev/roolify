@@ -10,7 +10,7 @@
     <p class="help">Image, repository, port and health check apply on the next deploy. A new domain applies when you save.</p>
     {{ csrf_field() | safe }}
     <div class="cols">
-    {% if git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% endif %}
+    {% if compose %}<div class="span-2">{% include "apps/_compose.html" %}</div>{% set f = fields.compose_service %}{% include "apps/_field.html" %}{% elif git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% endif %}
     {% set f = fields.port %}{% include "apps/_field.html" %}
     {% set f = fields.domain %}{% include "apps/_field.html" %}
     {% set f = fields.health_path %}{% include "apps/_field.html" %}

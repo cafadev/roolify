@@ -78,6 +78,8 @@ impl Hooks for App {
             known_hosts: settings.data_dir.join("known_hosts"),
         });
         ctx.shared_store.insert(builder);
+        let compose: Arc<dyn crate::compose::Compose> = Arc::new(crate::compose::CliCompose);
+        ctx.shared_store.insert(compose);
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
         ctx.shared_store.insert(crate::lockout::Lockout::default());

@@ -17,10 +17,12 @@
   {% set f = fields.slug %}{% include "apps/_field.html" %}
   <fieldset class="source">
     <legend>Source</legend>
-    <label><input type="radio" name="source" value="image"{% if not git %} checked{% endif %}> Docker image</label>
+    <label><input type="radio" name="source" value="image"{% if not git and not compose %} checked{% endif %}> Docker image</label>
     <label><input type="radio" name="source" value="git"{% if git %} checked{% endif %}> Git repository</label>
+    <label><input type="radio" name="source" value="compose"{% if compose %} checked{% endif %}> Docker Compose</label>
   </fieldset>
   <div class="src src-image">{% set f = fields.image %}{% include "apps/_field.html" %}</div>
+  <div class="src src-compose">{% include "apps/_compose.html" %}{% set f = fields.compose_service %}{% include "apps/_field.html" %}</div>
   <div class="src src-git">{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}</div>
   {% set f = fields.port %}{% include "apps/_field.html" %}
   {% set f = fields.domain %}{% include "apps/_field.html" %}

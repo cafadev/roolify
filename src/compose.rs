@@ -1,0 +1,121 @@
+//! Docker Compose apps. Roolify writes the user's file plus an override
+//! that joins every service to its network under `<app>-<service>`, then
+//! runs `docker compose up`.
+
+use std::path::Path;
+
+use async_trait::async_trait;
+use loco_rs::{Error, Result};
+use tokio::process::Command;
+
+use crate::deploy::NETWORK;
+
+pub const FILE: &str = "compose.yaml";
+pub const OVERRIDE: &str = "roolify.override.yaml";
+
+#[async_trait]
+pub trait Compose: Send + Sync {
+    /// `docker compose up -d` for the project in `dir`.
+    async fn up(
+        &self,
+        project: &str,
+        dir: &Path,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()>;
+    /// `docker compose down`, keeping volumes.
+    async fn down(&self, project: &str, dir: &Path) -> Result<()>;
+}
+
+/// The service names a Compose file declares.
+///
+/// # Errors
+/// When the text is not YAML with a non-empty `services` map.
+pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
+    let doc: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(text).map_err(|e| format!("Not valid YAML: {e}"))?;
+    let names: Vec<String> = doc
+        .get("services")
+        .and_then(serde_yaml_ng::Value::as_mapping)
+        .map(|m| {
+            m.keys()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if names.is_empty() {
+        Err("The file needs a services: section with at least one service.".into())
+    } else {
+        Ok(names)
+    }
+}
+
+/// Join every service to Roolify's network as `<slug>-<service>`, keeping
+/// the project's own default network for service-to-service traffic.
+///
+/// # Errors
+/// When the Compose file is not valid.
+pub fn override_file(text: &str, slug: &str) -> Result<String> {
+    let names = services(text).map_err(|e| Error::string(&e))?;
+    let services: serde_yaml_ng::Mapping = names
+        .iter()
+        .map(|s| {
+            let networks = serde_yaml_ng::to_value(serde_json::json!({
+                NETWORK: {"aliases": [format!("{slug}-{s}")]},
+                "default": {},
+            }))
+            .unwrap_or_default();
+            let mut svc = serde_yaml_ng::Mapping::new();
+            svc.insert("networks".into(), networks);
+            (s.as_str().into(), serde_yaml_ng::Value::Mapping(svc))
+        })
+        .collect();
+    let doc = serde_json::json!({
+        "networks": {NETWORK: {"external": true}},
+    });
+    let mut root: serde_yaml_ng::Mapping = serde_yaml_ng::from_value(
+        serde_yaml_ng::to_value(doc).map_err(|e| Error::string(&e.to_string()))?,
+    )
+    .map_err(|e| Error::string(&e.to_string()))?;
+    root.insert("services".into(), serde_yaml_ng::Value::Mapping(services));
+    serde_yaml_ng::to_string(&root).map_err(|e| Error::string(&e.to_string()))
+}
+
+/// The real Compose: the `docker compose` CLI plugin.
+pub struct CliCompose;
+
+async fn compose(
+    project: &str,
+    dir: &Path,
+    args: &[&str],
+    on_line: &(dyn Fn(String) + Send + Sync),
+) -> Result<()> {
+    let mut cmd = Command::new("docker");
+    cmd.args(["compose", "-p", project, "-f"])
+        .arg(dir.join(FILE))
+        .arg("-f")
+        .arg(dir.join(OVERRIDE))
+        .args(args);
+    crate::builder::run_cmd(&mut cmd, on_line).await.map(|_| ())
+}
+
+#[async_trait]
+impl Compose for CliCompose {
+    async fn up(
+        &self,
+        project: &str,
+        dir: &Path,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()> {
+        compose(
+            project,
+            dir,
+            &["up", "-d", "--remove-orphans", "--pull", "missing"],
+            on_line,
+        )
+        .await
+    }
+
+    async fn down(&self, project: &str, dir: &Path) -> Result<()> {
+        compose(project, dir, &["down", "--remove-orphans"], &|_| {}).await
+    }
+}

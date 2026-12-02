@@ -44,6 +44,15 @@ pub trait Builder: Send + Sync {
 
 /// Run `cmd`, sending each output line to `on_line`. Fails with the last
 /// line when the command exits non-zero.
+/// Run `cmd` like the builder does: each output line to `on_line`, the
+/// last line as the error on a non-zero exit.
+///
+/// # Errors
+/// The command could not start or exited non-zero.
+pub async fn run_cmd(cmd: &mut Command, on_line: OnLine<'_>) -> Result<Vec<String>> {
+    run(cmd, on_line).await
+}
+
 async fn run(cmd: &mut Command, on_line: OnLine<'_>) -> Result<Vec<String>> {
     let shown = format!("{:?}", cmd.as_std().get_program());
     let mut child = cmd

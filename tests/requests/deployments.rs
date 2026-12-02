@@ -877,3 +877,57 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_compose_app_is_created_checked_and_taken_down() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let compose = support::fake_compose::FakeCompose::default();
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::compose::Compose>>(Arc::new(compose.clone()));
+        let yaml = "services:\n  web:\n    image: nginx:alpine\n";
+        let bad = server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "stack"),
+                    ("source", "compose"),
+                    ("compose", yaml),
+                    ("compose_service", "api"),
+                    ("port", "80"),
+                ],
+            ))
+            .await;
+        assert!(bad.text().contains("api is not a service in the file."));
+        server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "stack"),
+                    ("source", "compose"),
+                    ("compose", yaml),
+                    ("compose_service", "web"),
+                    ("port", "80"),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(
+            (app.kind.as_str(), app.compose_service.as_deref()),
+            ("compose", Some("web"))
+        );
+        let page = server.get("/apps/stack/settings").await.text();
+        assert!(page.contains("nginx:alpine"), "the file is editable");
+        server
+            .post("/apps/stack/delete")
+            .form(&with_token(&t, &[]))
+            .await;
+        assert!(compose.calls().iter().any(|c| c == "down roolify-stack"));
+    })
+    .await;
+}

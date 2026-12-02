@@ -40,6 +40,7 @@ pub struct Deps {
     pub engine: Arc<dyn Engine>,
     pub proxy: Arc<dyn Proxy>,
     pub builder: Arc<dyn Builder>,
+    pub compose: Arc<dyn crate::compose::Compose>,
     pub key: SecretKey,
     pub hub: LogHub,
     pub settings: Settings,
@@ -60,6 +61,7 @@ impl Deps {
             engine: get(ctx, "engine")?,
             proxy: get(ctx, "proxy")?,
             builder: get(ctx, "builder")?,
+            compose: get(ctx, "compose")?,
             key: get(ctx, "secret key")?,
             hub: get(ctx, "log hub")?,
             settings: get(ctx, "settings")?,
@@ -85,7 +87,12 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         app_id: Set(app.id),
         status: Set(Status::Queued.as_str().into()),
         image: Set(app.image.clone()),
-        source: Set(if git { "git" } else { "image" }.into()),
+        source: Set(match (git, app.kind.as_str()) {
+            (_, "compose") => "compose",
+            (true, _) => "git",
+            _ => "image",
+        }
+        .into()),
         commit_sha: Set(commit),
         ..Default::default()
     }
@@ -281,6 +288,9 @@ async fn steps(
     at: &mut Step,
 ) -> Result<()> {
     let id = d.id;
+    if d.source == "compose" {
+        return compose_steps(deps, app, d, at).await;
+    }
 
     match d.source.as_str() {
         "git" => build(deps, app, d, at).await?,
@@ -334,18 +344,9 @@ async fn steps(
 
     *at = Step::Switch;
     step(deps, id, Step::Switch, "switch").await?;
-    let txn = deps.db.begin().await?;
-    apps::ActiveModel {
-        id: Unchanged(app.id),
-        current_deployment_id: Set(Some(id)),
-        ..Default::default()
-    }
-    .update(&txn)
-    .await?;
     // Caddy gets the new config before the switch is committed: if it
     // refuses, the database still points at the old version.
-    proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
-    txn.commit().await?;
+    switch(deps, app, id).await?;
 
     // The new version is live from here on: cleanup problems are logged,
     // never a failed deploy.
@@ -520,6 +521,74 @@ async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result
         Err(e) => log(deps, id, &format!("could not prune images: {e}")).await?,
     }
     Ok(())
+}
+
+/// Where a Compose app's files live; `compose down` needs them later.
+#[must_use]
+pub fn compose_dir(settings: &Settings, slug: &str) -> std::path::PathBuf {
+    settings.data_dir.join("compose").join(slug)
+}
+
+/// Point the database at deployment `id` and give Caddy the new routes,
+/// committing only once Caddy took them.
+async fn switch(deps: &Deps, app: &apps::Model, id: i64) -> Result<()> {
+    let txn = deps.db.begin().await?;
+    apps::ActiveModel {
+        id: Unchanged(app.id),
+        current_deployment_id: Set(Some(id)),
+        ..Default::default()
+    }
+    .update(&txn)
+    .await?;
+    proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// A Compose deploy: write the files, `compose up`, check the routed
+/// service, switch. Compose replaces containers in place: no overlap.
+async fn compose_steps(
+    deps: &Deps,
+    app: &apps::Model,
+    d: &deployments::Model,
+    at: &mut Step,
+) -> Result<()> {
+    use crate::compose::{override_file, FILE, OVERRIDE};
+    let id = d.id;
+    let text = app
+        .compose
+        .clone()
+        .ok_or_else(|| Error::string("the app has no Compose file"))?;
+    let dir = compose_dir(&deps.settings, &app.slug);
+    let project = format!("roolify-{}", app.slug);
+
+    *at = Step::Start;
+    step(deps, id, Step::Start, &format!("compose up {project}")).await?;
+    tokio::fs::create_dir_all(&dir).await?;
+    tokio::fs::write(dir.join(FILE), &text).await?;
+    tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
+    deps.engine.ensure_network(NETWORK).await?;
+    let compose = deps.compose.clone();
+    streamed(deps, id, |on| {
+        let (project, dir) = (project.clone(), dir.clone());
+        async move { compose.up(&project, &dir, &*on).await }
+    })
+    .await?;
+
+    *at = Step::Health;
+    step(deps, id, Step::Health, "health").await?;
+    if let Some(service) = &app.compose_service {
+        let container = format!("{project}-{service}-1");
+        set(deps, id, |r| {
+            r.container_name = Set(Some(container.clone()))
+        })
+        .await?;
+        health(deps, app, &container).await?;
+    }
+
+    *at = Step::Switch;
+    step(deps, id, Step::Switch, "switch").await?;
+    switch(deps, app, id).await
 }
 
 async fn env(deps: &Deps, app_id: i64) -> Result<Vec<(String, String)>> {

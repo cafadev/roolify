@@ -297,6 +297,14 @@ async fn delete_app(
         .await?
         .ok_or(Error::NotFound)?;
     let deps = Deps::from_ctx(&ctx)?;
+    if app.kind == "compose" {
+        // Containers go; named volumes stay, like every app's volumes.
+        let dir = deploy::compose_dir(&deps.settings, &app.slug);
+        deps.compose
+            .down(&format!("roolify-{}", app.slug), &dir)
+            .await?;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
     let txn = ctx.db.begin().await?;
     apps::Entity::delete_by_id(app.id).exec(&txn).await?;
     proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;

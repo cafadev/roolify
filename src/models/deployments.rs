@@ -99,6 +99,7 @@ impl Step {
                 Self::Cleanup,
             ],
             "rollback" => &[Self::Start, Self::Health, Self::Switch, Self::Cleanup],
+            "compose" => &[Self::Start, Self::Health, Self::Switch],
             _ => &[
                 Self::Pull,
                 Self::Start,

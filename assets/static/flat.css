@@ -290,8 +290,10 @@ select.input { appearance: none; cursor: pointer; }
 .source { border: 0; padding: 0; margin: 0; display: flex; gap: 18px; flex-wrap: wrap; }
 .source legend { padding: 0; margin-bottom: 8px; font-size: 13px; color: var(--ink-2); }
 .source label { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }
-.form:has(input[name="source"][value="git"]:checked) .src-image,
-.form:not(:has(input[name="source"][value="git"]:checked)) .src-git { display: none; }
+.form:has(input[name="source"]:not([value="image"]):checked) .src-image,
+.form:not(:has(input[name="source"][value="git"]:checked)) .src-git,
+.form:not(:has(input[name="source"][value="compose"]:checked)) .src-compose { display: none; }
+.span-2 { grid-column: 1 / -1; }
 .src { display: grid; gap: 14px; }
 .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
 @media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
