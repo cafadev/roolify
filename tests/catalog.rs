@@ -92,3 +92,17 @@ fn normalize_strips_coolify_only_keys() {
     assert!(!out.contains("exclude_from_hc"));
     assert!(out.contains("image: x"));
 }
+
+#[test]
+fn the_override_declares_named_volumes_only() {
+    let compose = "services:\n  a:\n    image: x\n    volumes:\n      - 'uptime-kuma-data:/app/data'\n      - './conf:/conf'\n      - '/srv:/srv:ro'\n      - type: volume\n        source: cache\n        target: /cache\n";
+    let out = roolify::compose::override_file(compose, "kuma").unwrap();
+    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
+    let vols: Vec<&str> = doc["volumes"]
+        .as_mapping()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    assert_eq!(vols, ["cache", "uptime-kuma-data"]);
+}

@@ -600,7 +600,7 @@ async fn compose_steps(
     d: &deployments::Model,
     at: &mut Step,
 ) -> Result<()> {
-    use crate::compose::{override_file, FILE, OVERRIDE};
+    use crate::compose::{env_file, override_file, ENV, FILE, OVERRIDE};
     let id = d.id;
     let text = app
         .compose
@@ -614,6 +614,13 @@ async fn compose_steps(
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(FILE), &text).await?;
     tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
+    // The app's env vars, then the URL variables of Coolify templates, set
+    // from the address at deploy time so a new domain reaches the next one.
+    let mut vars = env(deps, app.id).await?;
+    if let Some(url) = proxy::app_url(app, &deps.settings) {
+        vars.extend(crate::catalog::url_vars(&text, &url));
+    }
+    write_private(&dir.join(ENV), &env_file(&vars)).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();
     streamed(deps, id, |on| {
@@ -701,4 +708,21 @@ async fn health(deps: &Deps, app: &apps::Model, name: &str) -> Result<()> {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// Write a file only its owner can read: it holds secrets.
+async fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut f = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .await?;
+    // An existing file keeps its old mode through open(); set it again.
+    f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+        .await?;
+    f.write_all(text.as_bytes()).await?;
+    Ok(())
 }

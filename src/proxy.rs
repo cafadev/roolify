@@ -42,6 +42,19 @@ pub fn sslip_host(slug: Option<&str>, ip: Ipv4Addr) -> String {
     )
 }
 
+/// Where people reach an app: its domain over HTTPS, else its sslip.io
+/// address over HTTP, else nowhere yet.
+#[must_use]
+pub fn app_url(app: &crate::models::_entities::apps::Model, s: &Settings) -> Option<String> {
+    app.domain.as_ref().map_or_else(
+        || {
+            s.public_ip
+                .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)))
+        },
+        |d| Some(format!("https://{d}")),
+    )
+}
+
 fn dial(u: &Upstream) -> String {
     match u {
         Upstream::Unix(p) => format!("unix/{}", p.display()),

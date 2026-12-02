@@ -27,7 +27,7 @@ impl Compose for FakeCompose {
         dir: &Path,
         on_line: &(dyn Fn(String) + Send + Sync),
     ) -> Result<()> {
-        let files = ["compose.yaml", "roolify.override.yaml"]
+        let files = ["compose.yaml", "roolify.override.yaml", ".env"]
             .iter()
             .map(|f| std::fs::read_to_string(dir.join(f)).unwrap_or_default())
             .collect::<Vec<_>>()

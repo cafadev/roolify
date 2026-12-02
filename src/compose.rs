@@ -12,6 +12,60 @@ use crate::deploy::NETWORK;
 
 pub const FILE: &str = "compose.yaml";
 pub const OVERRIDE: &str = "roolify.override.yaml";
+/// Compose reads it from the project directory for `${VAR}` and bare entries.
+pub const ENV: &str = ".env";
+
+/// A `.env` file Compose reads back unchanged: single quotes keep a value
+/// literal; a value with a quote or newline goes in double quotes with
+/// `\`, `"`, `$` and newlines escaped.
+#[must_use]
+pub fn env_file(vars: &[(String, String)]) -> String {
+    vars.iter()
+        .map(|(k, v)| {
+            if v.contains('\'') || v.contains('\n') {
+                let e = v
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('$', "\\$")
+                    .replace('\n', "\\n");
+                format!("{k}=\"{e}\"\n")
+            } else {
+                format!("{k}='{v}'\n")
+            }
+        })
+        .collect()
+}
+
+/// Named volumes the services mount, in the short (`name:/path`) or long
+/// (`type: volume`) form. Paths and binds are not volumes.
+fn named_volumes(doc: &serde_yaml_ng::Value) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let Some(services) = doc.get("services").and_then(|s| s.as_mapping()) else {
+        return out;
+    };
+    for svc in services.values() {
+        let Some(vols) = svc.get("volumes").and_then(|v| v.as_sequence()) else {
+            continue;
+        };
+        for v in vols {
+            let source = match v {
+                serde_yaml_ng::Value::String(s) => s.split(':').next().filter(|_| s.contains(':')),
+                serde_yaml_ng::Value::Mapping(m) => m
+                    .get("type")
+                    .and_then(|t| t.as_str())
+                    .filter(|t| *t == "volume")
+                    .and_then(|_| m.get("source")?.as_str()),
+                _ => None,
+            };
+            if let Some(s) =
+                source.filter(|s| !s.is_empty() && !s.starts_with(['/', '.', '~', '$']))
+            {
+                out.insert(s.to_string());
+            }
+        }
+    }
+    out
+}
 
 #[async_trait]
 pub trait Compose: Send + Sync {
@@ -57,6 +111,8 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
 /// When the Compose file is not valid.
 pub fn override_file(text: &str, slug: &str) -> Result<String> {
     let names = services(text).map_err(|e| Error::string(&e))?;
+    let parsed: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(text).map_err(|e| Error::string(&e.to_string()))?;
     let services: serde_yaml_ng::Mapping = names
         .iter()
         .map(|s| {
@@ -82,6 +138,19 @@ pub fn override_file(text: &str, slug: &str) -> Result<String> {
     )
     .map_err(|e| Error::string(&e.to_string()))?;
     root.insert("services".into(), serde_yaml_ng::Value::Mapping(services));
+    // Coolify templates mount volumes they never declare; Compose refuses that.
+    let volumes: serde_yaml_ng::Mapping = named_volumes(&parsed)
+        .into_iter()
+        .map(|v| {
+            (
+                v.into(),
+                serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new()),
+            )
+        })
+        .collect();
+    if !volumes.is_empty() {
+        root.insert("volumes".into(), serde_yaml_ng::Value::Mapping(volumes));
+    }
     serde_yaml_ng::to_string(&root).map_err(|e| Error::string(&e.to_string()))
 }
 

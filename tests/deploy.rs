@@ -616,3 +616,55 @@ async fn deploy_results_reach_the_channels() {
     assert!(started.elapsed() < std::time::Duration::from_secs(15));
     assert_eq!(deployment(&w.ctx, id).await.status, "failed");
 }
+
+#[tokio::test]
+#[serial]
+async fn a_compose_deploy_writes_env_and_url_vars() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world(healthy_port().await).await;
+    let compose = support::fake_compose::FakeCompose::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn roolify::compose::Compose>>(Arc::new(compose.clone()));
+    let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+    a.kind = Set("compose".into());
+    a.compose = Set(Some(
+        "services:\n  web:\n    image: nginx:alpine\n    environment:\n      - SERVICE_FQDN_WEB_80\n      - 'BASE=${SERVICE_FQDN_WEB}'\n".into(),
+    ));
+    a.compose_service = Set(Some("web".into()));
+    a.update(&w.ctx.db).await.unwrap();
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    for (k, v) in [("PLAIN", "abc"), ("TRICKY", "a$b'c\"d\\e")] {
+        env_vars::ActiveModel {
+            app_id: Set(w.app_id),
+            key: Set(k.into()),
+            value_sealed: Set(key.seal(v)),
+            ..Default::default()
+        }
+        .insert(&w.ctx.db)
+        .await
+        .unwrap();
+    }
+    w.engine.add(spec("roolify-blog-web-1"));
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let calls = compose.calls();
+    let env = calls[0].rsplit("\n---\n").next().unwrap();
+    assert!(env.contains("PLAIN='abc'\n"), "{env}");
+    assert!(env.contains("TRICKY=\"a\\$b'c\\\"d\\\\e\"\n"), "{env}");
+    let url = "http://blog.203-0-113-7.sslip.io";
+    assert!(
+        env.contains(&format!("SERVICE_FQDN_WEB='{url}'\n")),
+        "{env}"
+    );
+    assert!(
+        env.contains(&format!("SERVICE_FQDN_WEB_80='{url}'\n")),
+        "{env}"
+    );
+    let settings = Deps::from_ctx(&w.ctx).unwrap().settings;
+    let file = deploy::compose_dir(&settings, "blog").join(".env");
+    let mode = std::fs::metadata(file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
