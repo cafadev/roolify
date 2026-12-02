@@ -11,7 +11,25 @@
     {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
     {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
   </dl>
-  {% block deploys %}{% endblock deploys %}
+  <section class="evh-card">
+    <div class="row">
+      <h2>Deployments</h2>
+      <form method="post" action="/apps/{{ app.slug }}/deploy">
+        {{ csrf_field() | safe }}
+        <button class="evh-btn evh-btn--primary" type="submit">Deploy</button>
+      </form>
+    </div>
+    {% if deployments | length == 0 %}<p class="evh-muted">Not deployed yet.</p>{% endif %}
+    <ul class="stack">
+      {% for d in deployments %}
+      <li><a href="/deployments/{{ d.id }}">#{{ d.id }}</a> <span class="{{ d.tag }}">{{ d.status }}</span> <small class="evh-muted">{{ d.created_at }}</small></li>
+      {% endfor %}
+    </ul>
+  </section>
   {% include "apps/_env_list.html" %}
+  <form class="evh-card" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
+    {{ csrf_field() | safe }}
+    <button class="evh-btn evh-btn--danger" type="submit">Delete app</button>
+  </form>
 </main>
 {% endblock body %}

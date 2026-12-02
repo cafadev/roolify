@@ -1,11 +1,7 @@
 mod support;
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
-use async_trait::async_trait;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
@@ -19,20 +15,8 @@ use roolify::{
     secrets::SecretKey,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
-use serde_json::Value;
 use serial_test::serial;
-use support::fake_engine::FakeEngine;
-
-#[derive(Clone, Default)]
-struct FakeProxy(Arc<Mutex<Vec<Value>>>);
-
-#[async_trait]
-impl Proxy for FakeProxy {
-    async fn load(&self, config: &Value) -> loco_rs::Result<()> {
-        self.0.lock().unwrap().push(config.clone());
-        Ok(())
-    }
-}
+use support::{fake_engine::FakeEngine, fake_proxy::FakeProxy};
 
 struct World {
     ctx: AppContext,
@@ -143,7 +127,7 @@ async fn happy_path_switches_and_removes_the_previous_container() {
     assert!(d.finished_at.is_some());
     assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
 
-    let configs = w.proxy.0.lock().unwrap().clone();
+    let configs = w.proxy.configs();
     assert_eq!(configs.len(), 1);
     assert!(configs[0]
         .to_string()
@@ -192,7 +176,7 @@ async fn pull_failure_keeps_old_version() {
     assert_eq!(d.step.as_deref(), Some("pull"));
     assert!(d.error.unwrap().contains("manifest unknown"));
     assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
-    assert!(w.proxy.0.lock().unwrap().is_empty());
+    assert!(w.proxy.configs().is_empty());
     assert!(!w.engine.calls().iter().any(|c| c.starts_with("run ")));
     assert_eq!(w.engine.names(), ["roolify-blog-1"]);
 }
@@ -215,7 +199,7 @@ async fn wrong_port_fails_health_and_names_the_port() {
     );
     assert_eq!(w.engine.names(), ["roolify-blog-1"]);
     assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
-    assert!(w.proxy.0.lock().unwrap().is_empty());
+    assert!(w.proxy.configs().is_empty());
 }
 
 #[tokio::test]
@@ -278,7 +262,7 @@ async fn finished_deployments_are_not_run_again() {
         .await
         .unwrap();
     assert!(w.engine.calls().is_empty());
-    assert!(w.proxy.0.lock().unwrap().is_empty());
+    assert!(w.proxy.configs().is_empty());
 }
 
 #[tokio::test]

@@ -1,0 +1,257 @@
+//! Deploy trigger, the deployment page with its live log stream, and app
+//! delete.
+//!
+//! The stream subscribes to the hub before it reads stored lines, then only
+//! forwards live lines newer than the last one sent. Nothing falls in the
+//! gap between replay and live, and nothing arrives twice.
+
+use std::{collections::VecDeque, convert::Infallible, time::Duration};
+
+use axum::{
+    http::HeaderMap,
+    response::sse::{Event, KeepAlive, Sse},
+};
+use futures_util::{stream, Stream, StreamExt};
+use loco_rs::prelude::*;
+use sea_orm::{QueryOrder, TransactionTrait};
+use serde::Deserialize;
+use tokio::sync::broadcast::{error::RecvError, Receiver};
+
+use crate::{
+    deploy::{self, Deps},
+    loghub::{LogEvent, LogHub},
+    models::{
+        _entities::{apps, deployments},
+        apps::Model as App,
+        deployment_logs,
+        deployments::Status,
+    },
+    proxy,
+};
+
+/// Escape text for HTML element content and attribute values.
+#[must_use]
+pub fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn tag_class(status: &str) -> &'static str {
+    match status {
+        "succeeded" => "evh-tag evh-tag--success",
+        "failed" => "evh-tag evh-tag--danger",
+        "running" => "evh-tag evh-tag--info",
+        _ => "evh-tag evh-tag--muted",
+    }
+}
+
+fn line_event(seq: i64, text: &str) -> Event {
+    Event::default()
+        .id(seq.to_string())
+        .data(format!("<span class=\"line\">{}\n</span>", escape(text)))
+}
+
+fn status_event(status: &str) -> Event {
+    Event::default().data(format!(
+        "<span id=\"status\" hx-swap-oob=\"true\" class=\"{}\">{status}</span>",
+        tag_class(status)
+    ))
+}
+
+fn done_event() -> Event {
+    Event::default().event("done").data("")
+}
+
+async fn find(ctx: &AppContext, id: i64) -> Result<deployments::Model> {
+    deployments::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+async fn deploy(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+    let app = App::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let id = deploy::enqueue(&ctx, app.id).await?;
+    format::redirect(&format!("/deployments/{id}"))
+}
+
+async fn show(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let d = find(&ctx, id).await?;
+    let app = apps::Entity::find_by_id(d.app_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let lines = deployment_logs::since(&ctx.db, id, 0).await?;
+    let last_seq = lines.last().map_or(0, |l| l.seq);
+    let lines: Vec<&str> = lines.iter().map(|l| l.line.as_str()).collect();
+    format::render().view(
+        &v,
+        "deployments/show.html",
+        data!({
+            "d": d, "app": app, "lines": lines, "last_seq": last_seq,
+            "tag": tag_class(&d.status),
+            "finished": Status::parse(&d.status).is_some_and(Status::is_finished),
+        }),
+    )
+}
+
+#[derive(Deserialize)]
+pub struct StreamQuery {
+    pub after: Option<i64>,
+}
+
+struct Live {
+    rx: Receiver<LogEvent>,
+    last: i64,
+    queue: VecDeque<Event>,
+    db: sea_orm::DatabaseConnection,
+    id: i64,
+    ended: bool,
+}
+
+/// Live events after the replay, as an unfold over the hub receiver.
+fn live(state: Live) -> impl Stream<Item = Result<Event, Infallible>> {
+    stream::unfold(state, |mut s| async move {
+        loop {
+            if let Some(e) = s.queue.pop_front() {
+                return Some((Ok(e), s));
+            }
+            if s.ended {
+                return None;
+            }
+            match s.rx.recv().await {
+                Ok(LogEvent::Line { seq, text }) if seq > s.last => {
+                    s.last = seq;
+                    s.queue.push_back(line_event(seq, &text));
+                }
+                Ok(LogEvent::Line { .. }) => {}
+                Ok(LogEvent::Status(st)) => {
+                    s.queue.push_back(status_event(st.as_str()));
+                    if st.is_finished() {
+                        s.queue.push_back(done_event());
+                        s.ended = true;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {
+                    // Too slow for the buffer: catch up from the database.
+                    let rows = deployment_logs::since(&s.db, s.id, s.last)
+                        .await
+                        .unwrap_or_default();
+                    for r in rows {
+                        s.last = r.seq;
+                        s.queue.push_back(line_event(r.seq, &r.line));
+                    }
+                }
+                Err(RecvError::Closed) => {
+                    s.queue.push_back(done_event());
+                    s.ended = true;
+                }
+            }
+        }
+    })
+}
+
+async fn stream_logs(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    Query(q): Query<StreamQuery>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let after = q.after.or_else(|| {
+        headers
+            .get("last-event-id")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+    });
+    let hub = ctx
+        .shared_store
+        .get::<LogHub>()
+        .ok_or_else(|| Error::string("log hub missing"))?;
+    let rx = hub.subscribe(id);
+    let d = find(&ctx, id).await?;
+    let rows = deployment_logs::since(&ctx.db, id, after.unwrap_or(0)).await?;
+    let last = rows.last().map_or(after.unwrap_or(0), |r| r.seq);
+    let mut replay: Vec<Event> = rows.iter().map(|r| line_event(r.seq, &r.line)).collect();
+    replay.push(status_event(&d.status));
+    let finished = Status::parse(&d.status).is_some_and(Status::is_finished);
+    if finished {
+        replay.push(done_event());
+    }
+    let replay = stream::iter(replay.into_iter().map(Ok));
+    let state = Live {
+        rx,
+        last,
+        queue: VecDeque::new(),
+        db: ctx.db.clone(),
+        id,
+        ended: finished,
+    };
+    let body = replay.chain(live(state));
+    Ok(Sse::new(body)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response())
+}
+
+/// Remove the app's route, rows and containers. Caddy loads the config
+/// without the app before the rows are committed.
+async fn delete_app(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+    let app = App::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let deps = Deps::from_ctx(&ctx)?;
+    let txn = ctx.db.begin().await?;
+    apps::Entity::delete_by_id(app.id).exec(&txn).await?;
+    proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    txn.commit().await?;
+    for name in deps.engine.containers_for_app(&app.slug).await? {
+        deps.engine.remove(&name).await?;
+    }
+    format::redirect("/apps")
+}
+
+/// The latest deployments of an app, for its page.
+///
+/// # Errors
+/// Database failure.
+pub async fn recent(ctx: &AppContext, app_id: i64) -> Result<Vec<serde_json::Value>> {
+    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
+    let rows = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(app_id))
+        .order_by_desc(deployments::Column::Id)
+        .limit(10)
+        .all(&ctx.db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "id": d.id, "status": d.status, "tag": tag_class(&d.status), "image": d.image,
+                "created_at": d.created_at.format("%Y-%m-%d %H:%M").to_string(),
+            })
+        })
+        .collect())
+}
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .add("/apps/{slug}/deploy", post(deploy))
+        .add("/apps/{slug}/delete", post(delete_app))
+        .add("/deployments/{id}", get(show))
+        .add("/deployments/{id}/stream", get(stream_logs))
+}

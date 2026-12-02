@@ -120,10 +120,11 @@ async fn show(
         .public_ip
         .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
     let env = env_vars::for_app(&ctx.db, app.id).await?;
+    let deployments = super::deployments::recent(&ctx, app.id).await?;
     format::render().view(
         &v,
         "apps/show.html",
-        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null}),
+        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "deployments": deployments}),
     )
 }
 

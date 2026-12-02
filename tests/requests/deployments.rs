@@ -1,0 +1,270 @@
+#[path = "../support/mod.rs"]
+mod support;
+
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use loco_rs::{app::AppContext, testing::prelude::*};
+use roolify::{
+    app::App,
+    engine::{ContainerSpec, Engine},
+    loghub::{LogEvent, LogHub},
+    models::{
+        _entities::{apps, deployments, env_vars},
+        deployment_logs,
+        deployments::Status,
+    },
+    proxy::Proxy,
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
+use serial_test::serial;
+use support::{fake_engine::FakeEngine, fake_proxy::FakeProxy};
+
+use super::support::{config, signed_in};
+
+fn fakes(ctx: &AppContext) -> (FakeEngine, FakeProxy) {
+    let engine = FakeEngine::default();
+    let proxy = FakeProxy::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Engine>>(Arc::new(engine.clone()));
+    ctx.shared_store
+        .insert::<Arc<dyn Proxy>>(Arc::new(proxy.clone()));
+    (engine, proxy)
+}
+
+async fn blog(ctx: &AppContext) -> apps::Model {
+    apps::ActiveModel {
+        slug: Set("blog".into()),
+        image: Set("traefik/whoami:v1.11.0".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+async fn deployment(ctx: &AppContext, app_id: i64, status: &str, lines: &[&str]) -> i64 {
+    let d = deployments::ActiveModel {
+        app_id: Set(app_id),
+        status: Set(status.into()),
+        image: Set("traefik/whoami:v1.11.0".into()),
+        container_name: Set(Some("roolify-blog-1".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    for l in lines {
+        deployment_logs::append(&ctx.db, d.id, l).await.unwrap();
+    }
+    d.id
+}
+
+/// `(id, data)` of each unnamed SSE event, plus the names of named events.
+fn events(body: &str) -> (Vec<(Option<String>, String)>, Vec<String>) {
+    let (mut unnamed, mut named) = (Vec::new(), Vec::new());
+    for block in body.split("\n\n").filter(|b| !b.trim().is_empty()) {
+        let (mut id, mut name, mut data) = (None, None, Vec::new());
+        for line in block.lines() {
+            if let Some(v) = line.strip_prefix("id: ") {
+                id = Some(v.to_string());
+            } else if let Some(v) = line.strip_prefix("event: ") {
+                name = Some(v.to_string());
+            } else if let Some(v) = line.strip_prefix("data: ") {
+                data.push(v);
+            }
+        }
+        match name {
+            Some(n) => named.push(n),
+            None if !data.is_empty() => unnamed.push((id, data.join("\n"))),
+            None => {}
+        }
+    }
+    (unnamed, named)
+}
+
+fn line_ids(body: &str) -> Vec<String> {
+    events(body)
+        .0
+        .into_iter()
+        .filter_map(|(id, _)| id)
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_button_queues_one_deployment() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        blog(&ctx).await;
+        let res = server
+            .post("/apps/blog/deploy")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/deployments/1");
+        let d = deployments::Entity::find_by_id(1)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (d.status.as_str(), d.image.as_str()),
+            ("queued", "traefik/whoami:v1.11.0")
+        );
+        assert_eq!(deployments::Entity::find().count(&ctx.db).await.unwrap(), 1);
+        let page = server.get("/deployments/1").await;
+        page.assert_status_ok();
+        assert!(page
+            .text()
+            .contains("hx-sse:connect=\"/deployments/1/stream?after=0\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn stream_replays_after_seq_without_duplicates() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "succeeded", &["1", "2", "3", "4", "5"]).await;
+        let body = server
+            .get(&format!("/deployments/{id}/stream?after=3"))
+            .await
+            .text();
+        assert_eq!(line_ids(&body), ["4", "5"]);
+        let body = server
+            .get(&format!("/deployments/{id}/stream"))
+            .add_header("Last-Event-ID", "3")
+            .await
+            .text();
+        assert_eq!(line_ids(&body), ["4", "5"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn stream_escapes_html() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "succeeded", &["<script>alert(1)</script>"]).await;
+        let body = server
+            .get(&format!("/deployments/{id}/stream"))
+            .await
+            .text();
+        assert!(body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!body.contains("<script>"));
+        let page = server.get(&format!("/deployments/{id}")).await.text();
+        assert!(!page.contains("<script>alert"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn finished_deployment_stream_ends_with_done() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "failed", &["a", "b"]).await;
+        let body = server
+            .get(&format!("/deployments/{id}/stream"))
+            .await
+            .text();
+        let (unnamed, named) = events(&body);
+        assert_eq!(line_ids(&body), ["1", "2"]);
+        assert!(unnamed
+            .iter()
+            .any(|(_, d)| d.contains("id=\"status\"") && d.contains("failed")));
+        assert_eq!(named, ["done"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn live_lines_arrive_after_replay() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "running", &["1", "2"]).await;
+        let hub = ctx.shared_store.get::<LogHub>().unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            hub.publish(
+                id,
+                LogEvent::Line {
+                    seq: 2,
+                    text: "2".into(),
+                },
+            ); // already replayed
+            hub.publish(
+                id,
+                LogEvent::Line {
+                    seq: 3,
+                    text: "3".into(),
+                },
+            );
+            hub.publish(
+                id,
+                LogEvent::Line {
+                    seq: 3,
+                    text: "3".into(),
+                },
+            ); // duplicate
+            hub.publish(id, LogEvent::Status(Status::Succeeded));
+        });
+        let body = server
+            .get(&format!("/deployments/{id}/stream?after=1"))
+            .await
+            .text();
+        assert_eq!(line_ids(&body), ["2", "3"]);
+        assert_eq!(events(&body).1, ["done"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn delete_removes_containers_route_and_rows() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, proxy) = fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        deployment(&ctx, app.id, "succeeded", &["x"]).await;
+        env_vars::ActiveModel {
+            app_id: Set(app.id),
+            key: Set("K".into()),
+            value_sealed: Set(vec![1, 2, 3]),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        for name in ["roolify-blog-1", "roolify-blog-2"] {
+            engine.add(ContainerSpec {
+                name: name.into(),
+                labels: BTreeMap::from([("roolify.app".into(), "blog".into())]),
+                ..ContainerSpec::default()
+            });
+        }
+        let res = server
+            .post("/apps/blog/delete")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/apps");
+        assert!(engine.names().is_empty());
+        let configs = proxy.configs();
+        assert_eq!(configs.len(), 1);
+        assert!(!configs[0].to_string().contains("blog"));
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        assert_eq!(deployments::Entity::find().count(&ctx.db).await.unwrap(), 0);
+    })
+    .await;
+}
