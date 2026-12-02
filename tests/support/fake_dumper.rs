@@ -14,6 +14,8 @@ use roolify::backup::Dumper;
 pub struct FakeDumper {
     pub calls: Arc<Mutex<Vec<String>>>,
     pub fail: Arc<Mutex<bool>>,
+    /// Exit cleanly but write nothing, like a mis-redirected dump.
+    pub empty: Arc<Mutex<bool>>,
 }
 
 impl FakeDumper {
@@ -33,7 +35,12 @@ impl FakeDumper {
 impl Dumper for FakeDumper {
     async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()> {
         self.note(format!("dump_db {container} {kind}"))?;
-        std::fs::write(out, b"PGDMP fake dump").map_err(Into::into)
+        let body: &[u8] = if *self.empty.lock().unwrap() {
+            b""
+        } else {
+            b"PGDMP fake dump"
+        };
+        std::fs::write(out, body).map_err(Into::into)
     }
     async fn restore_db(&self, container: &str, kind: &str, input: &Path) -> Result<()> {
         let body = std::fs::read_to_string(input).unwrap();

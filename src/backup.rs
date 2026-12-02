@@ -268,6 +268,10 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
         let files = dump(ctx, dumper(ctx)?.as_ref(), app.as_ref(), &dir).await?;
         let mut size = 0;
         for (name, path) in files {
+            // A tool that exits 0 with nothing written is not a backup.
+            if tokio::fs::metadata(&path).await?.len() == 0 {
+                return Err(Error::string(&format!("{name} came out empty")));
+            }
             size += upload(&op, &format!("{prefix}{name}"), &path).await?;
         }
         Ok::<u64, Error>(size)
@@ -421,10 +425,14 @@ async fn docker(args: &[&str], stdin: Option<&Path>, stdout: Option<&Path>) -> R
         Some(p) => Stdio::from(std::fs::File::create(p)?),
         None => Stdio::null(),
     });
+    // spawn + wait_with_output, not output(): output() would replace the
+    // file handed in as stdout with a pipe.
     let out = cmd
-        .output()
+        .spawn()
+        .map_err(|e| Error::string(&format!("could not run docker: {e}")))?
+        .wait_with_output()
         .await
-        .map_err(|e| Error::string(&format!("could not run docker: {e}")))?;
+        .map_err(|e| Error::string(&format!("docker: {e}")))?;
     if out.status.success() {
         Ok(())
     } else {

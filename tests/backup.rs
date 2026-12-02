@@ -210,3 +210,16 @@ async fn the_panel_backs_up_its_own_database() {
     );
     assert!(b.size.unwrap() > 1000, "a real SQLite file");
 }
+
+#[tokio::test]
+#[serial]
+async fn an_empty_dump_is_a_failed_backup() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id), 7).await;
+    *w.dumper.empty.lock().unwrap() = true;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(b.status, "failed");
+    assert!(b.error.unwrap().contains("dump came out empty"));
+    assert!(keys(&w.op).await.is_empty());
+}
