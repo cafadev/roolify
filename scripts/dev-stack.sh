@@ -36,13 +36,19 @@ build() {
     bash -c "cargo build --release --locked && cp target/release/roolify $bin/roolify.new && mv $bin/roolify.new $bin/roolify"
 }
 
+# The panel's host tools for git builds (git, docker CLI, railpack).
+runtime() {
+  docker build -q -t roolify-dev-runtime -f "$root/deploy/runtime.Dockerfile" "$root/deploy" >/dev/null
+}
+
 case "${1:-up}" in
   up)
     build
+    runtime
     docker rm -f "$panel" >/dev/null 2>&1 || true
     docker run --rm -v /run/roolify:/run/roolify -v "$data:$data" alpine \
       sh -c "rm -f /run/roolify/web.sock; mkdir -p $data/data"
-    docker run -d --name "$panel" --network host "${common[@]}" debian:12-slim \
+    docker run -d --name "$panel" --network host "${common[@]}" roolify-dev-runtime \
       "$bin/roolify" start --server-and-worker -e production >/dev/null
     for _ in $(seq 1 30); do
       curl -fs -o /dev/null http://127-0-0-1.sslip.io/login && { echo "up: http://127-0-0-1.sslip.io"; exit 0; }

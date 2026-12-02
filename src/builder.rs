@@ -13,6 +13,9 @@ use tokio::{
 /// Railpack's `BuildKit` frontend, pinned with the railpack binary.
 pub const RAILPACK_FRONTEND: &str = "ghcr.io/railwayapp/railpack-frontend:v0.43.0";
 
+/// The buildx builder Railpack builds on.
+pub const BUILDKIT: &str = "roolify";
+
 /// Built images kept per app, so a rollback needs no rebuild.
 pub const KEEP_IMAGES: usize = 3;
 
@@ -208,9 +211,40 @@ impl Builder for CliBuilder {
             on_line,
         )
         .await?;
-        run(
+        // Railpack's plans need BuildKit's merge op, which Docker's
+        // built-in builder lacks unless the daemon uses the containerd
+        // image store: build on a BuildKit container instead.
+        if run(
+            Command::new("docker").args(["buildx", "inspect", BUILDKIT]),
+            &quiet,
+        )
+        .await
+        .is_err()
+        {
+            run(
+                Command::new("docker").args([
+                    "buildx",
+                    "create",
+                    "--name",
+                    BUILDKIT,
+                    "--driver",
+                    "docker-container",
+                ]),
+                on_line,
+            )
+            .await?;
+        }
+        let built = run(
             Command::new("docker")
-                .args(["buildx", "build", "--progress", "plain", "--load"])
+                .args([
+                    "buildx",
+                    "build",
+                    "--builder",
+                    BUILDKIT,
+                    "--progress",
+                    "plain",
+                    "--load",
+                ])
                 .args([
                     "--build-arg",
                     &format!("BUILDKIT_SYNTAX={RAILPACK_FRONTEND}"),
@@ -220,8 +254,15 @@ impl Builder for CliBuilder {
                 .arg(&src),
             on_line,
         )
-        .await?;
-        Ok(())
+        .await;
+        // The BuildKit container holds memory the apps need: stop it
+        // between builds. Its cache survives on its volume.
+        let _ = run(
+            Command::new("docker").args(["buildx", "stop", BUILDKIT]),
+            &quiet,
+        )
+        .await;
+        built.map(|_| ())
     }
 
     async fn prune(&self, slug: &str, keep: &[String]) -> Result<Vec<String>> {
@@ -251,6 +292,20 @@ impl Builder for CliBuilder {
             &quiet,
         )
         .await?;
+        // Railpack's cache lives on its own builder; trim it too when it exists.
+        let _ = run(
+            Command::new("docker").args([
+                "buildx",
+                "prune",
+                "--builder",
+                BUILDKIT,
+                "-f",
+                "--keep-storage",
+                "2gb",
+            ]),
+            &quiet,
+        )
+        .await;
         Ok(removed)
     }
 }
