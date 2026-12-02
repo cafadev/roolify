@@ -1,3 +1,4 @@
+mod api;
 mod apps;
 mod deployments;
 /// The fakes shared with the other test binaries.

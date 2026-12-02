@@ -41,6 +41,7 @@ server:
       # Git hosts sign their pushes instead; see controllers/hooks.rs.
       exempt:
         - /hooks/
+        - /api/
 
 # Worker Configuration
 workers:

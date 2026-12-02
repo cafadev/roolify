@@ -84,6 +84,8 @@ fn is_public(path: &str) -> bool {
         || path.starts_with("/static/")
         // Git hosts sign each push; the hook checks the signature itself.
         || path.starts_with("/hooks/")
+        // The API checks its own Bearer token, never the session.
+        || path.starts_with("/api/")
 }
 
 /// Sends anyone without an admin session to the login page. HTMX requests

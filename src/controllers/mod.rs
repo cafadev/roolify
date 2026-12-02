@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod api;
 pub mod apps;
 pub mod backups;
 pub mod databases;

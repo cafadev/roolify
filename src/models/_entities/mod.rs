@@ -4,6 +4,7 @@ pub mod prelude;
 
 pub mod alert_rules;
 pub mod alerts;
+pub mod api_tokens;
 pub mod app_volumes;
 pub mod apps;
 pub mod backup_jobs;
