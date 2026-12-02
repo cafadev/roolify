@@ -33,25 +33,35 @@ fn config_shape() {
         Path::new("/run/roolify/caddy-admin.sock"),
     );
     assert_eq!(cfg["admin"]["listen"], "unix//run/roolify/caddy-admin.sock");
-    let srv = &cfg["apps"]["http"]["servers"]["roolify"];
-    assert_eq!(srv["listen"], json!([":80", ":443"]));
     // A reload must not wait for long-lived streams (the admin's own log
     // stream) to drain.
     assert_eq!(cfg["apps"]["http"]["grace_period"], "5s");
+    // Port 80 serves the sslip hosts; port 443 only the hosts with TLS. A
+    // plain-HTTP answer on 443 breaks browsers that try HTTPS first.
+    let http = &cfg["apps"]["http"]["servers"]["http"];
+    assert_eq!(http["listen"], json!([":80"]));
     assert_eq!(
-        srv["automatic_https"]["skip"],
+        http["automatic_https"]["skip"],
         json!(["blog.203-0-113-7.sslip.io"])
     );
-    let routes = srv["routes"].as_array().unwrap();
-    // sorted by host: "blog..." before "panel..."
-    assert_eq!(routes[1]["match"][0]["host"][0], "panel.example.com");
+    let routes = http["routes"].as_array().unwrap();
+    assert_eq!(routes.len(), 1);
     assert_eq!(
-        routes[1]["handle"][0]["upstreams"][0]["dial"],
-        "unix//run/roolify/web.sock"
+        routes[0]["match"][0]["host"][0],
+        "blog.203-0-113-7.sslip.io"
     );
     assert_eq!(
         routes[0]["handle"][0]["upstreams"][0]["dial"],
         "roolify-blog-7:3000"
+    );
+    let https = &cfg["apps"]["http"]["servers"]["https"];
+    assert_eq!(https["listen"], json!([":443"]));
+    let routes = https["routes"].as_array().unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0]["match"][0]["host"][0], "panel.example.com");
+    assert_eq!(
+        routes[0]["handle"][0]["upstreams"][0]["dial"],
+        "unix//run/roolify/web.sock"
     );
     assert_eq!(
         cfg["apps"]["tls"]["automation"]["policies"][0]["issuers"][0]["email"],
@@ -63,6 +73,17 @@ fn config_shape() {
 fn no_email_means_no_tls_app() {
     let cfg = build_config(&[], None, Path::new("/s"));
     assert!(cfg["apps"].get("tls").is_none());
+}
+
+#[test]
+fn no_tls_site_means_nothing_listens_on_443() {
+    let site = Site {
+        host: "203-0-113-7.sslip.io".into(),
+        upstream: Upstream::Dial("x:1".into()),
+        tls: false,
+    };
+    let cfg = build_config(&[site], None, Path::new("/s"));
+    assert!(cfg["apps"]["http"]["servers"].get("https").is_none());
 }
 
 #[test]

@@ -53,28 +53,39 @@ fn dial(u: &Upstream) -> String {
 pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Path) -> Value {
     let mut sites = sites.to_vec();
     sites.sort_by(|a, b| a.host.cmp(&b.host));
-    let routes: Vec<Value> = sites
-        .iter()
-        .map(|s| {
-            json!({
-                "match": [{"host": [s.host]}],
-                "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": dial(&s.upstream)}]}],
-                "terminal": true,
+    let routes = |tls: bool| -> Vec<Value> {
+        sites
+            .iter()
+            .filter(|s| s.tls == tls)
+            .map(|s| {
+                json!({
+                    "match": [{"host": [s.host]}],
+                    "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": dial(&s.upstream)}]}],
+                    "terminal": true,
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
     let skip: Vec<&str> = sites
         .iter()
         .filter(|s| !s.tls)
         .map(|s| s.host.as_str())
         .collect();
+    // Port 80 serves the HTTP-only sslip hosts (Caddy adds redirects there
+    // for the TLS hosts). Port 443 exists only when some host has TLS: a
+    // plain-HTTP answer on 443 breaks browsers that try HTTPS first.
+    let mut servers = json!({"http": {
+        "listen": [":80"],
+        "routes": routes(false),
+        "automatic_https": {"skip": skip},
+    }});
+    let tls_routes = routes(true);
+    if !tls_routes.is_empty() {
+        servers["https"] = json!({"listen": [":443"], "routes": tls_routes});
+    }
     let mut cfg = json!({
         "admin": {"listen": format!("unix/{}", admin_socket.display())},
-        "apps": {"http": {"grace_period": "5s", "servers": {"roolify": {
-            "listen": [":80", ":443"],
-            "routes": routes,
-            "automatic_https": {"skip": skip},
-        }}}},
+        "apps": {"http": {"grace_period": "5s", "servers": servers}},
     });
     if let Some(email) = acme_email {
         cfg["apps"]["tls"] = json!({"automation": {"policies": [
