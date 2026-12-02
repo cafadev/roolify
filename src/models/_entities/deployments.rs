@@ -18,6 +18,9 @@ pub struct Model {
     pub error: Option<String>,
     pub finished_at: Option<DateTimeWithTimeZone>,
     pub app_id: i64,
+    /// image, git or rollback.
+    pub source: String,
+    pub commit_sha: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

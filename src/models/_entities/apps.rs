@@ -19,6 +19,15 @@ pub struct Model {
     pub health_path: Option<String>,
     pub current_deployment_id: Option<i64>,
     pub project_id: i64,
+    pub git_url: Option<String>,
+    pub git_branch: Option<String>,
+    /// The deploy key's private half, sealed.
+    #[serde(skip)]
+    pub deploy_key: Option<Vec<u8>>,
+    pub deploy_key_pub: Option<String>,
+    /// Sealed.
+    #[serde(skip)]
+    pub webhook_secret: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

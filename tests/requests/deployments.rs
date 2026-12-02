@@ -416,3 +416,28 @@ async fn deploy_history_shows_duration_and_failed_step() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_git_deploy_shows_clone_and_build_steps() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "running", &[]).await;
+        let d = deployments::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut row: deployments::ActiveModel = d.into();
+        row.source = Set("git".into());
+        row.step = Set(Some("build".into()));
+        row.update(&ctx.db).await.unwrap();
+        let body = server.get(&format!("/deployments/{id}")).await.text();
+        assert!(body.contains("data-step=\"clone\" data-state=\"done\""));
+        assert!(body.contains("data-step=\"build\" data-state=\"current\""));
+        assert!(!body.contains("data-step=\"pull\""));
+    })
+    .await;
+}

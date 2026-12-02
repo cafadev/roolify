@@ -70,10 +70,10 @@ fn status_event(status: &str) -> Event {
 
 /// What each step tile shows, given where the deployment stands.
 #[must_use]
-pub fn step_states(status: Status, at: Option<Step>) -> Vec<(Step, &'static str)> {
-    let at = at.and_then(|s| Step::ALL.iter().position(|x| *x == s));
-    Step::ALL
-        .iter()
+pub fn step_states(source: &str, status: Status, at: Option<Step>) -> Vec<(Step, &'static str)> {
+    let walk = Step::for_source(source);
+    let at = at.and_then(|s| walk.iter().position(|x| *x == s));
+    walk.iter()
         .enumerate()
         .map(|(i, step)| {
             let state = match (status, at) {
@@ -91,8 +91,8 @@ pub fn step_states(status: Status, at: Option<Step>) -> Vec<(Step, &'static str)
 
 /// The step tiles; `oob` marks them for an out-of-band swap from the stream.
 #[must_use]
-pub fn steps_html(status: Status, at: Option<Step>, oob: bool) -> String {
-    let tiles: String = step_states(status, at)
+pub fn steps_html(source: &str, status: Status, at: Option<Step>, oob: bool) -> String {
+    let tiles: String = step_states(source, status, at)
         .into_iter()
         .map(|(step, state)| {
             let accent = match state {
@@ -117,8 +117,8 @@ pub fn steps_html(status: Status, at: Option<Step>, oob: bool) -> String {
     format!("<div id=\"steps\"{oob} class=\"grid steps\">{tiles}</div>")
 }
 
-fn steps_event(status: Status, at: Option<Step>) -> Event {
-    Event::default().data(steps_html(status, at, true))
+fn steps_event(source: &str, status: Status, at: Option<Step>) -> Event {
+    Event::default().data(steps_html(source, status, at, true))
 }
 
 fn done_event() -> Event {
@@ -162,6 +162,7 @@ async fn show(
             "lines": lines, "last_seq": last_seq,
             "tag": tag_class(&d.status),
             "steps": steps_html(
+                &d.source,
                 Status::parse(&d.status).unwrap_or(Status::Queued),
                 d.step.as_deref().and_then(Step::parse),
                 false,
@@ -185,6 +186,7 @@ struct Live {
     ended: bool,
     status: Status,
     at: Option<Step>,
+    source: String,
 }
 
 /// Live events after the replay, as an unfold over the hub receiver.
@@ -206,12 +208,12 @@ fn live(state: Live) -> impl Stream<Item = Result<Event, Infallible>> {
                 Ok(LogEvent::Step(step)) => {
                     s.at = Some(step);
                     s.status = Status::Running;
-                    s.queue.push_back(steps_event(s.status, s.at));
+                    s.queue.push_back(steps_event(&s.source, s.status, s.at));
                 }
                 Ok(LogEvent::Status(st)) => {
                     s.status = st;
                     s.queue.push_back(status_event(st.as_str()));
-                    s.queue.push_back(steps_event(s.status, s.at));
+                    s.queue.push_back(steps_event(&s.source, s.status, s.at));
                     if st.is_finished() {
                         s.queue.push_back(done_event());
                         s.ended = true;
@@ -261,7 +263,7 @@ async fn stream_logs(
     replay.push(status_event(&d.status));
     let status = Status::parse(&d.status).unwrap_or(Status::Queued);
     let at = d.step.as_deref().and_then(Step::parse);
-    replay.push(steps_event(status, at));
+    replay.push(steps_event(&d.source, status, at));
     let finished = Status::parse(&d.status).is_some_and(Status::is_finished);
     if finished {
         replay.push(done_event());
@@ -276,6 +278,7 @@ async fn stream_logs(
         ended: finished,
         status,
         at,
+        source: d.source.clone(),
     };
     let body = replay.chain(live(state));
     Ok(Sse::new(body)
@@ -349,6 +352,7 @@ async fn app_deployments(
         .find(|d| Status::parse(&d.status).is_some_and(|s| !s.is_finished()));
     data["running"] = serde_json::json!(running.map(|d| d.id));
     data["steps"] = serde_json::json!(running.map(|d| steps_html(
+        &d.source,
         Status::parse(&d.status).unwrap_or(Status::Queued),
         d.step.as_deref().and_then(Step::parse),
         false,

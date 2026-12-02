@@ -41,6 +41,8 @@ pub enum Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Step {
+    Clone,
+    Build,
     Pull,
     Start,
     Health,
@@ -73,14 +75,39 @@ impl Status {
 }
 
 impl Step {
-    /// The steps in the order a deploy walks them.
-    pub const ALL: [Self; 5] = [
+    /// Every step any deploy can take.
+    pub const ALL: [Self; 7] = [
+        Self::Clone,
+        Self::Build,
         Self::Pull,
         Self::Start,
         Self::Health,
         Self::Switch,
         Self::Cleanup,
     ];
+
+    /// The steps a deployment of `source` walks, in order.
+    #[must_use]
+    pub fn for_source(source: &str) -> &'static [Self] {
+        match source {
+            "git" => &[
+                Self::Clone,
+                Self::Build,
+                Self::Start,
+                Self::Health,
+                Self::Switch,
+                Self::Cleanup,
+            ],
+            "rollback" => &[Self::Start, Self::Health, Self::Switch, Self::Cleanup],
+            _ => &[
+                Self::Pull,
+                Self::Start,
+                Self::Health,
+                Self::Switch,
+                Self::Cleanup,
+            ],
+        }
+    }
 
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
@@ -90,6 +117,8 @@ impl Step {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Clone => "Clone",
+            Self::Build => "Build",
             Self::Pull => "Pull",
             Self::Start => "Start",
             Self::Health => "Health",
@@ -101,6 +130,8 @@ impl Step {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Clone => "clone",
+            Self::Build => "build",
             Self::Pull => "pull",
             Self::Start => "start",
             Self::Health => "health",
