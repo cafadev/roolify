@@ -37,7 +37,7 @@ pub fn env_file(vars: &[(String, String)]) -> String {
 }
 
 /// Named volumes the services mount, in the short (`name:/path`) or long
-/// (`type: volume`) form. Paths and binds are not volumes.
+/// (`type: volume`) form. Paths (`./x`, `/x`, `x/`) are binds, not volumes.
 fn named_volumes(doc: &serde_yaml_ng::Value) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     let Some(services) = doc.get("services").and_then(|s| s.as_mapping()) else {
@@ -58,7 +58,10 @@ fn named_volumes(doc: &serde_yaml_ng::Value) -> std::collections::BTreeSet<Strin
                 _ => None,
             };
             if let Some(s) =
-                source.filter(|s| !s.is_empty() && !s.starts_with(['/', '.', '~', '$']))
+                // Anything with a slash is a path to bind, like `memos/`.
+                source.filter(|s| {
+                    !s.is_empty() && !s.starts_with(['.', '~', '$']) && !s.contains('/')
+                })
             {
                 out.insert(s.to_string());
             }

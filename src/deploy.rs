@@ -614,12 +614,10 @@ async fn compose_steps(
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(FILE), &text).await?;
     tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
-    // The app's env vars, then the URL variables of Coolify templates, set
-    // from the address at deploy time so a new domain reaches the next one.
-    let mut vars = env(deps, app.id).await?;
-    if let Some(url) = proxy::app_url(app, &deps.settings) {
-        vars.extend(crate::catalog::url_vars(&text, &url));
-    }
+    // The URL variables are set from the address at deploy time, so a new
+    // domain reaches the next deploy.
+    let url = proxy::app_url(app, &deps.settings);
+    let vars = crate::catalog::project_env(&text, url.as_deref(), env(deps, app.id).await?);
     write_private(&dir.join(ENV), &env_file(&vars)).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();

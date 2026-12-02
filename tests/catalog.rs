@@ -87,15 +87,17 @@ fn url_vars_cover_fqdn_and_url_forms() {
 
 #[test]
 fn normalize_strips_coolify_only_keys() {
-    let compose = "services:\n  a:\n    image: x\n    exclude_from_hc: true\n";
+    let compose = "services:\n  a:\n    image: x\n    exclude_from_hc: true\n    volumes:\n      - 'memos/:/var/opt/memos'\n      - './conf/:/conf'\n";
     let out = catalog::normalize(compose).unwrap();
     assert!(!out.contains("exclude_from_hc"));
+    assert!(out.contains("memos:/var/opt/memos"), "{out}");
+    assert!(out.contains("./conf/:/conf"));
     assert!(out.contains("image: x"));
 }
 
 #[test]
 fn the_override_declares_named_volumes_only() {
-    let compose = "services:\n  a:\n    image: x\n    volumes:\n      - 'uptime-kuma-data:/app/data'\n      - './conf:/conf'\n      - '/srv:/srv:ro'\n      - type: volume\n        source: cache\n        target: /cache\n";
+    let compose = "services:\n  a:\n    image: x\n    volumes:\n      - 'uptime-kuma-data:/app/data'\n      - './conf:/conf'\n      - '/srv:/srv:ro'\n      - 'memos/:/var/opt/memos'\n      - type: volume\n        source: cache\n        target: /cache\n";
     let out = roolify::compose::override_file(compose, "kuma").unwrap();
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
     let vols: Vec<&str> = doc["volumes"]
@@ -105,4 +107,27 @@ fn the_override_declares_named_volumes_only() {
         .map(|k| k.as_str().unwrap())
         .collect();
     assert_eq!(vols, ["cache", "uptime-kuma-data"]);
+}
+
+#[test]
+fn project_env_layers_defaults_urls_then_the_apps_own_vars() {
+    // umami reads $POSTGRES_DB, which only `${POSTGRES_DB:-umami}` defines.
+    let compose = "services:\n  a:\n    environment:\n      - 'URL=postgres://x@db/$POSTGRES_DB'\n      - SERVICE_FQDN_A_80\n  db:\n    environment:\n      - 'POSTGRES_DB=${POSTGRES_DB:-umami}'\n      - 'MODE=${MODE:-prod}'\n      - 'EMPTY=${EMPTY:-}'\n";
+    let env = catalog::project_env(
+        compose,
+        Some("http://a.example.com"),
+        vec![("MODE".into(), "dev".into())],
+    );
+    assert_eq!(
+        env,
+        vec![
+            ("POSTGRES_DB".to_string(), "umami".to_string()),
+            ("MODE".to_string(), "dev".to_string()),
+            ("EMPTY".to_string(), String::new()),
+            (
+                "SERVICE_FQDN_A_80".to_string(),
+                "http://a.example.com".to_string()
+            ),
+        ]
+    );
 }

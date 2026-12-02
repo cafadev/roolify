@@ -43,3 +43,18 @@ jobs:
       - run: cargo build --release --locked
       - name: RAM gate (600 s on main, 120 s on pull requests)
         run: sudo -E env "PATH=$PATH" RAM_GATE_BIN=target/release/roolify scripts/ram-gate.sh ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 600 || 120 }}
+
+  templates:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [uptime-kuma, vaultwarden, gitea, ntfy, memos, it-tools, excalidraw, pocketbase, privatebin, navidrome, freshrss, miniflux, gotify, heimdall, syncthing]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Smoke test ${{ matrix.template }} (HTTP answer, 150 MiB)
+        env:
+          SMOKE: ${{ matrix.template }}
+        run: cargo test --test smoke_templates -- --ignored --nocapture

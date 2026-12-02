@@ -22,12 +22,12 @@ pub const TESTED: [&str; 15] = [
     "excalidraw",
     "pocketbase",
     "privatebin",
-    "linkding",
+    "navidrome",
     "freshrss",
     "miniflux",
-    "umami",
     "gotify",
-    "actualbudget",
+    "heimdall",
+    "syncthing",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,7 +216,57 @@ pub fn normalize(compose: &str) -> Result<String> {
     {
         for svc in services.values_mut().filter_map(|s| s.as_mapping_mut()) {
             svc.remove("exclude_from_hc");
+            // `memos/:/data` means the volume `memos` to Coolify; Compose
+            // calls it an undefined volume.
+            let Some(vols) = svc.get_mut("volumes").and_then(|v| v.as_sequence_mut()) else {
+                continue;
+            };
+            for v in vols {
+                let Some(s) = v.as_str() else { continue };
+                if let Some((src, rest)) = s.split_once(':') {
+                    let name = src.trim_end_matches('/');
+                    if src.ends_with('/')
+                        && !name.is_empty()
+                        && !name.contains('/')
+                        && !name.starts_with(['.', '~', '$'])
+                    {
+                        *v = format!("{name}:{rest}").into();
+                    }
+                }
+            }
         }
     }
     serde_yaml_ng::to_string(&doc).map_err(|e| Error::string(&e.to_string()))
+}
+
+/// The `.env` a Compose deploy gets, in layers where a later one wins:
+/// defaults the file declares with `${NAME:-default}` (Coolify makes them
+/// project-wide, and templates read them bare elsewhere), then the URL
+/// variables, then the app's own env vars.
+#[must_use]
+pub fn project_env(
+    compose: &str,
+    url: Option<&str>,
+    app_env: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let re = Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}$]*)\}").expect("static regex");
+    let mut layers: Vec<(String, String)> = Vec::new();
+    for c in re.captures_iter(compose) {
+        if !layers.iter().any(|(k, _)| k == &c[1]) {
+            layers.push((c[1].to_string(), c[2].to_string()));
+        }
+    }
+    if let Some(url) = url {
+        layers.extend(url_vars(compose, url));
+    }
+    layers.extend(app_env);
+    // Keep the first position of each name and the last value.
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (k, v) in layers {
+        match out.iter_mut().find(|(n, _)| *n == k) {
+            Some(slot) => slot.1 = v,
+            None => out.push((k, v)),
+        }
+    }
+    out
 }
