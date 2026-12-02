@@ -3,6 +3,10 @@
 pub use sea_orm_migration::prelude::*;
 mod m20220101_000001_users;
 
+mod m20261202_003527_apps;
+mod m20261202_003606_env_vars;
+mod m20261202_003646_deployments;
+mod m20261202_003726_deployment_logs;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -10,6 +14,10 @@ impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![
             Box::new(m20220101_000001_users::Migration),
+            Box::new(m20261202_003527_apps::Migration),
+            Box::new(m20261202_003606_env_vars::Migration),
+            Box::new(m20261202_003646_deployments::Migration),
+            Box::new(m20261202_003726_deployment_logs::Migration),
             // inject-above (do not remove this comment)
         ]
     }

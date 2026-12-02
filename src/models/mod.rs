@@ -3,4 +3,13 @@
 // `unknown_lints` keeps toolchains older than the `empty_enums` lint quiet.
 #[allow(unknown_lints, clippy::empty_enums)]
 pub mod _entities;
+pub mod apps;
+pub mod deployment_logs;
+pub mod deployments;
+pub mod env_vars;
 pub mod users;
+
+/// A rejected form field, with a message safe to show the admin.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct FieldError(pub &'static str);
