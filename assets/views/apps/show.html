@@ -12,11 +12,20 @@
       <dt>State</dt><dd>{% set st = status.state | default(value="unknown") %}<span class="status status-{{ st }}">{% if st == "up" %}Up{% elif st == "down" %}Down{% elif st == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span></dd>
       {% if app.git_url %}<dt>Repository</dt><dd><code>{{ app.git_url }}</code></dd><dt>Branch</dt><dd><code>{{ app.git_branch }}</code></dd>{% else %}<dt>Image</dt><dd><code>{{ app.image }}</code></dd>{% endif %}
       <dt>Port</dt><dd>{{ app.port }}</dd>
-      {% if address %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
+      {% if address and app.kind == "app" %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
       {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
       {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
     </dl>
   </div>
+  {% if connection %}
+  <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/reveal">
+    <span class="k">Connection</span>
+    {{ csrf_field() | safe }}
+    <p class="help">Apps on this server connect with this URL. It has no public address.</p>
+    <input class="input mono" readonly value="{{ connection }}" aria-label="Connection URL">
+    {% if not revealed %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}
+  </form>
+  {% endif %}
   {% if status and status.latest %}
   <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% else %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
     <span class="k">Last deploy</span>

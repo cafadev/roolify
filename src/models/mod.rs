@@ -5,6 +5,7 @@
 pub mod _entities;
 pub mod app_volumes;
 pub mod apps;
+pub mod databases;
 pub mod deployment_logs;
 pub mod deployments;
 pub mod env_vars;

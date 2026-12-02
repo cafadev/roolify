@@ -229,7 +229,50 @@ async fn show(
     ViewEngine(v): ViewEngine<TeraView>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let (app, mut data) = page(&ctx, &slug, "overview").await?;
+    overview(&ctx, &v, &slug, false).await
+}
+
+/// Show a database's connection URL with its password, this once.
+async fn reveal(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let mut res = overview(&ctx, &v, &slug, true).await?;
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
+}
+
+/// How apps connect to a database app; the password masked unless `reveal`.
+async fn connection(ctx: &AppContext, app: &apps::Model, reveal: bool) -> Result<Option<String>> {
+    let Some(kind) = crate::models::databases::find(&app.kind) else {
+        return Ok(None);
+    };
+    let password = if reveal {
+        let key = ctx
+            .shared_store
+            .get::<SecretKey>()
+            .ok_or_else(|| Error::string("secret key missing"))?;
+        env_vars::for_app(&ctx.db, app.id)
+            .await?
+            .into_iter()
+            .find(|e| e.key == kind.password_var)
+            .and_then(|e| key.open(&e.value_sealed).ok())
+            .unwrap_or_default()
+    } else {
+        "••••".to_string()
+    };
+    Ok(Some(kind.url(&app.slug, &password)))
+}
+
+async fn overview(ctx: &AppContext, v: &TeraView, slug: &str, reveal: bool) -> Result<Response> {
+    let ctx = ctx.clone();
+    let (app, mut data) = page(&ctx, slug, "overview").await?;
+    data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
+    data["revealed"] = serde_json::json!(reveal);
     let address = settings(&ctx)?
         .public_ip
         .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
@@ -248,7 +291,7 @@ async fn show(
     data["address"] = serde_json::json!(address);
     data["status"] = serde_json::json!(status);
     data["accents"] = serde_json::json!(accents);
-    format::render().view(&v, "apps/show.html", data)
+    format::render().view(v, "apps/show.html", data)
 }
 
 async fn environment(
@@ -625,6 +668,7 @@ pub fn routes() -> Routes {
         .add("/apps/new", get(new))
         .add("/apps/{slug}", get(show))
         .add("/apps/{slug}/environment", get(environment))
+        .add("/apps/{slug}/reveal", post(reveal))
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))

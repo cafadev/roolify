@@ -80,6 +80,9 @@ impl ViewQuery {
 
 /// Where an app answers: its domain, else its sslip address.
 fn address(a: &apps::Model, settings: &Settings) -> Option<String> {
+    if a.kind != "app" {
+        return None;
+    }
     a.domain
         .as_ref()
         .map(|d| format!("https://{d}"))

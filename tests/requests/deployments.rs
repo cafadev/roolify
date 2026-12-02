@@ -798,3 +798,82 @@ async fn rolls_back_to_an_earlier_image_still_on_disk() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_one_click_postgres_runs_private_with_its_own_volume() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (_, proxy) = fakes(&ctx);
+        let form = server.get("/projects/default/databases/new").await.text();
+        assert!(form.contains("PostgreSQL 17") && form.contains("Redis 7"));
+        let res = server
+            .post("/databases")
+            .form(&with_token(
+                &t,
+                &[("slug", "db"), ("kind", "postgres"), ("project_id", "1")],
+            ))
+            .await;
+        res.assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(
+            (app.kind.as_str(), app.image.as_str(), app.port),
+            ("postgres", "postgres:17-alpine", 5432)
+        );
+        let vols = roolify::models::app_volumes::for_app(&ctx.db, app.id)
+            .await
+            .unwrap();
+        assert_eq!(vols[0].mount_path, "/var/lib/postgresql/data");
+        let env = env_vars::Entity::find().all(&ctx.db).await.unwrap();
+        assert!(env.iter().any(|e| e.key == "POSTGRES_PASSWORD"));
+        assert_eq!(deploys(&ctx).await.len(), 1, "the first deploy is queued");
+
+        // Live, it still gets no public route.
+        let d = deploys(&ctx).await[0].clone();
+        let mut row: deployments::ActiveModel = d.clone().into();
+        row.container_name = Set(Some("roolify-db-1".into()));
+        row.status = Set("succeeded".into());
+        row.update(&ctx.db).await.unwrap();
+        let mut a: apps::ActiveModel = app.clone().into();
+        a.current_deployment_id = Set(Some(d.id));
+        a.update(&ctx.db).await.unwrap();
+        let settings = ctx
+            .shared_store
+            .get::<roolify::settings::Settings>()
+            .unwrap();
+        roolify::proxy::sync(&ctx.db, &settings, &proxy)
+            .await
+            .unwrap();
+        assert!(!proxy
+            .configs()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("roolify-db-1"));
+
+        // The password shows only on request.
+        let key = ctx
+            .shared_store
+            .get::<roolify::secrets::SecretKey>()
+            .unwrap();
+        let pw = key
+            .open(
+                &env.iter()
+                    .find(|e| e.key == "POSTGRES_PASSWORD")
+                    .unwrap()
+                    .value_sealed,
+            )
+            .unwrap();
+        let page = server.get("/apps/db").await.text();
+        assert!(page.contains("postgres://postgres:••••@db:5432/postgres"));
+        assert!(!page.contains(&pw));
+        let shown = server
+            .post("/apps/db/reveal")
+            .form(&with_token(&t, &[]))
+            .await;
+        assert!(shown
+            .text()
+            .contains(&format!("postgres://postgres:{pw}@db:5432/postgres")));
+    })
+    .await;
+}

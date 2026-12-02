@@ -157,7 +157,7 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
         .find_also_related(deployments::Entity)
         .all(db)
         .await?;
-    for (app, dep) in live {
+    for (app, dep) in live.into_iter().filter(|(a, _)| a.kind == "app") {
         // find_also_related joins on app_id; keep only the current deployment.
         let Some(dep) = dep.filter(|d| Some(d.id) == app.current_deployment_id) else {
             continue;

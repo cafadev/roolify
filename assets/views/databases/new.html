@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}New database · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% if project %}{% include "projects/_bar.html" %}{% endif %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="page-title">New database</h1></div>
+</header>
+<form class="panel form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
+  {{ csrf_field() | safe }}
+  <input type="hidden" name="project_id" value="{{ form.project_id }}">
+  <fieldset class="source">
+    <legend>Database</legend>
+    {% for k in kinds %}<label><input type="radio" name="kind" value="{{ k.kind }}"{% if k.selected %} checked{% endif %}> {{ k.label }}</label>{% endfor %}
+  </fieldset>
+  {% if errors.kind %}<span class="err">{{ errors.kind }}</span>{% endif %}
+  <label class="field"><span>Name</span>
+    <input class="input" name="slug" value="{{ form.slug }}" placeholder="db"{% if errors.slug %} aria-invalid="true"{% endif %}>
+    {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Apps on this server reach it by this name. It gets no public address.</span>{% endif %}
+  </label>
+  <p class="help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
+  <button class="btn btn-primary" type="submit">Create database</button>
+</form>
+{% endblock body %}

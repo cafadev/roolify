@@ -21,7 +21,7 @@
         <tr>
           <td><a href="/apps/{{ a.app.slug }}">{{ a.app.slug }}</a></td>
           <td>{% if a.deploying %}<span class="status status-deploying">Deploying</span>{% else %}<span class="status status-{{ a.state }}">{% if a.state == "up" %}Up{% elif a.state == "down" %}Down{% elif a.state == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span>{% endif %}</td>
-          <td>{% if a.address %}<a class="mono" href="{{ a.address }}">{{ a.address }}</a>{% else %}—{% endif %}</td>
+          <td>{% if a.address %}<a class="mono" href="{{ a.address }}">{{ a.address }}</a>{% elif a.app.kind != "app" %}<span class="mono">{{ a.app.slug }}:{{ a.app.port }}</span> <span class="muted">private</span>{% else %}—{% endif %}</td>
           <td>{% if a.status and a.status.latest %}<a href="/deployments/{{ a.status.latest.id }}">#{{ a.status.latest.id }}</a> · {{ a.status.latest.status }}{% else %}—{% endif %}</td>
         </tr>
         {% endfor %}
