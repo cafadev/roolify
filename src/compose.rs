@@ -16,13 +16,13 @@ pub const OVERRIDE: &str = "roolify.override.yaml";
 pub const ENV: &str = ".env";
 
 /// A `.env` file Compose reads back unchanged: single quotes keep a value
-/// literal; a value with a quote or newline goes in double quotes with
+/// literal; a value with a quote, newline or backslash goes in double quotes with
 /// `\`, `"`, `$` and newlines escaped.
 #[must_use]
 pub fn env_file(vars: &[(String, String)]) -> String {
     vars.iter()
         .map(|(k, v)| {
-            if v.contains('\'') || v.contains('\n') {
+            if v.contains(['\'', '\n', '\\']) {
                 let e = v
                     .replace('\\', "\\\\")
                     .replace('"', "\\\"")
@@ -106,26 +106,30 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
     }
 }
 
-/// Join every service to Roolify's network as `<slug>-<service>`, keeping
-/// the project's own default network for service-to-service traffic, and
-/// label it with the app's slug.
+/// Join the routed service, and only it, to Roolify's network as
+/// `<slug>-<service>`; Compose also adds the bare service name as an alias,
+/// so a second app's `postgres` on that network would answer for this one.
+/// The rest stay on the project's default network. Every service gets the
+/// app's slug as a label.
 ///
 /// # Errors
 /// When the Compose file is not valid.
-pub fn override_file(text: &str, slug: &str) -> Result<String> {
+pub fn override_file(text: &str, slug: &str, public: Option<&str>) -> Result<String> {
     let names = services(text).map_err(|e| Error::string(&e))?;
     let parsed: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(text).map_err(|e| Error::string(&e.to_string()))?;
     let services: serde_yaml_ng::Mapping = names
         .iter()
         .map(|s| {
-            let networks = serde_yaml_ng::to_value(serde_json::json!({
-                NETWORK: {"aliases": [format!("{slug}-{s}")]},
-                "default": {},
-            }))
-            .unwrap_or_default();
             let mut svc = serde_yaml_ng::Mapping::new();
-            svc.insert("networks".into(), networks);
+            if public == Some(s.as_str()) {
+                let networks = serde_yaml_ng::to_value(serde_json::json!({
+                    NETWORK: {"aliases": [format!("{slug}-{s}")]},
+                    "default": {},
+                }))
+                .unwrap_or_default();
+                svc.insert("networks".into(), networks);
+            }
             // The metrics sampler finds an app's containers by this label.
             let mut labels = serde_yaml_ng::Mapping::new();
             labels.insert("roolify.app".into(), slug.into());

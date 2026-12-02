@@ -654,13 +654,14 @@ async fn a_compose_deploy_writes_env_and_url_vars() {
     let env = calls[0].rsplit("\n---\n").next().unwrap();
     assert!(env.contains("PLAIN='abc'\n"), "{env}");
     assert!(env.contains("TRICKY=\"a\\$b'c\\\"d\\\\e\"\n"), "{env}");
-    let url = "http://blog.203-0-113-7.sslip.io";
+    // The templates read FQDN as a URL, scheme included.
+    let host = "http://blog.203-0-113-7.sslip.io";
     assert!(
-        env.contains(&format!("SERVICE_FQDN_WEB='{url}'\n")),
+        env.contains(&format!("SERVICE_FQDN_WEB='{host}'\n")),
         "{env}"
     );
     assert!(
-        env.contains(&format!("SERVICE_FQDN_WEB_80='{url}'\n")),
+        env.contains(&format!("SERVICE_FQDN_WEB_80='{host}'\n")),
         "{env}"
     );
     let settings = Deps::from_ctx(&w.ctx).unwrap().settings;

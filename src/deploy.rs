@@ -613,7 +613,11 @@ async fn compose_steps(
     step(deps, id, Step::Start, &format!("compose up {project}")).await?;
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(FILE), &text).await?;
-    tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
+    tokio::fs::write(
+        dir.join(OVERRIDE),
+        override_file(&text, &app.slug, app.compose_service.as_deref())?,
+    )
+    .await?;
     // The URL variables are set from the address at deploy time, so a new
     // domain reaches the next deploy.
     let url = proxy::app_url(app, &deps.settings);

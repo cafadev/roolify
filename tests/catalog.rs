@@ -3,7 +3,7 @@ use roolify::catalog::{self, TESTED};
 
 #[test]
 fn the_bundle_holds_every_curated_template() {
-    let all = catalog::all().unwrap();
+    let all = catalog::list().unwrap();
     assert!(all.len() > 300, "{}", all.len());
     for name in TESTED {
         let t = catalog::find(name)
@@ -77,12 +77,17 @@ fn url_vars_cover_fqdn_and_url_forms() {
     let compose = "services:\n  a:\n    environment:\n      - SERVICE_FQDN_A_3000\n      - 'D=${SERVICE_FQDN_A}'\n      - 'U=${SERVICE_URL_B}'\n";
     let mut v = catalog::url_vars(compose, "http://blog.1-2-3-4.sslip.io");
     v.sort();
-    let keys: Vec<&str> = v.iter().map(|(k, _)| k.as_str()).collect();
+    // The templates read FQDN as a URL, scheme included.
+    let host = "http://blog.1-2-3-4.sslip.io".to_string();
+    let url = "http://blog.1-2-3-4.sslip.io".to_string();
     assert_eq!(
-        keys,
-        ["SERVICE_FQDN_A", "SERVICE_FQDN_A_3000", "SERVICE_URL_B"]
+        v,
+        [
+            ("SERVICE_FQDN_A".to_string(), host.clone()),
+            ("SERVICE_FQDN_A_3000".to_string(), host),
+            ("SERVICE_URL_B".to_string(), url),
+        ]
     );
-    assert!(v.iter().all(|(_, u)| u == "http://blog.1-2-3-4.sslip.io"));
 }
 
 #[test]
@@ -98,7 +103,7 @@ fn normalize_strips_coolify_only_keys() {
 #[test]
 fn the_override_declares_named_volumes_only() {
     let compose = "services:\n  a:\n    image: x\n    volumes:\n      - 'uptime-kuma-data:/app/data'\n      - './conf:/conf'\n      - '/srv:/srv:ro'\n      - 'memos/:/var/opt/memos'\n      - type: volume\n        source: cache\n        target: /cache\n";
-    let out = roolify::compose::override_file(compose, "kuma").unwrap();
+    let out = roolify::compose::override_file(compose, "kuma", Some("a")).unwrap();
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
     let vols: Vec<&str> = doc["volumes"]
         .as_mapping()
@@ -130,4 +135,47 @@ fn project_env_layers_defaults_urls_then_the_apps_own_vars() {
             ),
         ]
     );
+}
+
+#[test]
+fn env_file_quotes_values_compose_would_misread() {
+    use roolify::compose::env_file;
+    let v = |k: &str, x: &str| (k.to_string(), x.to_string());
+    assert_eq!(env_file(&[v("A", "plain $x")]), "A='plain $x'\n");
+    // A trailing backslash would end a single-quoted value early.
+    assert_eq!(env_file(&[v("B", "C:\\data\\")]), "B=\"C:\\\\data\\\\\"\n");
+}
+
+#[test]
+fn compose_settings_never_reach_the_env_file() {
+    let env = catalog::project_env(
+        "services:\n  a:\n    image: x\n",
+        None,
+        vec![
+            ("COMPOSE_FILE".into(), "evil.yaml".into()),
+            ("KEEP".into(), "1".into()),
+        ],
+    );
+    assert_eq!(env, vec![("KEEP".to_string(), "1".to_string())]);
+}
+
+#[test]
+fn only_the_routed_service_joins_the_shared_network() {
+    // Compose adds each service's name as an alias on every network it
+    // joins: two apps with a `postgres` service on `roolify` would answer
+    // for each other.
+    let compose = "services:\n  web:\n    image: x\n  postgres:\n    image: y\n";
+    let out = roolify::compose::override_file(compose, "blog", Some("web")).unwrap();
+    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
+    assert_eq!(
+        doc["services"]["web"]["networks"]["roolify"]["aliases"][0],
+        "blog-web"
+    );
+    assert!(
+        doc["services"]["postgres"].get("networks").is_none(),
+        "{out}"
+    );
+    assert_eq!(doc["services"]["postgres"]["labels"]["roolify.app"], "blog");
+    let none = roolify::compose::override_file(compose, "blog", None).unwrap();
+    assert!(!none.contains("aliases"), "{none}");
 }

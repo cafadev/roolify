@@ -6,7 +6,7 @@ use loco_rs::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    catalog::{self, Template},
+    catalog::{self, Entry, Template},
     deploy,
     models::{
         _entities::apps as app_rows,
@@ -41,10 +41,10 @@ async fn index(
     Query(s): Query<Search>,
 ) -> Result<Response> {
     let p = project(&ctx, &slug).await?;
-    let all = catalog::all()?;
+    let all = catalog::list()?;
     let q = s.q.trim().to_lowercase();
-    let tested: Vec<_> = all.iter().filter(|t| t.tested).map(card).collect();
-    let matches = |t: &&Template| {
+    let tested: Vec<_> = all.iter().filter(|t| t.tested).collect();
+    let matches = |t: &&Entry| {
         [&t.name, &t.slogan, &t.category]
             .iter()
             .any(|f| f.to_lowercase().contains(&q))
@@ -52,11 +52,7 @@ async fn index(
     let untested: Vec<_> = if q.is_empty() {
         Vec::new()
     } else {
-        all.iter()
-            .filter(|t| !t.tested)
-            .filter(matches)
-            .map(card)
-            .collect()
+        all.iter().filter(|t| !t.tested).filter(matches).collect()
     };
     format::render().view(
         &v,

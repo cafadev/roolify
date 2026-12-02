@@ -75,14 +75,28 @@ fn raw() -> Result<BTreeMap<String, Raw>> {
     serde_json::from_slice(BUNDLE).map_err(|e| Error::string(&format!("catalog bundle: {e}")))
 }
 
-/// Every template, by name. One that does not decode is left out.
+/// A catalog card: what a list shows, without decoding the compose file.
+#[derive(Debug, Clone, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub slogan: String,
+    pub category: String,
+    pub tested: bool,
+}
+
+/// Every template, by name, for listing.
 ///
 /// # Errors
 /// When the bundle is not valid JSON.
-pub fn all() -> Result<Vec<Template>> {
+pub fn list() -> Result<Vec<Entry>> {
     Ok(raw()?
         .into_iter()
-        .filter_map(|(n, r)| template(n, r))
+        .map(|(name, r)| Entry {
+            tested: TESTED.contains(&name.as_str()),
+            name,
+            slogan: r.slogan.unwrap_or_default(),
+            category: r.category.unwrap_or_default(),
+        })
         .collect())
 }
 
@@ -192,7 +206,10 @@ pub fn secrets(compose: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `SERVICE_FQDN_*` and `SERVICE_URL_*` the file mentions, all set to `url`.
+/// `SERVICE_FQDN_*` and `SERVICE_URL_*` the file mentions, all set to `url`
+/// with its scheme. Coolify's newer parser gives FQDN the bare host, but the
+/// templates read it as a URL: vaultwarden's DOMAIN, ntfy's base-url,
+/// miniflux's BASE_URL and navidrome refuse to start with a bare host.
 #[must_use]
 pub fn url_vars(compose: &str, url: &str) -> Vec<(String, String)> {
     let re = Regex::new(r"\bSERVICE_(?:FQDN|URL)_[A-Z0-9_]*[A-Z0-9]\b").expect("static regex");
@@ -259,7 +276,12 @@ pub fn project_env(
     if let Some(url) = url {
         layers.extend(url_vars(compose, url));
     }
-    layers.extend(app_env);
+    // COMPOSE_* in a project .env would change how Compose itself runs.
+    layers.extend(
+        app_env
+            .into_iter()
+            .filter(|(k, _)| !k.starts_with("COMPOSE_")),
+    );
     // Keep the first position of each name and the last value.
     let mut out: Vec<(String, String)> = Vec::new();
     for (k, v) in layers {
