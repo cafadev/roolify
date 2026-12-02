@@ -313,6 +313,15 @@ async fn alerts_say_why() {
     let s = state_of(ctx, &engine, "bare").await;
     assert_eq!(s.why, Some(format!("Deploy #{id} failed.")));
 
+    // A leading blank line does not hide the message.
+    let blank = app(ctx, "blank").await;
+    let id = failed_at(ctx, blank.id, Some("pull"), Some("\n  real cause\n")).await;
+    let s = state_of(ctx, &engine, "blank").await;
+    assert_eq!(
+        s.why,
+        Some(format!("Deploy #{id} failed at Pull: real cause"))
+    );
+
     // A huge error is cut.
     let long = app(ctx, "long").await;
     let id = failed_at(ctx, long.id, Some("start"), Some(&"x".repeat(300))).await;

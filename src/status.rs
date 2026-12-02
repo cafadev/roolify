@@ -68,17 +68,16 @@ fn failure(d: &deployments::Model) -> String {
         why.push_str(" at ");
         why.push_str(step);
     }
-    match d
+    let first = d
         .error
         .as_deref()
-        .and_then(|e| e.lines().next())
-        .map(str::trim)
-    {
-        Some(line) if !line.is_empty() => {
+        .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()));
+    match first {
+        Some(line) => {
             why.push_str(": ");
             why.extend(line.chars().take(WHY_MAX));
         }
-        _ => why.push('.'),
+        None => why.push('.'),
     }
     why
 }
