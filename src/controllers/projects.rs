@@ -210,25 +210,24 @@ async fn create(
     }
 }
 
-struct ShowState<'a> {
+/// What the project's Settings page shows besides the project itself.
+struct SettingsState<'a> {
     form: &'a ProjectForm,
     errors: &'a FormErrors,
     notice: Option<&'a str>,
     status: StatusCode,
-    grid: bool,
 }
 
-async fn show_view(
-    ctx: &AppContext,
-    v: &TeraView,
-    project: &Project,
-    s: ShowState<'_>,
-) -> Result<Response> {
-    let mut data = tiles(ctx, Some(project), s.grid).await?;
-    data["form"] = serde_json::to_value(s.form).map_err(Error::wrap)?;
-    data["errors"] = serde_json::to_value(s.errors).map_err(Error::wrap)?;
-    data["notice"] = serde_json::to_value(s.notice).map_err(Error::wrap)?;
-    let html = format::render().view(v, "projects/show.html", data)?;
+async fn settings_view(v: &TeraView, project: &Project, s: SettingsState<'_>) -> Result<Response> {
+    let html = format::render().view(
+        v,
+        "projects/settings.html",
+        data!({
+            "project": project, "section": "settings",
+            "is_default": project.id == DEFAULT_ID,
+            "form": s.form, "errors": s.errors, "notice": s.notice,
+        }),
+    )?;
     Ok((s.status, html).into_response())
 }
 
@@ -240,6 +239,7 @@ fn form_of(p: &Project) -> ProjectForm {
     }
 }
 
+/// A project's apps, as a table or a grid.
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
@@ -247,15 +247,25 @@ async fn show(
     Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
+    let mut data = tiles(&ctx, Some(&p), q.grid()).await?;
+    data["section"] = serde_json::json!("apps");
+    format::render().view(&v, "projects/show.html", data)
+}
+
+async fn settings(
+    ViewEngine(v): ViewEngine<TeraView>,
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
     let form = form_of(&p);
-    let state = ShowState {
+    let state = SettingsState {
         form: &form,
         errors: &FormErrors::new(),
         notice: None,
         status: StatusCode::OK,
-        grid: q.grid(),
     };
-    show_view(&ctx, &v, &p, state).await
+    settings_view(&v, &p, state).await
 }
 
 async fn update(
@@ -270,17 +280,16 @@ async fn update(
         Ok(mut row) => {
             row.id = sea_orm::ActiveValue::Unchanged(p.id);
             let saved = row.update(&ctx.db).await?;
-            super::navigate(&headers, &format!("/projects/{}", saved.slug))
+            super::navigate(&headers, &format!("/projects/{}/settings", saved.slug))
         }
         Err(Ok(errors)) => {
-            let state = ShowState {
+            let state = SettingsState {
                 form: &form,
                 errors: &errors,
                 notice: None,
                 status: StatusCode::UNPROCESSABLE_ENTITY,
-                grid: false,
             };
-            show_view(&ctx, &v, &p, state).await
+            settings_view(&v, &p, state).await
         }
         Err(Err(db)) => Err(db.into()),
     }
@@ -307,14 +316,13 @@ async fn delete(
     };
     if let Some(why) = refusal {
         let form = form_of(&p);
-        let state = ShowState {
+        let state = SettingsState {
             form: &form,
             errors: &FormErrors::new(),
             notice: Some(why),
             status: StatusCode::UNPROCESSABLE_ENTITY,
-            grid: false,
         };
-        return show_view(&ctx, &v, &p, state).await;
+        return settings_view(&v, &p, state).await;
     }
     projects::Entity::delete_by_id(p.id).exec(&ctx.db).await?;
     super::navigate(&headers, "/projects")
@@ -333,6 +341,7 @@ pub fn routes() -> Routes {
         .add("/projects/new", get(new))
         .add("/projects/{slug}", get(show))
         .add("/projects/{slug}", post(update))
+        .add("/projects/{slug}/settings", get(settings))
         .add("/projects/{slug}/delete", post(delete))
         .add("/projects/{slug}/tiles", get(project_tiles))
 }

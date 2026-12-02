@@ -1,0 +1,8 @@
+<aside class="appbar" aria-label="Project">
+  <a class="back" href="/projects">Projects</a>
+  <p class="name">{{ project.name }}</p>
+  <nav>
+    <a {% if section == "apps" %}class="on" aria-current="page" {% endif %}href="/projects/{{ project.slug }}">Apps</a>
+    <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/projects/{{ project.slug }}/settings">Settings</a>
+  </nav>
+</aside>

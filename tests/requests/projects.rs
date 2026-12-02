@@ -85,7 +85,7 @@ async fn renames_a_project() {
             .form(&with_token(&t, &[("name", "Store"), ("slug", "store")]))
             .await;
         res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/projects/store");
+        assert_eq!(res.header("location"), "/projects/store/settings");
         let p = projects::Entity::find_by_id(id)
             .one(&ctx.db)
             .await
@@ -273,12 +273,12 @@ async fn the_delete_panel_follows_the_default_project_not_its_slug() {
             .await
             .assert_status_see_other();
         assert!(!server
-            .get("/projects/main")
+            .get("/projects/main/settings")
             .await
             .text()
             .contains("Delete project"));
         assert!(server
-            .get("/projects/default")
+            .get("/projects/default/settings")
             .await
             .text()
             .contains("Delete project"));
@@ -322,6 +322,48 @@ async fn project_lists_apps_as_a_table_or_grid() {
         assert!(grid.contains("hx-get=\"/projects/shop/tiles?view=grid\""));
         let tick = server.get("/projects/shop/tiles?view=grid").await.text();
         assert!(!tick.contains("<table"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_project_has_its_own_bar() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        shop(&server, &t, &ctx).await;
+        for (url, current) in [
+            ("/projects/shop", "/projects/shop"),
+            ("/projects/shop/settings", "/projects/shop/settings"),
+            ("/projects/shop/apps/new", "/projects/shop"),
+        ] {
+            let page = server.get(url).await;
+            page.assert_status_ok();
+            let body = page.text();
+            assert!(body.contains("class=\"appbar\""), "{url}: no project bar");
+            assert!(
+                body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
+                "{url}: {current} not current"
+            );
+        }
+        // The apps page lists apps; editing lives under Settings.
+        let apps = server.get("/projects/shop").await.text();
+        assert!(!apps.contains("Edit project"));
+        let settings = server.get("/projects/shop/settings").await.text();
+        assert!(settings.contains("Edit project") && settings.contains("Delete project"));
+        // A failed edit stays on Settings.
+        let bad = server
+            .post("/projects/shop")
+            .form(&with_token(&t, &[("name", ""), ("slug", "shop")]))
+            .await;
+        assert!(bad.text().contains("Name is required."));
+        assert!(bad
+            .text()
+            .contains("aria-current=\"page\" href=\"/projects/shop/settings\""));
+        server
+            .get("/projects/nope/settings")
+            .await
+            .assert_status_not_found();
     })
     .await;
 }

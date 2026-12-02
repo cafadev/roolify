@@ -1,9 +1,10 @@
 {% extends "layout.html" %}
 {% block title %}New app · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% if project %}{% set section = "apps" %}{% include "projects/_bar.html" %}{% endif %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> /</p><h1 class="page-title">New app</h1></div>
+  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="page-title">New app</h1></div>
 </header>
 <form class="panel form" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}

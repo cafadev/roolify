@@ -93,12 +93,13 @@ async fn new_view(
     form: &AppForm,
     errors: &FormErrors,
     status: StatusCode,
+    from: Option<&projects::Model>,
 ) -> Result<Response> {
     let options = super::projects::options(ctx, selected_project(form)).await?;
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"fields": fields(form, errors), "projects": options, "project_error": errors.get("project_id")}),
+        data!({"fields": fields(form, errors), "projects": options, "project_error": errors.get("project_id"), "project": from}),
     )?;
     Ok((status, html).into_response())
 }
@@ -113,6 +114,7 @@ async fn new(
         &AppForm::default(),
         &FormErrors::new(),
         StatusCode::OK,
+        None,
     )
     .await
 }
@@ -129,7 +131,15 @@ async fn new_in_project(
         project_id: p.id.to_string(),
         ..AppForm::default()
     };
-    new_view(&ctx, &v, &form, &FormErrors::new(), StatusCode::OK).await
+    new_view(
+        &ctx,
+        &v,
+        &form,
+        &FormErrors::new(),
+        StatusCode::OK,
+        Some(&p),
+    )
+    .await
 }
 
 async fn create(
@@ -148,7 +158,15 @@ async fn create(
             super::navigate(&headers, &format!("/apps/{}", app.slug))
         }
         Err(Ok(errors)) => {
-            new_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await
+            new_view(
+                &ctx,
+                &v,
+                &form,
+                &errors,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                None,
+            )
+            .await
         }
         Err(Err(db)) => Err(db.into()),
     }

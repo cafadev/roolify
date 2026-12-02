@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block title %}Settings · {{ project.name }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% include "projects/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div>
+    <p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p>
+    <h1 class="page-title">Settings</h1>
+  </div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}" hx-post="/projects/{{ project.slug }}" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    <span class="k">Edit project</span>
+    {{ csrf_field() | safe }}
+    {% include "projects/_fields.html" %}
+    <button class="btn" type="submit">Save</button>
+  </form>
+  {% if not is_default %}
+  <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
+    <span class="k">Delete project</span>
+    {{ csrf_field() | safe }}
+    <p class="muted">Only an empty project can be deleted.</p>
+    <button class="btn btn-danger" type="submit">Delete project</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock body %}
