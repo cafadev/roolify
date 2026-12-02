@@ -1,0 +1,21 @@
+{% extends "layout.html" %}
+{% block title %}Settings · {{ app.slug }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
+{% block body %}
+{% set heading = "Settings" %}{% include "apps/_head.html" %}
+<div class="grid">
+  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
+    <span class="k">Project</span>
+    {{ csrf_field() | safe }}
+    <select class="input" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">Move app</button>
+  </form>
+  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
+    <span class="k">Delete</span>
+    {{ csrf_field() | safe }}
+    <p class="muted">Removes its containers, route, env vars and deploy history.</p>
+    <button class="btn btn-danger" type="submit">Delete app</button>
+  </form>
+</div>
+{% endblock body %}

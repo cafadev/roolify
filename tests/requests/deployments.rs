@@ -344,3 +344,75 @@ async fn removed_deployments_index_is_gone() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn app_sections_live_in_the_app_bar() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "succeeded", &[]).await;
+        for (url, current) in [
+            ("/apps/blog", "/apps/blog"),
+            ("/apps/blog/deployments", "/apps/blog/deployments"),
+            ("/apps/blog/environment", "/apps/blog/environment"),
+            ("/apps/blog/settings", "/apps/blog/settings"),
+            (
+                &format!("/deployments/{id}") as &str,
+                "/apps/blog/deployments",
+            ),
+        ] {
+            let page = server.get(url).await;
+            page.assert_status_ok();
+            let body = page.text();
+            assert!(body.contains("class=\"appbar\""), "{url}: no app bar");
+            assert!(
+                body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
+                "{url}: {current} not current"
+            );
+            assert!(
+                body.contains("href=\"/projects/default\""),
+                "{url}: no way back"
+            );
+        }
+        // Outside an app there is no app bar.
+        assert!(!server
+            .get("/projects")
+            .await
+            .text()
+            .contains("class=\"appbar\""));
+        server
+            .get("/apps/nope/settings")
+            .await
+            .assert_status_not_found();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_history_shows_duration_and_failed_step() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "failed", &[]).await;
+        let d = deployments::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let started = d.created_at;
+        let mut row: deployments::ActiveModel = d.into();
+        row.step = Set(Some("pull".into()));
+        row.finished_at = Set(Some(started + chrono::Duration::seconds(75)));
+        row.update(&ctx.db).await.unwrap();
+        deployment(&ctx, app.id, "running", &[]).await;
+        let body = server.get("/apps/blog/deployments").await.text();
+        assert!(body.contains("1 min 15 s"), "duration");
+        assert!(body.contains("failed at Pull"), "failed step");
+        assert!(body.contains("id=\"steps\""), "running deploy steps on top");
+    })
+    .await;
+}

@@ -1,0 +1,10 @@
+<aside class="appbar" aria-label="App">
+  {% if project %}<a class="back" href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}
+  <p class="name">{{ app.slug }}</p>
+  <nav>
+    <a {% if section == "overview" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}">Overview</a>
+    <a {% if section == "deployments" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/deployments">Deployments</a>
+    <a {% if section == "environment" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/environment">Environment</a>
+    <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/settings">Settings</a>
+  </nav>
+</aside>

@@ -148,7 +148,7 @@ async fn env_values_are_never_rendered() {
         res.assert_status_ok();
         assert!(res.text().contains("API_TOKEN"));
         assert!(!res.text().contains("s3cr3t-value"));
-        let page = server.get("/apps/blog").await.text();
+        let page = server.get("/apps/blog/environment").await.text();
         assert!(page.contains("API_TOKEN"));
         assert!(!page.contains("s3cr3t-value"));
     })

@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Deploy #{{ d.id }} · {{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div>

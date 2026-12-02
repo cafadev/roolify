@@ -154,21 +154,45 @@ async fn create(
     }
 }
 
+/// What every page of an app shares: the app, its project for the way
+/// back, and which section of the app bar is current.
+///
+/// # Errors
+/// Database failure.
+pub async fn frame(
+    ctx: &AppContext,
+    app: &apps::Model,
+    section: &str,
+) -> Result<serde_json::Value> {
+    let project = project_rows::Entity::find_by_id(app.project_id)
+        .one(&ctx.db)
+        .await?;
+    Ok(serde_json::json!({"app": app, "project": project, "section": section}))
+}
+
+/// The app named in the URL and its frame.
+///
+/// # Errors
+/// Not found, or a database failure.
+pub async fn page(
+    ctx: &AppContext,
+    slug: &str,
+    section: &str,
+) -> Result<(apps::Model, serde_json::Value)> {
+    let app = app_or_404(ctx, slug).await?;
+    let data = frame(ctx, &app, section).await?;
+    Ok((app, data))
+}
+
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let app = app_or_404(&ctx, &slug).await?;
+    let (app, mut data) = page(&ctx, &slug, "overview").await?;
     let address = settings(&ctx)?
         .public_ip
         .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
-    let env = env_vars::for_app(&ctx.db, app.id).await?;
-    let deployments = super::deployments::recent(&ctx, app.id).await?;
-    let project = project_rows::Entity::find_by_id(app.project_id)
-        .one(&ctx.db)
-        .await?;
-    let options = super::projects::options(&ctx, app.project_id).await?;
     let engine = ctx
         .shared_store
         .get::<std::sync::Arc<dyn crate::engine::Engine>>()
@@ -179,13 +203,35 @@ async fn show(
     let accents: Vec<serde_json::Value> = status
         .iter()
         .filter(|s| s.deploying.is_some() || s.state == crate::status::AppState::Down)
-        .map(|s| serde_json::json!({"app": app, "project": project.as_ref().map(|p| &p.name), "status": s}))
+        .map(|s| serde_json::json!({"app": app, "project": data["project"]["name"], "status": s}))
         .collect();
-    format::render().view(
-        &v,
-        "apps/show.html",
-        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments, "project": project, "projects": options, "status": status, "accents": accents}),
-    )
+    data["address"] = serde_json::json!(address);
+    data["status"] = serde_json::json!(status);
+    data["accents"] = serde_json::json!(accents);
+    format::render().view(&v, "apps/show.html", data)
+}
+
+async fn environment(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let (app, mut data) = page(&ctx, &slug, "environment").await?;
+    let env = env_vars::for_app(&ctx.db, app.id).await?;
+    data["env"] = serde_json::json!(env_rows(&env));
+    data["env_error"] = serde_json::Value::Null;
+    data["env_key"] = serde_json::json!("");
+    format::render().view(&v, "apps/environment.html", data)
+}
+
+async fn app_settings(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let (app, mut data) = page(&ctx, &slug, "settings").await?;
+    data["projects"] = serde_json::json!(super::projects::options(&ctx, app.project_id).await?);
+    format::render().view(&v, "apps/settings.html", data)
 }
 
 /// Keys and update times only: the values never leave the server.
@@ -292,6 +338,8 @@ pub fn routes() -> Routes {
         .add("/apps", post(create))
         .add("/apps/new", get(new))
         .add("/apps/{slug}", get(show))
+        .add("/apps/{slug}/environment", get(environment))
+        .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/env", post(env_upsert))
         .add("/apps/{slug}/env/{key}", delete(env_delete))
 }

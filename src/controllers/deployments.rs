@@ -153,11 +153,13 @@ async fn show(
     let lines = deployment_logs::since(&ctx.db, id, 0).await?;
     let last_seq = lines.last().map_or(0, |l| l.seq);
     let lines: Vec<&str> = lines.iter().map(|l| l.line.as_str()).collect();
+    let frame = super::apps::frame(&ctx, &app, "deployments").await?;
     format::render().view(
         &v,
         "deployments/show.html",
         data!({
-            "d": d, "app": app, "lines": lines, "last_seq": last_seq,
+            "d": d, "app": app, "project": frame["project"], "section": "deployments",
+            "lines": lines, "last_seq": last_seq,
             "tag": tag_class(&d.status),
             "steps": steps_html(
                 Status::parse(&d.status).unwrap_or(Status::Queued),
@@ -302,32 +304,63 @@ async fn delete_app(
     super::navigate(&headers, "/apps")
 }
 
-/// The latest deployments of an app, for its page.
-///
-/// # Errors
-/// Database failure.
-pub async fn recent(ctx: &AppContext, app_id: i64) -> Result<Vec<serde_json::Value>> {
-    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
-    let rows = deployments::Entity::find()
-        .filter(deployments::Column::AppId.eq(app_id))
-        .order_by_desc(deployments::Column::Id)
-        .limit(10)
-        .all(&ctx.db)
-        .await?;
-    Ok(rows
-        .into_iter()
+/// "14 s", or "1 min 15 s" from a minute up.
+fn duration(secs: i64) -> String {
+    if secs < 60 {
+        format!("{secs} s")
+    } else {
+        format!("{} min {} s", secs / 60, secs % 60)
+    }
+}
+
+/// An app's deploys, newest first, as the history table shows them.
+fn history_rows(rows: &[deployments::Model]) -> Vec<serde_json::Value> {
+    rows.iter()
         .map(|d| {
+            let took = d
+                .finished_at
+                .map(|f| duration((f - d.created_at).num_seconds().max(0)));
             serde_json::json!({
                 "id": d.id, "status": d.status, "tag": tag_class(&d.status), "image": d.image,
+                "step": d.step.as_deref().and_then(Step::parse).map(Step::label),
                 "created_at": d.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                "duration": took,
             })
         })
-        .collect())
+        .collect()
+}
+
+/// The Deployments section of an app: the deploy in progress, then history.
+async fn app_deployments(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
+    let (app, mut data) = super::apps::page(&ctx, &slug, "deployments").await?;
+    let rows = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(app.id))
+        .order_by_desc(deployments::Column::Id)
+        .limit(50)
+        .all(&ctx.db)
+        .await?;
+    let running = rows
+        .iter()
+        .find(|d| Status::parse(&d.status).is_some_and(|s| !s.is_finished()));
+    data["running"] = serde_json::json!(running.map(|d| d.id));
+    data["steps"] = serde_json::json!(running.map(|d| steps_html(
+        Status::parse(&d.status).unwrap_or(Status::Queued),
+        d.step.as_deref().and_then(Step::parse),
+        false,
+    )));
+    data["deployments"] = serde_json::json!(history_rows(&rows));
+    format::render().view(&v, "apps/deployments.html", data)
 }
 
 pub fn routes() -> Routes {
     Routes::new()
         .add("/apps/{slug}/deploy", post(deploy))
+        .add("/apps/{slug}/deployments", get(app_deployments))
         .add("/apps/{slug}/delete", post(delete_app))
         .add("/deployments/{id}", get(show))
         .add("/deployments/{id}/stream", get(stream_logs))
