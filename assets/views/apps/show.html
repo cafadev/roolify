@@ -2,41 +2,55 @@
 {% block title %}{{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-  <header class="page-h">
-    <div><p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}</p><h1 class="page-title">{{ app.slug }}</h1></div>
-  </header>
-  <dl class="evh-card">
-    <dt>Image</dt><dd><code>{{ app.image }}</code></dd>
-    <dt>Port</dt><dd>{{ app.port }}</dd>
-    {% if address %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
-    {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
-    {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
-  </dl>
-  <section class="evh-card">
-    <div class="row">
-      <h2>Deployments</h2>
-      <form method="post" action="/apps/{{ app.slug }}/deploy">
-        {{ csrf_field() | safe }}
-        <button class="evh-btn evh-btn--primary" type="submit">Deploy</button>
-      </form>
-    </div>
-    {% if deployments | length == 0 %}<p class="evh-muted">Not deployed yet.</p>{% endif %}
-    <ul class="stack">
+<header class="page-h">
+  <div>
+    <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}</p>
+    <h1 class="page-title">{{ app.slug }}</h1>
+  </div>
+  <form class="page-actions" method="post" action="/apps/{{ app.slug }}/deploy">
+    {{ csrf_field() | safe }}
+    <button class="btn btn-primary" type="submit">Deploy</button>
+  </form>
+</header>
+<div class="grid">
+  {% if status and status.deploying %}
+  <a class="mtile mtile--wide mtile--run" href="/deployments/{{ status.deploying }}"><span class="k">Deploy running</span><span class="v">#{{ status.deploying }}</span><span class="cap">See the live log →</span></a>
+  {% endif %}
+  {% if status and status.state == "down" %}
+  <div class="mtile mtile--wide mtile--down"><span class="k">Down</span><span class="v">Nothing is serving</span><span class="cap">Check the last deploy and redeploy</span></div>
+  {% endif %}
+  <div class="mtile mtile--wide">
+    <span class="k">App</span>
+    <dl class="kv">
+      <dt>State</dt><dd>{% set st = status.state | default(value="unknown") %}<span class="status status-{{ st }}">{% if st == "up" %}Up{% elif st == "down" %}Down{% elif st == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span></dd>
+      <dt>Image</dt><dd><code>{{ app.image }}</code></dd>
+      <dt>Port</dt><dd>{{ app.port }}</dd>
+      {% if address %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
+      {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
+      {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
+    </dl>
+  </div>
+  <div class="mtile mtile--wide">
+    <span class="k">Deployments</span>
+    {% if deployments | length == 0 %}<span class="muted">Not deployed yet.</span>{% endif %}
+    <ul class="rows">
       {% for d in deployments %}
-      <li><a href="/deployments/{{ d.id }}">#{{ d.id }}</a> <span class="{{ d.tag }}">{{ d.status }}</span> <small class="evh-muted">{{ d.created_at }}</small></li>
+      <li><a href="/deployments/{{ d.id }}">#{{ d.id }}</a><span class="{{ d.tag }}">{{ d.status }}</span><span class="m">{{ d.created_at }}</span></li>
       {% endfor %}
     </ul>
-  </section>
+  </div>
   {% include "apps/_env_list.html" %}
-  <form class="evh-card" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
+  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
+    <span class="k">Project</span>
     {{ csrf_field() | safe }}
-    <button class="evh-btn evh-btn--danger" type="submit">Delete app</button>
-  </form>
-  <form class="evh-card form" method="post" action="/apps/{{ app.slug }}/project">
-    {{ csrf_field() | safe }}
-    <label class="field"><span>Project</span>
-      <select class="input" name="project_id">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
-    </label>
+    <select class="input" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
     <button class="btn" type="submit">Move app</button>
   </form>
+  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
+    <span class="k">Delete</span>
+    {{ csrf_field() | safe }}
+    <p class="muted">Removes its containers, route, env vars and deploy history.</p>
+    <button class="btn btn-danger" type="submit">Delete app</button>
+  </form>
+</div>
 {% endblock body %}

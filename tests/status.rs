@@ -108,6 +108,19 @@ async fn states_follow_what_is_serving() {
     let s = state_of(ctx, &engine, "up").await;
     assert_eq!((s.state, s.deploying), (AppState::Up, Some(busy)));
 
+    // Every deployment above was created today.
+    let list = apps::Entity::find().all(&ctx.db).await.unwrap();
+    let states = status::states(&ctx.db, &engine as &dyn Engine, &list)
+        .await
+        .unwrap();
+    assert_eq!(
+        status::summary(&ctx.db, &states)
+            .await
+            .unwrap()
+            .deploys_today,
+        6
+    );
+
     // Docker unreachable: unknown, not an error.
     engine.fail_inspect("docker is down");
     assert_eq!(state_of(ctx, &engine, "up").await.state, AppState::Unknown);

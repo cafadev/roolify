@@ -1,27 +1,25 @@
-<section id="env" class="evh-card">
-  <h2>Environment variables</h2>
-  <p class="evh-muted">Values are encrypted and never shown again. Changes apply on the next deploy.</p>
+<section id="env" class="mtile mtile--full">
+  <span class="k">Environment variables</span>
+  <p class="help">Values are encrypted and never shown again. Changes apply on the next deploy.</p>
   {% if env | length > 0 %}
-  <ul class="stack">
+  <ul class="rows">
     {% for e in env %}
     <li>
-      <code>{{ e.key }}</code> <span aria-label="hidden value">••••••</span> <small>updated {{ e.updated_at }}</small>
-      <button class="evh-btn evh-btn--ghost evh-btn--sm" hx-delete="/apps/{{ app.slug }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
+      <code>{{ e.key }}</code><span class="faint" aria-label="hidden value">••••••</span><span class="m">updated {{ e.updated_at }}</span>
+      <button class="btn btn-ghost btn-sm" hx-delete="/apps/{{ app.slug }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
     </li>
     {% endfor %}
   </ul>
   {% endif %}
-  <form hx-post="/apps/{{ app.slug }}/env" hx-target="#env" hx-swap="outerHTML">
+  <form class="env-form" hx-post="/apps/{{ app.slug }}/env" hx-target="#env" hx-swap="outerHTML">
     {{ csrf_field() | safe }}
-    <label class="evh-field">
-      <span class="evh-field__label">Key</span>
-      <input class="evh-input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
-      {% if env_error %}<span class="evh-tag evh-tag--danger">{{ env_error }}</span>{% endif %}
+    <label class="field"><span>Key</span>
+      <input class="input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
+      {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
     </label>
-    <label class="evh-field">
-      <span class="evh-field__label">Value</span>
-      <textarea class="evh-input" name="value" rows="1" autocomplete="off"></textarea>
+    <label class="field"><span>Value</span>
+      <textarea class="input" name="value" rows="1" autocomplete="off"></textarea>
     </label>
-    <button class="evh-btn evh-btn--solid" type="submit">Save variable</button>
+    <button class="btn" type="submit">Save variable</button>
   </form>
 </section>

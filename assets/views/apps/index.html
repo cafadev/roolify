@@ -2,17 +2,15 @@
 {% block title %}Apps · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-  <div class="row">
-    <h1>Apps</h1>
-    <a class="evh-btn evh-btn--primary" href="/apps/new">New app</a>
-  </div>
-  {% if apps | length == 0 %}
-  <p class="evh-card">No apps yet. Create one from a Docker image.</p>
+<header class="page-h">
+  <div><p class="label"><a href="/projects">Projects</a> /</p><h1 class="page-title">All apps</h1></div>
+  <div class="page-actions"><a class="btn btn-primary" href="/apps/new">New app</a></div>
+</header>
+<div class="grid">
+  {% for app in apps %}
+  <a class="mtile" href="/apps/{{ app.slug }}"><span class="k">App</span><span class="name">{{ app.slug }}</span><span class="foot mono">{{ app.image }}</span></a>
   {% else %}
-  <ul class="stack">
-    {% for app in apps %}
-    <li class="evh-card"><a href="/apps/{{ app.slug }}">{{ app.slug }}</a> <code>{{ app.image }}</code></li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+  <div class="mtile mtile--full"><span class="k">No apps yet</span><span class="muted">Create one from a Docker image.</span></div>
+  {% endfor %}
+</div>
 {% endblock body %}

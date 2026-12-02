@@ -169,10 +169,17 @@ async fn show(
         .one(&ctx.db)
         .await?;
     let options = super::projects::options(&ctx, app.project_id).await?;
+    let engine = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
+        .ok_or_else(|| Error::string("engine missing"))?;
+    let status = crate::status::states(&ctx.db, engine.as_ref(), std::slice::from_ref(&app))
+        .await?
+        .remove(&app.id);
     format::render().view(
         &v,
         "apps/show.html",
-        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments, "project": project, "projects": options}),
+        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments, "project": project, "projects": options, "status": status}),
     )
 }
 

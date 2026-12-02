@@ -2,6 +2,7 @@ pub mod apps;
 pub mod deployments;
 pub mod projects;
 pub mod session;
+pub mod settings;
 
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;

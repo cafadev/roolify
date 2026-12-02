@@ -2,23 +2,23 @@
 {% block title %}New app · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-  <h1>New app</h1>
-  <form class="evh-card" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
-    {{ csrf_field() | safe }}
-    {% for f in fields %}
-    <label class="evh-field">
-      <span class="evh-field__label">{{ f.label }}</span>
-      <input class="evh-input" type="{{ f.type }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.error %} aria-invalid="true"{% endif %}>
-      {% if f.error %}<span class="evh-tag evh-tag--danger">{{ f.error }}</span>{% elif f.hint %}<span class="evh-muted">{{ f.hint }}</span>{% endif %}
-    </label>
-    {% endfor %}
-    <label class="evh-field">
-      <span class="evh-field__label">Project</span>
-      <select class="input" name="project_id"{% if project_error %} aria-invalid="true"{% endif %}>
-        {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
-      </select>
-      {% if project_error %}<span class="evh-tag evh-tag--danger">{{ project_error }}</span>{% endif %}
-    </label>
-    <button class="evh-btn evh-btn--primary" type="submit">Create app</button>
-  </form>
+<header class="page-h">
+  <div><p class="label"><a href="/projects">Projects</a> /</p><h1 class="page-title">New app</h1></div>
+</header>
+<form class="panel form" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Project</span>
+    <select class="input" name="project_id"{% if project_error %} aria-invalid="true"{% endif %}>
+      {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    {% if project_error %}<span class="err">{{ project_error }}</span>{% endif %}
+  </label>
+  {% for f in fields %}
+  <label class="field"><span>{{ f.label }}</span>
+    <input class="input" type="{{ f.type }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.error %} aria-invalid="true"{% endif %}>
+    {% if f.error %}<span class="err">{{ f.error }}</span>{% elif f.hint %}<span class="help">{{ f.hint }}</span>{% endif %}
+  </label>
+  {% endfor %}
+  <button class="btn btn-primary" type="submit">Create app</button>
+</form>
 {% endblock body %}

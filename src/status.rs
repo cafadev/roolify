@@ -94,13 +94,13 @@ pub struct Summary {
 /// Database failure.
 pub async fn summary(db: &DatabaseConnection, states: &HashMap<i64, AppStatus>) -> Result<Summary> {
     use sea_orm::PaginatorTrait;
-    let midnight = chrono::Utc::now()
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .unwrap_or_default()
-        .and_utc();
+    // SQLite stores created_at as "YYYY-MM-DD HH:MM:SS" in UTC; compare
+    // dates in SQL rather than against a bound timestamp in another format.
+    // ponytail: SQLite-specific; revisit with the Postgres move.
     let deploys_today = deployments::Entity::find()
-        .filter(deployments::Column::CreatedAt.gte(midnight))
+        .filter(sea_orm::sea_query::Expr::cust(
+            "date(created_at) = date('now')",
+        ))
         .count(db)
         .await?;
     Ok(Summary {

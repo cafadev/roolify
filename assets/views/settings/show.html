@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block title %}Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Panel</p><h1 class="page-title">Settings</h1>
+  <p class="page-sub">Read-only for now. They come from environment variables on the server: ROOLIFY_PANEL_DOMAIN, ROOLIFY_PUBLIC_IP and ROOLIFY_ACME_EMAIL.</p></div>
+</header>
+<div class="grid">
+  <div class="mtile mtile--wide"><span class="k">Panel domain</span><span class="v">{{ panel_domain }}</span><span class="foot">{% if has_panel_domain %}Served over HTTPS.{% else %}The panel answers on its sslip address only.{% endif %}</span></div>
+  <div class="mtile mtile--wide"><span class="k">Public IP</span><span class="v">{{ public_ip }}</span><span class="foot">Default app addresses are built from it on sslip.io.</span></div>
+  <div class="mtile mtile--wide"><span class="k">Certificate email</span><span class="v">{{ acme_email }}</span><span class="foot">Let's Encrypt writes here about expiring certificates.</span></div>
+  <div class="mtile"><span class="k">Health check limit</span><span class="v">{{ health_timeout_secs }} s</span></div>
+  <div class="mtile"><span class="k">Version</span><span class="v">{{ version }}</span></div>
+</div>
+{% endblock body %}
