@@ -5,6 +5,7 @@ mod deployments;
 mod fakes;
 mod ops;
 mod projects;
+mod services;
 mod session;
 mod settings;
 mod shell;

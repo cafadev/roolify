@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block title %}{{ template.name }} · New service · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% if project %}{% include "projects/_bar.html" %}{% endif %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p><h1 class="page-title">{{ template.name }}</h1>
+  <p class="page-sub">{{ template.slogan }}</p></div>
+</header>
+{% if not template.tested %}<p class="notice" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}
+<form class="panel form" method="post" action="/services" hx-post="/services" hx-target="main" hx-select="main" hx-swap="outerHTML">
+  {{ csrf_field() | safe }}
+  <input type="hidden" name="project_id" value="{{ form.project_id }}">
+  <input type="hidden" name="template" value="{{ template.name }}">
+  <label class="field"><span>Name</span>
+    <input class="input" name="slug" value="{{ form.slug }}"{% if errors.slug %} aria-invalid="true"{% endif %}>
+    {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Its address and container names start with this.</span>{% endif %}
+  </label>
+  <p class="help">Runs {% for s in services %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.{% if public %} The public address goes to <code>{{ public.service }}</code> on port {{ public.port }}.{% else %} It gets no public address.{% endif %}</p>
+  <button class="btn btn-primary" type="submit">Install {{ template.name }}</button>
+</form>
+{% endblock body %}

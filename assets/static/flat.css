@@ -310,3 +310,6 @@ select.input { appearance: none; cursor: pointer; }
 .check { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }
 .restore { display: inline-flex; gap: 6px; }
 .restore .input { width: 130px; height: 30px; }
+.search { display: flex; gap: 10px; align-items: end; margin-bottom: 18px; max-width: 560px; }
+.search .field { flex: 1; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

@@ -5,6 +5,7 @@ pub mod databases;
 pub mod deployments;
 pub mod hooks;
 pub mod projects;
+pub mod services;
 pub mod session;
 pub mod settings;
 

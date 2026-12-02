@@ -1,0 +1,6 @@
+<a class="mtile" href="/projects/{{ project.slug }}/services/new/{{ t.name }}">
+  <span class="k">{{ t.category | default(value="service") }}</span>
+  <span class="name">{{ t.name }}</span>
+  <span class="muted clamp">{{ t.slogan }}</span>
+  <span class="cap">{% if t.tested %}Tested{% else %}Untested{% endif %}</span>
+</a>
