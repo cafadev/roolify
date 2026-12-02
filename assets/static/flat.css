@@ -185,6 +185,9 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .mtile--down .k { color: color-mix(in srgb, var(--bad) 70%, var(--ink-3)); }
 .mtile--run .v, .mtile--run .name, .mtile--run .cap { color: var(--brand); }
 .mtile--down .v, .mtile--down .name, .mtile--down .cap { color: var(--bad); }
+.mtile--ok { background: color-mix(in srgb, var(--ok) 12%, var(--tile)); }
+.mtile--ok .k { color: color-mix(in srgb, var(--ok) 70%, var(--ink-3)); }
+.mtile--ok .v, .mtile--ok .name, .mtile--ok .cap { color: var(--ok); }
 /* An alert row says what, where, why and what to do. */
 .alert { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border-radius: var(--r-ctl); }
 .alert--down { background: color-mix(in srgb, var(--bad) 12%, var(--tile)); }
