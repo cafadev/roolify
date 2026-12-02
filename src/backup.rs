@@ -589,3 +589,64 @@ impl Dumper for CliDumper {
         docker(&["start", container], None, None).await
     }
 }
+
+/// What `restore_panel` puts back, and where.
+#[derive(Debug, Clone)]
+pub struct PanelRestore {
+    pub db_path: PathBuf,
+    pub data_dir: PathBuf,
+    /// The recovery key install.sh printed: base64 of secret.key.
+    pub recovery_key: String,
+    /// A backup id; the newest when `None`.
+    pub from: Option<String>,
+    /// The current database already holds apps.
+    pub has_data: bool,
+    pub force: bool,
+}
+
+/// Put a panel backup and the recovery key in place, on a stopped panel.
+/// Returns the backup id used.
+///
+/// # Errors
+/// A bad key, no such backup, a panel with data and no `force`, or I/O.
+pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
+    use base64::Engine as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(p.recovery_key.trim())
+        .ok()
+        .filter(|k| k.len() == 32)
+        .ok_or_else(|| Error::string("the recovery key must be base64 of 32 bytes"))?;
+    if p.has_data && !p.force {
+        return Err(Error::string(
+            "this panel already has apps; add force:true to replace its database",
+        ));
+    }
+    let id = match &p.from {
+        Some(id) => id.clone(),
+        None => op
+            .list("roolify/panel/")
+            .await
+            .map_err(|e| Error::string(&format!("list the bucket: {e}")))?
+            .into_iter()
+            .filter_map(|e| e.name().trim_end_matches('/').parse::<u64>().ok())
+            .max()
+            .ok_or_else(|| Error::string("no panel backup in this bucket"))?
+            .to_string(),
+    };
+    let staged = p.db_path.with_extension("restore");
+    download(op, &format!("roolify/panel/{id}/roolify.db"), &staged).await?;
+    for ext in ["db-wal", "db-shm"] {
+        let _ = tokio::fs::remove_file(p.db_path.with_extension(ext)).await;
+    }
+    tokio::fs::rename(&staged, &p.db_path).await?;
+    let key_path = p.data_dir.join("secret.key");
+    let _ = std::fs::remove_file(&key_path);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&key_path)?;
+    std::io::Write::write_all(&mut f, &key)?;
+    Ok(id)
+}

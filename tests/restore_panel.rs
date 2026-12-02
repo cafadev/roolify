@@ -1,0 +1,97 @@
+//! Restoring the panel on a fresh server from its S3 backup and recovery key.
+use base64::Engine as _;
+use roolify::backup::{self, PanelRestore};
+
+fn key_b64() -> String {
+    base64::engine::general_purpose::STANDARD.encode([7u8; 32])
+}
+
+async fn bucket() -> opendal::Operator {
+    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    op.write("roolify/panel/3/roolify.db", b"old".to_vec())
+        .await
+        .unwrap();
+    op.write("roolify/panel/12/roolify.db", b"newest".to_vec())
+        .await
+        .unwrap();
+    op.write("roolify/blog/40/dump", b"app".to_vec())
+        .await
+        .unwrap();
+    op
+}
+
+fn plan(dir: &std::path::Path) -> PanelRestore {
+    PanelRestore {
+        db_path: dir.join("roolify.db"),
+        data_dir: dir.to_path_buf(),
+        recovery_key: key_b64(),
+        from: None,
+        has_data: false,
+        force: false,
+    }
+}
+
+#[tokio::test]
+async fn restores_the_newest_panel_backup_and_the_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("roolify.db"), "fresh").unwrap();
+    std::fs::write(dir.path().join("roolify.db-wal"), "stale").unwrap();
+    let id = backup::restore_panel(&bucket().await, &plan(dir.path()))
+        .await
+        .unwrap();
+    assert_eq!(id, "12");
+    assert_eq!(
+        std::fs::read(dir.path().join("roolify.db")).unwrap(),
+        b"newest"
+    );
+    assert!(!dir.path().join("roolify.db-wal").exists());
+    let key = dir.path().join("secret.key");
+    assert_eq!(std::fs::read(&key).unwrap(), [7u8; 32]);
+    assert_eq!(
+        std::fs::metadata(&key).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[tokio::test]
+async fn a_chosen_backup_and_the_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let op = bucket().await;
+    let mut p = plan(dir.path());
+    p.from = Some("3".into());
+    assert_eq!(backup::restore_panel(&op, &p).await.unwrap(), "3");
+    assert_eq!(
+        std::fs::read(dir.path().join("roolify.db")).unwrap(),
+        b"old"
+    );
+
+    // A panel that already has apps is not overwritten unless forced.
+    p.has_data = true;
+    let err = backup::restore_panel(&op, &p)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("force:true"), "{err}");
+    p.force = true;
+    assert!(backup::restore_panel(&op, &p).await.is_ok());
+
+    let mut bad = plan(dir.path());
+    bad.recovery_key = "c2hvcnQ=".into();
+    let err = backup::restore_panel(&op, &bad)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("32 bytes"), "{err}");
+
+    let mut missing = plan(dir.path());
+    missing.from = Some("99".into());
+    assert!(backup::restore_panel(&op, &missing).await.is_err());
+
+    let empty = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    let err = backup::restore_panel(&empty, &plan(dir.path()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no panel backup"), "{err}");
+}

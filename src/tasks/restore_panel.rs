@@ -1,0 +1,94 @@
+//! `roolify task restore_panel endpoint:<url> region:<r> bucket:<b>
+//! access_key:<k> [from:<backup id>] [force:true]` puts the panel back from
+//! its S3 backup on a new server. The bucket secret and the recovery key
+//! come from ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY, never the command
+//! line, so they stay out of the process list and shell history. Stop the
+//! panel first: `systemctl stop roolify`.
+
+use loco_rs::prelude::*;
+use migration::MigratorTrait;
+use sea_orm::PaginatorTrait;
+
+use crate::{
+    backup::{self, PanelRestore},
+    models::_entities::apps,
+    settings::Settings,
+};
+
+pub struct RestorePanel;
+
+fn env(name: &str) -> Result<String> {
+    std::env::var(name).map_err(|_| Error::string(&format!("set {name} in the environment")))
+}
+
+/// The SQLite file behind a `sqlite://path?opts` URL.
+fn db_path(uri: &str) -> Option<std::path::PathBuf> {
+    let path = uri.strip_prefix("sqlite://")?.split('?').next()?;
+    (!path.is_empty()).then(|| path.into())
+}
+
+#[async_trait]
+impl Task for RestorePanel {
+    fn task(&self) -> TaskInfo {
+        TaskInfo {
+            name: "restore_panel".to_string(),
+            detail: "Restore the panel from S3. Usage: roolify task restore_panel endpoint:<url> region:<r> bucket:<b> access_key:<k> [from:<id>] [force:true]; secrets in ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY".to_string(),
+        }
+    }
+
+    async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
+        let arg = |n: &str| {
+            vars.cli_arg(n)
+                .map(ToString::to_string)
+                .map_err(|_| Error::string(&format!("{n}:<value> is required")))
+        };
+        if std::os::unix::net::UnixStream::connect(format!("{}/web.sock", crate::boot::RUN_DIR))
+            .is_ok()
+        {
+            return Err(Error::string(
+                "the panel is running; stop it first: systemctl stop roolify",
+            ));
+        }
+        let settings = Settings::from_ctx(ctx)?;
+        let target = crate::models::_entities::backup_targets::Model {
+            created_at: chrono::Utc::now().into(),
+            updated_at: chrono::Utc::now().into(),
+            id: 0,
+            endpoint: arg("endpoint")?,
+            region: vars
+                .cli_arg("region")
+                .map_or_else(|_| "us-east-1".into(), ToString::to_string),
+            bucket: arg("bucket")?,
+            access_key: arg("access_key")?,
+            secret_sealed: Vec::new(),
+        };
+        let op = backup::operator(&target, &env("ROOLIFY_S3_SECRET")?)?;
+        migration::Migrator::up(&ctx.db, None).await?;
+        let has_data = apps::Entity::find().count(&ctx.db).await? > 0;
+        let db_path = db_path(&ctx.config.database.uri)
+            .unwrap_or_else(|| settings.data_dir.join("roolify.db"));
+        let plan = PanelRestore {
+            db_path,
+            data_dir: settings.data_dir.clone(),
+            recovery_key: env("ROOLIFY_RECOVERY_KEY")?,
+            from: vars.cli_arg("from").ok().map(ToString::to_string),
+            has_data,
+            force: vars.cli_arg("force").is_ok_and(|f| f == "true"),
+        };
+        let id = backup::restore_panel(&op, &plan).await?;
+        println!("restored panel backup {id}; start the panel: systemctl start roolify");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn db_path_reads_sqlite_urls() {
+        assert_eq!(
+            super::db_path("sqlite:///var/lib/roolify/roolify.db?mode=rwc"),
+            Some("/var/lib/roolify/roolify.db".into())
+        );
+        assert_eq!(super::db_path("postgres://x"), None);
+    }
+}
