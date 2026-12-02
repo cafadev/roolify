@@ -2,6 +2,7 @@
 //! is read twice from the terminal, or from `ROOLIFY_ADMIN_PASSWORD` (CI).
 
 use loco_rs::prelude::*;
+use migration::MigratorTrait;
 use sea_orm::PaginatorTrait;
 
 use crate::models::{_entities::users as users_entity, users};
@@ -37,6 +38,9 @@ impl Task for CreateAdmin {
         let email = vars
             .cli_arg("email")
             .map_err(|_| Error::string("email is required: create_admin email:<email>"))?;
+        // Install runs this before the panel's first start, and tasks do not
+        // auto-migrate: bring the schema up first. Idempotent.
+        migration::Migrator::up(&ctx.db, None).await?;
         if users_entity::Entity::find().count(&ctx.db).await? > 0 {
             return Err(Error::string("an admin already exists"));
         }
