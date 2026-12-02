@@ -325,34 +325,8 @@ pub async fn recent(ctx: &AppContext, app_id: i64) -> Result<Vec<serde_json::Val
         .collect())
 }
 
-/// Every deploy, newest first, with its app.
-async fn index(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
-) -> Result<Response> {
-    use sea_orm::QuerySelect;
-    let rows = deployments::Entity::find()
-        .find_also_related(apps::Entity)
-        .order_by_desc(deployments::Column::Id)
-        .limit(50)
-        .all(&ctx.db)
-        .await?;
-    let list: Vec<_> = rows
-        .into_iter()
-        .map(|(d, a)| {
-            serde_json::json!({
-                "id": d.id, "status": d.status, "image": d.image, "step": d.step,
-                "app": a.map(|a| a.slug),
-                "created_at": d.created_at.format("%Y-%m-%d %H:%M").to_string(),
-            })
-        })
-        .collect();
-    format::render().view(&v, "deployments/index.html", data!({"deployments": list}))
-}
-
 pub fn routes() -> Routes {
     Routes::new()
-        .add("/deployments", get(index))
         .add("/apps/{slug}/deploy", post(deploy))
         .add("/apps/{slug}/delete", post(delete_app))
         .add("/deployments/{id}", get(show))

@@ -337,22 +337,10 @@ async fn stream_sends_step_tiles_on_step_change() {
 
 #[tokio::test]
 #[serial]
-async fn deployments_lists_newest_first() {
+async fn removed_deployments_index_is_gone() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
-        let app = blog(&ctx).await;
-        deployment(&ctx, app.id, "succeeded", &[]).await;
-        deployment(&ctx, app.id, "failed", &[]).await;
-        let page = server.get("/deployments").await;
-        page.assert_status_ok();
-        let body = page.text();
-        assert!(body.contains("aria-current=\"page\" href=\"/deployments\""));
-        let (two, one) = (
-            body.find("href=\"/deployments/2\"").unwrap(),
-            body.find("href=\"/deployments/1\"").unwrap(),
-        );
-        assert!(two < one, "newest first");
-        assert!(body.contains("status-failed") && body.contains("href=\"/apps/blog\""));
+        server.get("/deployments").await.assert_status_not_found();
     })
     .await;
 }

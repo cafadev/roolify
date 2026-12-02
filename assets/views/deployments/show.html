@@ -1,10 +1,10 @@
 {% extends "layout.html" %}
 {% block title %}Deploy #{{ d.id }} · {{ app.slug }} · Roolify{% endblock title %}
-{% block nav_deployments %}class="on" aria-current="page"{% endblock nav_deployments %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
 <header class="page-h">
   <div>
-    <p class="label"><a href="/deployments">Deployments</a> / <a href="/apps/{{ app.slug }}">{{ app.slug }}</a></p>
+    <p class="label"><a href="/apps/{{ app.slug }}">{{ app.slug }}</a> / <a href="/apps/{{ app.slug }}/deployments">Deployments</a></p>
     <h1 class="page-title">Deploy #{{ d.id }}</h1>
     <p class="page-sub"><code>{{ d.image }}</code></p>
   </div>
