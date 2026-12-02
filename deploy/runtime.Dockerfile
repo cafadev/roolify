@@ -1,5 +1,5 @@
 # What the panel needs on its host to build apps from Git: git and ssh to
-# clone, the docker CLI with buildx to build, and railpack for repos
+# clone, the docker CLI with buildx to build and compose to run Compose apps, and railpack for repos
 # without a Dockerfile. The install script puts the same tools on a droplet;
 # the dev stack runs the panel in this image.
 FROM debian:12-slim
@@ -16,7 +16,7 @@ RUN set -eux; \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
       > /etc/apt/sources.list.d/docker.list; \
     apt-get update; \
-    apt-get install -y --no-install-recommends docker-ce-cli docker-buildx-plugin; \
+    apt-get install -y --no-install-recommends docker-ce-cli docker-buildx-plugin docker-compose-plugin; \
     case "$(uname -m)" in \
       aarch64) arch=arm64; sum="$RAILPACK_SHA256_ARM64" ;; \
       x86_64) arch=x86_64; sum="$RAILPACK_SHA256_X86_64" ;; \
