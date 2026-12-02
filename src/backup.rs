@@ -326,6 +326,22 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
     let saved = done.update(&ctx.db).await?;
     if saved.status == "done" {
         prune(ctx, &op, job).await?;
+    } else {
+        let settings = crate::settings::Settings::from_ctx(ctx)?;
+        let page = app.as_ref().map_or_else(
+            || "/settings".to_string(),
+            |a| format!("/apps/{}/settings", a.slug),
+        );
+        crate::notify::notify(
+            ctx,
+            crate::notify::Message {
+                event: crate::notify::Event::BackupFailed,
+                title: format!("Backup of {folder} failed"),
+                text: saved.error.clone().unwrap_or_default(),
+                url: crate::notify::panel_url(&settings).map(|u| format!("{u}{page}")),
+            },
+        )
+        .await;
     }
     Ok(saved)
 }

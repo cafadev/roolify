@@ -568,3 +568,51 @@ async fn redis_checks_its_password_and_keeps_an_append_only_file() {
         "{cmd}"
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn deploy_results_reach_the_channels() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+
+    // A success is not sent to a channel that did not ask for successes.
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert!(fake.sent().is_empty());
+
+    w.engine.fail_run("boom");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.sent(),
+        vec![("webhook".into(), "deploy.failed".into())]
+    );
+
+    // A channel that hangs does not keep the deploy from finishing.
+    fake.slow(std::time::Duration::from_secs(60));
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let started = std::time::Instant::now();
+    let mut deps = Deps::from_ctx(&w.ctx).unwrap();
+    deps.notifier = Arc::new(fake.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(15), deploy::run(&deps, id))
+        .await
+        .expect("the deploy waited on a hung channel")
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    assert_eq!(deployment(&w.ctx, id).await.status, "failed");
+}

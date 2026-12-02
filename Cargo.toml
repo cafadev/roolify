@@ -45,6 +45,10 @@ futures-util = "0.3.34"
 rpassword = "7"
 serde_yaml_ng = "0.10"
 # statvfs for the host disk gauge; already in the tree through tempfile.
+# Notifications: reqwest is already in the tree through opendal; lettre
+# sends email over SMTP with the same rustls provider.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 # Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
 opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory"] }

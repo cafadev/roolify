@@ -1,0 +1,467 @@
+//! Tell the admin about deploys, alerts and failed backups through email,
+//! a webhook, Discord, Telegram or Slack. Delivery never fails the caller:
+//! each channel gets 10 s, and an error is stored on the channel.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use loco_rs::{app::AppContext, Error, Result};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, QueryOrder};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{models::_entities::notify_channels, models::FieldError, secrets::SecretKey};
+
+pub const TIMEOUT: Duration = Duration::from_secs(10);
+const DISCORD_MAX: usize = 2000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tls {
+    /// Plain connection upgraded with STARTTLS, usually port 587.
+    Starttls,
+    /// TLS from the first byte, usually port 465.
+    Tls,
+    /// No encryption, for a relay on a private network.
+    None,
+}
+
+/// Where a channel sends. Stored sealed: URLs and tokens are secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ChannelConfig {
+    Webhook {
+        url: String,
+    },
+    Slack {
+        url: String,
+    },
+    Discord {
+        url: String,
+    },
+    Telegram {
+        token: String,
+        chat_id: String,
+    },
+    Email {
+        host: String,
+        port: u16,
+        tls: Tls,
+        username: String,
+        password: String,
+        from: String,
+        to: String,
+    },
+}
+
+impl ChannelConfig {
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Webhook { .. } => "webhook",
+            Self::Slack { .. } => "slack",
+            Self::Discord { .. } => "discord",
+            Self::Telegram { .. } => "telegram",
+            Self::Email { .. } => "email",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Event {
+    DeploySucceeded,
+    DeployFailed,
+    AlertOpened,
+    AlertResolved,
+    BackupFailed,
+    Test,
+}
+
+impl Event {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DeploySucceeded => "deploy.succeeded",
+            Self::DeployFailed => "deploy.failed",
+            Self::AlertOpened => "alert.opened",
+            Self::AlertResolved => "alert.resolved",
+            Self::BackupFailed => "backup.failed",
+            Self::Test => "test",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub event: Event,
+    pub title: String,
+    pub text: String,
+    /// A panel page about it, when the panel has an address.
+    pub url: Option<String>,
+}
+
+impl Message {
+    fn lines(&self) -> String {
+        let mut s = format!("{}\n{}", self.title, self.text);
+        if let Some(u) = &self.url {
+            s.push('\n');
+            s.push_str(u);
+        }
+        s
+    }
+}
+
+/// The URL and JSON body for a chat or webhook channel; `None` for email.
+#[must_use]
+pub fn http_request(c: &ChannelConfig, m: &Message) -> Option<(String, serde_json::Value)> {
+    match c {
+        ChannelConfig::Webhook { url } => Some((
+            url.clone(),
+            json!({"event": m.event.as_str(), "title": m.title, "text": m.text, "url": m.url}),
+        )),
+        ChannelConfig::Slack { url } => Some((url.clone(), json!({"text": m.lines()}))),
+        ChannelConfig::Discord { url } => {
+            let text: String = m.lines().chars().take(DISCORD_MAX).collect();
+            Some((url.clone(), json!({"content": text})))
+        }
+        ChannelConfig::Telegram { token, chat_id } => Some((
+            format!("https://api.telegram.org/bot{token}/sendMessage"),
+            json!({"chat_id": chat_id, "text": m.lines(), "disable_web_page_preview": true}),
+        )),
+        ChannelConfig::Email { .. } => None,
+    }
+}
+
+#[async_trait]
+pub trait Notifier: Send + Sync {
+    /// # Errors
+    /// When the channel refuses the message. The text must not hold secrets.
+    async fn deliver(&self, c: &ChannelConfig, m: &Message) -> Result<()>;
+}
+
+/// Sends for real: HTTP for chats and webhooks, SMTP for email.
+pub struct LiveNotifier {
+    http: reqwest::Client,
+}
+
+impl LiveNotifier {
+    /// # Errors
+    /// When the TLS backend cannot start.
+    pub fn new() -> Result<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(TIMEOUT)
+            .user_agent(concat!("roolify/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| Error::string(&e.without_url().to_string()))?;
+        Ok(Self { http })
+    }
+}
+
+#[async_trait]
+impl Notifier for LiveNotifier {
+    async fn deliver(&self, c: &ChannelConfig, m: &Message) -> Result<()> {
+        if let Some((url, body)) = http_request(c, m) {
+            // reqwest errors carry the URL, which may hold a token.
+            let res = self
+                .http
+                .post(url)
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .send()
+                .await
+                .map_err(|e| Error::string(&e.without_url().to_string()))?;
+            if !res.status().is_success() {
+                return Err(Error::string(&format!("HTTP {}", res.status().as_u16())));
+            }
+            return Ok(());
+        }
+        if let ChannelConfig::Email {
+            host,
+            port,
+            tls,
+            username,
+            password,
+            from,
+            to,
+        } = c
+        {
+            email(host, *port, *tls, username, password, from, to, m).await?;
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn email(
+    host: &str,
+    port: u16,
+    tls: Tls,
+    username: &str,
+    password: &str,
+    from: &str,
+    to: &str,
+    m: &Message,
+) -> Result<()> {
+    use lettre::{
+        transport::smtp::authentication::Credentials, AsyncSmtpTransport, AsyncTransport,
+        Tokio1Executor,
+    };
+    let err = |e: &dyn std::fmt::Display| Error::string(&e.to_string());
+    let msg = lettre::Message::builder()
+        .from(from.parse().map_err(|e| err(&e))?)
+        .to(to.parse().map_err(|e| err(&e))?)
+        .subject(&m.title)
+        .body(m.lines())
+        .map_err(|e| err(&e))?;
+    let builder = match tls {
+        Tls::Starttls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
+        Tls::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
+        Tls::None => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(
+            host,
+        )),
+    }
+    .map_err(|e| err(&e))?
+    .port(port)
+    .timeout(Some(TIMEOUT));
+    let builder = if username.is_empty() {
+        builder
+    } else {
+        builder.credentials(Credentials::new(username.into(), password.into()))
+    };
+    builder.build().send(msg).await.map_err(|e| err(&e))?;
+    Ok(())
+}
+
+/// # Errors
+/// Database failure.
+pub async fn create(
+    db: &DatabaseConnection,
+    key: &SecretKey,
+    name: &str,
+    config: &ChannelConfig,
+    deploy_success: bool,
+) -> Result<notify_channels::Model> {
+    let sealed =
+        key.seal(&serde_json::to_string(config).map_err(|e| Error::string(&e.to_string()))?);
+    Ok(notify_channels::ActiveModel {
+        kind: Set(config.kind().into()),
+        name: Set(name.into()),
+        config_sealed: Set(sealed),
+        deploy_success: Set(deploy_success),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?)
+}
+
+/// # Errors
+/// Database failure.
+pub async fn list(db: &DatabaseConnection) -> Result<Vec<notify_channels::Model>> {
+    Ok(notify_channels::Entity::find()
+        .order_by_asc(notify_channels::Column::Id)
+        .all(db)
+        .await?)
+}
+
+/// Deliver to one channel and record the outcome on it. Returns the error
+/// text when it failed.
+///
+/// # Errors
+/// Database failure only.
+pub async fn send_one(
+    db: &DatabaseConnection,
+    key: &SecretKey,
+    notifier: &dyn Notifier,
+    channel: &notify_channels::Model,
+    m: &Message,
+    within: Duration,
+) -> Result<Option<String>> {
+    let config: Option<ChannelConfig> = key
+        .open(&channel.config_sealed)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let outcome = match config {
+        None => Err("the stored settings cannot be read".to_string()),
+        Some(c) => match tokio::time::timeout(within, notifier.deliver(&c, m)).await {
+            Err(_) => Err("timed out".to_string()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Ok(Ok(())) => Ok(()),
+        },
+    };
+    let mut row: notify_channels::ActiveModel = channel.clone().into();
+    let error = outcome.err();
+    if error.is_none() {
+        row.last_sent_at = Set(Some(chrono::Utc::now().into()));
+    }
+    row.last_error = Set(error.clone());
+    row.update(db).await?;
+    Ok(error)
+}
+
+/// Send `m` to every channel that takes its event, all at once.
+///
+/// # Errors
+/// Database failure only; a channel's failure is stored on it.
+pub async fn send(
+    db: &DatabaseConnection,
+    key: &SecretKey,
+    notifier: &dyn Notifier,
+    m: &Message,
+) -> Result<()> {
+    send_within(db, key, notifier, m, TIMEOUT).await
+}
+
+/// [`send`] with a chosen per-channel limit.
+///
+/// # Errors
+/// Database failure only.
+pub async fn send_within(
+    db: &DatabaseConnection,
+    key: &SecretKey,
+    notifier: &dyn Notifier,
+    m: &Message,
+    within: Duration,
+) -> Result<()> {
+    let channels: Vec<_> = list(db)
+        .await?
+        .into_iter()
+        .filter(|c| m.event != Event::DeploySucceeded || c.deploy_success)
+        .collect();
+    let sends = channels
+        .iter()
+        .map(|c| send_one(db, key, notifier, c, m, within));
+    for r in futures_util::future::join_all(sends).await {
+        r?;
+    }
+    Ok(())
+}
+
+/// Send from anywhere with an `AppContext`; failures only reach the log.
+pub async fn notify(ctx: &AppContext, m: Message) {
+    let (Some(key), Some(notifier)) = (
+        ctx.shared_store.get::<SecretKey>(),
+        ctx.shared_store.get::<std::sync::Arc<dyn Notifier>>(),
+    ) else {
+        tracing::warn!("notifier missing from the shared store");
+        return;
+    };
+    if let Err(e) = send(&ctx.db, &key, notifier.as_ref(), &m).await {
+        tracing::warn!(error = %e, "could not record a notification");
+    }
+}
+
+/// The panel's own address, for links in messages.
+#[must_use]
+pub fn panel_url(s: &crate::settings::Settings) -> Option<String> {
+    s.panel_domain.as_ref().map_or_else(
+        || {
+            s.public_ip
+                .map(|ip| format!("http://{}", crate::proxy::sslip_host(None, ip)))
+        },
+        |d| Some(format!("https://{d}")),
+    )
+}
+
+/// The add-channel form; every kind's fields arrive, only one kind's count.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelForm {
+    pub kind: String,
+    pub name: String,
+    pub url: String,
+    pub token: String,
+    pub chat_id: String,
+    pub host: String,
+    pub port: String,
+    pub tls: String,
+    pub username: String,
+    pub password: String,
+    pub from: String,
+    pub to: String,
+    pub deploy_success: Option<String>,
+}
+
+fn web_url(raw: &str, allow_http: bool) -> Result<String, FieldError> {
+    let u = reqwest::Url::parse(raw.trim()).map_err(|_| FieldError("Enter a full URL."))?;
+    match u.scheme() {
+        "https" => Ok(u.to_string()),
+        "http" if allow_http => Ok(u.to_string()),
+        _ if allow_http => Err(FieldError("The URL must start with https:// or http://.")),
+        _ => Err(FieldError("The URL must start with https://.")),
+    }
+}
+
+impl ChannelForm {
+    /// # Errors
+    /// The first field that does not fit the chosen kind.
+    pub fn parse(&self) -> Result<(String, ChannelConfig), FieldError> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err(FieldError("Give the channel a name."));
+        }
+        let config = match self.kind.as_str() {
+            "webhook" => ChannelConfig::Webhook {
+                url: web_url(&self.url, true)?,
+            },
+            "slack" => ChannelConfig::Slack {
+                url: web_url(&self.url, false)?,
+            },
+            "discord" => ChannelConfig::Discord {
+                url: web_url(&self.url, false)?,
+            },
+            "telegram" => {
+                let token = self.token.trim();
+                let ok = token.split_once(':').is_some_and(|(id, rest)| {
+                    !id.is_empty()
+                        && id.chars().all(|c| c.is_ascii_digit())
+                        && !rest.is_empty()
+                        && rest
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                });
+                if !ok {
+                    return Err(FieldError("The bot token looks like 123456:ABC-def."));
+                }
+                let chat_id = self.chat_id.trim();
+                if chat_id.is_empty() {
+                    return Err(FieldError("Enter the chat ID."));
+                }
+                ChannelConfig::Telegram {
+                    token: token.into(),
+                    chat_id: chat_id.into(),
+                }
+            }
+            "email" => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(FieldError("Enter the SMTP host."));
+                }
+                let port = match self.port.trim() {
+                    "" => 587,
+                    p => p.parse().map_err(|_| FieldError("The port is a number."))?,
+                };
+                let tls = match self.tls.as_str() {
+                    "tls" => Tls::Tls,
+                    "none" => Tls::None,
+                    _ => Tls::Starttls,
+                };
+                for addr in [&self.from, &self.to] {
+                    addr.trim()
+                        .parse::<lettre::message::Mailbox>()
+                        .map_err(|_| FieldError("From and To must be email addresses."))?;
+                }
+                ChannelConfig::Email {
+                    host: host.into(),
+                    port,
+                    tls,
+                    username: self.username.trim().into(),
+                    password: self.password.clone(),
+                    from: self.from.trim().into(),
+                    to: self.to.trim().into(),
+                }
+            }
+            _ => return Err(FieldError("Pick a kind of channel.")),
+        };
+        Ok((name.into(), config))
+    }
+}

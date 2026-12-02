@@ -165,3 +165,59 @@ async fn saves_alert_thresholds() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn channels_are_added_tested_and_deleted_without_showing_secrets() {
+    use roolify::notify::Notifier;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let fake = super::fakes::fake_notifier::FakeNotifier::default();
+        ctx.shared_store
+            .insert::<std::sync::Arc<dyn Notifier>>(std::sync::Arc::new(fake.clone()));
+        let t = signed_in(&mut server, &ctx).await;
+        let token = "123456:SECRET-token_value";
+        server
+            .post("/settings/channels")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("kind", "telegram"),
+                ("name", "Ops chat"),
+                ("token", token),
+                ("chat_id", "-100"),
+                ("url", ""),
+            ])
+            .await
+            .assert_status_see_other();
+        let page = server.get("/settings/alerts").await.text();
+        assert!(page.contains("Ops chat"));
+        assert!(!page.contains(token));
+
+        let bad = server
+            .post("/settings/channels")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("kind", "slack"),
+                ("name", "Slack"),
+                ("url", "http://hooks.slack.com/x"),
+            ])
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("must start with https://"));
+
+        let c = roolify::notify::list(&ctx.db).await.unwrap().remove(0);
+        let sent = server
+            .post(&format!("/settings/channels/{}/test", c.id))
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert!(sent.text().contains("Sent a test message to Ops chat."));
+        assert_eq!(fake.sent(), vec![("telegram".into(), "test".into())]);
+
+        server
+            .post(&format!("/settings/channels/{}/delete", c.id))
+            .form(&[("authenticity_token", t.as_str())])
+            .await
+            .assert_status_see_other();
+        assert!(roolify::notify::list(&ctx.db).await.unwrap().is_empty());
+    })
+    .await;
+}

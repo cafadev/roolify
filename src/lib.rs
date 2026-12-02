@@ -15,6 +15,7 @@ pub mod lockout;
 pub mod loghub;
 pub mod metrics;
 pub mod models;
+pub mod notify;
 pub mod proxy;
 pub mod secrets;
 pub mod settings;

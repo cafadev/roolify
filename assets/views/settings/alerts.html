@@ -23,5 +23,55 @@
     </div>
     <button class="btn btn-primary" type="submit">Save thresholds</button>
   </form>
+  <p class="label mtile--full">Channels</p>
+  <p class="help mtile--full">Every channel hears about failed deploys, alerts that open or close, and failed backups. Successful deploys only reach the channels that ask for them.</p>
+  {% for row in channels %}{% set c = row.c %}
+  <div class="mtile mtile--wide{% if c.last_error %} mtile--down{% endif %}">
+    <span class="k">{{ c.kind }}</span>
+    <span class="name">{{ c.name }}</span>
+    <span class="muted">{% if c.deploy_success %}All deploys{% else %}Failed deploys only{% endif %}</span>
+    <span class="foot">{% if c.last_error %}Last try failed: {{ c.last_error }}{% elif c.last_sent_at %}Last sent {{ row.sent }} UTC{% else %}Nothing sent yet{% endif %}</span>
+    <div class="acts">
+      <form method="post" action="/settings/channels/{{ c.id }}/test">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send a test</button></form>
+      <form method="post" action="/settings/channels/{{ c.id }}/delete" hx-post="/settings/channels/{{ c.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the channel {{ c.name }}?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
+    </div>
+  </div>
+  {% else %}
+  <div class="mtile mtile--wide"><span class="k">Channels</span><span class="v">None yet</span><span class="foot">Add one below to hear about problems.</span></div>
+  {% endfor %}
+  <form class="mtile mtile--full form chan" method="post" action="/settings/channels">
+    <span class="k">Add a channel</span>
+    {{ csrf_field() | safe }}
+    <div class="cols">
+      <label class="field"><span>Kind</span>
+        <select class="input" name="kind">
+          <option value="email">Email (SMTP)</option>
+          <option value="webhook">Webhook</option>
+          <option value="discord">Discord</option>
+          <option value="telegram">Telegram</option>
+          <option value="slack">Slack</option>
+        </select>
+      </label>
+      <label class="field"><span>Name</span><input class="input" name="name" placeholder="Ops chat"></label>
+    </div>
+    <div class="cols k-url">
+      <label class="field"><span>Webhook URL</span><input class="input" name="url" type="url" autocomplete="off" placeholder="https://"></label>
+    </div>
+    <div class="cols k-telegram">
+      <label class="field"><span>Bot token</span><input class="input" name="token" autocomplete="off" placeholder="123456:ABC-def"></label>
+      <label class="field"><span>Chat ID</span><input class="input" name="chat_id" placeholder="-1001234567890"></label>
+    </div>
+    <div class="cols k-email">
+      <label class="field"><span>SMTP host</span><input class="input" name="host" placeholder="smtp.example.com"></label>
+      <label class="field"><span>Port</span><input class="input" name="port" inputmode="numeric" placeholder="587"></label>
+      <label class="field"><span>Encryption</span><select class="input" name="tls"><option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="none">None</option></select></label>
+      <label class="field"><span>Username</span><input class="input" name="username" autocomplete="off"></label>
+      <label class="field"><span>Password</span><input class="input" type="password" name="password" autocomplete="new-password"></label>
+      <label class="field"><span>From</span><input class="input" name="from" type="email" placeholder="roolify@example.com"></label>
+      <label class="field"><span>To</span><input class="input" name="to" type="email" placeholder="you@example.com"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="deploy_success" value="on"> Also send successful deploys</label>
+    <button class="btn btn-primary" type="submit">Add channel</button>
+  </form>
 </div>
 {% endblock body %}

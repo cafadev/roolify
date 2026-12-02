@@ -1,5 +1,8 @@
 mod apps;
 mod deployments;
+/// The fakes shared with the other test binaries.
+#[path = "../support/mod.rs"]
+mod fakes;
 mod ops;
 mod projects;
 mod session;

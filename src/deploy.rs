@@ -44,6 +44,7 @@ pub struct Deps {
     pub key: SecretKey,
     pub hub: LogHub,
     pub settings: Settings,
+    pub notifier: Arc<dyn crate::notify::Notifier>,
 }
 
 impl Deps {
@@ -65,6 +66,7 @@ impl Deps {
             key: get(ctx, "secret key")?,
             hub: get(ctx, "log hub")?,
             settings: get(ctx, "settings")?,
+            notifier: get(ctx, "notifier")?,
         })
     }
 }
@@ -221,7 +223,32 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
         }
     };
     deps.hub.publish(id, LogEvent::Status(status));
+    announce(deps, &app, id, status).await;
     Ok(())
+}
+
+/// Tell the channels how a deploy ended. Never fails the deploy.
+async fn announce(deps: &Deps, app: &apps::Model, id: i64, status: Status) {
+    let d = deployments::Entity::find_by_id(id).one(&deps.db).await;
+    let Ok(Some(d)) = d else { return };
+    let (event, word) = match status {
+        Status::Succeeded => (crate::notify::Event::DeploySucceeded, "succeeded"),
+        _ => (crate::notify::Event::DeployFailed, "failed"),
+    };
+    let text = match (status, &d.error, &d.commit_sha) {
+        (Status::Succeeded, _, Some(sha)) => format!("Commit {}", &sha[..sha.len().min(7)]),
+        (Status::Succeeded, _, None) => format!("Image {}", d.image),
+        (_, err, _) => err.clone().unwrap_or_default().chars().take(500).collect(),
+    };
+    let m = crate::notify::Message {
+        event,
+        title: format!("Deploy #{id} of {} {word}", app.slug),
+        text,
+        url: crate::notify::panel_url(&deps.settings).map(|u| format!("{u}/deployments/{id}")),
+    };
+    if let Err(e) = crate::notify::send(&deps.db, &deps.key, deps.notifier.as_ref(), &m).await {
+        tracing::warn!(error = %e, "could not record a deploy notification");
+    }
 }
 
 /// Undo what a failed deploy left behind, then record the failure. Only

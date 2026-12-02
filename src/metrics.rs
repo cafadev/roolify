@@ -278,7 +278,8 @@ async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
         .await?;
     prune(&ctx.db, at).await?;
     for t in crate::alerts::evaluate(&ctx.db, at).await? {
-        tracing::info!(?t, "alert");
+        let m = crate::alerts::message(&ctx.db, &deps.settings, &t).await?;
+        crate::notify::send(&ctx.db, &deps.key, deps.notifier.as_ref(), &m).await?;
     }
     Ok(())
 }

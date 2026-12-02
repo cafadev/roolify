@@ -91,6 +91,9 @@ impl Hooks for App {
             admin_socket: ADMIN_SOCKET.into(),
         });
         ctx.shared_store.insert(proxy);
+        let notifier: Arc<dyn crate::notify::Notifier> =
+            Arc::new(crate::notify::LiveNotifier::new()?);
+        ctx.shared_store.insert(notifier);
         Ok(ctx)
     }
 

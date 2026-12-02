@@ -208,3 +208,40 @@ pub async fn open(db: &DatabaseConnection) -> Result<Vec<Open>> {
         })
         .collect())
 }
+
+/// What the channels hear about a transition.
+///
+/// # Errors
+/// Database failure.
+pub async fn message(
+    db: &DatabaseConnection,
+    settings: &crate::settings::Settings,
+    t: &Transition,
+) -> Result<crate::notify::Message> {
+    let slug = match t.app_id {
+        Some(id) => apps::Entity::find_by_id(id).one(db).await?.map(|a| a.slug),
+        None => None,
+    };
+    let who = slug.clone().unwrap_or_else(|| "Server".into());
+    let what = label(&t.metric);
+    let (event, title, text) = if t.opened {
+        (
+            crate::notify::Event::AlertOpened,
+            format!("{who}: {what} at {:.0} %", t.value),
+            format!("Over {:.0} % for 5 minutes.", t.threshold),
+        )
+    } else {
+        (
+            crate::notify::Event::AlertResolved,
+            format!("{who}: {what} back to {:.0} %", t.value),
+            format!("Under {:.0} % again.", t.threshold),
+        )
+    };
+    let page = slug.map_or_else(|| "/projects".to_string(), |s| format!("/apps/{s}"));
+    Ok(crate::notify::Message {
+        event,
+        title,
+        text,
+        url: crate::notify::panel_url(settings).map(|u| format!("{u}{page}")),
+    })
+}

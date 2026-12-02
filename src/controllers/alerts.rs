@@ -4,7 +4,14 @@ use axum::http::StatusCode;
 use loco_rs::prelude::*;
 use serde::Deserialize;
 
-use crate::views::Views;
+use std::sync::Arc;
+
+use crate::{
+    models::_entities::notify_channels,
+    notify::{ChannelForm, Event, Message, Notifier},
+    secrets::SecretKey,
+    views::Views,
+};
 
 /// The Alerts settings page, with an optional notice.
 ///
@@ -17,10 +24,20 @@ pub async fn page(
     status: StatusCode,
 ) -> Result<Response> {
     let rules = crate::alerts::rules(&ctx.db).await?;
+    let channels: Vec<_> = crate::notify::list(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|c| {
+            let sent = c
+                .last_sent_at
+                .map(|t| t.format("%Y-%m-%d %H:%M").to_string());
+            serde_json::json!({"c": c, "sent": sent})
+        })
+        .collect();
     let html = format::render().view(
         v,
         "settings/alerts.html",
-        data!({"section": "alerts", "rules": rules, "notice": notice}),
+        data!({"section": "alerts", "rules": rules, "channels": channels, "notice": notice}),
     )?;
     Ok((status, html).into_response())
 }
@@ -75,8 +92,78 @@ async fn save(
     format::redirect("/settings/alerts")
 }
 
+fn key(ctx: &AppContext) -> Result<SecretKey> {
+    ctx.shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))
+}
+
+async fn add_channel(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Form(f): Form<ChannelForm>,
+) -> Result<Response> {
+    match f.parse() {
+        Err(e) => page(&ctx, &v, Some(e.0), StatusCode::UNPROCESSABLE_ENTITY).await,
+        Ok((name, config)) => {
+            let on = f.deploy_success.is_some();
+            crate::notify::create(&ctx.db, &key(&ctx)?, &name, &config, on).await?;
+            format::redirect("/settings/alerts")
+        }
+    }
+}
+
+async fn channel(ctx: &AppContext, id: i64) -> Result<notify_channels::Model> {
+    notify_channels::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+async fn test_channel(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let c = channel(&ctx, id).await?;
+    let notifier = ctx
+        .shared_store
+        .get::<Arc<dyn Notifier>>()
+        .ok_or_else(|| Error::string("notifier missing"))?;
+    let m = Message {
+        event: Event::Test,
+        title: "Test from Roolify".into(),
+        text: format!("The channel {} works.", c.name),
+        url: None,
+    };
+    let err = crate::notify::send_one(
+        &ctx.db,
+        &key(&ctx)?,
+        notifier.as_ref(),
+        &c,
+        &m,
+        crate::notify::TIMEOUT,
+    )
+    .await?;
+    let notice = err.map_or_else(
+        || format!("Sent a test message to {}.", c.name),
+        |e| format!("{} did not take the test message: {e}", c.name),
+    );
+    page(&ctx, &v, Some(&notice), StatusCode::OK).await
+}
+
+async fn delete_channel(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+    notify_channels::Entity::delete_by_id(id)
+        .exec(&ctx.db)
+        .await?;
+    format::redirect("/settings/alerts")
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/alerts", get(show))
         .add("/settings/alerts", post(save))
+        .add("/settings/channels", post(add_channel))
+        .add("/settings/channels/{id}/test", post(test_channel))
+        .add("/settings/channels/{id}/delete", post(delete_channel))
 }

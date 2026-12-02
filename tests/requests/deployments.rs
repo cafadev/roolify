@@ -1,5 +1,4 @@
-#[path = "../support/mod.rs"]
-mod support;
+use super::fakes as support;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 

@@ -304,6 +304,9 @@ select.input { appearance: none; cursor: pointer; }
 .row-acts form { margin: 0; }
 .sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
 .sched .input { width: auto; }
+.chan .k-url, .chan .k-telegram, .chan .k-email { display: none; }
+.chan:has(option[value="webhook"]:checked) .k-url, .chan:has(option[value="discord"]:checked) .k-url, .chan:has(option[value="slack"]:checked) .k-url, .chan:has(option[value="telegram"]:checked) .k-telegram, .chan:has(option[value="email"]:checked) .k-email { display: grid; }
+.mtile .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }
 .restore { display: inline-flex; gap: 6px; }
 .restore .input { width: 130px; height: 30px; }
