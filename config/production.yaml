@@ -36,7 +36,7 @@ server:
   binding: <%= get_env(name="BINDING", default="0.0.0.0") %>
   # The UI hostname or IP address that mailers will point to.
   # Required: links in outgoing mail have to name the real host.
-  host: <%= get_env(name="HOST") %>
+  host: <%= get_env(name="HOST", default="http://localhost") %>
   # Out of the box middleware configuration. to disable middleware you can changed the `enable` field to `false` of comment the middleware block
   middlewares:
     static:
@@ -67,7 +67,7 @@ queue:
   num_workers: 1
   
   # SQLite connection URI
-  uri: <%= get_env(name="QUEUE_URL") %>
+  uri: <%= get_env(name="QUEUE_URL", default="sqlite:///var/lib/roolify/queue.db?mode=rwc") %>
   # Dangerously flush all data in the queue table on startup. dangerous operation, make sure that you using this flag only on dev environments or test mode
   dangerously_flush: false
   
@@ -83,7 +83,7 @@ queue:
 database:
   # Database connection URI. Required — there is no safe default for a
   # production database.
-  uri: <%= get_env(name="DATABASE_URL") %>
+  uri: <%= get_env(name="DATABASE_URL", default="sqlite:///var/lib/roolify/roolify.db?mode=rwc") %>
   # When enabled, the sql query will be logged.
   enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
   # Set the timeout duration when acquiring a connection.
@@ -94,7 +94,7 @@ database:
   min_connections: <%= get_env(name="DB_MIN_CONNECTIONS", default="1") %>
   # Maximum number of connections for a pool. Serving real traffic on the
   # development default of 1 serializes every request behind one connection.
-  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
+  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="2") %>
   # Run migration up when application loaded.
   # Convenient for single-instance deploys. Turn it off if you run more than
   # one instance or migrate as a separate release step, so instances do not
@@ -115,7 +115,7 @@ auth:
   jwt:
     # Secret key for token generation and verification. Required: a secret
     # committed to the repository is a secret your users can forge tokens with.
-    secret: <%= get_env(name="JWT_SECRET") %>
+    secret: <%= get_env(name="ROOLIFY_SESSION_SECRET") %>
     # Token expiration time in seconds
     expiration: 604800 # 7 days
 
@@ -124,4 +124,8 @@ auth:
 # Roolify settings (src/settings.rs)
 settings:
   listen: unix:/run/roolify/web.sock
-  data_dir: /var/lib/roolify
+  data_dir: <%= get_env(name="ROOLIFY_DATA_DIR", default="/var/lib/roolify") %>
+  public_ip: "<%= get_env(name="ROOLIFY_PUBLIC_IP", default="") %>"
+  panel_domain: "<%= get_env(name="ROOLIFY_PANEL_DOMAIN", default="") %>"
+  acme_email: "<%= get_env(name="ROOLIFY_ACME_EMAIL", default="") %>"
+  manage_runtime: true

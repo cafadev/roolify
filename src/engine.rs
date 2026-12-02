@@ -41,6 +41,8 @@ pub trait Engine: Send + Sync {
     async fn ip(&self, name: &str, network: &str) -> Result<Ipv4Addr>;
     async fn remove(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
+    /// The image a container was created from, or `None` when it does not exist.
+    async fn image_of(&self, name: &str) -> Result<Option<String>>;
 }
 
 pub struct DockerEngine(Docker);
@@ -189,9 +191,19 @@ impl Engine for DockerEngine {
         names.sort();
         Ok(names)
     }
+
+    async fn image_of(&self, name: &str) -> Result<Option<String>> {
+        match self.0.inspect_container(name, None).await {
+            Ok(info) => Ok(info.config.and_then(|c| c.image)),
+            Err(e) if not_found(&e) => Ok(None),
+            Err(e) => Err(message(e)),
+        }
+    }
 }
 
 fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
+    // `hostname` = container name, so an app (and a log line) can tell
+    // which deployment answered.
     let port_bindings = spec
         .ports
         .iter()
@@ -204,6 +216,7 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
         })
         .collect::<HashMap<_, _>>();
     ContainerCreateBody {
+        hostname: Some(spec.name.clone()),
         image: Some(spec.image.clone()),
         env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
         labels: Some(spec.labels.clone().into_iter().collect()),

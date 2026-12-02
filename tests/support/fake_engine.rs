@@ -92,4 +92,13 @@ impl Engine for FakeEngine {
             .map(|c| c.name.clone())
             .collect())
     }
+    async fn image_of(&self, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .containers
+            .get(name)
+            .map(|c| c.image.clone()))
+    }
 }

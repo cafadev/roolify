@@ -1,4 +1,5 @@
 pub mod app;
+pub mod boot;
 pub mod controllers;
 pub mod data;
 pub mod deploy;

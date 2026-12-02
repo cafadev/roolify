@@ -92,8 +92,15 @@ impl Hooks for App {
         )])
     }
 
-    /// Deploys cut short by a restart start over; each step is idempotent.
+    /// Make sure Caddy runs and serves the current routes, then start over
+    /// any deploy a restart cut short; each step is idempotent.
     async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
+        let settings = crate::settings::Settings::from_ctx(ctx)?;
+        if settings.manage_runtime {
+            let deps = crate::deploy::Deps::from_ctx(ctx)?;
+            crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
+            crate::proxy::sync(&ctx.db, &settings, deps.proxy.as_ref()).await?;
+        }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {
             tracing::info!(?ids, "requeued interrupted deployments");

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --test engine_docker --test e2e --no-run
+      # Root: the tests create /run/roolify and bind Caddy to ports 80 and 443.
+      - run: sudo -E env "PATH=$PATH" cargo test --test engine_docker --test e2e -- --ignored --test-threads=1
+
+  ram:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: RAM gate (600 s on main, 120 s on pull requests)
+        run: sudo -E env "PATH=$PATH" RAM_GATE_BIN=target/release/roolify scripts/ram-gate.sh ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 600 || 120 }}

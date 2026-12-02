@@ -1,9 +1,9 @@
 //! Roolify's own settings, read from the `settings:` block of Loco's config.
 
-use std::{net::Ipv4Addr, path::PathBuf};
+use std::{fmt::Display, net::Ipv4Addr, path::PathBuf, str::FromStr};
 
 use loco_rs::{app::AppContext, Error, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::listen::Listen;
 
@@ -12,10 +12,28 @@ use crate::listen::Listen;
 pub struct Settings {
     pub listen: Listen,
     pub data_dir: PathBuf,
+    #[serde(deserialize_with = "empty_none")]
     pub public_ip: Option<Ipv4Addr>,
+    #[serde(deserialize_with = "empty_none")]
     pub panel_domain: Option<String>,
+    #[serde(deserialize_with = "empty_none")]
     pub acme_email: Option<String>,
     pub health_timeout_secs: u64,
+    /// Start Caddy and the `roolify` network at boot. On in production.
+    pub manage_runtime: bool,
+}
+
+/// Env-templated config yields `""` for an unset variable: treat it as none.
+fn empty_none<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: FromStr,
+    T::Err: Display,
+{
+    match Option::<String>::deserialize(d)?.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => v.parse().map(Some).map_err(serde::de::Error::custom),
+    }
 }
 
 impl Default for Settings {
@@ -27,6 +45,7 @@ impl Default for Settings {
             panel_domain: None,
             acme_email: None,
             health_timeout_secs: 60,
+            manage_runtime: false,
         }
     }
 }
