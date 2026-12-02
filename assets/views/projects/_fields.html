@@ -1,0 +1,11 @@
+<label class="field"><span>Name</span>
+  <input class="input" name="name" value="{{ form.name }}" required{% if errors.name %} aria-invalid="true"{% endif %}>
+  {% if errors.name %}<span class="err">{{ errors.name }}</span>{% endif %}
+</label>
+<label class="field"><span>Slug</span>
+  <input class="input" name="slug" value="{{ form.slug }}" required{% if errors.slug %} aria-invalid="true"{% endif %}>
+  {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Lowercase letters, digits and dashes. Used in the address of the project page.</span>{% endif %}
+</label>
+<label class="field"><span>Description (optional)</span>
+  <input class="input" name="description" value="{{ form.description }}">
+</label>

@@ -1,0 +1,258 @@
+use loco_rs::testing::prelude::*;
+use roolify::{
+    app::App,
+    models::{
+        _entities::{apps, deployments, env_vars, projects},
+        projects::Model as Project,
+    },
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
+use serial_test::serial;
+
+use super::support::{config, signed_in};
+
+fn with_token<'a>(t: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut f = vec![("authenticity_token", t)];
+    f.extend_from_slice(fields);
+    f
+}
+
+async fn shop(server: &axum_test::TestServer, t: &str, ctx: &loco_rs::app::AppContext) -> i64 {
+    server
+        .post("/projects")
+        .form(&with_token(t, &[("name", "Shop"), ("slug", "shop")]))
+        .await
+        .assert_status_see_other();
+    Project::find_by_slug(&ctx.db, "shop")
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+#[serial]
+async fn root_redirects_to_projects() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let res = server.get("/").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/projects");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn creates_a_project_and_lists_it() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let res = server
+            .post("/projects")
+            .form(&with_token(
+                &t,
+                &[
+                    ("name", "Shop"),
+                    ("slug", "shop"),
+                    ("description", "Online store"),
+                ],
+            ))
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/projects/shop");
+        let index = server.get("/projects").await;
+        index.assert_status_ok();
+        assert!(index.text().contains("href=\"/projects/shop\""));
+        assert!(index.text().contains("Default"));
+        let bad = server
+            .post("/projects")
+            .form(&with_token(&t, &[("name", ""), ("slug", "Shop")]))
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("Name is required."));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn renames_a_project() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let id = shop(&server, &t, &ctx).await;
+        let res = server
+            .post("/projects/shop")
+            .form(&with_token(&t, &[("name", "Store"), ("slug", "store")]))
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/projects/store");
+        let p = projects::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((p.name.as_str(), p.slug.as_str()), ("Store", "store"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn deleting_a_project_with_apps_is_refused() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let id = shop(&server, &t, &ctx).await;
+        let pid = id.to_string();
+        server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "blog"),
+                    ("image", "img"),
+                    ("port", "80"),
+                    ("project_id", pid.as_str()),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/projects/shop/delete")
+            .form(&with_token(&t, &[]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Move or delete its apps first."));
+        assert!(projects::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn deleting_an_empty_project() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let id = shop(&server, &t, &ctx).await;
+        let res = server
+            .post("/projects/shop/delete")
+            .form(&with_token(&t, &[]))
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/projects");
+        assert!(projects::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .is_none());
+        // The default project is where apps land; it cannot be deleted.
+        let res = server
+            .post("/projects/default/delete")
+            .form(&with_token(&t, &[]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn app_created_inside_a_project() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let id = shop(&server, &t, &ctx).await;
+        let form = server.get("/projects/shop/apps/new").await;
+        form.assert_status_ok();
+        assert!(form.text().contains(&format!("value=\"{id}\" selected")));
+        let pid = id.to_string();
+        server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "blog"),
+                    ("image", "img"),
+                    ("port", "80"),
+                    ("project_id", pid.as_str()),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(app.project_id, id);
+        let page = server.get("/projects/shop").await.text();
+        assert!(page.contains("href=\"/apps/blog\""));
+        let bad = server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "other"),
+                    ("image", "img"),
+                    ("port", "80"),
+                    ("project_id", "999"),
+                ],
+            ))
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("Pick a project."));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn moving_an_app_keeps_its_env_and_deployments() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[("slug", "blog"), ("image", "img"), ("port", "80")],
+            ))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(app.project_id, 1);
+        env_vars::ActiveModel {
+            app_id: Set(app.id),
+            key: Set("K".into()),
+            value_sealed: Set(vec![1]),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set("succeeded".into()),
+            image: Set("img".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let id = shop(&server, &t, &ctx).await;
+        let pid = id.to_string();
+        let res = server
+            .post("/apps/blog/project")
+            .form(&with_token(&t, &[("project_id", pid.as_str())]))
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/apps/blog");
+        let app = apps::Entity::find_by_id(app.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(app.project_id, id);
+        assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 1);
+        assert_eq!(deployments::Entity::find().count(&ctx.db).await.unwrap(), 1);
+    })
+    .await;
+}

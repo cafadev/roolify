@@ -12,6 +12,13 @@
       {% if f.error %}<span class="evh-tag evh-tag--danger">{{ f.error }}</span>{% elif f.hint %}<span class="evh-muted">{{ f.hint }}</span>{% endif %}
     </label>
     {% endfor %}
+    <label class="evh-field">
+      <span class="evh-field__label">Project</span>
+      <select class="input" name="project_id"{% if project_error %} aria-invalid="true"{% endif %}>
+        {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+      {% if project_error %}<span class="evh-tag evh-tag--danger">{{ project_error }}</span>{% endif %}
+    </label>
     <button class="evh-btn evh-btn--primary" type="submit">Create app</button>
   </form>
 {% endblock body %}

@@ -2,7 +2,9 @@
 {% block title %}{{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-  <h1>{{ app.slug }}</h1>
+  <header class="page-h">
+    <div><p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}</p><h1 class="page-title">{{ app.slug }}</h1></div>
+  </header>
   <dl class="evh-card">
     <dt>Image</dt><dd><code>{{ app.image }}</code></dd>
     <dt>Port</dt><dd>{{ app.port }}</dd>
@@ -29,5 +31,12 @@
   <form class="evh-card" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
     {{ csrf_field() | safe }}
     <button class="evh-btn evh-btn--danger" type="submit">Delete app</button>
+  </form>
+  <form class="evh-card form" method="post" action="/apps/{{ app.slug }}/project">
+    {{ csrf_field() | safe }}
+    <label class="field"><span>Project</span>
+      <select class="input" name="project_id">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    </label>
+    <button class="btn" type="submit">Move app</button>
   </form>
 {% endblock body %}

@@ -39,6 +39,9 @@ pub struct AppForm {
     pub domain: String,
     #[serde(default)]
     pub health_path: String,
+    /// Empty means the default project.
+    #[serde(default)]
+    pub project_id: String,
 }
 
 /// Field name to message, shown next to each field.
@@ -92,6 +95,21 @@ impl AppForm {
                 errors.insert("domain", format!("{d} is already used by {}.", other.slug));
             }
         }
+        let project_id = match self.project_id.trim() {
+            "" => Some(super::projects::DEFAULT_ID),
+            s => s.parse::<i64>().ok(),
+        };
+        let project_id = match project_id {
+            Some(id) => super::projects::Entity::find_by_id(id)
+                .one(db)
+                .await
+                .map_err(Err)?
+                .map(|p| p.id),
+            None => None,
+        };
+        if project_id.is_none() {
+            errors.insert("project_id", "Pick a project.".into());
+        }
         let health_path = opt(&self.health_path);
         if let Some(p) = &health_path {
             if let Err(e) = validate_health_path(p) {
@@ -107,6 +125,7 @@ impl AppForm {
             port: sea_orm::ActiveValue::Set(i64::from(port.unwrap_or_default())),
             domain: sea_orm::ActiveValue::Set(domain),
             health_path: sea_orm::ActiveValue::Set(health_path),
+            project_id: sea_orm::ActiveValue::Set(project_id.unwrap_or_default()),
             ..Default::default()
         })
     }

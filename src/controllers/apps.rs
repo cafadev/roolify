@@ -7,8 +7,9 @@ use serde::Deserialize;
 
 use crate::{
     models::{
+        _entities::projects as project_rows,
         apps::{self, AppForm, FormErrors},
-        env_vars,
+        env_vars, projects,
     },
     proxy::sslip_host,
     secrets::SecretKey,
@@ -79,9 +80,56 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
         .collect()
 }
 
-async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
-    let fields = fields(&AppForm::default(), &FormErrors::new());
-    format::render().view(&v, "apps/new.html", data!({"fields": fields}))
+fn selected_project(form: &AppForm) -> i64 {
+    form.project_id
+        .trim()
+        .parse()
+        .unwrap_or(projects::DEFAULT_ID)
+}
+
+async fn new_view(
+    ctx: &AppContext,
+    v: &TeraView,
+    form: &AppForm,
+    errors: &FormErrors,
+    status: StatusCode,
+) -> Result<Response> {
+    let options = super::projects::options(ctx, selected_project(form)).await?;
+    let html = format::render().view(
+        v,
+        "apps/new.html",
+        data!({"fields": fields(form, errors), "projects": options, "project_error": errors.get("project_id")}),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn new(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+) -> Result<Response> {
+    new_view(
+        &ctx,
+        &v,
+        &AppForm::default(),
+        &FormErrors::new(),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn new_in_project(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let p = projects::Model::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let form = AppForm {
+        project_id: p.id.to_string(),
+        ..AppForm::default()
+    };
+    new_view(&ctx, &v, &form, &FormErrors::new(), StatusCode::OK).await
 }
 
 async fn create(
@@ -100,12 +148,7 @@ async fn create(
             super::navigate(&headers, &format!("/apps/{}", app.slug))
         }
         Err(Ok(errors)) => {
-            let html = format::render().view(
-                &v,
-                "apps/new.html",
-                data!({"fields": fields(&form, &errors)}),
-            )?;
-            Ok((StatusCode::UNPROCESSABLE_ENTITY, html).into_response())
+            new_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await
         }
         Err(Err(db)) => Err(db.into()),
     }
@@ -122,10 +165,14 @@ async fn show(
         .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
     let env = env_vars::for_app(&ctx.db, app.id).await?;
     let deployments = super::deployments::recent(&ctx, app.id).await?;
+    let project = project_rows::Entity::find_by_id(app.project_id)
+        .one(&ctx.db)
+        .await?;
+    let options = super::projects::options(&ctx, app.project_id).await?;
     format::render().view(
         &v,
         "apps/show.html",
-        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments}),
+        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments, "project": project, "projects": options}),
     )
 }
 
@@ -199,8 +246,36 @@ async fn env_delete(
     env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }
 
+#[derive(Deserialize)]
+pub struct MoveForm {
+    pub project_id: i64,
+}
+
+async fn move_app(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<MoveForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    let target = project_rows::Entity::find_by_id(form.project_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or_else(|| Error::BadRequest("Pick a project.".into()))?;
+    apps::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(app.id),
+        project_id: sea_orm::ActiveValue::Set(target.id),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
+    super::navigate(&headers, &format!("/apps/{}", app.slug))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
+        .add("/projects/{slug}/apps/new", get(new_in_project))
+        .add("/apps/{slug}/project", post(move_app))
         .add("/apps", get(index))
         .add("/apps", post(create))
         .add("/apps/new", get(new))

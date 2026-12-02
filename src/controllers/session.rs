@@ -58,7 +58,7 @@ async fn create(
             lockout.reset(&form.email);
             Ok((
                 session.renew().set_user_id(u.pid.to_string()),
-                format::redirect("/apps")?,
+                format::redirect("/projects")?,
             )
                 .into_response())
         }

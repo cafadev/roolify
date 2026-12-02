@@ -86,7 +86,7 @@ async fn login_sets_session_and_logout_clears_it() {
         admin(&ctx).await;
         let res = login(&server, PASSWORD).await;
         res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/apps");
+        assert_eq!(res.header("location"), "/projects");
         server.get("/apps").await.assert_status_ok();
 
         let t = token(&server).await;

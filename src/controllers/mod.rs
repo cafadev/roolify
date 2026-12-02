@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod deployments;
+pub mod projects;
 pub mod session;
 
 use axum::http::{HeaderMap, StatusCode};
