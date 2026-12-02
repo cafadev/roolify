@@ -6,7 +6,7 @@
     {% for e in env %}
     <li>
       <code>{{ e.key }}</code> <span aria-label="hidden value">••••••</span> <small>updated {{ e.updated_at }}</small>
-      <button class="evh-btn evh-btn--ghost" hx-delete="/apps/{{ app.slug }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
+      <button class="evh-btn evh-btn--ghost evh-btn--sm" hx-delete="/apps/{{ app.slug }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
     </li>
     {% endfor %}
   </ul>
@@ -15,13 +15,13 @@
     {{ csrf_field() | safe }}
     <label class="evh-field">
       <span class="evh-field__label">Key</span>
-      <input class="evh-input" name="key" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
+      <input class="evh-input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
       {% if env_error %}<span class="evh-tag evh-tag--danger">{{ env_error }}</span>{% endif %}
     </label>
     <label class="evh-field">
       <span class="evh-field__label">Value</span>
       <textarea class="evh-input" name="value" rows="1" autocomplete="off"></textarea>
     </label>
-    <button class="evh-btn" type="submit">Save variable</button>
+    <button class="evh-btn evh-btn--solid" type="submit">Save variable</button>
   </form>
 </section>

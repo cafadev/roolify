@@ -125,7 +125,7 @@ async fn show(
     format::render().view(
         &v,
         "apps/show.html",
-        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "deployments": deployments}),
+        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments}),
     )
 }
 
@@ -149,12 +149,13 @@ async fn env_list(
     app: &apps::Model,
     status: StatusCode,
     error: Option<String>,
+    typed_key: &str,
 ) -> Result<Response> {
     let env = env_vars::for_app(&ctx.db, app.id).await?;
     let html = format::render().view(
         v,
         "apps/_env_list.html",
-        data!({"app": app, "env": env_rows(&env), "env_error": error}),
+        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key}),
     )?;
     Ok((status, html).into_response())
 }
@@ -174,6 +175,7 @@ async fn env_upsert(
             &app,
             StatusCode::UNPROCESSABLE_ENTITY,
             Some(e.to_string()),
+            key,
         )
         .await;
     }
@@ -184,7 +186,7 @@ async fn env_upsert(
         // Browsers send textarea line breaks as CRLF; store what was typed.
         .seal(&form.value.replace("\r\n", "\n"));
     env_vars::upsert(&ctx.db, app.id, key, sealed).await?;
-    env_list(&ctx, &v, &app, StatusCode::OK, None).await
+    env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }
 
 async fn env_delete(
@@ -194,7 +196,7 @@ async fn env_delete(
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
     env_vars::remove(&ctx.db, app.id, &key).await?;
-    env_list(&ctx, &v, &app, StatusCode::OK, None).await
+    env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }
 
 pub fn routes() -> Routes {

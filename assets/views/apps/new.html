@@ -4,7 +4,7 @@
 {% include "_nav.html" %}
 <main>
   <h1>New app</h1>
-  <form class="evh-card" method="post" action="/apps" hx-post="/apps" hx-target="body" hx-select="main" hx-swap="innerHTML">
+  <form class="evh-card" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
     {{ csrf_field() | safe }}
     {% for f in fields %}
     <label class="evh-field">

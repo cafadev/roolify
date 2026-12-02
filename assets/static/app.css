@@ -1,11 +1,19 @@
 /* Layout only. Colors, type and components come from the Evoheim DS. */
+*, *::before, *::after { box-sizing: border-box; }
 main { max-width: 56rem; margin: 0 auto; padding: 1.5rem 1rem; display: grid; gap: 1rem; }
 .nav { display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1rem; border-bottom: 1px solid var(--evh-border-subtle); }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.nav a, a.evh-btn { text-decoration: none; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .stack { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
-form.evh-card, section.evh-card { display: grid; gap: 0.75rem; }
-.login { min-height: 100vh; display: grid; place-items: center; }
+.stack li { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; min-width: 0; }
+form.evh-card, section.evh-card, #env form { display: grid; gap: 0.75rem; }
+.evh-field { display: grid; gap: 0.25rem; }
+.evh-field .evh-muted { font-size: var(--evh-text-xs); }
+.evh-field .evh-tag { justify-self: start; }
+form > .evh-btn { justify-self: start; }
+.login { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
 .login form { width: min(24rem, 100%); }
-.log { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: var(--evh-text-2xs); margin: 0; }
-dl.evh-card { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; }
-dd { margin: 0; }
+.login form > .evh-btn { justify-self: stretch; }
+.log { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 0.8rem; line-height: 1.5; margin: 0; }
+dl.evh-card { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1rem; margin: 0; }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

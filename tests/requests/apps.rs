@@ -170,6 +170,9 @@ async fn invalid_env_key_is_refused() {
             .form(&form(&t, &[("key", "api-token"), ("value", "v")]))
             .await;
         assert_eq!(res.status_code(), 422);
+        // The typed key stays in the field so it can be corrected; the
+        // value is never echoed back.
+        assert!(res.text().contains("value=\"api-token\""));
         assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 0);
     })
     .await;
