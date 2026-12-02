@@ -56,6 +56,7 @@ getrandom = "0.3"
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 # Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
 opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory"] }
+minisign-verify = "0.3.0"
 
 [[bin]]
 name = "roolify"
@@ -72,6 +73,7 @@ tempfile = "3"
 tokio = { version = "1.45", features = ["macros", "net", "io-util", "time"] }
 axum-test = "=17.3.0"
 sha2 = "0.10"
+minisign = "0.10.0"
 
 # Dependencies build without debug info. Your own crates keep it, so
 # breakpoints and backtraces in app code work as before; this roughly halves

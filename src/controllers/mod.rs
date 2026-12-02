@@ -8,6 +8,7 @@ pub mod projects;
 pub mod services;
 pub mod session;
 pub mod settings;
+pub mod update;
 
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;

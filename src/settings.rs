@@ -25,6 +25,8 @@ pub struct Settings {
     pub cgroup_root: PathBuf,
     /// Where the host's /proc is mounted.
     pub proc_root: PathBuf,
+    /// GitHub's "latest release" JSON for self-update.
+    pub release_api: String,
 }
 
 /// Env-templated config yields `""` for an unset variable: treat it as none.
@@ -52,6 +54,7 @@ impl Default for Settings {
             manage_runtime: false,
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             proc_root: PathBuf::from("/proc"),
+            release_api: "https://api.github.com/repos/cafadev/roolify/releases/latest".into(),
         }
     }
 }

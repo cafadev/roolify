@@ -223,3 +223,45 @@ async fn channels_are_added_tested_and_deleted_without_showing_secrets() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
+    use axum::{routing::get, Router};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let arch = roolify::update::arch();
+    let json = serde_json::json!({
+        "tag_name": "v9.9.9",
+        "assets": [
+            {"name": format!("roolify-{arch}-linux.tar.gz"), "browser_download_url": format!("{base}/t")},
+            {"name": format!("roolify-{arch}-linux.tar.gz.minisig"), "browser_download_url": format!("{base}/s")},
+        ]
+    });
+    let router = Router::new().route("/latest", get(move || async move { axum::Json(json) }));
+    tokio::spawn(async move { axum::serve(l, router).await });
+
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let mut s = ctx
+            .shared_store
+            .get::<roolify::settings::Settings>()
+            .unwrap();
+        s.release_api = format!("{base}/latest");
+        ctx.shared_store.insert(s);
+        let page = server.get("/settings/update").await;
+        page.assert_status_ok();
+        assert!(
+            page.text().contains("v9.9.9 is available"),
+            "{}",
+            page.text()
+        );
+        let refused = server
+            .post("/settings/update")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused.text().contains("systemd service"));
+    })
+    .await;
+}

@@ -112,6 +112,8 @@ impl Hooks for App {
             crate::proxy::sync(&ctx.db, &settings, deps.proxy.as_ref()).await?;
         }
         if settings.manage_runtime {
+            // Past migrations and boot: an update that got here stands.
+            crate::update::confirm(&settings.data_dir)?;
             crate::backup::spawn_scheduler(ctx.clone());
             crate::metrics::spawn_sampler(ctx.clone());
         }
@@ -137,6 +139,7 @@ impl Hooks for App {
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())
             .add_route(controllers::alerts::routes())
+            .add_route(controllers::update::routes())
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;

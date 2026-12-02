@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block title %}Update · Settings · Roolify{% endblock title %}
+{% block head %}{% if updating %}<meta http-equiv="refresh" content="15;url=/settings/update">{% endif %}{% endblock head %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Update</h1>
+  <p class="page-sub">Updates are signed. Before one installs, the panel saves a copy of its database and keeps the current version; if the new one cannot start, systemd puts both back. Your apps and Caddy keep running.</p></div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  <div class="mtile"><span class="k">Running</span><span class="v">v{{ current }}</span></div>
+  {% if updating %}
+  <div class="mtile mtile--wide mtile--run"><span class="k">Updating</span><span class="v">{{ updating }}</span><span class="foot">The panel restarts in a few seconds. This page reloads by itself.</span></div>
+  {% elif available %}
+  <form class="mtile mtile--wide mtile--ok form" method="post" action="/settings/update">
+    <span class="k">New release</span>
+    <span class="v">{{ available }} is available</span>
+    {{ csrf_field() | safe }}
+    <button class="btn btn-primary" type="submit">Update to {{ available }}</button>
+  </form>
+  {% elif error %}
+  <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v">Unknown</span><span class="foot">Could not check: {{ error }}</span></div>
+  {% else %}
+  <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v">Up to date</span></div>
+  {% endif %}
+</div>
+{% endblock body %}
