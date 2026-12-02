@@ -4,6 +4,9 @@ pub mod prelude;
 
 pub mod app_volumes;
 pub mod apps;
+pub mod backup_jobs;
+pub mod backup_targets;
+pub mod backups;
 pub mod deployment_logs;
 pub mod deployments;
 pub mod env_vars;

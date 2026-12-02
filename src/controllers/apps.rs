@@ -399,6 +399,9 @@ async fn settings_view(
             "docker": crate::models::app_volumes::docker_name(&app.slug, &v.name),
         }))
         .collect::<Vec<_>>());
+    if app.kind != "app" || !volumes.is_empty() {
+        data["backups"] = super::backups::section(ctx, Some(app.id)).await?;
+    }
     if let serde_json::Value::Object(extra) = extra {
         for (k, v) in extra {
             data[k] = v;
@@ -406,6 +409,28 @@ async fn settings_view(
     }
     let html = format::render().view(v, "apps/settings.html", data)?;
     Ok((status, html).into_response())
+}
+
+/// An app's Settings page with a notice from the backups section.
+///
+/// # Errors
+/// Database or template failure.
+pub async fn settings_page(
+    ctx: &AppContext,
+    v: &TeraView,
+    app: &apps::Model,
+    notice: Option<&str>,
+) -> Result<Response> {
+    settings_view(
+        ctx,
+        v,
+        app,
+        &app.form(),
+        &FormErrors::new(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        serde_json::json!({"backup_notice": notice}),
+    )
+    .await
 }
 
 async fn app_settings(

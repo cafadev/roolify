@@ -300,3 +300,8 @@ select.input { appearance: none; cursor: pointer; }
 .notice--ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); color: var(--ink); overflow-wrap: anywhere; }
 .row-acts { text-align: right; white-space: nowrap; }
 .row-acts form { margin: 0; }
+.sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.sched .input { width: auto; }
+.check { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }
+.restore { display: inline-flex; gap: 6px; }
+.restore .input { width: 130px; height: 30px; }

@@ -1,0 +1,56 @@
+//! A `Dumper` that writes fixed bytes and records every call.
+#![allow(dead_code)]
+
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use async_trait::async_trait;
+use loco_rs::{Error, Result};
+use roolify::backup::Dumper;
+
+#[derive(Clone, Default)]
+pub struct FakeDumper {
+    pub calls: Arc<Mutex<Vec<String>>>,
+    pub fail: Arc<Mutex<bool>>,
+}
+
+impl FakeDumper {
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn note(&self, c: String) -> Result<()> {
+        self.calls.lock().unwrap().push(c);
+        if *self.fail.lock().unwrap() {
+            return Err(Error::string("pg_dump: connection refused"));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Dumper for FakeDumper {
+    async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()> {
+        self.note(format!("dump_db {container} {kind}"))?;
+        std::fs::write(out, b"PGDMP fake dump").map_err(Into::into)
+    }
+    async fn restore_db(&self, container: &str, kind: &str, input: &Path) -> Result<()> {
+        let body = std::fs::read_to_string(input).unwrap();
+        self.note(format!("restore_db {container} {kind} {body}"))
+    }
+    async fn dump_volume(&self, volume: &str, out: &Path) -> Result<()> {
+        self.note(format!("dump_volume {volume}"))?;
+        std::fs::write(out, format!("tar of {volume}")).map_err(Into::into)
+    }
+    async fn restore_volume(&self, volume: &str, input: &Path) -> Result<()> {
+        let body = std::fs::read_to_string(input).unwrap();
+        self.note(format!("restore_volume {volume} {body}"))
+    }
+    async fn stop(&self, c: &str) -> Result<()> {
+        self.note(format!("stop {c}"))
+    }
+    async fn start(&self, c: &str) -> Result<()> {
+        self.note(format!("start {c}"))
+    }
+}

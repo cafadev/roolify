@@ -931,3 +931,101 @@ async fn a_compose_app_is_created_checked_and_taken_down() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn backups_are_set_up_run_and_restored_from_the_pages() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        // Without a bucket, the page says where to set one up.
+        server
+            .post("/databases")
+            .form(&with_token(
+                &t,
+                &[("slug", "db"), ("kind", "postgres"), ("project_id", "1")],
+            ))
+            .await
+            .assert_status_see_other();
+        assert!(server
+            .get("/apps/db/settings")
+            .await
+            .text()
+            .contains("Set one up on Settings"));
+
+        server
+            .post("/settings/backups/target")
+            .form(&with_token(
+                &t,
+                &[
+                    ("endpoint", "https://s3.example.com"),
+                    ("bucket", "b"),
+                    ("access_key", "AK"),
+                    ("secret", "SK-s3cr3t"),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let settings = server.get("/settings").await.text();
+        assert!(settings.contains("https://s3.example.com") && !settings.contains("SK-s3cr3t"));
+
+        // From here on, an in-memory bucket and a fake dumper.
+        let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+        ctx.shared_store.insert(roolify::backup::TestStore(op));
+        let dumper = support::fake_dumper::FakeDumper::default();
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::backup::Dumper>>(Arc::new(dumper.clone()));
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        let d = deploys(&ctx).await[0].clone();
+        let mut row: deployments::ActiveModel = d.clone().into();
+        row.container_name = Set(Some("roolify-db-1".into()));
+        row.status = Set("succeeded".into());
+        row.update(&ctx.db).await.unwrap();
+        let mut a: apps::ActiveModel = app.into();
+        a.current_deployment_id = Set(Some(d.id));
+        a.update(&ctx.db).await.unwrap();
+
+        server
+            .post("/backups/schedule")
+            .form(&with_token(
+                &t,
+                &[
+                    ("app", "db"),
+                    ("time", "04:30"),
+                    ("keep", "3"),
+                    ("enabled", "on"),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let job = roolify::controllers::backups::job_for(&ctx.db, Some(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            (job.hour, job.minute, job.keep, job.enabled),
+            (4, 30, 3, true)
+        );
+
+        let b = roolify::backup::run(&ctx, &job).await.unwrap();
+        let page = server.get("/apps/db/settings").await.text();
+        assert!(page.contains(&format!("action=\"/backups/{}/restore\"", b.id)));
+
+        let wrong = server
+            .post(&format!("/backups/{}/restore", b.id))
+            .form(&with_token(&t, &[("confirm", "nope")]))
+            .await;
+        assert_eq!(wrong.status_code(), 422);
+        assert!(wrong.text().contains("Type db to restore this backup."));
+        server
+            .post(&format!("/backups/{}/restore", b.id))
+            .form(&with_token(&t, &[("confirm", "db")]))
+            .await
+            .assert_status_see_other();
+        assert!(dumper
+            .calls()
+            .last()
+            .unwrap()
+            .starts_with("restore_db roolify-db-1 postgres"));
+    })
+    .await;
+}

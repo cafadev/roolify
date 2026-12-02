@@ -12,5 +12,20 @@
   <div class="mtile mtile--wide"><span class="k">Certificate email</span><span class="v">{{ acme_email }}</span><span class="foot">Let's Encrypt writes here about expiring certificates.</span></div>
   <div class="mtile"><span class="k">Health check limit</span><span class="v">{{ health_timeout_secs }} s</span></div>
   <div class="mtile"><span class="k">Version</span><span class="v">{{ version }}</span></div>
+  <form class="mtile mtile--full form" method="post" action="/settings/backups/target">
+    <span class="k">Backup bucket</span>
+    <p class="help">Any S3-compatible bucket: AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO. The secret is stored encrypted and never shown again.</p>
+    {{ csrf_field() | safe }}
+    <div class="cols">
+      <label class="field"><span>Endpoint</span><input class="input" name="endpoint" value="{% if backups.target %}{{ backups.target.endpoint }}{% endif %}" placeholder="https://nyc3.digitaloceanspaces.com" required></label>
+      <label class="field"><span>Region</span><input class="input" name="region" value="{% if backups.target %}{{ backups.target.region }}{% endif %}" placeholder="us-east-1"></label>
+      <label class="field"><span>Bucket</span><input class="input" name="bucket" value="{% if backups.target %}{{ backups.target.bucket }}{% endif %}" required></label>
+      <label class="field"><span>Access key</span><input class="input" name="access_key" value="{% if backups.target %}{{ backups.target.access_key }}{% endif %}" autocomplete="off" required></label>
+      <label class="field"><span>Secret key</span><input class="input" type="password" name="secret" autocomplete="new-password" placeholder="{% if backups.target %}Stored. Leave empty to keep it.{% endif %}"></label>
+    </div>
+    <button class="btn btn-primary" type="submit">Save bucket</button>
+  </form>
+  {% if backups.has_target %}<form method="post" action="/settings/backups/check">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Test the bucket</button></form>{% endif %}
+  {% set owner = "" %}{% include "backups/_section.html" %}
 </div>
 {% endblock body %}

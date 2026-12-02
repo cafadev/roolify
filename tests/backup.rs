@@ -1,0 +1,212 @@
+//! Backups against an in-memory bucket and a dumper that writes fixed bytes.
+
+mod support;
+
+use std::sync::Arc;
+
+use chrono::{TimeZone, Utc};
+use loco_rs::{app::AppContext, testing::prelude::*};
+use roolify::{
+    app::App,
+    backup::{self, Dumper, TestStore},
+    models::_entities::{app_volumes, apps, backup_jobs, backups, deployments},
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use serial_test::serial;
+use support::fake_dumper::FakeDumper;
+
+struct World {
+    ctx: AppContext,
+    op: opendal::Operator,
+    dumper: FakeDumper,
+}
+
+async fn world() -> World {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    ctx.shared_store.insert(TestStore(op.clone()));
+    let dumper = FakeDumper::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Dumper>>(Arc::new(dumper.clone()));
+    World { ctx, op, dumper }
+}
+
+/// A live app of `kind` named `slug`, served by container roolify-<slug>-1.
+async fn live(ctx: &AppContext, slug: &str, kind: &str) -> apps::Model {
+    let app = apps::ActiveModel {
+        slug: Set(slug.into()),
+        kind: Set(kind.into()),
+        image: Set("img".into()),
+        port: Set(5432),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(app.id),
+        status: Set("succeeded".into()),
+        image: Set("img".into()),
+        container_name: Set(Some(format!("roolify-{slug}-1"))),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = app.into();
+    a.current_deployment_id = Set(Some(d.id));
+    a.update(&ctx.db).await.unwrap()
+}
+
+async fn job(ctx: &AppContext, app_id: Option<i64>, keep: i32) -> backup_jobs::Model {
+    backup_jobs::ActiveModel {
+        app_id: Set(app_id),
+        hour: Set(3),
+        minute: Set(0),
+        keep: Set(keep),
+        enabled: Set(true),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+async fn keys(op: &opendal::Operator) -> Vec<String> {
+    let mut k: Vec<String> = op
+        .list_with("roolify/")
+        .recursive(true)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path().to_string())
+        .filter(|p| !p.ends_with('/'))
+        .collect();
+    k.sort();
+    k
+}
+
+#[test]
+fn a_job_is_due_once_a_day_after_its_time() {
+    let at = |h, m| Utc.with_ymd_and_hms(2026, 12, 3, h, m, 0).unwrap();
+    let mut j = backup_jobs::Model {
+        created_at: at(0, 0).into(),
+        updated_at: at(0, 0).into(),
+        id: 1,
+        app_id: None,
+        hour: 3,
+        minute: 30,
+        keep: 7,
+        enabled: true,
+        last_run_at: None,
+    };
+    assert!(!backup::due(&j, at(3, 29)));
+    assert!(backup::due(&j, at(3, 30)));
+    j.last_run_at = Some(at(3, 30).into());
+    assert!(!backup::due(&j, at(23, 0)), "already ran today");
+    j.last_run_at = Some(Utc.with_ymd_and_hms(2026, 12, 2, 3, 30, 0).unwrap().into());
+    assert!(backup::due(&j, at(4, 0)), "ran yesterday");
+    j.enabled = false;
+    assert!(!backup::due(&j, at(4, 0)));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_database_backup_uploads_its_dump_and_keeps_the_newest() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id), 2).await;
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let b = backup::run(&w.ctx, &j).await.unwrap();
+        assert_eq!(b.status, "done", "{:?}", b.error);
+        assert_eq!(b.size, Some(15));
+        ids.push(b.id);
+    }
+    assert_eq!(
+        keys(&w.op).await,
+        [
+            format!("roolify/db/{}/dump", ids[1]),
+            format!("roolify/db/{}/dump", ids[2])
+        ]
+    );
+    assert_eq!(
+        backups::Entity::find().all(&w.ctx.db).await.unwrap().len(),
+        2
+    );
+    assert!(w.dumper.calls()[0] == "dump_db roolify-db-1 postgres");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_dump_leaves_nothing_in_the_bucket() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id), 7).await;
+    *w.dumper.fail.lock().unwrap() = true;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(b.status, "failed");
+    assert!(b.error.unwrap().contains("connection refused"));
+    assert!(keys(&w.op).await.is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn restoring_volumes_stops_refills_and_starts_the_app() {
+    let w = world().await;
+    let app = live(&w.ctx, "web", "app").await;
+    app_volumes::ActiveModel {
+        app_id: Set(app.id),
+        name: Set("data".into()),
+        mount_path: Set("/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let j = job(&w.ctx, Some(app.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(
+        keys(&w.op).await,
+        [format!("roolify/web/{}/volume-data.tar.gz", b.id)]
+    );
+    backup::restore(&w.ctx, b.id).await.unwrap();
+    let calls = w.dumper.calls();
+    assert_eq!(
+        calls[1..],
+        [
+            "stop roolify-web-1".to_string(),
+            "restore_volume roolify-web-data tar of roolify-web-data".to_string(),
+            "start roolify-web-1".to_string(),
+        ]
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_database_restore_loads_the_downloaded_dump() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    backup::restore(&w.ctx, b.id).await.unwrap();
+    assert_eq!(
+        w.dumper.calls().last().unwrap(),
+        "restore_db roolify-db-1 postgres PGDMP fake dump"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn the_panel_backs_up_its_own_database() {
+    let w = world().await;
+    let j = job(&w.ctx, None, 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(b.status, "done", "{:?}", b.error);
+    assert_eq!(
+        keys(&w.op).await,
+        [format!("roolify/panel/{}/roolify.db", b.id)]
+    );
+    assert!(b.size.unwrap() > 1000, "a real SQLite file");
+}

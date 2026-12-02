@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod backups;
 pub mod databases;
 pub mod deployments;
 pub mod hooks;

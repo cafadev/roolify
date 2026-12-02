@@ -36,6 +36,7 @@
       <button class="btn" type="submit">Add volume</button>
     </form>
   </section>
+  {% if backups %}{% set owner = app.slug %}{% include "backups/_section.html" %}{% endif %}
   {% if git %}
   <div class="mtile mtile--wide">
     <span class="k">Deploy key</span>

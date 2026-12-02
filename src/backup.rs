@@ -1,0 +1,525 @@
+//! Backups to an S3-compatible bucket, and restores from it.
+//!
+//! A backup is a folder in the bucket, `roolify/<app>/<id>/`, holding one
+//! object per thing saved: a logical dump for Postgres, MySQL and MongoDB,
+//! a tarball per named volume for everything else (Redis included), and
+//! `roolify.db` for the panel itself. Files are written to disk first and
+//! streamed to the bucket in parts, so a dump never sits in memory.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Timelike, Utc};
+use loco_rs::{app::AppContext, Error, Result};
+use opendal::Operator;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ActiveValue::Unchanged, ColumnTrait, ConnectionTrait,
+    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::{
+    models::{
+        _entities::{apps, backup_jobs, backup_targets, backups, deployments},
+        app_volumes,
+    },
+    secrets::SecretKey,
+    settings::Settings,
+};
+
+/// Parts of this size go up one at a time: memory stays flat.
+const CHUNK: usize = 8 * 1024 * 1024;
+
+/// Databases saved with their own dump tool; other kinds save volumes.
+const DUMPED: [&str; 3] = ["postgres", "mysql", "mongodb"];
+
+#[async_trait]
+pub trait Dumper: Send + Sync {
+    /// Write the database running in `container` to `out`.
+    async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()>;
+    /// Load `input` into the database running in `container`.
+    async fn restore_db(&self, container: &str, kind: &str, input: &Path) -> Result<()>;
+    /// Write the named volume to `out` as a tarball.
+    async fn dump_volume(&self, volume: &str, out: &Path) -> Result<()>;
+    /// Replace the named volume's contents with the tarball `input`.
+    async fn restore_volume(&self, volume: &str, input: &Path) -> Result<()>;
+    async fn stop(&self, container: &str) -> Result<()>;
+    async fn start(&self, container: &str) -> Result<()>;
+}
+
+/// A store handed in by tests (an in-memory bucket).
+#[derive(Clone)]
+pub struct TestStore(pub Operator);
+
+/// Due when today's scheduled time has passed and the job has not run
+/// since it.
+#[must_use]
+pub fn due(job: &backup_jobs::Model, now: DateTime<Utc>) -> bool {
+    let (Ok(h), Ok(m)) = (u32::try_from(job.hour), u32::try_from(job.minute)) else {
+        return false;
+    };
+    let Some(at) = now
+        .with_hour(h)
+        .and_then(|t| t.with_minute(m))
+        .and_then(|t| t.with_second(0))
+        .and_then(|t| t.with_nanosecond(0))
+    else {
+        return false;
+    };
+    job.enabled
+        && now >= at
+        && job
+            .last_run_at
+            .is_none_or(|last| last.with_timezone(&Utc) < at)
+}
+
+/// The bucket backups go to, if one is set up.
+///
+/// # Errors
+/// Database failure or a target opendal refuses.
+pub async fn store(ctx: &AppContext) -> Result<Option<Operator>> {
+    if let Some(TestStore(op)) = ctx.shared_store.get::<TestStore>() {
+        return Ok(Some(op));
+    }
+    let Some(t) = backup_targets::Entity::find().one(&ctx.db).await? else {
+        return Ok(None);
+    };
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let secret = key
+        .open(&t.secret_sealed)
+        .map_err(|_| Error::string("the bucket secret could not be decrypted"))?;
+    operator(&t, &secret).map(Some)
+}
+
+/// # Errors
+/// When opendal refuses the settings.
+pub fn operator(t: &backup_targets::Model, secret: &str) -> Result<Operator> {
+    let builder = opendal::services::S3::default()
+        .endpoint(&t.endpoint)
+        .region(&t.region)
+        .bucket(&t.bucket)
+        .access_key_id(&t.access_key)
+        .secret_access_key(secret);
+    Operator::new(builder).map_err(|e| Error::string(&format!("S3 settings: {e}")))
+}
+
+/// Stream a local file into the bucket. Returns its size.
+async fn upload(op: &Operator, key: &str, path: &Path) -> Result<u64> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut w = op
+        .writer_with(key)
+        .chunk(CHUNK)
+        .await
+        .map_err(|e| Error::string(&format!("upload {key}: {e}")))?;
+    let mut buf = vec![0u8; CHUNK];
+    let mut size = 0u64;
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        size += n as u64;
+        w.write(buf[..n].to_vec())
+            .await
+            .map_err(|e| Error::string(&format!("upload {key}: {e}")))?;
+    }
+    w.close()
+        .await
+        .map_err(|e| Error::string(&format!("upload {key}: {e}")))?;
+    Ok(size)
+}
+
+/// Stream an object from the bucket into a local file.
+async fn download(op: &Operator, key: &str, path: &Path) -> Result<()> {
+    let size = op
+        .stat(key)
+        .await
+        .map_err(|e| Error::string(&format!("download {key}: {e}")))?
+        .content_length();
+    let mut file = tokio::fs::File::create(path).await?;
+    let mut at = 0u64;
+    while at < size {
+        let end = (at + CHUNK as u64).min(size);
+        let part = op
+            .read_with(key)
+            .range(at..end)
+            .await
+            .map_err(|e| Error::string(&format!("download {key}: {e}")))?;
+        file.write_all(&part.to_bytes()).await?;
+        at = end;
+    }
+    file.flush().await?;
+    Ok(())
+}
+
+/// The container serving an app now, if any.
+async fn live_container(db: &DatabaseConnection, app: &apps::Model) -> Result<Option<String>> {
+    let Some(id) = app.current_deployment_id else {
+        return Ok(None);
+    };
+    Ok(deployments::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .and_then(|d| d.container_name))
+}
+
+/// The local files one backup of `app` (or of the panel) is made of, as
+/// (object name, path).
+async fn dump(
+    ctx: &AppContext,
+    dumper: &dyn Dumper,
+    app: Option<&apps::Model>,
+    dir: &Path,
+) -> Result<Vec<(String, PathBuf)>> {
+    let Some(app) = app else {
+        let file = dir.join("roolify.db");
+        let path = file.display().to_string().replace('\'', "''");
+        ctx.db
+            .execute_unprepared(&format!("VACUUM INTO '{path}'"))
+            .await?;
+        return Ok(vec![("roolify.db".into(), file)]);
+    };
+    if DUMPED.contains(&app.kind.as_str()) {
+        let container = live_container(&ctx.db, app)
+            .await?
+            .ok_or_else(|| Error::string("the database is not running"))?;
+        let file = dir.join("dump");
+        dumper.dump_db(&container, &app.kind, &file).await?;
+        return Ok(vec![("dump".into(), file)]);
+    }
+    let mut files = Vec::new();
+    for v in app_volumes::for_app(&ctx.db, app.id).await? {
+        let name = format!("volume-{}.tar.gz", v.name);
+        let file = dir.join(&name);
+        dumper
+            .dump_volume(&app_volumes::docker_name(&app.slug, &v.name), &file)
+            .await?;
+        files.push((name, file));
+    }
+    if files.is_empty() {
+        return Err(Error::string("nothing to back up: the app has no volumes"));
+    }
+    Ok(files)
+}
+
+fn dumper(ctx: &AppContext) -> Result<Arc<dyn Dumper>> {
+    ctx.shared_store
+        .get::<Arc<dyn Dumper>>()
+        .ok_or_else(|| Error::string("dumper missing"))
+}
+
+fn data_dir(ctx: &AppContext) -> Result<PathBuf> {
+    Ok(ctx
+        .shared_store
+        .get::<Settings>()
+        .ok_or_else(|| Error::string("settings missing"))?
+        .data_dir)
+}
+
+/// Run `job` now: dump, upload, record, then drop backups beyond `keep`.
+/// A failure is recorded on the backup row; nothing failed counts toward
+/// retention.
+///
+/// # Errors
+/// No bucket set up, or a database failure.
+pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::Model> {
+    let op = store(ctx)
+        .await?
+        .ok_or_else(|| Error::string("set up a bucket on the Settings page first"))?;
+    let app = match job.app_id {
+        Some(id) => Some(
+            apps::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+                .ok_or(Error::NotFound)?,
+        ),
+        None => None,
+    };
+    let folder = app
+        .as_ref()
+        .map_or("panel", |a| a.slug.as_str())
+        .to_string();
+    let row = backups::ActiveModel {
+        job_id: Set(job.id),
+        prefix: Set(String::new()),
+        status: Set("running".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await?;
+    let prefix = format!("roolify/{folder}/{}/", row.id);
+    backup_jobs::ActiveModel {
+        id: Unchanged(job.id),
+        last_run_at: Set(Some(Utc::now().into())),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
+
+    let dir = data_dir(ctx)?.join("backups").join(row.id.to_string());
+    let outcome = async {
+        tokio::fs::create_dir_all(&dir).await?;
+        let files = dump(ctx, dumper(ctx)?.as_ref(), app.as_ref(), &dir).await?;
+        let mut size = 0;
+        for (name, path) in files {
+            size += upload(&op, &format!("{prefix}{name}"), &path).await?;
+        }
+        Ok::<u64, Error>(size)
+    }
+    .await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+
+    let mut done = backups::ActiveModel {
+        id: Unchanged(row.id),
+        prefix: Set(prefix.clone()),
+        finished_at: Set(Some(Utc::now().into())),
+        ..Default::default()
+    };
+    match outcome {
+        Ok(size) => {
+            done.status = Set("done".into());
+            done.size = Set(Some(i64::try_from(size).unwrap_or(i64::MAX)));
+        }
+        Err(e) => {
+            // Whatever made it up is not a backup: take it away again.
+            let _ = op.delete_with(&prefix).recursive(true).await;
+            done.status = Set("failed".into());
+            done.error = Set(Some(e.to_string()));
+        }
+    }
+    let saved = done.update(&ctx.db).await?;
+    if saved.status == "done" {
+        prune(ctx, &op, job).await?;
+    }
+    Ok(saved)
+}
+
+/// Keep the newest `keep` finished backups of `job`; remove the rest,
+/// object first, so a row never points at nothing.
+async fn prune(ctx: &AppContext, op: &Operator, job: &backup_jobs::Model) -> Result<()> {
+    let keep = usize::try_from(job.keep.max(1)).unwrap_or(1);
+    let old = backups::Entity::find()
+        .filter(backups::Column::JobId.eq(job.id))
+        .filter(backups::Column::Status.eq("done"))
+        .order_by_desc(backups::Column::Id)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .skip(keep);
+    for b in old {
+        op.delete_with(&b.prefix)
+            .recursive(true)
+            .await
+            .map_err(|e| Error::string(&format!("remove {}: {e}", b.prefix)))?;
+        backups::Entity::delete_by_id(b.id).exec(&ctx.db).await?;
+    }
+    Ok(())
+}
+
+/// Put backup `id` back into its app: load the dump into the running
+/// database, or stop the app, refill its volumes and start it again.
+///
+/// # Errors
+/// No bucket, an unknown backup, or any step failing.
+pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
+    let op = store(ctx)
+        .await?
+        .ok_or_else(|| Error::string("set up a bucket on the Settings page first"))?;
+    let b = backups::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .filter(|b| b.status == "done")
+        .ok_or(Error::NotFound)?;
+    let job = backup_jobs::Entity::find_by_id(b.job_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let app = apps::Entity::find_by_id(job.app_id.ok_or_else(|| {
+        Error::string("the panel's own database is restored with `roolify restore`")
+    })?)
+    .one(&ctx.db)
+    .await?
+    .ok_or(Error::NotFound)?;
+    let dumper = dumper(ctx)?;
+    let dir = data_dir(ctx)?.join("restores").join(id.to_string());
+    tokio::fs::create_dir_all(&dir).await?;
+    let outcome = async {
+        let container = live_container(&ctx.db, &app).await?;
+        if DUMPED.contains(&app.kind.as_str()) {
+            let container =
+                container.ok_or_else(|| Error::string("the database is not running"))?;
+            let file = dir.join("dump");
+            download(&op, &format!("{}dump", b.prefix), &file).await?;
+            return dumper.restore_db(&container, &app.kind, &file).await;
+        }
+        if let Some(c) = &container {
+            dumper.stop(c).await?;
+        }
+        let mut result = Ok(());
+        for v in app_volumes::for_app(&ctx.db, app.id).await? {
+            let name = format!("volume-{}.tar.gz", v.name);
+            let file = dir.join(&name);
+            result = async {
+                download(&op, &format!("{}{name}", b.prefix), &file).await?;
+                dumper
+                    .restore_volume(&app_volumes::docker_name(&app.slug, &v.name), &file)
+                    .await
+            }
+            .await;
+            if result.is_err() {
+                break;
+            }
+        }
+        // The app comes back either way: a half restore beats an outage.
+        if let Some(c) = &container {
+            dumper.start(c).await?;
+        }
+        result
+    }
+    .await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    outcome
+}
+
+/// Every minute, run the jobs that are due, one after another.
+pub fn spawn_scheduler(ctx: AppContext) {
+    tokio::spawn(async move {
+        loop {
+            let now = Utc::now();
+            let wait = 60 - u64::from(now.second());
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let Ok(jobs) = backup_jobs::Entity::find().all(&ctx.db).await else {
+                continue;
+            };
+            for job in jobs.iter().filter(|j| due(j, Utc::now())) {
+                if let Err(e) = run(&ctx, job).await {
+                    tracing::warn!(job = job.id, error = %e, "backup did not run");
+                }
+            }
+        }
+    });
+}
+
+/// The real dumper: the docker CLI, with stdout and stdin on files.
+pub struct CliDumper;
+
+async fn docker(args: &[&str], stdin: Option<&Path>, stdout: Option<&Path>) -> Result<()> {
+    use std::process::Stdio;
+    let mut cmd = tokio::process::Command::new("docker");
+    cmd.args(args).stderr(Stdio::piped());
+    cmd.stdin(match stdin {
+        Some(p) => Stdio::from(std::fs::File::open(p)?),
+        None => Stdio::null(),
+    });
+    cmd.stdout(match stdout {
+        Some(p) => Stdio::from(std::fs::File::create(p)?),
+        None => Stdio::null(),
+    });
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| Error::string(&format!("could not run docker: {e}")))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(Error::string(
+            err.lines().last().unwrap_or("docker failed").trim(),
+        ))
+    }
+}
+
+/// Shell snippets run inside the database container. Passwords come from
+/// the container's own environment, never from the panel's argv.
+fn dump_script(kind: &str) -> &'static str {
+    match kind {
+        "postgres" => "pg_dump -Fc -U postgres postgres",
+        "mysql" => "mysqldump -uroot -p\"$MYSQL_ROOT_PASSWORD\" --single-transaction --all-databases",
+        _ => "mongodump --username root --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --archive",
+    }
+}
+
+fn restore_script(kind: &str) -> &'static str {
+    match kind {
+        "postgres" => "pg_restore --clean --if-exists -U postgres -d postgres",
+        "mysql" => "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\"",
+        _ => "mongorestore --username root --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --archive --drop",
+    }
+}
+
+#[async_trait]
+impl Dumper for CliDumper {
+    async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()> {
+        docker(
+            &["exec", container, "sh", "-c", dump_script(kind)],
+            None,
+            Some(out),
+        )
+        .await
+    }
+
+    async fn restore_db(&self, container: &str, kind: &str, input: &Path) -> Result<()> {
+        docker(
+            &["exec", "-i", container, "sh", "-c", restore_script(kind)],
+            Some(input),
+            None,
+        )
+        .await
+    }
+
+    async fn dump_volume(&self, volume: &str, out: &Path) -> Result<()> {
+        let mount = format!("{volume}:/v:ro");
+        docker(
+            &[
+                "run",
+                "--rm",
+                "-v",
+                &mount,
+                "alpine:3.20",
+                "tar",
+                "czf",
+                "-",
+                "-C",
+                "/v",
+                ".",
+            ],
+            None,
+            Some(out),
+        )
+        .await
+    }
+
+    async fn restore_volume(&self, volume: &str, input: &Path) -> Result<()> {
+        let mount = format!("{volume}:/v");
+        docker(
+            &[
+                "run",
+                "--rm",
+                "-i",
+                "-v",
+                &mount,
+                "alpine:3.20",
+                "sh",
+                "-c",
+                "find /v -mindepth 1 -delete && tar xzf - -C /v",
+            ],
+            Some(input),
+            None,
+        )
+        .await
+    }
+
+    async fn stop(&self, container: &str) -> Result<()> {
+        docker(&["stop", container], None, None).await
+    }
+
+    async fn start(&self, container: &str) -> Result<()> {
+        docker(&["start", container], None, None).await
+    }
+}

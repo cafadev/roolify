@@ -80,6 +80,8 @@ impl Hooks for App {
         ctx.shared_store.insert(builder);
         let compose: Arc<dyn crate::compose::Compose> = Arc::new(crate::compose::CliCompose);
         ctx.shared_store.insert(compose);
+        let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper);
+        ctx.shared_store.insert(dumper);
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
         ctx.shared_store.insert(crate::lockout::Lockout::default());
@@ -107,6 +109,9 @@ impl Hooks for App {
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
             crate::proxy::sync(&ctx.db, &settings, deps.proxy.as_ref()).await?;
         }
+        if settings.manage_runtime {
+            crate::backup::spawn_scheduler(ctx.clone());
+        }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {
             tracing::info!(?ids, "requeued interrupted deployments");
@@ -123,6 +128,7 @@ impl Hooks for App {
             .add_route(controllers::projects::routes())
             .add_route(controllers::apps::routes())
             .add_route(controllers::databases::routes())
+            .add_route(controllers::backups::routes())
             .add_route(controllers::deployments::routes())
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())

@@ -13,7 +13,7 @@ default-run = "roolify"
 loco-rs = { version = "1.4", default-features = false }
 
 [dependencies]
-loco-rs = { workspace = true , features = ["auth", "cli", "with-db", "cache_inmem", "worker", "db-sqlite", "compression", "generators", "embedded_assets", "auth_session"] }
+loco-rs = { workspace = true , features = ["auth", "cli", "with-db", "cache_inmem", "worker", "db-sqlite", "compression", "generators", "embedded_assets", "auth_session", "storage_aws_s3"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 tokio = { version = "1.45", default-features = false, features = [
@@ -44,6 +44,8 @@ bollard = "0.22"
 futures-util = "0.3.34"
 rpassword = "7"
 serde_yaml_ng = "0.10"
+# Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
+opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory"] }
 
 [[bin]]
 name = "roolify"
