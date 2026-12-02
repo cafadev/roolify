@@ -1,5 +1,6 @@
 mod apps;
 mod deployments;
+mod ops;
 mod projects;
 mod session;
 mod settings;

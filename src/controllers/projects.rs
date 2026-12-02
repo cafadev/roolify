@@ -138,7 +138,12 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         .map(|(p, a)| serde_json::json!({"project": p, "apps": a.iter().map(row).collect::<Vec<_>>()}))
         .collect();
     let summary = status::summary(&ctx.db, &states).await?;
+    let gauges = match only {
+        None => crate::metrics::gauges(&ctx.db, None, chrono::Utc::now().timestamp()).await?,
+        Some(_) => Vec::new(),
+    };
     Ok(serde_json::json!({
+        "gauges": gauges,
         "accents": accents,
         "projects": projects,
         "apps": here.iter().map(row).collect::<Vec<_>>(),

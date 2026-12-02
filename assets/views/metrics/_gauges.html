@@ -1,0 +1,10 @@
+{% for g in gauges %}
+<div class="mtile">
+  <span class="k">{{ g.label }}</span>
+  <span class="v">{{ g.value }}</span>
+  <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ g.spark }}"/></svg>
+  <span class="foot">Last hour</span>
+</div>
+{% else %}
+<div class="mtile mtile--wide"><span class="k">{{ gauges_of }}</span><span class="v">No data yet</span><span class="foot">CPU and memory appear about 30 seconds after {{ gauges_when }}.</span></div>
+{% endfor %}

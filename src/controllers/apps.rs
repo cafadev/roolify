@@ -297,6 +297,8 @@ async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Resu
     data["address"] = serde_json::json!(address);
     data["status"] = serde_json::json!(status);
     data["accents"] = serde_json::json!(accents);
+    let now = chrono::Utc::now().timestamp();
+    data["gauges"] = serde_json::json!(crate::metrics::gauges(&ctx.db, Some(app.id), now).await?);
     format::render().view(v, "apps/show.html", data)
 }
 

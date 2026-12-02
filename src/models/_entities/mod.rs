@@ -2,6 +2,8 @@
 
 pub mod prelude;
 
+pub mod alert_rules;
+pub mod alerts;
 pub mod app_volumes;
 pub mod apps;
 pub mod backup_jobs;
@@ -10,5 +12,7 @@ pub mod backups;
 pub mod deployment_logs;
 pub mod deployments;
 pub mod env_vars;
+pub mod metrics;
+pub mod notify_channels;
 pub mod projects;
 pub mod users;

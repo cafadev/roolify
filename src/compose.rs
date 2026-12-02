@@ -50,7 +50,8 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
 }
 
 /// Join every service to Roolify's network as `<slug>-<service>`, keeping
-/// the project's own default network for service-to-service traffic.
+/// the project's own default network for service-to-service traffic, and
+/// label it with the app's slug.
 ///
 /// # Errors
 /// When the Compose file is not valid.
@@ -66,6 +67,10 @@ pub fn override_file(text: &str, slug: &str) -> Result<String> {
             .unwrap_or_default();
             let mut svc = serde_yaml_ng::Mapping::new();
             svc.insert("networks".into(), networks);
+            // The metrics sampler finds an app's containers by this label.
+            let mut labels = serde_yaml_ng::Mapping::new();
+            labels.insert("roolify.app".into(), slug.into());
+            svc.insert("labels".into(), serde_yaml_ng::Value::Mapping(labels));
             (s.as_str().into(), serde_yaml_ng::Value::Mapping(svc))
         })
         .collect();

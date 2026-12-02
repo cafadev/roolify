@@ -52,6 +52,8 @@ pub trait Engine: Send + Sync {
     /// Stop a container, keeping it to start again.
     async fn stop(&self, name: &str) -> Result<()>;
     async fn start(&self, name: &str) -> Result<()>;
+    /// `(container id, app slug)` for every running container of an app.
+    async fn running_apps(&self) -> Result<Vec<(String, String)>>;
 }
 
 pub struct DockerEngine(Docker);
@@ -237,6 +239,21 @@ impl Engine for DockerEngine {
             .await
             .map(|_| ())
             .map_err(message)
+    }
+
+    async fn running_apps(&self) -> Result<Vec<(String, String)>> {
+        let filters = HashMap::from([("label", vec!["roolify.app".to_string()])]);
+        let opts = ListContainersOptionsBuilder::new()
+            .filters(&filters)
+            .build();
+        Ok(self
+            .0
+            .list_containers(Some(opts))
+            .await
+            .map_err(message)?
+            .into_iter()
+            .filter_map(|c| Some((c.id?, c.labels?.remove("roolify.app")?)))
+            .collect())
     }
 
     async fn image_exists(&self, image: &str) -> Result<bool> {

@@ -21,6 +21,10 @@ pub struct Settings {
     pub health_timeout_secs: u64,
     /// Start Caddy and the `roolify` network at boot. On in production.
     pub manage_runtime: bool,
+    /// Where cgroup v2 is mounted; the dev stack points it at the host's.
+    pub cgroup_root: PathBuf,
+    /// Where the host's /proc is mounted.
+    pub proc_root: PathBuf,
 }
 
 /// Env-templated config yields `""` for an unset variable: treat it as none.
@@ -46,6 +50,8 @@ impl Default for Settings {
             acme_email: None,
             health_timeout_secs: 60,
             manage_runtime: false,
+            cgroup_root: PathBuf::from("/sys/fs/cgroup"),
+            proc_root: PathBuf::from("/proc"),
         }
     }
 }

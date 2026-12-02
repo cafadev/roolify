@@ -146,4 +146,15 @@ impl Engine for FakeEngine {
         self.record(format!("start {name}"));
         Ok(())
     }
+    /// Every container with a `roolify.app` label, its name standing in for the id.
+    async fn running_apps(&self) -> Result<Vec<(String, String)>> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .containers
+            .iter()
+            .filter_map(|(n, c)| Some((n.clone(), c.labels.get("roolify.app")?.clone())))
+            .collect())
+    }
 }

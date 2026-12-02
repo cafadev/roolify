@@ -20,6 +20,8 @@ common=(
   -v "$bin:$bin:ro"
   -v "$root/config:/app/config:ro"
   -v "$root/assets:/app/assets:ro"
+  -v /sys/fs/cgroup:/host/cgroup:ro
+  -e ROOLIFY_CGROUP_ROOT=/host/cgroup
   -w /app
   -e "ROOLIFY_DATA_DIR=$data/data"
   -e "DATABASE_URL=sqlite://$data/data/roolify.db?mode=rwc"

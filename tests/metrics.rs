@@ -1,0 +1,201 @@
+//! The metrics sampler over a fake cgroup and /proc tree.
+mod support;
+
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use loco_rs::testing::prelude::*;
+use roolify::{
+    app::App,
+    engine::ContainerSpec,
+    metrics::{self, Sampler},
+    models::_entities::{apps, metrics as rows},
+    settings::Settings,
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, QueryOrder};
+use serial_test::serial;
+use support::fake_engine::FakeEngine;
+
+const PROC_STAT: &str = "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 50 0 25 400 25 0 0 0 0 0\ncpu1 50 0 25 400 25 0 0 0 0 0\nintr 1\n";
+
+#[test]
+fn parsers_read_kernel_files() {
+    assert_eq!(
+        metrics::cpu_usage_usec("usage_usec 123456\nuser_usec 100000\n"),
+        Some(123_456)
+    );
+    assert_eq!(
+        metrics::mem_bytes("10240\n", "anon 1000\ninactive_file 2048\nactive_file 9\n"),
+        Some(8192)
+    );
+    assert_eq!(metrics::mem_bytes("100\n", "inactive_file 500\n"), Some(0));
+    // busy = user + nice + system + irq + softirq + steal; idle + iowait do not count.
+    assert_eq!(metrics::host_cpu(PROC_STAT), Some((150, 1000, 2)));
+    assert_eq!(
+        metrics::meminfo("MemTotal:  1000 kB\nMemFree: 10 kB\nMemAvailable:   400 kB\n"),
+        Some((1_024_000, 409_600))
+    );
+    assert_eq!(metrics::host_cpu("garbage"), None);
+}
+
+#[test]
+fn cgroup_dir_finds_both_drivers() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("system.slice/docker-aaa.scope")).unwrap();
+    std::fs::create_dir_all(root.path().join("docker/bbb")).unwrap();
+    assert_eq!(
+        metrics::cgroup_dir(root.path(), "aaa"),
+        Some(root.path().join("system.slice/docker-aaa.scope"))
+    );
+    assert_eq!(
+        metrics::cgroup_dir(root.path(), "bbb"),
+        Some(root.path().join("docker/bbb"))
+    );
+    assert_eq!(metrics::cgroup_dir(root.path(), "ccc"), None);
+}
+
+#[test]
+fn spark_scales_points_into_the_box() {
+    assert_eq!(
+        metrics::spark(
+            &[Some(0.0), None, Some(50.0), Some(100.0)],
+            100.0,
+            30.0,
+            10.0
+        ),
+        "0,10 20,5 30,0"
+    );
+    assert_eq!(metrics::spark(&[], 100.0, 30.0, 10.0), "");
+}
+
+#[test]
+fn buckets_keep_the_peak() {
+    let rows = [(0, 1.0), (5, 3.0), (10, 2.0), (25, 7.0)];
+    assert_eq!(
+        metrics::buckets(&rows, 0, 30, 3),
+        vec![Some(3.0), Some(2.0), Some(7.0)]
+    );
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn container(dir: &Path, usage: u64) {
+    write(&dir.join("cpu.stat"), &format!("usage_usec {usage}\n"));
+    write(&dir.join("memory.current"), "3072000\n");
+    write(&dir.join("memory.stat"), "inactive_file 1024000\n");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_tick_records_host_and_app_rows() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = boot.app_context.db.clone();
+    let app = apps::ActiveModel {
+        slug: Set("blog".into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: root.path().into(),
+        cgroup_root: root.path().join("cg"),
+        proc_root: root.path().join("proc"),
+        ..Settings::default()
+    };
+    let engine = FakeEngine::default();
+    engine.add(ContainerSpec {
+        name: "roolify-blog-1".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog".into())]),
+        ..ContainerSpec::default()
+    });
+    // A container of an app that is not in the database is skipped.
+    engine.add(ContainerSpec {
+        name: "stray".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "gone".into())]),
+        ..ContainerSpec::default()
+    });
+    let cg = settings.cgroup_root.join("docker/roolify-blog-1");
+    container(&cg, 1_000_000);
+    write(&settings.proc_root.join("stat"), PROC_STAT);
+    write(
+        &settings.proc_root.join("meminfo"),
+        "MemTotal: 10000 kB\nMemAvailable: 7500 kB\n",
+    );
+
+    let mut s = Sampler::default();
+    let t0 = Instant::now();
+    // The first tick has nothing to compare CPU with, so it writes nothing.
+    assert!(s
+        .tick(&db, &engine, &settings, t0, 1000)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // 1 s of CPU over 2 s on 2 CPUs is 25 % of the host.
+    container(&cg, 2_000_000);
+    write(
+        &settings.proc_root.join("stat"),
+        "cpu  200 0 50 1050 100 0 0 0 0 0\ncpu0 0\ncpu1 0\n",
+    );
+    let out = s
+        .tick(&db, &engine, &settings, t0 + Duration::from_secs(2), 1002)
+        .await
+        .unwrap();
+    assert_eq!(out.len(), 2);
+
+    let all = rows::Entity::find()
+        .order_by_asc(rows::Column::Id)
+        .all(&db)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
+    let host = all.iter().find(|r| r.app_id.is_none()).unwrap();
+    assert!((host.cpu - 25.0).abs() < 0.01, "host cpu {}", host.cpu);
+    assert!((host.mem_pct - 25.0).abs() < 0.01);
+    assert!(host.disk_pct.is_some_and(|d| (0.0..=100.0).contains(&d)));
+    let blog = all.iter().find(|r| r.app_id == Some(app.id)).unwrap();
+    assert_eq!(blog.at, 1002);
+    assert!((blog.cpu - 25.0).abs() < 0.01, "app cpu {}", blog.cpu);
+    assert_eq!(blog.mem, 2_048_000);
+    assert!((blog.mem_pct - 20.0).abs() < 0.01);
+    assert_eq!(blog.disk_pct, None);
+}
+
+#[tokio::test]
+#[serial]
+async fn prune_drops_rows_older_than_a_day() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = boot.app_context.db.clone();
+    for at in [0, 100, 86_500] {
+        rows::ActiveModel {
+            at: Set(at),
+            cpu: Set(1.0),
+            mem: Set(1),
+            mem_pct: Set(1.0),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+    }
+    metrics::prune(&db, 86_500).await.unwrap();
+    let left: Vec<i64> = rows::Entity::find()
+        .all(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.at)
+        .collect();
+    assert_eq!(left, vec![100, 86_500]);
+}

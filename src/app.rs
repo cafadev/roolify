@@ -111,6 +111,7 @@ impl Hooks for App {
         }
         if settings.manage_runtime {
             crate::backup::spawn_scheduler(ctx.clone());
+            crate::metrics::spawn_sampler(ctx.clone());
         }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {
