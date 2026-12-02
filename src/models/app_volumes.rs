@@ -16,10 +16,11 @@ pub async fn for_app(db: &DatabaseConnection, app_id: i64) -> Result<Vec<Model>,
         .await
 }
 
-/// The Docker volume behind an app's volume.
+/// The Docker volume behind an app's volume. `_` is in neither a slug nor
+/// a volume name, so two apps never share one.
 #[must_use]
 pub fn docker_name(slug: &str, name: &str) -> String {
-    format!("roolify-{slug}-{name}")
+    format!("roolify-{slug}_{name}")
 }
 
 /// # Errors

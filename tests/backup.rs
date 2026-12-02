@@ -177,7 +177,7 @@ async fn restoring_volumes_stops_refills_and_starts_the_app() {
         calls[1..],
         [
             "stop roolify-web-1".to_string(),
-            "restore_volume roolify-web-data tar of roolify-web-data".to_string(),
+            "restore_volume roolify-web_data tar of roolify-web_data".to_string(),
             "start roolify-web-1".to_string(),
         ]
     );

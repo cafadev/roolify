@@ -49,6 +49,9 @@ pub trait Engine: Send + Sync {
     async fn is_running(&self, name: &str) -> Result<bool>;
     /// Whether the image is on this host.
     async fn image_exists(&self, image: &str) -> Result<bool>;
+    /// Stop a container, keeping it to start again.
+    async fn stop(&self, name: &str) -> Result<()>;
+    async fn start(&self, name: &str) -> Result<()>;
 }
 
 pub struct DockerEngine(Docker);
@@ -212,6 +215,28 @@ impl Engine for DockerEngine {
             Err(e) if not_found(&e) => Ok(None),
             Err(e) => Err(message(e)),
         }
+    }
+
+    async fn stop(&self, name: &str) -> Result<()> {
+        self.0
+            .stop_container(
+                name,
+                None::<bollard::query_parameters::StopContainerOptions>,
+            )
+            .await
+            .map(|_| ())
+            .map_err(message)
+    }
+
+    async fn start(&self, name: &str) -> Result<()> {
+        self.0
+            .start_container(
+                name,
+                None::<bollard::query_parameters::StartContainerOptions>,
+            )
+            .await
+            .map(|_| ())
+            .map_err(message)
     }
 
     async fn image_exists(&self, image: &str) -> Result<bool> {

@@ -310,7 +310,15 @@ async fn volumes_are_added_and_removed_on_settings() {
             .await;
         assert!(dup.text().contains("data is already a volume of blog."));
         let page = server.get("/apps/blog/settings").await.text();
-        assert!(page.contains("roolify-blog-data") && page.contains("/var/lib/data"));
+        assert!(page.contains("roolify-blog_data") && page.contains("/var/lib/data"));
+        let twice = server
+            .post("/apps/blog/volumes")
+            .form(&form(
+                &t,
+                &[("name", "logs"), ("mount_path", "/var/lib/data")],
+            ))
+            .await;
+        assert!(twice.text().contains("/var/lib/data is already mounted."));
         server
             .post("/apps/blog/volumes/data/delete")
             .form(&form(&t, &[]))
@@ -320,4 +328,10 @@ async fn volumes_are_added_and_removed_on_settings() {
         assert!(!page.contains("/var/lib/data"));
     })
     .await;
+}
+
+#[test]
+fn volume_names_never_collide_across_apps() {
+    use roolify::models::app_volumes::docker_name;
+    assert_ne!(docker_name("web", "db-data"), docker_name("web-db", "data"));
 }

@@ -138,4 +138,12 @@ impl Engine for FakeEngine {
     async fn image_exists(&self, image: &str) -> Result<bool> {
         Ok(!self.0.lock().unwrap().pruned.iter().any(|p| p == image))
     }
+    async fn stop(&self, name: &str) -> Result<()> {
+        self.record(format!("stop {name}"));
+        Ok(())
+    }
+    async fn start(&self, name: &str) -> Result<()> {
+        self.record(format!("start {name}"));
+        Ok(())
+    }
 }

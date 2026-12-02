@@ -196,7 +196,8 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
 
     let name = format!("roolify-{}-{id}", app.slug);
     let mut at = Step::for_source(&d.source)[0];
-    let outcome = steps(deps, &app, &d, &name, &mut at).await;
+    let mut stopped = Vec::new();
+    let outcome = steps(deps, &app, &d, &name, &mut at, &mut stopped).await;
     let _ = tokio::fs::remove_dir_all(work_dir(deps, id)).await;
     let status = match outcome {
         Ok(()) => {
@@ -208,6 +209,13 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
             Status::Succeeded
         }
         Err(e) => {
+            // The old version was only stopped: bring it back first.
+            for old in &stopped {
+                match deps.engine.start(old).await {
+                    Ok(()) => log(deps, id, &format!("started {old} again")).await?,
+                    Err(e) => log(deps, id, &format!("could not start {old}: {e}")).await?,
+                }
+            }
             fail(deps, id, &app, &name, at, &e.to_string()).await?;
             Status::Failed
         }
@@ -286,6 +294,7 @@ async fn steps(
     d: &deployments::Model,
     name: &str,
     at: &mut Step,
+    stopped: &mut Vec<String>,
 ) -> Result<()> {
     let id = d.id;
     if d.source == "compose" {
@@ -304,11 +313,13 @@ async fn steps(
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
     if !volumes.is_empty() || app.kind != "app" {
         // Two containers must never write the same volume: stop the old
-        // version first, at the cost of a few seconds of downtime.
+        // version first, at the cost of a few seconds of downtime. It is
+        // only stopped: a failed deploy starts it again, cleanup removes it.
         for old in deps.engine.containers_for_app(&app.slug).await? {
             if old != name {
-                deps.engine.remove(&old).await?;
+                deps.engine.stop(&old).await?;
                 log(deps, id, &format!("stopped {old} before starting")).await?;
+                stopped.push(old);
             }
         }
     }
@@ -333,6 +344,15 @@ async fn steps(
             })
             .collect(),
         aliases: vec![app.slug.clone()],
+        // The official Redis image takes no password variable: the server
+        // reads it from its own environment, never from the panel's argv.
+        cmd: (app.kind == "redis").then(|| {
+            vec![
+                "sh".into(),
+                "-c".into(),
+                "exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes".into(),
+            ]
+        }),
         ..ContainerSpec::default()
     };
     deps.engine.run(&spec).await?;

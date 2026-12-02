@@ -222,6 +222,30 @@ fn data_dir(ctx: &AppContext) -> Result<PathBuf> {
         .data_dir)
 }
 
+/// Drop an app's schedule and backup rows when the app goes. The objects
+/// stay in the bucket: the admin removes them there if they want.
+///
+/// # Errors
+/// Database failure.
+pub async fn forget_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<()> {
+    let jobs: Vec<i64> = backup_jobs::Entity::find()
+        .filter(backup_jobs::Column::AppId.eq(app_id))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|j| j.id)
+        .collect();
+    backups::Entity::delete_many()
+        .filter(backups::Column::JobId.is_in(jobs.clone()))
+        .exec(db)
+        .await?;
+    backup_jobs::Entity::delete_many()
+        .filter(backup_jobs::Column::Id.is_in(jobs))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 /// Run `job` now: dump, upload, record, then drop backups beyond `keep`.
 /// A failure is recorded on the backup row; nothing failed counts toward
 /// retention.
@@ -229,6 +253,15 @@ fn data_dir(ctx: &AppContext) -> Result<PathBuf> {
 /// # Errors
 /// No bucket set up, or a database failure.
 pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::Model> {
+    // Counted as a run even when it cannot start: a missing bucket is
+    // reported once a day, not every minute.
+    backup_jobs::ActiveModel {
+        id: Unchanged(job.id),
+        last_run_at: Set(Some(Utc::now().into())),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
     let op = store(ctx)
         .await?
         .ok_or_else(|| Error::string("set up a bucket on the Settings page first"))?;
@@ -254,13 +287,6 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
     .insert(&ctx.db)
     .await?;
     let prefix = format!("roolify/{folder}/{}/", row.id);
-    backup_jobs::ActiveModel {
-        id: Unchanged(job.id),
-        last_run_at: Set(Some(Utc::now().into())),
-        ..Default::default()
-    }
-    .update(&ctx.db)
-    .await?;
 
     let dir = data_dir(ctx)?.join("backups").join(row.id.to_string());
     let outcome = async {
@@ -345,7 +371,7 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
         .await?
         .ok_or(Error::NotFound)?;
     let app = apps::Entity::find_by_id(job.app_id.ok_or_else(|| {
-        Error::string("the panel's own database is restored with `roolify restore`")
+        Error::string("the panel's own database cannot be restored from the panel itself yet")
     })?)
     .one(&ctx.db)
     .await?
@@ -394,6 +420,16 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
 /// Every minute, run the jobs that are due, one after another.
 pub fn spawn_scheduler(ctx: AppContext) {
     tokio::spawn(async move {
+        // A backup the last run of the panel left half done is not one.
+        let _ = backups::Entity::update_many()
+            .col_expr(backups::Column::Status, "failed".into())
+            .col_expr(
+                backups::Column::Error,
+                Some("the panel stopped during the backup".to_string()).into(),
+            )
+            .filter(backups::Column::Status.eq("running"))
+            .exec(&ctx.db)
+            .await;
         loop {
             let now = Utc::now();
             let wait = 60 - u64::from(now.second());

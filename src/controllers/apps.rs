@@ -398,7 +398,8 @@ async fn settings_view(
             "docker": crate::models::app_volumes::docker_name(&app.slug, &v.name),
         }))
         .collect::<Vec<_>>());
-    if app.kind != "app" || !volumes.is_empty() {
+    // A Compose file declares its own volumes; Roolify does not see them.
+    if app.kind != "compose" && (app.kind != "app" || !volumes.is_empty()) {
         data["backups"] = super::backups::section(ctx, Some(app.id)).await?;
     }
     if let serde_json::Value::Object(extra) = extra {
@@ -548,12 +549,16 @@ async fn add_volume(
         Some(e.to_string())
     } else if let Err(e) = app_volumes::validate_mount(path) {
         Some(e.to_string())
-    } else if app_volumes::for_app(&ctx.db, app.id)
+    } else if let Some(v) = app_volumes::for_app(&ctx.db, app.id)
         .await?
-        .iter()
-        .any(|v| v.name == name)
+        .into_iter()
+        .find(|v| v.name == name || v.mount_path == path)
     {
-        Some(format!("{name} is already a volume of {}.", app.slug))
+        if v.name == name {
+            Some(format!("{name} is already a volume of {}.", app.slug))
+        } else {
+            Some(format!("{path} is already mounted."))
+        }
     } else {
         None
     };

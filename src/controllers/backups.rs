@@ -231,6 +231,8 @@ async fn schedule(
         minute: Set(m),
         keep: Set(keep),
         enabled: Set(form.enabled.is_some()),
+        // The first run is the next slot to come, not a catch-up right now.
+        last_run_at: Set(Some(chrono::Utc::now().into())),
         ..Default::default()
     }
     .update(&ctx.db)

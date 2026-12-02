@@ -923,11 +923,15 @@ async fn a_compose_app_is_created_checked_and_taken_down() {
         );
         let page = server.get("/apps/stack/settings").await.text();
         assert!(page.contains("nginx:alpine"), "the file is editable");
+        // Compose and Backups have no Storage tile: compose volumes are its own.
+        assert!(!page.contains("id=\"storage\""));
+        // Never deployed: no files to run down with, and deleting still works.
         server
             .post("/apps/stack/delete")
             .form(&with_token(&t, &[]))
-            .await;
-        assert!(compose.calls().iter().any(|c| c == "down roolify-stack"));
+            .await
+            .assert_status_see_other();
+        assert!(apps::Entity::find().all(&ctx.db).await.unwrap().is_empty());
     })
     .await;
 }

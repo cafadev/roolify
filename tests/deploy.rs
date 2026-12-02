@@ -449,20 +449,24 @@ async fn a_volume_app_stops_the_old_container_first_and_mounts_its_volume() {
         .unwrap();
     assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
     let calls = w.engine.calls();
-    let removed = calls
+    let stopped = calls
         .iter()
-        .position(|c| c == "remove roolify-blog-1")
+        .position(|c| c == "stop roolify-blog-1")
         .unwrap();
     let started = calls
         .iter()
         .position(|c| c.starts_with("run roolify-blog-2"))
         .unwrap();
     assert!(
-        removed < started,
+        stopped < started,
         "two containers never share a volume: {calls:?}"
     );
+    assert!(
+        calls.contains(&"remove roolify-blog-1".to_string()),
+        "cleanup removes it"
+    );
     let c = w.engine.container(&format!("roolify-blog-{id}")).unwrap();
-    assert_eq!(c.binds, ["roolify-blog-data:/var/lib/data"]);
+    assert_eq!(c.binds, ["roolify-blog_data:/var/lib/data"]);
     assert_eq!(c.aliases, ["blog"]);
 }
 
@@ -517,4 +521,50 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     assert!(calls[0].contains("blog-web") && calls[0].contains("external: true"));
     let config = w.proxy.configs().last().unwrap().to_string();
     assert!(config.contains(&format!("blog-web:{}", w.port)), "{config}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_volume_deploy_starts_the_old_version_again() {
+    let w = world(healthy_port().await).await;
+    roolify::models::_entities::app_volumes::ActiveModel {
+        app_id: Set(w.app_id),
+        name: Set("data".into()),
+        mount_path: Set("/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    w.engine.fail_run("manifest unknown");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "failed");
+    let calls = w.engine.calls();
+    assert!(
+        calls.contains(&"start roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+    assert!(!calls.contains(&"remove roolify-blog-1".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn redis_checks_its_password_and_keeps_an_append_only_file() {
+    let w = world(healthy_port().await).await;
+    let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+    a.kind = Set("redis".into());
+    a.update(&w.ctx.db).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let c = w.engine.container(&format!("roolify-blog-{id}")).unwrap();
+    let cmd = c.cmd.unwrap().join(" ");
+    assert!(
+        cmd.contains("--requirepass \"$REDIS_PASSWORD\"") && cmd.contains("--appendonly yes"),
+        "{cmd}"
+    );
 }

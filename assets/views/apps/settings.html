@@ -17,6 +17,7 @@
     </div>
     <button class="btn btn-primary" type="submit">Save</button>
   </form>
+  {% if app.kind != "compose" %}
   <section class="mtile mtile--full" id="storage">
     <span class="k">Storage</span>
     <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
@@ -36,6 +37,7 @@
       <button class="btn" type="submit">Add volume</button>
     </form>
   </section>
+  {% endif %}
   {% if backups %}{% set owner = app.slug %}{% include "backups/_section.html" %}{% endif %}
   {% if git %}
   <div class="mtile mtile--wide">

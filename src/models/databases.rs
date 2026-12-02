@@ -57,15 +57,8 @@ impl Kind {
     #[must_use]
     pub fn env(&self, password: &str) -> Vec<(String, String)> {
         let mut env = vec![(self.password_var.to_string(), password.to_string())];
-        match self.kind {
-            // The official Redis image takes no password variable: pass the
-            // server flags through REDIS_ARGS, with append-only persistence.
-            "redis" => env.push((
-                "REDIS_ARGS".into(),
-                format!("--requirepass {password} --appendonly yes"),
-            )),
-            "mongodb" => env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "root".into())),
-            _ => {}
+        if self.kind == "mongodb" {
+            env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "root".into()));
         }
         env
     }

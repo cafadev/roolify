@@ -302,12 +302,16 @@ async fn delete_app(
     if app.kind == "compose" {
         // Containers go; named volumes stay, like every app's volumes.
         let dir = deploy::compose_dir(&deps.settings, &app.slug);
-        deps.compose
-            .down(&format!("roolify-{}", app.slug), &dir)
-            .await?;
-        let _ = tokio::fs::remove_dir_all(&dir).await;
+        // Never deployed: no files, and nothing running to take down.
+        if dir.exists() {
+            deps.compose
+                .down(&format!("roolify-{}", app.slug), &dir)
+                .await?;
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+        }
     }
     let txn = ctx.db.begin().await?;
+    crate::backup::forget_app(&txn, app.id).await?;
     apps::Entity::delete_by_id(app.id).exec(&txn).await?;
     proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
     txn.commit().await?;
