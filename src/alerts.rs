@@ -66,8 +66,10 @@ fn at(unix: i64) -> sea_orm::prelude::DateTimeWithTimeZone {
 }
 
 /// Open an alert for each series that breached a rule and has none open;
-/// resolve each open alert whose latest sample is under its threshold, whose
-/// series stopped reporting, or whose rule was turned off.
+/// resolve each open alert whose latest sample is under the rule's
+/// threshold, whose rule was turned off, or whose series stopped while the
+/// host kept reporting. With no host samples (the panel was down) nothing
+/// is known, so nothing resolves.
 ///
 /// # Errors
 /// Database failure.
@@ -82,6 +84,7 @@ pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transitio
         .filter(alerts::Column::ResolvedAt.is_null())
         .all(db)
         .await?;
+    let sampling = recent.iter().filter(|r| r.app_id.is_none()).count() >= MIN_SAMPLES;
     let mut series: BTreeSet<Option<i64>> = recent.iter().map(|r| r.app_id).collect();
     series.extend(open.iter().map(|a| a.app_id));
     let mut out = Vec::new();
@@ -104,6 +107,8 @@ pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transitio
                         metric: Set(rule.metric.clone()),
                         value: Set(v),
                         threshold: Set(rule.threshold),
+                        open_sent: Set(false),
+                        resolve_sent: Set(false),
                         ..Default::default()
                     }
                     .insert(db)
@@ -116,9 +121,10 @@ pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transitio
                         threshold: rule.threshold,
                     });
                 }
-                Some(a) if !rule.enabled || last.is_none_or(|v| v < a.threshold) => {
+                Some(a) if !rule.enabled || last.map_or(sampling, |v| v < rule.threshold) => {
                     let mut row: alerts::ActiveModel = a.clone().into();
                     row.resolved_at = Set(Some(at(now)));
+                    row.resolved_value = Set(last);
                     row.update(db).await?;
                     out.push(Transition {
                         opened: false,
@@ -209,39 +215,88 @@ pub async fn open(db: &DatabaseConnection) -> Result<Vec<Open>> {
         .collect())
 }
 
-/// What the channels hear about a transition.
-///
-/// # Errors
-/// Database failure.
-pub async fn message(
-    db: &DatabaseConnection,
-    settings: &crate::settings::Settings,
-    t: &Transition,
-) -> Result<crate::notify::Message> {
-    let slug = match t.app_id {
-        Some(id) => apps::Entity::find_by_id(id).one(db).await?.map(|a| a.slug),
-        None => None,
-    };
-    let who = slug.clone().unwrap_or_else(|| "Server".into());
-    let what = label(&t.metric);
-    let (event, title, text) = if t.opened {
-        (
-            crate::notify::Event::AlertOpened,
-            format!("{who}: {what} at {:.0} %", t.value),
-            format!("Over {:.0} % for 5 minutes.", t.threshold),
-        )
-    } else {
-        (
-            crate::notify::Event::AlertResolved,
-            format!("{who}: {what} back to {:.0} %", t.value),
-            format!("Under {:.0} % again.", t.threshold),
-        )
+/// What the channels hear when `a` opened, or when it resolved.
+fn message(
+    a: &alerts::Model,
+    slug: Option<&str>,
+    resolved: bool,
+    base: Option<&str>,
+) -> crate::notify::Message {
+    use crate::notify::{Event, Message};
+    let who = slug.unwrap_or("Server");
+    let what = label(&a.metric);
+    let (event, title, text) = match (resolved, a.resolved_value) {
+        (false, _) => (
+            Event::AlertOpened,
+            format!("{who}: {what} at {:.0} %", a.value),
+            format!("Over {:.0} % for 5 minutes.", a.threshold),
+        ),
+        (true, Some(v)) => (
+            Event::AlertResolved,
+            format!("{who}: {what} back to {v:.0} %"),
+            format!("Under {:.0} % again.", a.threshold),
+        ),
+        (true, None) => (
+            Event::AlertResolved,
+            format!("{who}: {what} alert closed"),
+            "It stopped reporting; the app may have stopped.".to_string(),
+        ),
     };
     let page = slug.map_or_else(|| "/projects".to_string(), |s| format!("/apps/{s}"));
-    Ok(crate::notify::Message {
+    Message {
         event,
         title,
         text,
-        url: crate::notify::panel_url(settings).map(|u| format!("{u}{page}")),
-    })
+        url: base.map(|u| format!("{u}{page}")),
+    }
+}
+
+/// Send every open or resolve not sent yet, oldest first, and mark each
+/// sent. The table is the outbox, so a crash only delays a message.
+///
+/// # Errors
+/// Database failure.
+pub async fn deliver(
+    db: &DatabaseConnection,
+    settings: &crate::settings::Settings,
+    key: &crate::secrets::SecretKey,
+    notifier: &dyn crate::notify::Notifier,
+) -> Result<()> {
+    use sea_orm::Condition;
+    let pending = alerts::Entity::find()
+        .filter(
+            Condition::any()
+                .add(alerts::Column::OpenSent.eq(false))
+                .add(
+                    Condition::all()
+                        .add(alerts::Column::ResolvedAt.is_not_null())
+                        .add(alerts::Column::ResolveSent.eq(false)),
+                ),
+        )
+        .order_by_asc(alerts::Column::Id)
+        .all(db)
+        .await?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let base = crate::notify::panel_url(settings);
+    for a in pending {
+        let slug = match a.app_id {
+            Some(id) => apps::Entity::find_by_id(id).one(db).await?.map(|p| p.slug),
+            None => None,
+        };
+        let mut row: alerts::ActiveModel = a.clone().into();
+        if !a.open_sent {
+            let m = message(&a, slug.as_deref(), false, base.as_deref());
+            crate::notify::send(db, key, notifier, &m).await?;
+            row.open_sent = Set(true);
+        }
+        if a.resolved_at.is_some() && !a.resolve_sent {
+            let m = message(&a, slug.as_deref(), true, base.as_deref());
+            crate::notify::send(db, key, notifier, &m).await?;
+            row.resolve_sent = Set(true);
+        }
+        row.update(db).await?;
+    }
+    Ok(())
 }

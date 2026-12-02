@@ -27,7 +27,7 @@ pub enum Tls {
 }
 
 /// Where a channel sends. Stored sealed: URLs and tokens are secrets.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ChannelConfig {
     Webhook {
@@ -52,6 +52,13 @@ pub enum ChannelConfig {
         from: String,
         to: String,
     },
+}
+
+/// Only the kind: every other field may be a secret.
+impl std::fmt::Debug for ChannelConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ChannelConfig({})", self.kind())
+    }
 }
 
 impl ChannelConfig {
@@ -363,7 +370,8 @@ pub fn panel_url(s: &crate::settings::Settings) -> Option<String> {
 }
 
 /// The add-channel form; every kind's fields arrive, only one kind's count.
-#[derive(Debug, Default, Deserialize)]
+/// No `Debug`: it carries tokens and passwords.
+#[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct ChannelForm {
     pub kind: String,

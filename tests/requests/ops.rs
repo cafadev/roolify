@@ -94,6 +94,8 @@ async fn open_alerts_show_on_the_overview_and_the_app() {
                 metric: Set(metric.into()),
                 value: Set(91.6),
                 threshold: Set(85.0),
+                open_sent: Set(true),
+                resolve_sent: Set(false),
                 ..Default::default()
             }
             .insert(&ctx.db)

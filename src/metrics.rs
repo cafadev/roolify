@@ -19,6 +19,7 @@ use crate::{
 
 pub const INTERVAL: Duration = Duration::from_secs(15);
 pub const KEEP_SECS: i64 = 24 * 3600;
+const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The value of `key` in a "key value" per line file.
 fn field(text: &str, key: &str) -> Option<u64> {
@@ -179,9 +180,22 @@ impl Sampler {
             .into_iter()
             .map(|a| (a.slug, a.id))
             .collect();
+        // Docker being down or slow costs this tick its app rows, not the
+        // host row, and not the sampler task.
+        let listed = match tokio::time::timeout(LIST_TIMEOUT, engine.running_apps()).await {
+            Ok(Ok(l)) => Some(l),
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "could not list app containers");
+                None
+            }
+            Err(_) => {
+                tracing::warn!("listing app containers timed out");
+                None
+            }
+        };
         let mut totals: BTreeMap<i64, AppTotal> = BTreeMap::new();
         let mut seen = HashMap::new();
-        for (cid, slug) in engine.running_apps().await? {
+        for (cid, slug) in listed.clone().unwrap_or_default() {
             let Some(&app_id) = ids.get(&slug) else {
                 continue;
             };
@@ -201,7 +215,9 @@ impl Sampler {
             }
             seen.insert(cid, (usage, now));
         }
-        self.containers = seen;
+        if listed.is_some() {
+            self.containers = seen;
+        }
         out.extend(totals.into_iter().filter_map(|(app_id, t)| {
             Some(Reading {
                 app_id: Some(app_id),
@@ -276,12 +292,14 @@ async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
             at,
         )
         .await?;
-    prune(&ctx.db, at).await?;
-    for t in crate::alerts::evaluate(&ctx.db, at).await? {
-        let m = crate::alerts::message(&ctx.db, &deps.settings, &t).await?;
-        crate::notify::send(&ctx.db, &deps.key, deps.notifier.as_ref(), &m).await?;
+    // Each step stands alone: one failing must not skip the others.
+    if let Err(e) = prune(&ctx.db, at).await {
+        tracing::warn!(error = %e, "could not prune metrics");
     }
-    Ok(())
+    if let Err(e) = crate::alerts::evaluate(&ctx.db, at).await {
+        tracing::warn!(error = %e, "could not evaluate alerts");
+    }
+    crate::alerts::deliver(&ctx.db, &deps.settings, &deps.key, deps.notifier.as_ref()).await
 }
 
 /// The peak of each of `n` equal slices of `[since, now)`; `None` where a
@@ -326,6 +344,8 @@ pub struct Gauge {
     pub label: &'static str,
     pub value: String,
     pub spark: String,
+    /// The latest sample is over a minute old: the series stopped.
+    pub stale: bool,
 }
 
 const HOUR: i64 = 3600;
@@ -353,6 +373,7 @@ pub async fn gauges(db: &DatabaseConnection, app_id: Option<i64>, now: i64) -> R
     let Some(last) = rs.last() else {
         return Ok(Vec::new());
     };
+    let stale = last.at < now - 60;
     let line = |f: fn(&rows::Model) -> Option<f64>| {
         let pts: Vec<(i64, f64)> = rs.iter().filter_map(|r| Some((r.at, f(r)?))).collect();
         spark(&buckets(&pts, since, now, 60), 100.0, 120.0, 32.0)
@@ -362,11 +383,13 @@ pub async fn gauges(db: &DatabaseConnection, app_id: Option<i64>, now: i64) -> R
             label: "CPU",
             value: format!("{:.1} %", last.cpu),
             spark: line(|r| Some(r.cpu)),
+            stale,
         },
         Gauge {
             label: "Memory",
             value: format!("{} · {:.0} %", mib(last.mem), last.mem_pct),
             spark: line(|r| Some(r.mem_pct)),
+            stale,
         },
     ];
     if let Some(d) = last.disk_pct {
@@ -374,6 +397,7 @@ pub async fn gauges(db: &DatabaseConnection, app_id: Option<i64>, now: i64) -> R
             label: "Disk",
             value: format!("{d:.0} %"),
             spark: line(|r| r.disk_pct),
+            stale,
         });
     }
     Ok(out)

@@ -17,6 +17,10 @@ pub struct Model {
     pub value: f64,
     pub threshold: f64,
     pub resolved_at: Option<DateTimeWithTimeZone>,
+    /// `None` when the alert closed because its series stopped reporting.
+    pub resolved_value: Option<f64>,
+    pub open_sent: bool,
+    pub resolve_sent: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

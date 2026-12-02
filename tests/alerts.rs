@@ -1,4 +1,5 @@
 //! Alerts open once a threshold holds for 5 minutes and resolve once it does not.
+mod support;
 use loco_rs::testing::prelude::*;
 use roolify::{
     alerts::{self, Transition},
@@ -81,4 +82,99 @@ async fn a_disabled_rule_never_opens() {
     alerts::save_rule(&db, "cpu", 90.0, false).await.unwrap();
     cpu(&db, 10_000, 99.0, 20).await;
     assert!(alerts::evaluate(&db, 10_000).await.unwrap().is_empty());
+}
+
+async fn series(db: &DatabaseConnection, app_id: Option<i64>, now: i64, value: f64, ticks: i64) {
+    for i in 0..ticks {
+        metrics::ActiveModel {
+            at: Set(now - i * 15),
+            app_id: Set(app_id),
+            cpu: Set(value),
+            mem: Set(1),
+            mem_pct: Set(10.0),
+            disk_pct: Set(app_id.is_none().then_some(10.0)),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_panel_outage_does_not_resolve_alerts() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = boot.app_context.db.clone();
+    cpu(&db, 10_000, 97.0, 20).await;
+    assert_eq!(alerts::evaluate(&db, 10_000).await.unwrap().len(), 1);
+    // The panel was down an hour: no series has samples, so nothing is known.
+    assert!(alerts::evaluate(&db, 13_600).await.unwrap().is_empty());
+    let row = rows::Entity::find().one(&db).await.unwrap().unwrap();
+    assert!(row.resolved_at.is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_series_that_stops_while_the_host_reports_resolves_without_a_value() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = boot.app_context.db.clone();
+    series(&db, Some(7), 10_000, 97.0, 20).await;
+    series(&db, None, 10_000, 5.0, 20).await;
+    assert_eq!(alerts::evaluate(&db, 10_000).await.unwrap().len(), 1);
+    // Five minutes later the app reports nothing; the host still does.
+    series(&db, None, 10_400, 5.0, 20).await;
+    let done = alerts::evaluate(&db, 10_400).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert!(!done[0].opened);
+    let row = rows::Entity::find().one(&db).await.unwrap().unwrap();
+    assert_eq!(row.resolved_value, None);
+}
+
+#[tokio::test]
+#[serial]
+async fn each_transition_is_sent_once_even_after_a_failed_send() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    use std::sync::Arc;
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    let settings = roolify::settings::Settings::default();
+    notify::create(
+        &ctx.db,
+        &key,
+        "ops",
+        &ChannelConfig::Webhook {
+            url: "https://a.example.com".into(),
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let fake = support::fake_notifier::FakeNotifier::default();
+    let n: Arc<dyn Notifier> = Arc::new(fake.clone());
+
+    cpu(&ctx.db, 10_000, 97.0, 20).await;
+    alerts::evaluate(&ctx.db, 10_000).await.unwrap();
+    // Opened and resolved before anything was sent, as after a crash.
+    cpu(&ctx.db, 10_015, 20.0, 1).await;
+    alerts::evaluate(&ctx.db, 10_015).await.unwrap();
+
+    alerts::deliver(&ctx.db, &settings, &key, n.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.sent(),
+        vec![
+            ("webhook".into(), "alert.opened".into()),
+            ("webhook".into(), "alert.resolved".into())
+        ]
+    );
+    alerts::deliver(&ctx.db, &settings, &key, n.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(fake.sent().len(), 2);
 }

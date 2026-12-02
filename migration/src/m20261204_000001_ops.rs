@@ -46,7 +46,9 @@ impl MigrationTrait for Migration {
              (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'disk', 85, true)",
         )
         .await?;
-        // created_at is when the alert opened.
+        // created_at is when the alert opened. open_sent and resolve_sent
+        // make the table an outbox: a crash between the change and the send
+        // sends it on the next tick instead of losing it.
         create_table(
             m,
             "alerts",
@@ -57,6 +59,10 @@ impl MigrationTrait for Migration {
                 ("value", ColType::Double),
                 ("threshold", ColType::Double),
                 ("resolved_at", ColType::TimestampWithTimeZoneNull),
+                // NULL when the series stopped reporting.
+                ("resolved_value", ColType::DoubleNull),
+                ("open_sent", ColType::Boolean),
+                ("resolve_sent", ColType::Boolean),
             ],
             &[],
         )

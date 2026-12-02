@@ -337,7 +337,13 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
             crate::notify::Message {
                 event: crate::notify::Event::BackupFailed,
                 title: format!("Backup of {folder} failed"),
-                text: saved.error.clone().unwrap_or_default(),
+                text: saved
+                    .error
+                    .clone()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(500)
+                    .collect(),
                 url: crate::notify::panel_url(&settings).map(|u| format!("{u}{page}")),
             },
         )
