@@ -3,6 +3,8 @@
 
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
+
+use crate::views::Views;
 use sea_orm::{QueryOrder, QuerySelect};
 use serde::Deserialize;
 
@@ -107,7 +109,7 @@ pub struct TargetForm {
 
 async fn save_target(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     headers: HeaderMap,
     Form(form): Form<TargetForm>,
 ) -> Result<Response> {
@@ -160,7 +162,7 @@ async fn save_target(
 /// Write and delete a tiny object, so a wrong key shows up now, not at 3 am.
 async fn check_target(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
     let notice = match backup::store(&ctx).await {
         Ok(Some(op)) => {
@@ -268,7 +270,7 @@ pub struct RestoreForm {
 /// Restore after the admin typed the app's name.
 async fn restore(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
     headers: HeaderMap,
     Form(form): Form<RestoreForm>,

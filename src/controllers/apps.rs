@@ -3,6 +3,8 @@
 
 use axum::http::StatusCode;
 use loco_rs::prelude::*;
+
+use crate::views::Views;
 use serde::Deserialize;
 
 use crate::{
@@ -30,7 +32,7 @@ async fn app_or_404(ctx: &AppContext, slug: &str) -> Result<apps::Model> {
 
 async fn index(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
     use sea_orm::QueryOrder;
     let list = apps::Entity::find()
@@ -115,7 +117,7 @@ fn selected_project(form: &AppForm) -> i64 {
 
 async fn new_view(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     form: &AppForm,
     errors: &FormErrors,
     status: StatusCode,
@@ -130,10 +132,7 @@ async fn new_view(
     Ok((status, html).into_response())
 }
 
-async fn new(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
-) -> Result<Response> {
+async fn new(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
     new_view(
         &ctx,
         &v,
@@ -147,7 +146,7 @@ async fn new(
 
 async fn new_in_project(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let p = projects::Model::find_by_slug(&ctx.db, &slug)
@@ -170,7 +169,7 @@ async fn new_in_project(
 
 async fn create(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
@@ -233,7 +232,7 @@ pub async fn page(
 
 async fn show(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     overview(&ctx, &v, &slug, false).await
@@ -242,7 +241,7 @@ async fn show(
 /// Show a database's connection URL with its password, this once.
 async fn reveal(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let mut res = overview(&ctx, &v, &slug, true).await?;
@@ -275,7 +274,7 @@ async fn connection(ctx: &AppContext, app: &apps::Model, reveal: bool) -> Result
     Ok(Some(kind.url(&app.slug, &password)))
 }
 
-async fn overview(ctx: &AppContext, v: &TeraView, slug: &str, reveal: bool) -> Result<Response> {
+async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Result<Response> {
     let ctx = ctx.clone();
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
@@ -303,7 +302,7 @@ async fn overview(ctx: &AppContext, v: &TeraView, slug: &str, reveal: bool) -> R
 
 async fn environment(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let (app, mut data) = page(&ctx, &slug, "environment").await?;
@@ -376,7 +375,7 @@ fn hook_url(settings: &Settings, slug: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 async fn settings_view(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     app: &apps::Model,
     form: &AppForm,
     errors: &FormErrors,
@@ -417,7 +416,7 @@ async fn settings_view(
 /// Database or template failure.
 pub async fn settings_page(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     app: &apps::Model,
     notice: Option<&str>,
 ) -> Result<Response> {
@@ -435,7 +434,7 @@ pub async fn settings_page(
 
 async fn app_settings(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
@@ -455,7 +454,7 @@ async fn app_settings(
 /// next deploy.
 async fn update(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
@@ -499,7 +498,7 @@ async fn update(
 /// Replace the webhook secret and show the new one, this once.
 async fn rotate_secret(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
@@ -537,7 +536,7 @@ pub struct VolumeForm {
 /// Add a volume. It mounts on the next deploy.
 async fn add_volume(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
     Form(form): Form<VolumeForm>,
@@ -614,7 +613,7 @@ pub struct EnvForm {
 
 async fn env_list(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     app: &apps::Model,
     status: StatusCode,
     error: Option<String>,
@@ -631,7 +630,7 @@ async fn env_list(
 
 async fn env_upsert(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     Form(form): Form<EnvForm>,
 ) -> Result<Response> {
@@ -660,7 +659,7 @@ async fn env_upsert(
 
 async fn env_delete(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path((slug, key)): Path<(String, String)>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;

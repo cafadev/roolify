@@ -8,6 +8,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use loco_rs::prelude::*;
+
+use crate::views::Views;
 use serde::Deserialize;
 
 use crate::{lockout::Lockout, models::users};
@@ -21,7 +23,7 @@ pub struct LoginForm {
     pub password: String,
 }
 
-fn page(v: &TeraView, status: StatusCode, error: Option<&str>, email: &str) -> Result<Response> {
+fn page(v: &Views, status: StatusCode, error: Option<&str>, email: &str) -> Result<Response> {
     let html = format::render().view(
         v,
         "session/login.html",
@@ -30,13 +32,13 @@ fn page(v: &TeraView, status: StatusCode, error: Option<&str>, email: &str) -> R
     Ok((status, html).into_response())
 }
 
-async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
+async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
     page(&v, StatusCode::OK, None, "")
 }
 
 async fn create(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     session: Session,
     Form(form): Form<LoginForm>,
 ) -> Result<Response> {

@@ -3,6 +3,8 @@
 
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
+
+use crate::views::Views;
 use serde::Deserialize;
 
 use crate::{
@@ -29,7 +31,7 @@ pub struct DatabaseForm {
 
 async fn form_view(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     form: &DatabaseForm,
     errors: &FormErrors,
     status: StatusCode,
@@ -52,7 +54,7 @@ async fn form_view(
 
 async fn new(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let p = projects::Model::find_by_slug(&ctx.db, &slug)
@@ -68,7 +70,7 @@ async fn new(
 
 async fn create(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     headers: HeaderMap,
     Form(form): Form<DatabaseForm>,
 ) -> Result<Response> {

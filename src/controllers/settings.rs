@@ -3,14 +3,13 @@
 
 use loco_rs::prelude::*;
 
+use crate::views::Views;
+
 use crate::settings::Settings;
 
 const NOT_SET: &str = "Not set";
 
-async fn show(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
-) -> Result<Response> {
+async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
     view(&ctx, &v, None, axum::http::StatusCode::OK).await
 }
 
@@ -20,7 +19,7 @@ async fn show(
 /// Database or template failure.
 pub async fn view(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     notice: Option<&str>,
     status: axum::http::StatusCode,
 ) -> Result<Response> {

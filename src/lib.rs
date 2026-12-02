@@ -18,4 +18,5 @@ pub mod secrets;
 pub mod settings;
 pub mod status;
 pub mod tasks;
+pub mod views;
 pub mod workers;

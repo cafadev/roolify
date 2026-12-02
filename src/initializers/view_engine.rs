@@ -16,6 +16,7 @@ impl Initializer for ViewEngineInitializer {
 
     async fn after_routes(&self, router: AxumRouter, _ctx: &AppContext) -> Result<AxumRouter> {
         let tera = engines::TeraView::build()?;
-        Ok(router.layer(Extension(ViewEngine::from(tera))))
+        let views = crate::views::Views(std::sync::Arc::new(tera));
+        Ok(router.layer(Extension(ViewEngine::from(views))))
     }
 }

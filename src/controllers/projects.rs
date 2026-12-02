@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
+
+use crate::views::Views;
 use sea_orm::{PaginatorTrait, QueryOrder};
 use serde::Deserialize;
 
@@ -148,7 +150,7 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
 }
 
 fn form_view(
-    v: &TeraView,
+    v: &Views,
     form: &ProjectForm,
     errors: &FormErrors,
     status: StatusCode,
@@ -163,7 +165,7 @@ fn form_view(
 
 async fn index(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
     let data = tiles(&ctx, None, false).await?;
     format::render().view(&v, "projects/index.html", data)
@@ -171,7 +173,7 @@ async fn index(
 
 async fn index_tiles(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
     let data = tiles(&ctx, None, false).await?;
     format::render().view(&v, "projects/_overview_tiles.html", data)
@@ -179,7 +181,7 @@ async fn index_tiles(
 
 async fn project_tiles(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
@@ -188,7 +190,7 @@ async fn project_tiles(
     format::render().view(&v, "projects/_project_tiles.html", data)
 }
 
-async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
+async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
     form_view(
         &v,
         &ProjectForm::default(),
@@ -199,7 +201,7 @@ async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
 
 async fn create(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     headers: HeaderMap,
     Form(form): Form<ProjectForm>,
 ) -> Result<Response> {
@@ -221,7 +223,7 @@ struct SettingsState<'a> {
     status: StatusCode,
 }
 
-async fn settings_view(v: &TeraView, project: &Project, s: SettingsState<'_>) -> Result<Response> {
+async fn settings_view(v: &Views, project: &Project, s: SettingsState<'_>) -> Result<Response> {
     let html = format::render().view(
         v,
         "projects/settings.html",
@@ -245,7 +247,7 @@ fn form_of(p: &Project) -> ProjectForm {
 /// A project's apps, as a table or a grid.
 async fn show(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
@@ -256,7 +258,7 @@ async fn show(
 }
 
 async fn settings(
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
@@ -273,7 +275,7 @@ async fn settings(
 
 async fn update(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: HeaderMap,
     Form(form): Form<ProjectForm>,
@@ -300,7 +302,7 @@ async fn update(
 
 async fn delete(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {

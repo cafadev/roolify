@@ -13,6 +13,8 @@ use axum::{
 };
 use futures_util::{stream, Stream, StreamExt};
 use loco_rs::prelude::*;
+
+use crate::views::Views;
 use sea_orm::{QueryOrder, TransactionTrait};
 use serde::Deserialize;
 use tokio::sync::broadcast::{error::RecvError, Receiver};
@@ -142,7 +144,7 @@ async fn deploy(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Resu
 
 async fn show(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
     let d = find(&ctx, id).await?;
@@ -346,7 +348,7 @@ fn history_rows(rows: &[deployments::Model]) -> Vec<serde_json::Value> {
 /// The Deployments section of an app: the deploy in progress, then history.
 async fn app_deployments(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     deployments_view(&ctx, &v, &slug, None).await
@@ -354,7 +356,7 @@ async fn app_deployments(
 
 async fn deployments_view(
     ctx: &AppContext,
-    v: &TeraView,
+    v: &Views,
     slug: &str,
     notice: Option<&str>,
 ) -> Result<Response> {
@@ -391,7 +393,7 @@ async fn deployments_view(
 /// Serve an earlier successful deploy's image again, without a rebuild.
 async fn rollback(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<TeraView>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Result<Response> {
