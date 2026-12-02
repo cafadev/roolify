@@ -176,10 +176,15 @@ async fn show(
     let status = crate::status::states(&ctx.db, engine.as_ref(), std::slice::from_ref(&app))
         .await?
         .remove(&app.id);
+    let accents: Vec<serde_json::Value> = status
+        .iter()
+        .filter(|s| s.deploying.is_some() || s.state == crate::status::AppState::Down)
+        .map(|s| serde_json::json!({"app": app, "project": project.as_ref().map(|p| &p.name), "status": s}))
+        .collect();
     format::render().view(
         &v,
         "apps/show.html",
-        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments, "project": project, "projects": options, "status": status}),
+        data!({"app": app, "address": address, "env": env_rows(&env), "env_error": null, "env_key": "", "deployments": deployments, "project": project, "projects": options, "status": status, "accents": accents}),
     )
 }
 

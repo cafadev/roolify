@@ -79,7 +79,14 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::V
     let states = status::states(&ctx.db, engine.as_ref(), &here).await?;
     let row = |a: &apps::Model| {
         let s = states.get(&a.id);
-        serde_json::json!({"app": a, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying)})
+        let project = groups
+            .iter()
+            .find(|(p, _)| p.id == a.project_id)
+            .map(|(p, _)| p.name.as_str());
+        serde_json::json!({
+            "app": a, "project": project, "status": s,
+            "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
+        })
     };
     let accents: Vec<_> = here
         .iter()

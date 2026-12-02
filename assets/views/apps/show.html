@@ -13,12 +13,7 @@
   </form>
 </header>
 <div class="grid">
-  {% if status and status.deploying %}
-  <a class="mtile mtile--wide mtile--run" href="/deployments/{{ status.deploying }}"><span class="k">Deploy running</span><span class="v">#{{ status.deploying }}</span><span class="cap">See the live log →</span></a>
-  {% endif %}
-  {% if status and status.state == "down" %}
-  <div class="mtile mtile--wide mtile--down"><span class="k">Down</span><span class="v">Nothing is serving</span><span class="cap">Check the last deploy and redeploy</span></div>
-  {% endif %}
+  {% include "projects/_alerts.html" %}
   <div class="mtile mtile--wide">
     <span class="k">App</span>
     <dl class="kv">

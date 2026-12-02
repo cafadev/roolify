@@ -1,0 +1,19 @@
+{% for a in accents %}
+  {% if a.status.state == "down" %}
+  <div class="alert alert--down" role="status">
+    <span class="mark" aria-hidden="true"></span>
+    <div><b>{{ a.app.slug }} is down: nothing is serving.</b><small>Project {{ a.project }} · {{ a.status.why }}</small></div>
+    <div class="acts">
+      {% if a.status.failed_deploy %}<a class="btn btn-sm" href="/deployments/{{ a.status.failed_deploy }}">Open deploy #{{ a.status.failed_deploy }}</a>{% endif %}
+      <a class="btn btn-sm" href="/apps/{{ a.app.slug }}">Open app</a>
+    </div>
+  </div>
+  {% endif %}
+  {% if a.status.deploying %}
+  <div class="alert alert--run" role="status">
+    <span class="mark" aria-hidden="true"></span>
+    <div><b>Deploying {{ a.app.slug }} #{{ a.status.deploying }}{% if a.status.step %} · step {{ a.status.step }}{% endif %}</b><small>Project {{ a.project }} · {% if a.status.serving %}the previous version is still serving{% else %}first deploy{% endif %}</small></div>
+    <div class="acts"><a class="btn btn-sm" href="/deployments/{{ a.status.deploying }}">Watch the live log</a></div>
+  </div>
+  {% endif %}
+{% endfor %}

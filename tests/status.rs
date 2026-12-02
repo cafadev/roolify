@@ -152,7 +152,7 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         make_current(&ctx, &up, d).await;
         running(&engine, "roolify-up-1", "up");
         let calm = server.get("/projects").await.text();
-        assert!(!calm.contains("mtile--run") && !calm.contains("mtile--down"));
+        assert!(!calm.contains("alert--run") && !calm.contains("alert--down"));
         assert!(calm.contains("1 / 1"), "apps up / total");
 
         let gone = app(&ctx, "gone").await;
@@ -160,11 +160,18 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         make_current(&ctx, &gone, d).await;
         deployment(&ctx, up.id, "running", None).await;
         let busy = server.get("/tiles").await.text();
-        assert_eq!(busy.matches("mtile--run").count(), 1);
-        assert_eq!(busy.matches("mtile--down").count(), 1);
+        assert_eq!(busy.matches("alert--run").count(), 1);
+        assert_eq!(busy.matches("alert--down").count(), 1);
         assert!(busy.contains("1 / 2"));
+        assert!(busy.contains("gone is down: nothing is serving."));
+        assert!(busy.contains("Project Default · Its container stopped."));
+        assert!(busy.contains("Deploying up #"));
+        assert!(busy.contains("the previous version is still serving"));
         let project = server.get("/projects/default/tiles").await.text();
-        assert!(project.contains("mtile--down") && project.contains("mtile--run"));
+        assert!(project.contains("alert--down") && project.contains("alert--run"));
+        // The app's own page carries its alert too.
+        let page = server.get("/apps/gone").await.text();
+        assert!(page.contains("gone is down: nothing is serving."));
     })
     .await;
 }

@@ -1,7 +1,7 @@
 <div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
   <div class="mtile"><span class="k">Apps up</span><span class="v">{{ summary.apps_up }} / {{ summary.apps_total }}</span></div>
   <div class="mtile"><span class="k">Deploys today</span><span class="v">{{ summary.deploys_today }}</span></div>
-  {% include "projects/_accents.html" %}
+  {% include "projects/_alerts.html" %}
   {% for row in projects %}
   <a class="mtile mtile--wide" href="/projects/{{ row.project.slug }}">
     <span class="k">Project</span>

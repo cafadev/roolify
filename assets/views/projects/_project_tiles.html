@@ -1,5 +1,5 @@
 <div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  {% include "projects/_accents.html" %}
+  {% include "projects/_alerts.html" %}
   {% for a in apps %}
   <a class="mtile" href="/apps/{{ a.app.slug }}">
     <span class="k">App</span>
