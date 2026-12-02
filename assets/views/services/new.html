@@ -4,7 +4,7 @@
 {% block appbar %}{% if project %}{% include "projects/_bar.html" %}{% endif %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p><h1 class="page-title">{{ template.name }}</h1>
+  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="page-title">{% include "services/_logo.html" %}{{ template.name }}</h1>
   <p class="page-sub">{{ template.slogan }}</p></div>
 </header>
 {% if not template.tested %}<p class="notice" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}

@@ -179,3 +179,18 @@ fn only_the_routed_service_joins_the_shared_network() {
     let none = roolify::compose::override_file(compose, "blog", None).unwrap();
     assert!(!none.contains("aliases"), "{none}");
 }
+
+#[test]
+fn templates_name_their_vendored_logo() {
+    let all = catalog::list().unwrap();
+    let logo = |n: &str| all.iter().find(|e| e.name == n).unwrap().logo.clone();
+    let kuma = logo("uptime-kuma").expect("uptime-kuma has a logo");
+    assert_eq!(kuma, "uptime-kuma.svg");
+    assert!(catalog::logo(&kuma).is_some());
+    // The vendor script got a 404 for peertube's logo: no file, no logo.
+    assert_eq!(logo("peertube"), None);
+    let t = catalog::find("uptime-kuma").unwrap().unwrap();
+    assert_eq!(t.logo.as_deref(), Some("uptime-kuma.svg"));
+    assert!(catalog::logo("../secret").is_none());
+    assert!(catalog::logo("nope.svg").is_none());
+}

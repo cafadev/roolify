@@ -1,0 +1,1 @@
+{% if t.logo %}<img class="logo" src="/catalog/logos/{{ t.logo }}" width="32" height="32" alt="" loading="lazy" decoding="async">{% else %}<span class="logo logo-letter" aria-hidden="true">{{ t.name | truncate(length=1, end="") | upper }}</span>{% endif %}

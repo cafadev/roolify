@@ -10,6 +10,9 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 static BUNDLE: &[u8] = include_bytes!("../assets/catalog/coolify-templates.json");
+/// The templates' logos, by file name; served from the binary, not the heap.
+static LOGOS: include_dir::Dir =
+    include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/catalog/logos");
 
 /// Templates checked to start in 150 MiB, each with a smoke test.
 pub const TESTED: [&str; 15] = [
@@ -39,6 +42,8 @@ pub struct Template {
     pub port: Option<u16>,
     pub compose: String,
     pub tested: bool,
+    /// The file name `logo` serves, when the logo was vendored.
+    pub logo: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +55,24 @@ struct Raw {
     category: Option<String>,
     #[serde(default)]
     port: Option<serde_json::Value>,
+    /// A path under Coolify's `public/`, such as `svgs/gitea.svg`.
+    #[serde(default)]
+    logo: Option<String>,
+}
+
+/// A vendored logo by file name. Names with a path in them find nothing.
+#[must_use]
+pub fn logo(file: &str) -> Option<&'static [u8]> {
+    if file.contains(['/', '\\']) || file.contains("..") {
+        return None;
+    }
+    LOGOS.get_file(file).map(include_dir::File::contents)
+}
+
+/// The served name of a template's logo, when the vendor script got it.
+fn logo_name(path: Option<&str>) -> Option<String> {
+    let file = path?.rsplit('/').next()?;
+    logo(file).map(|_| file.to_string())
 }
 
 fn template(name: String, raw: Raw) -> Option<Template> {
@@ -62,6 +85,7 @@ fn template(name: String, raw: Raw) -> Option<Template> {
         _ => None,
     };
     Some(Template {
+        logo: logo_name(raw.logo.as_deref()),
         tested: TESTED.contains(&name.as_str()),
         name,
         slogan: raw.slogan.unwrap_or_default(),
@@ -82,6 +106,7 @@ pub struct Entry {
     pub slogan: String,
     pub category: String,
     pub tested: bool,
+    pub logo: Option<String>,
 }
 
 /// Every template, by name, for listing.
@@ -92,6 +117,7 @@ pub fn list() -> Result<Vec<Entry>> {
     Ok(raw()?
         .into_iter()
         .map(|(name, r)| Entry {
+            logo: logo_name(r.logo.as_deref()),
             tested: TESTED.contains(&name.as_str()),
             name,
             slogan: r.slogan.unwrap_or_default(),

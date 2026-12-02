@@ -132,3 +132,53 @@ async fn installing_a_template_creates_a_compose_app_with_its_secrets() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn catalog_cards_show_the_vendored_logo_or_a_letter() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let html = server.get("/projects/default/services/new").await.text();
+        assert!(
+            html.contains(r#"src="/catalog/logos/uptime-kuma.svg""#),
+            "{html}"
+        );
+        assert!(html.contains(r#"loading="lazy""#) && html.contains(r#"width="32""#));
+        // peertube's logo was missing upstream: the first letter stands in.
+        let found = server
+            .get("/projects/default/services/new?q=peertube")
+            .await
+            .text();
+        assert!(
+            found.contains(r#"<span class="logo logo-letter" aria-hidden="true">P</span>"#),
+            "{found}"
+        );
+        let page = server
+            .get("/projects/default/services/new/uptime-kuma")
+            .await
+            .text();
+        assert!(
+            page.contains(r#"src="/catalog/logos/uptime-kuma.svg""#),
+            "{page}"
+        );
+
+        let logo = server.get("/catalog/logos/uptime-kuma.svg").await;
+        logo.assert_status_ok();
+        assert_eq!(logo.header("content-type"), "image/svg+xml");
+        assert!(logo
+            .header("cache-control")
+            .to_str()
+            .unwrap()
+            .contains("immutable"));
+        assert!(!logo.as_bytes().is_empty());
+        server
+            .get("/catalog/logos/..%2Fsecret")
+            .await
+            .assert_status_not_found();
+        server
+            .get("/catalog/logos/nope.svg")
+            .await
+            .assert_status_not_found();
+    })
+    .await;
+}

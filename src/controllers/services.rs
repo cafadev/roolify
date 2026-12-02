@@ -1,7 +1,7 @@
 //! One-click services: browse Coolify's templates, then install one as a
 //! Compose app with its generated secrets.
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 
@@ -25,7 +25,34 @@ struct Search {
 }
 
 fn card(t: &Template) -> serde_json::Value {
-    serde_json::json!({"name": t.name, "slogan": t.slogan, "category": t.category, "tested": t.tested})
+    serde_json::json!({"name": t.name, "slogan": t.slogan, "category": t.category, "tested": t.tested, "logo": t.logo})
+}
+
+/// A template's vendored logo. They change only with a re-vendor, so the
+/// browser keeps them; the CSP stops an SVG opened on its own from running.
+async fn logo(Path(file): Path<String>) -> Result<Response> {
+    let bytes = catalog::logo(&file).ok_or(Error::NotFound)?;
+    let kind = match file.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("ico") => "image/x-icon",
+        _ => return Err(Error::NotFound),
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn project(ctx: &AppContext, slug: &str) -> Result<projects::Model> {
@@ -179,4 +206,5 @@ pub fn routes() -> Routes {
         .add("/projects/{slug}/services/new", get(index))
         .add("/projects/{slug}/services/new/{template}", get(new))
         .add("/services", post(create))
+        .add("/catalog/logos/{file}", get(logo))
 }
