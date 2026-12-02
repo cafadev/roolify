@@ -279,3 +279,45 @@ async fn textarea_line_breaks_are_stored_as_lf() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn volumes_are_added_and_removed_on_settings() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let bad = server
+            .post("/apps/blog/volumes")
+            .form(&form(&t, &[("name", "data"), ("mount_path", "data")]))
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("Use an absolute path like /data."));
+        server
+            .post("/apps/blog/volumes")
+            .form(&form(
+                &t,
+                &[("name", "data"), ("mount_path", "/var/lib/data")],
+            ))
+            .await
+            .assert_status_see_other();
+        let dup = server
+            .post("/apps/blog/volumes")
+            .form(&form(&t, &[("name", "data"), ("mount_path", "/other")]))
+            .await;
+        assert!(dup.text().contains("data is already a volume of blog."));
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(page.contains("roolify-blog-data") && page.contains("/var/lib/data"));
+        server
+            .post("/apps/blog/volumes/data/delete")
+            .form(&form(&t, &[]))
+            .await
+            .assert_status_see_other();
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(!page.contains("/var/lib/data"));
+    })
+    .await;
+}

@@ -3,6 +3,7 @@
 // `unknown_lints` keeps toolchains older than the `empty_enums` lint quiet.
 #[allow(unknown_lints, clippy::empty_enums)]
 pub mod _entities;
+pub mod app_volumes;
 pub mod apps;
 pub mod deployment_logs;
 pub mod deployments;

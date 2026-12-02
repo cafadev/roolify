@@ -9,6 +9,7 @@ mod m20261202_003646_deployments;
 mod m20261202_003726_deployment_logs;
 mod m20261202_040350_projects;
 mod m20261203_000001_git_source;
+mod m20261203_000002_data;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -22,6 +23,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_003726_deployment_logs::Migration),
             Box::new(m20261202_040350_projects::Migration),
             Box::new(m20261203_000001_git_source::Migration),
+            Box::new(m20261203_000002_data::Migration),
             // inject-above (do not remove this comment)
         ]
     }

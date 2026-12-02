@@ -2,6 +2,7 @@
 
 pub mod prelude;
 
+pub mod app_volumes;
 pub mod apps;
 pub mod deployment_logs;
 pub mod deployments;

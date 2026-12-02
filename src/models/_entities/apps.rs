@@ -28,6 +28,11 @@ pub struct Model {
     /// Sealed.
     #[serde(skip)]
     pub webhook_secret: Option<Vec<u8>>,
+    /// app, postgres, mysql, redis, mongodb or compose.
+    pub kind: String,
+    pub compose: Option<String>,
+    /// The Compose service Caddy routes to, if any.
+    pub compose_service: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -36,6 +41,8 @@ pub enum Relation {
     Deployments,
     #[sea_orm(has_many = "super::env_vars::Entity")]
     EnvVars,
+    #[sea_orm(has_many = "super::app_volumes::Entity")]
+    AppVolumes,
 }
 
 impl Related<super::deployments::Entity> for Entity {

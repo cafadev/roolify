@@ -31,6 +31,8 @@ pub struct ContainerSpec {
     /// `source:target[:ro]` mounts.
     pub binds: Vec<String>,
     pub cmd: Option<Vec<String>>,
+    /// Names other containers on the network reach this one by.
+    pub aliases: Vec<String>,
 }
 
 #[async_trait]
@@ -263,7 +265,10 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
         networking_config: Some(NetworkingConfig {
             endpoints_config: Some(HashMap::from([(
                 spec.network.clone(),
-                EndpointSettings::default(),
+                EndpointSettings {
+                    aliases: (!spec.aliases.is_empty()).then(|| spec.aliases.clone()),
+                    ..Default::default()
+                },
             )])),
         }),
         ..Default::default()

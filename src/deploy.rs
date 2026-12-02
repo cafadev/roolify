@@ -291,6 +291,17 @@ async fn steps(
     *at = Step::Start;
     step(deps, id, Step::Start, &format!("start {name}")).await?;
     deps.engine.ensure_network(NETWORK).await?;
+    let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
+    if !volumes.is_empty() || app.kind != "app" {
+        // Two containers must never write the same volume: stop the old
+        // version first, at the cost of a few seconds of downtime.
+        for old in deps.engine.containers_for_app(&app.slug).await? {
+            if old != name {
+                deps.engine.remove(&old).await?;
+                log(deps, id, &format!("stopped {old} before starting")).await?;
+            }
+        }
+    }
     let spec = ContainerSpec {
         name: name.to_string(),
         image: d.image.clone(),
@@ -301,6 +312,17 @@ async fn steps(
         ]
         .into(),
         network: NETWORK.into(),
+        binds: volumes
+            .iter()
+            .map(|v| {
+                format!(
+                    "{}:{}",
+                    crate::models::app_volumes::docker_name(&app.slug, &v.name),
+                    v.mount_path
+                )
+            })
+            .collect(),
+        aliases: vec![app.slug.clone()],
         ..ContainerSpec::default()
     };
     deps.engine.run(&spec).await?;

@@ -429,3 +429,52 @@ async fn cleanup_keeps_only_the_last_three_built_images() {
     assert_eq!(keep.len(), 3, "{last}");
     assert!(!keep.contains(&format!("roolify/blog:{}", ids[0]).as_str()));
 }
+
+#[tokio::test]
+#[serial]
+async fn a_volume_app_stops_the_old_container_first_and_mounts_its_volume() {
+    let w = world(healthy_port().await).await;
+    roolify::models::_entities::app_volumes::ActiveModel {
+        app_id: Set(w.app_id),
+        name: Set("data".into()),
+        mount_path: Set("/var/lib/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    let calls = w.engine.calls();
+    let removed = calls
+        .iter()
+        .position(|c| c == "remove roolify-blog-1")
+        .unwrap();
+    let started = calls
+        .iter()
+        .position(|c| c.starts_with("run roolify-blog-2"))
+        .unwrap();
+    assert!(
+        removed < started,
+        "two containers never share a volume: {calls:?}"
+    );
+    let c = w.engine.container(&format!("roolify-blog-{id}")).unwrap();
+    assert_eq!(c.binds, ["roolify-blog-data:/var/lib/data"]);
+    assert_eq!(c.aliases, ["blog"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn every_app_is_reachable_by_its_name() {
+    let w = world(healthy_port().await).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let c = w.engine.container(&format!("roolify-blog-{id}")).unwrap();
+    assert_eq!(c.aliases, ["blog"]);
+    assert!(c.binds.is_empty());
+}

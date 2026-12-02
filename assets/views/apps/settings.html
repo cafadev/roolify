@@ -17,6 +17,25 @@
     </div>
     <button class="btn btn-primary" type="submit">Save</button>
   </form>
+  <section class="mtile mtile--full" id="storage">
+    <span class="k">Storage</span>
+    <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
+    {% if volumes | length > 0 %}
+    <ul class="rows">
+      {% for vol in volumes %}
+      <li><code>{{ vol.mount_path }}</code><span class="m mono">{{ vol.docker }}</span>
+        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}<button class="btn btn-ghost btn-sm" type="submit">Remove</button></form></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form class="env-form" method="post" action="/apps/{{ app.slug }}/volumes">
+      {{ csrf_field() | safe }}
+      <label class="field"><span>Name</span><input class="input" name="name" value="{{ volume_name | default(value="") }}" placeholder="data" required></label>
+      <label class="field"><span>Mount path</span><input class="input" name="mount_path" value="{{ volume_path | default(value="") }}" placeholder="/data" required{% if volume_error %} aria-invalid="true"{% endif %}>
+        {% if volume_error %}<span class="err">{{ volume_error }}</span>{% endif %}</label>
+      <button class="btn" type="submit">Add volume</button>
+    </form>
+  </section>
   {% if git %}
   <div class="mtile mtile--wide">
     <span class="k">Deploy key</span>

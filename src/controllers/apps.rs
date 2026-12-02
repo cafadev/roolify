@@ -331,14 +331,26 @@ async fn settings_view(
     form: &AppForm,
     errors: &FormErrors,
     status: StatusCode,
-    new_secret: Option<&str>,
+    extra: serde_json::Value,
 ) -> Result<Response> {
     let mut data = frame(ctx, app, "settings").await?;
     data["projects"] = serde_json::json!(super::projects::options(ctx, app.project_id).await?);
     data["fields"] = fields(form, errors);
     data["git"] = serde_json::json!(app.is_git());
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
-    data["new_secret"] = serde_json::json!(new_secret);
+    let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
+    data["volumes"] = serde_json::json!(volumes
+        .iter()
+        .map(|v| serde_json::json!({
+            "name": v.name, "mount_path": v.mount_path,
+            "docker": crate::models::app_volumes::docker_name(&app.slug, &v.name),
+        }))
+        .collect::<Vec<_>>());
+    if let serde_json::Value::Object(extra) = extra {
+        for (k, v) in extra {
+            data[k] = v;
+        }
+    }
     let html = format::render().view(v, "apps/settings.html", data)?;
     Ok((status, html).into_response())
 }
@@ -356,7 +368,7 @@ async fn app_settings(
         &app.form(),
         &FormErrors::new(),
         StatusCode::OK,
-        None,
+        serde_json::json!({}),
     )
     .await
 }
@@ -398,7 +410,7 @@ async fn update(
                 &form,
                 &errors,
                 StatusCode::UNPROCESSABLE_ENTITY,
-                None,
+                serde_json::json!({}),
             )
             .await
         }
@@ -425,7 +437,7 @@ async fn rotate_secret(
         &app.form(),
         &FormErrors::new(),
         StatusCode::OK,
-        secret.as_deref(),
+        serde_json::json!({"new_secret": secret}),
     )
     .await?;
     // The page carries the secret: keep it out of every cache.
@@ -434,6 +446,78 @@ async fn rotate_secret(
         axum::http::HeaderValue::from_static("no-store"),
     );
     Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct VolumeForm {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mount_path: String,
+}
+
+/// Add a volume. It mounts on the next deploy.
+async fn add_volume(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<VolumeForm>,
+) -> Result<Response> {
+    use crate::models::app_volumes;
+    let app = app_or_404(&ctx, &slug).await?;
+    let (name, path) = (form.name.trim(), form.mount_path.trim());
+    let error = if let Err(e) = app_volumes::validate_name(name) {
+        Some(e.to_string())
+    } else if let Err(e) = app_volumes::validate_mount(path) {
+        Some(e.to_string())
+    } else if app_volumes::for_app(&ctx.db, app.id)
+        .await?
+        .iter()
+        .any(|v| v.name == name)
+    {
+        Some(format!("{name} is already a volume of {}.", app.slug))
+    } else {
+        None
+    };
+    if let Some(error) = error {
+        return settings_view(
+            &ctx,
+            &v,
+            &app,
+            &app.form(),
+            &FormErrors::new(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            serde_json::json!({"volume_error": error, "volume_name": name, "volume_path": path}),
+        )
+        .await;
+    }
+    crate::models::_entities::app_volumes::ActiveModel {
+        app_id: sea_orm::ActiveValue::Set(app.id),
+        name: sea_orm::ActiveValue::Set(name.to_string()),
+        mount_path: sea_orm::ActiveValue::Set(path.to_string()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await?;
+    super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
+}
+
+/// Stop mounting a volume. Its data stays in Docker.
+async fn remove_volume(
+    State(ctx): State<AppContext>,
+    Path((slug, name)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response> {
+    use crate::models::app_volumes::{Column, Entity};
+    use sea_orm::{ColumnTrait, QueryFilter};
+    let app = app_or_404(&ctx, &slug).await?;
+    Entity::delete_many()
+        .filter(Column::AppId.eq(app.id))
+        .filter(Column::Name.eq(name))
+        .exec(&ctx.db)
+        .await?;
+    super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 
 /// Keys and update times only: the values never leave the server.
@@ -544,6 +628,8 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
+        .add("/apps/{slug}/volumes", post(add_volume))
+        .add("/apps/{slug}/volumes/{name}/delete", post(remove_volume))
         .add("/apps/{slug}/env", post(env_upsert))
         .add("/apps/{slug}/env/{key}", delete(env_delete))
 }
