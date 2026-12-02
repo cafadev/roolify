@@ -203,7 +203,7 @@ async fn show(
     let accents: Vec<serde_json::Value> = status
         .iter()
         .filter(|s| s.deploying.is_some() || s.state == crate::status::AppState::Down)
-        .map(|s| serde_json::json!({"app": app, "project": data["project"]["name"], "status": s}))
+        .map(|s| serde_json::json!({"app": app, "project": data["project"]["name"], "status": s, "here": true}))
         .collect();
     data["address"] = serde_json::json!(address);
     data["status"] = serde_json::json!(status);
