@@ -48,7 +48,7 @@ async fn clones_the_branch_head_or_a_given_commit() {
     let on = |l: String| lines.lock().unwrap().push(l);
 
     let sha = b
-        .clone(&url, "main", None, None, &tmp.join("w1"), &on)
+        .checkout(&url, "main", None, None, &tmp.join("w1"), &on)
         .await
         .unwrap();
     assert_eq!(sha, head);
@@ -58,7 +58,7 @@ async fn clones_the_branch_head_or_a_given_commit() {
     );
 
     let sha = b
-        .clone(&url, "main", Some(&first), None, &tmp.join("w2"), &on)
+        .checkout(&url, "main", Some(&first), None, &tmp.join("w2"), &on)
         .await
         .unwrap();
     assert_eq!(sha, first);
@@ -69,13 +69,13 @@ async fn clones_the_branch_head_or_a_given_commit() {
 
     // Running the step again starts from a clean checkout.
     let sha = b
-        .clone(&url, "main", None, None, &tmp.join("w1"), &on)
+        .checkout(&url, "main", None, None, &tmp.join("w1"), &on)
         .await
         .unwrap();
     assert_eq!(sha, head);
 
     let err = b
-        .clone(&url, "nope", None, None, &tmp.join("w3"), &on)
+        .checkout(&url, "nope", None, None, &tmp.join("w3"), &on)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("nope"), "{err}");

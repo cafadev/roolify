@@ -98,7 +98,7 @@ async fn deploy_whoami(ctx: &AppContext) -> deployments::Model {
         .await
         .unwrap(),
     };
-    let id = deploy::enqueue(ctx, app.id).await.unwrap();
+    let id = deploy::enqueue(ctx, app.id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(ctx).unwrap(), id)
         .await
         .unwrap();

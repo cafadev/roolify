@@ -10,7 +10,7 @@
     <span class="k">App</span>
     <dl class="kv">
       <dt>State</dt><dd>{% set st = status.state | default(value="unknown") %}<span class="status status-{{ st }}">{% if st == "up" %}Up{% elif st == "down" %}Down{% elif st == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span></dd>
-      <dt>Image</dt><dd><code>{{ app.image }}</code></dd>
+      {% if app.git_url %}<dt>Repository</dt><dd><code>{{ app.git_url }}</code></dd><dt>Branch</dt><dd><code>{{ app.git_branch }}</code></dd>{% else %}<dt>Image</dt><dd><code>{{ app.image }}</code></dd>{% endif %}
       <dt>Port</dt><dd>{{ app.port }}</dd>
       {% if address %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
       {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}

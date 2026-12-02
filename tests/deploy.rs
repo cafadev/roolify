@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
+    builder::Builder,
     deploy::{self, Deps},
     engine::{ContainerSpec, Engine},
     models::{
@@ -16,7 +17,11 @@ use roolify::{
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serial_test::serial;
-use support::{fake_engine::FakeEngine, fake_proxy::FakeProxy};
+use support::{
+    fake_builder::{self, FakeBuilder},
+    fake_engine::FakeEngine,
+    fake_proxy::FakeProxy,
+};
 
 struct World {
     ctx: AppContext,
@@ -116,7 +121,7 @@ async fn app(ctx: &AppContext, id: i64) -> apps::Model {
 #[serial]
 async fn happy_path_switches_and_removes_the_previous_container() {
     let w = world(healthy_port().await).await;
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -166,7 +171,7 @@ async fn happy_path_switches_and_removes_the_previous_container() {
 async fn pull_failure_keeps_old_version() {
     let w = world(healthy_port().await).await;
     w.engine.fail_pull("manifest unknown");
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -186,7 +191,7 @@ async fn pull_failure_keeps_old_version() {
 async fn wrong_port_fails_health_and_names_the_port() {
     let port = dead_port();
     let w = world(port).await;
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -217,7 +222,7 @@ async fn env_values_reach_the_container_unchanged() {
     .insert(&w.ctx.db)
     .await
     .unwrap();
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -289,7 +294,7 @@ async fn errors_while_cleaning_up_a_failure_still_mark_it_failed() {
     let w = world(healthy_port().await).await;
     w.engine.fail_run("boom");
     w.engine.fail_remove("docker is down");
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -303,7 +308,7 @@ async fn errors_while_cleaning_up_a_failure_still_mark_it_failed() {
 async fn cleanup_errors_do_not_fail_a_live_deploy() {
     let w = world(healthy_port().await).await;
     w.engine.fail_remove("docker is down");
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -321,7 +326,7 @@ async fn cleanup_errors_do_not_fail_a_live_deploy() {
 async fn caddy_error_after_apply_resyncs_from_the_committed_state() {
     let w = world(healthy_port().await).await;
     w.proxy.apply_then_fail_next("no answer within 4s");
-    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
         .unwrap();
@@ -331,4 +336,96 @@ async fn caddy_error_after_apply_resyncs_from_the_committed_state() {
     assert!(last.contains("roolify-blog-1"), "{last}");
     assert!(!last.contains("roolify-blog-2"), "{last}");
     assert_eq!(w.engine.names(), ["roolify-blog-1"]);
+}
+
+/// Turn "blog" into a git app and put a fake builder in place.
+async fn git_world(port: u16) -> (World, FakeBuilder) {
+    let w = world(port).await;
+    let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+    a.git_url = Set(Some("https://example.com/acme/blog.git".into()));
+    a.git_branch = Set(Some("main".into()));
+    a.update(&w.ctx.db).await.unwrap();
+    let builder = FakeBuilder::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Builder>>(Arc::new(builder.clone()));
+    (w, builder)
+}
+
+#[tokio::test]
+#[serial]
+async fn a_git_deploy_clones_builds_and_switches() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(d.source, "git");
+    assert_eq!(d.commit_sha.as_deref(), Some(fake_builder::SHA));
+    assert_eq!(d.image, format!("roolify/blog:{id}"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    let calls = builder.calls();
+    assert_eq!(
+        calls[0],
+        "clone https://example.com/acme/blog.git main - key=false"
+    );
+    assert_eq!(calls[1], format!("build roolify/blog:{id} blog"));
+    assert!(calls[2].starts_with("prune blog keep="), "{calls:?}");
+    assert!(calls[2].contains(&format!("roolify/blog:{id}")));
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(
+        lines.contains(&"#1 DONE".to_string()),
+        "build output is logged"
+    );
+    assert!(lines.iter().any(|l| l.starts_with("==> clone")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_build_keeps_the_old_version_and_names_build() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    builder.fail_build("npm ERR! missing script: build");
+    let id = deploy::enqueue(&w.ctx, w.app_id, Some("feed123".into()))
+        .await
+        .unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(
+        (d.status.as_str(), d.step.as_deref()),
+        ("failed", Some("build"))
+    );
+    assert_eq!(d.commit_sha.as_deref(), Some("feed123"));
+    assert!(d.error.unwrap().contains("missing script"));
+    assert_ne!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    assert!(w.proxy.configs().is_empty(), "Caddy was not touched");
+}
+
+#[tokio::test]
+#[serial]
+async fn cleanup_keeps_only_the_last_three_built_images() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+        deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let last = builder.calls().last().cloned().unwrap();
+    let keep: Vec<&str> = last
+        .trim_start_matches("prune blog keep=")
+        .split(',')
+        .collect();
+    assert_eq!(keep.len(), 3, "{last}");
+    assert!(!keep.contains(&format!("roolify/blog:{}", ids[0]).as_str()));
 }

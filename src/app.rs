@@ -74,6 +74,10 @@ impl Hooks for App {
         let key = crate::secrets::SecretKey::load_or_create(&settings.data_dir.join("secret.key"))
             .map_err(|e| loco_rs::Error::string(&e.to_string()))?;
         ctx.shared_store.insert(key);
+        let builder: Arc<dyn crate::builder::Builder> = Arc::new(crate::builder::CliBuilder {
+            known_hosts: settings.data_dir.join("known_hosts"),
+        });
+        ctx.shared_store.insert(builder);
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
         ctx.shared_store.insert(crate::lockout::Lockout::default());

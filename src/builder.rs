@@ -23,7 +23,8 @@ pub trait Builder: Send + Sync {
     /// A new ed25519 key pair: (private key in `OpenSSH` format, public key).
     async fn keygen(&self, comment: &str) -> Result<(String, String)>;
     /// Clone `branch` (or `commit` on it) into `work/src`. Returns the commit.
-    async fn clone(
+    /// Named `checkout` so it does not shadow `Clone::clone` on an `Arc`.
+    async fn checkout(
         &self,
         url: &str,
         branch: &str,
@@ -116,7 +117,7 @@ impl Builder for CliBuilder {
         keys.map_err(|e| Error::string(&format!("ssh-keygen: {e}")))
     }
 
-    async fn clone(
+    async fn checkout(
         &self,
         url: &str,
         branch: &str,

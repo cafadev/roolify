@@ -136,7 +136,7 @@ async fn deploy(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Resu
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
-    let id = deploy::enqueue(&ctx, app.id).await?;
+    let id = deploy::enqueue(&ctx, app.id, None).await?;
     format::redirect(&format!("/deployments/{id}"))
 }
 

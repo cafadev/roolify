@@ -1,6 +1,7 @@
-//! A deploy walks five steps: pull, start, health, switch, cleanup. Each step
-//! is idempotent, so a deploy cut short by a crash is simply run again.
-//! Until the switch, the previous version keeps serving.
+//! A deploy gets its image (pull it, or clone and build it from Git), then
+//! walks start, health, switch and cleanup. Each step is idempotent, so a
+//! deploy cut short by a crash is simply run again. Until the switch, the
+//! previous version keeps serving.
 
 use std::{
     net::SocketAddr,
@@ -15,6 +16,7 @@ use sea_orm::{
 };
 
 use crate::{
+    builder::{Builder, KEEP_IMAGES},
     engine::{ContainerSpec, Engine},
     localhttp::{self, Target},
     loghub::{LogEvent, LogHub},
@@ -37,6 +39,7 @@ pub struct Deps {
     pub db: DatabaseConnection,
     pub engine: Arc<dyn Engine>,
     pub proxy: Arc<dyn Proxy>,
+    pub builder: Arc<dyn Builder>,
     pub key: SecretKey,
     pub hub: LogHub,
     pub settings: Settings,
@@ -56,6 +59,7 @@ impl Deps {
             db: ctx.db.clone(),
             engine: get(ctx, "engine")?,
             proxy: get(ctx, "proxy")?,
+            builder: get(ctx, "builder")?,
             key: get(ctx, "secret key")?,
             hub: get(ctx, "log hub")?,
             settings: get(ctx, "settings")?,
@@ -63,23 +67,45 @@ impl Deps {
     }
 }
 
-/// Record a new deployment of the app's image and queue it.
+/// Record a new deployment of the app and queue it: its image, or a build
+/// of `commit` (the branch head when `None`) for a Git app.
 ///
 /// # Errors
 /// Unknown app, database or queue failure.
-pub async fn enqueue(ctx: &AppContext, app_id: i64) -> Result<i64> {
+pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> Result<i64> {
     let app = apps::Entity::find_by_id(app_id)
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
-    let d = deployments::ActiveModel {
+    let git = app.git_url.is_some();
+    let mut d = deployments::ActiveModel {
         app_id: Set(app.id),
         status: Set(Status::Queued.as_str().into()),
-        image: Set(app.image),
+        image: Set(app.image.clone()),
+        source: Set(if git { "git" } else { "image" }.into()),
+        commit_sha: Set(commit),
         ..Default::default()
     }
     .insert(&ctx.db)
     .await?;
+    if git {
+        // The tag names the deployment, so each build is its own image.
+        let mut row: deployments::ActiveModel = d.into();
+        row.image = Set(format!("roolify/{}:{}", app.slug, row.id.as_ref()));
+        d = row.update(&ctx.db).await?;
+    }
+    queue(ctx, d.id).await
+}
+
+/// Queue an already recorded deployment.
+///
+/// # Errors
+/// Queue failure.
+pub async fn queue(ctx: &AppContext, id: i64) -> Result<i64> {
+    let d = deployments::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
     DeployWorker::perform_later(
         ctx,
         DeployArgs {
@@ -158,8 +184,9 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
     deps.hub.publish(id, LogEvent::Status(Status::Running));
 
     let name = format!("roolify-{}-{id}", app.slug);
-    let mut at = Step::Pull;
+    let mut at = Step::for_source(&d.source)[0];
     let outcome = steps(deps, &app, &d, &name, &mut at).await;
+    let _ = tokio::fs::remove_dir_all(work_dir(deps, id)).await;
     let status = match outcome {
         Ok(()) => {
             set(deps, id, |r| {
@@ -251,31 +278,11 @@ async fn steps(
 ) -> Result<()> {
     let id = d.id;
 
-    *at = Step::Pull;
-    step(deps, id, Step::Pull, &format!("pull {}", d.image)).await?;
-    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
-    let sink = lines.clone();
-    let pulled = deps
-        .engine
-        .pull(&d.image, &move |l| {
-            sink.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(l)
-        })
-        .await;
-    let lines = std::mem::take(
-        &mut *lines
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
-    let mut last = None;
-    for l in lines {
-        if last.as_ref() != Some(&l) {
-            log(deps, id, &l).await?;
-            last = Some(l);
-        }
+    match d.source.as_str() {
+        "git" => build(deps, app, d, at).await?,
+        "rollback" => {}
+        _ => pull(deps, d, at).await?,
     }
-    pulled?;
 
     *at = Step::Start;
     step(deps, id, Step::Start, &format!("start {name}")).await?;
@@ -330,6 +337,160 @@ async fn steps(
             Ok(()) => log(deps, id, &format!("removed {old}")).await?,
             Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
         }
+    }
+    if d.source != "image" {
+        prune(deps, app, id).await?;
+    }
+    Ok(())
+}
+
+/// Pull the deployment's image, logging Docker's progress lines once each.
+async fn pull(deps: &Deps, d: &deployments::Model, at: &mut Step) -> Result<()> {
+    let id = d.id;
+    *at = Step::Pull;
+    step(deps, id, Step::Pull, &format!("pull {}", d.image)).await?;
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = lines.clone();
+    let pulled = deps
+        .engine
+        .pull(&d.image, &move |l| {
+            sink.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(l)
+        })
+        .await;
+    let lines = std::mem::take(
+        &mut *lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    let mut last = None;
+    for l in lines {
+        if last.as_ref() != Some(&l) {
+            log(deps, id, &l).await?;
+            last = Some(l);
+        }
+    }
+    pulled
+}
+
+/// Where a deployment clones and builds. Removed when the deployment ends.
+fn work_dir(deps: &Deps, id: i64) -> std::path::PathBuf {
+    deps.settings.data_dir.join("builds").join(id.to_string())
+}
+
+/// One build at a time on the node: builds are what the small droplet's
+/// memory cannot run two of.
+static BUILD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Run `f` with a line sink whose lines reach the deployment's log live.
+async fn streamed<T, F, Fut>(deps: &Deps, id: i64, f: F) -> Result<T>
+where
+    F: FnOnce(Box<dyn Fn(String) + Send + Sync>) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let sink = deps.clone();
+    let writer = tokio::spawn(async move {
+        while let Some(l) = rx.recv().await {
+            let _ = log(&sink, id, &l).await;
+        }
+    });
+    let out = f(Box::new(move |l| {
+        let _ = tx.send(l);
+    }))
+    .await;
+    let _ = writer.await;
+    out
+}
+
+/// Clone the app's repo at the deployment's commit and build its image.
+async fn build(
+    deps: &Deps,
+    app: &apps::Model,
+    d: &deployments::Model,
+    at: &mut Step,
+) -> Result<()> {
+    let id = d.id;
+    let url = app
+        .git_url
+        .clone()
+        .ok_or_else(|| Error::string("the app has no repository"))?;
+    let branch = app.git_branch.clone().unwrap_or_else(|| "main".into());
+    let key = match &app.deploy_key {
+        Some(sealed) => Some(
+            deps.key
+                .open(sealed)
+                .map_err(|_| Error::string("the deploy key could not be decrypted"))?,
+        ),
+        None => None,
+    };
+    let work = work_dir(deps, id);
+    let _turn = BUILD.lock().await;
+
+    *at = Step::Clone;
+    let wanted = d.commit_sha.as_deref().unwrap_or(&branch);
+    step(deps, id, Step::Clone, &format!("clone {url} at {wanted}")).await?;
+    let builder = deps.builder.clone();
+    let sha = streamed(deps, id, |on| {
+        let (url, branch, work) = (url.clone(), branch.clone(), work.clone());
+        let (commit, key) = (d.commit_sha.clone(), key.clone());
+        async move {
+            builder
+                .checkout(
+                    &url,
+                    &branch,
+                    commit.as_deref(),
+                    key.as_deref(),
+                    &work,
+                    &*on,
+                )
+                .await
+        }
+    })
+    .await?;
+    set(deps, id, |r| r.commit_sha = Set(Some(sha.clone()))).await?;
+
+    *at = Step::Build;
+    step(
+        deps,
+        id,
+        Step::Build,
+        &format!("build {} from {sha}", d.image),
+    )
+    .await?;
+    let builder = deps.builder.clone();
+    streamed(deps, id, |on| {
+        let (image, slug) = (d.image.clone(), app.slug.clone());
+        async move { builder.build(&work, &image, &slug, &*on).await }
+    })
+    .await
+}
+
+/// Keep the newest built images, so a rollback needs no rebuild; drop the
+/// rest and trim the build cache. Never fails a live deploy.
+async fn prune(deps: &Deps, app: &apps::Model, id: i64) -> Result<()> {
+    // This deploy is not marked succeeded yet, so its image goes first.
+    let mut keep = vec![format!("roolify/{}:{id}", app.slug)];
+    for d in deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(app.id))
+        .filter(deployments::Column::Status.eq(Status::Succeeded.as_str()))
+        .filter(deployments::Column::Source.is_in(["git", "rollback"]))
+        .order_by_desc(deployments::Column::Id)
+        .all(&deps.db)
+        .await?
+    {
+        if keep.len() < KEEP_IMAGES && !keep.contains(&d.image) {
+            keep.push(d.image);
+        }
+    }
+    match deps.builder.prune(&app.slug, &keep).await {
+        Ok(removed) => {
+            for r in removed {
+                log(deps, id, &format!("removed image {r}")).await?;
+            }
+        }
+        Err(e) => log(deps, id, &format!("could not prune images: {e}")).await?,
     }
     Ok(())
 }
