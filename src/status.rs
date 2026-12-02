@@ -11,7 +11,7 @@ use crate::{
     engine::Engine,
     models::{
         _entities::{apps, deployments},
-        deployments::Status,
+        deployments::{Status, Step},
     },
 };
 
@@ -35,6 +35,52 @@ pub struct AppStatus {
     pub state: AppState,
     /// The deployment in progress, if any.
     pub deploying: Option<i64>,
+    /// The step the deployment in progress is on, as shown ("Health").
+    pub step: Option<String>,
+    /// A previous version is switched in, so a running deploy is not an outage.
+    pub serving: bool,
+    /// Why nothing is serving; set only when down.
+    pub why: Option<String>,
+    /// The failed deploy behind `why`, to open from the alert.
+    pub failed_deploy: Option<i64>,
+    pub latest: Option<Latest>,
+}
+
+/// The newest deploy of an app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Latest {
+    pub id: i64,
+    pub status: String,
+    pub at: String,
+}
+
+/// How much of a deploy error an alert quotes.
+const WHY_MAX: usize = 160;
+
+fn step_label(step: Option<&str>) -> Option<&'static str> {
+    step.and_then(Step::parse).map(Step::label)
+}
+
+/// "Deploy #4 failed at Pull: <first line of the error>".
+fn failure(d: &deployments::Model) -> String {
+    let mut why = format!("Deploy #{} failed", d.id);
+    if let Some(step) = step_label(d.step.as_deref()) {
+        why.push_str(" at ");
+        why.push_str(step);
+    }
+    match d
+        .error
+        .as_deref()
+        .and_then(|e| e.lines().next())
+        .map(str::trim)
+    {
+        Some(line) if !line.is_empty() => {
+            why.push_str(": ");
+            why.extend(line.chars().take(WHY_MAX));
+        }
+        _ => why.push('.'),
+    }
+    why
 }
 
 /// # Errors
@@ -54,36 +100,59 @@ pub async fn states(
     // Docker daemon must not hold the page for bollard's 120 s default.
     let checks = list.iter().map(|app| {
         let mine: Vec<&deployments::Model> = deps.iter().filter(|d| d.app_id == app.id).collect();
-        let deploying = mine
-            .iter()
-            .find(|d| {
-                matches!(
-                    Status::parse(&d.status),
-                    Some(Status::Queued | Status::Running)
-                )
-            })
-            .map(|d| d.id);
+        let running = mine.iter().find(|d| {
+            matches!(
+                Status::parse(&d.status),
+                Some(Status::Queued | Status::Running)
+            )
+        });
+        let deploying = running.map(|d| d.id);
+        let step = running
+            .and_then(|d| step_label(d.step.as_deref()))
+            .map(str::to_string);
+        let serving = app.current_deployment_id.is_some();
         let current = app
             .current_deployment_id
             .and_then(|id| mine.iter().find(|d| d.id == id))
             .and_then(|d| d.container_name.clone());
-        let failed = mine
+        let last_failed = mine
             .iter()
-            .any(|d| Status::parse(&d.status) == Some(Status::Failed));
+            .copied()
+            .find(|d| Status::parse(&d.status) == Some(Status::Failed));
+        let latest = mine.first().map(|d| Latest {
+            id: d.id,
+            status: d.status.clone(),
+            at: d.created_at.format("%Y-%m-%d %H:%M").to_string(),
+        });
         async move {
-            let state = match current {
+            let (state, why, failed_deploy) = match current {
                 Some(name) => {
                     match tokio::time::timeout(INSPECT_TIMEOUT, engine.is_running(&name)).await {
-                        Ok(Ok(true)) => AppState::Up,
-                        Ok(Ok(false)) => AppState::Down,
-                        Ok(Err(_)) | Err(_) => AppState::Unknown,
+                        Ok(Ok(true)) => (AppState::Up, None, None),
+                        Ok(Ok(false)) => (
+                            AppState::Down,
+                            Some("Its container stopped.".to_string()),
+                            None,
+                        ),
+                        Ok(Err(_)) | Err(_) => (AppState::Unknown, None, None),
                     }
                 }
                 // Nothing was ever switched in: down once a deploy has failed.
-                None if failed => AppState::Down,
-                None => AppState::NotDeployed,
+                None => match last_failed {
+                    Some(d) => (AppState::Down, Some(failure(d)), Some(d.id)),
+                    None => (AppState::NotDeployed, None, None),
+                },
             };
-            (app.id, AppStatus { state, deploying })
+            let status = AppStatus {
+                state,
+                deploying,
+                step,
+                serving,
+                why,
+                failed_deploy,
+                latest,
+            };
+            (app.id, status)
         }
     });
     let out: HashMap<i64, AppStatus> = futures_util::future::join_all(checks)

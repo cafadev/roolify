@@ -251,3 +251,82 @@ async fn project_tiles_check_only_that_projects_apps() {
     })
     .await;
 }
+
+async fn failed_at(ctx: &AppContext, app_id: i64, step: Option<&str>, error: Option<&str>) -> i64 {
+    deployments::ActiveModel {
+        app_id: Set(app_id),
+        status: Set("failed".into()),
+        image: Set("img".into()),
+        step: Set(step.map(Into::into)),
+        error: Set(error.map(Into::into)),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+    .id
+}
+
+#[tokio::test]
+#[serial]
+async fn alerts_say_why() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let engine = FakeEngine::default();
+
+    // The last deploy went fine; its container is gone. No deploy to blame.
+    let gone = app(ctx, "gone").await;
+    let d = deployment(ctx, gone.id, "succeeded", Some("roolify-gone-1")).await;
+    make_current(ctx, &gone, d).await;
+    let s = state_of(ctx, &engine, "gone").await;
+    assert_eq!(s.why.as_deref(), Some("Its container stopped."));
+    assert_eq!(s.failed_deploy, None);
+    assert!(s.serving);
+
+    // The first deploy failed: name it, its step, and the first error line.
+    let first = app(ctx, "first").await;
+    let id = failed_at(
+        ctx,
+        first.id,
+        Some("pull"),
+        Some("pull access denied\nmore"),
+    )
+    .await;
+    let s = state_of(ctx, &engine, "first").await;
+    assert_eq!(
+        s.why,
+        Some(format!("Deploy #{id} failed at Pull: pull access denied"))
+    );
+    assert_eq!(s.failed_deploy, Some(id));
+    assert_eq!(s.latest.unwrap().id, id);
+
+    // Nothing recorded about where or why.
+    let bare = app(ctx, "bare").await;
+    let id = failed_at(ctx, bare.id, None, None).await;
+    let s = state_of(ctx, &engine, "bare").await;
+    assert_eq!(s.why, Some(format!("Deploy #{id} failed.")));
+
+    // A huge error is cut.
+    let long = app(ctx, "long").await;
+    let id = failed_at(ctx, long.id, Some("start"), Some(&"x".repeat(300))).await;
+    let why = state_of(ctx, &engine, "long").await.why.unwrap();
+    assert!(why.starts_with(&format!("Deploy #{id} failed at Start: x")));
+    assert!(why.chars().count() <= 200, "{}", why.len());
+
+    // A deploy in progress names its step; nothing served before it.
+    let fresh = app(ctx, "fresh").await;
+    deployments::ActiveModel {
+        app_id: Set(fresh.id),
+        status: Set("running".into()),
+        image: Set("img".into()),
+        step: Set(Some("health".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let s = state_of(ctx, &engine, "fresh").await;
+    assert_eq!(s.step.as_deref(), Some("Health"));
+    assert!(!s.serving);
+    assert_eq!(s.why, None);
+}
