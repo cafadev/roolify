@@ -9,6 +9,7 @@ pub mod controllers;
 pub mod data;
 pub mod deploy;
 pub mod engine;
+pub mod http;
 pub mod initializers;
 pub mod listen;
 pub mod localhttp;

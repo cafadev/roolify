@@ -147,31 +147,17 @@ pub trait Notifier: Send + Sync {
 }
 
 /// Sends for real: HTTP for chats and webhooks, SMTP for email.
-pub struct LiveNotifier {
-    http: reqwest::Client,
-}
-
-impl LiveNotifier {
-    /// # Errors
-    /// When the TLS backend cannot start.
-    pub fn new() -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .user_agent(concat!("roolify/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| Error::string(&e.without_url().to_string()))?;
-        Ok(Self { http })
-    }
-}
+#[derive(Default)]
+pub struct LiveNotifier;
 
 #[async_trait]
 impl Notifier for LiveNotifier {
     async fn deliver(&self, c: &ChannelConfig, m: &Message) -> Result<()> {
         if let Some((url, body)) = http_request(c, m) {
             // reqwest errors carry the URL, which may hold a token.
-            let res = self
-                .http
+            let res = crate::http::client()?
                 .post(url)
+                .timeout(TIMEOUT)
                 .header("content-type", "application/json")
                 .body(body.to_string())
                 .send()
