@@ -1,0 +1,7 @@
+<aside class="appbar" aria-label="Settings">
+  <p class="name">Settings</p>
+  <nav>
+    <a {% if section == "general" %}class="on" aria-current="page" {% endif %}href="/settings">General</a>
+    <a {% if section == "alerts" %}class="on" aria-current="page" {% endif %}href="/settings/alerts">Alerts</a>
+  </nav>
+</aside>

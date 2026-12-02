@@ -299,6 +299,13 @@ async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Resu
     data["accents"] = serde_json::json!(accents);
     let now = chrono::Utc::now().timestamp();
     data["gauges"] = serde_json::json!(crate::metrics::gauges(&ctx.db, Some(app.id), now).await?);
+    let metric_alerts: Vec<_> = crate::alerts::open(&ctx.db)
+        .await?
+        .into_iter()
+        .filter(|a| a.app_id == Some(app.id))
+        .collect();
+    data["metric_alerts"] = serde_json::json!(metric_alerts);
+    data["here"] = serde_json::json!(true);
     format::render().view(v, "apps/show.html", data)
 }
 

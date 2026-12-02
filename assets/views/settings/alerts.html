@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}Alerts · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Alerts</h1>
+  <p class="page-sub">An alert opens when a value stays at or over its threshold for 5 minutes, and closes when it drops below. CPU and memory apply to the server and to each app; disk applies to the server.</p></div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  <form class="mtile mtile--full form" method="post" action="/settings/alerts">
+    <span class="k">Thresholds</span>
+    {{ csrf_field() | safe }}
+    <div class="cols">
+      {% for r in rules %}
+      <fieldset class="field">
+        <legend>{% if r.metric == "cpu" %}CPU{% elif r.metric == "mem" %}Memory{% else %}Disk{% endif %}</legend>
+        <label><span class="visually-hidden">Threshold in percent</span><input class="input" type="number" name="{{ r.metric }}_threshold" min="1" max="100" step="1" value="{{ r.threshold | round | int }}" required> %</label>
+        <label class="check"><input type="checkbox" name="{{ r.metric }}_enabled" value="on"{% if r.enabled %} checked{% endif %}> On</label>
+      </fieldset>
+      {% endfor %}
+    </div>
+    <button class="btn btn-primary" type="submit">Save thresholds</button>
+  </form>
+</div>
+{% endblock body %}

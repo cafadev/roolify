@@ -276,7 +276,11 @@ async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
             at,
         )
         .await?;
-    prune(&ctx.db, at).await
+    prune(&ctx.db, at).await?;
+    for t in crate::alerts::evaluate(&ctx.db, at).await? {
+        tracing::info!(?t, "alert");
+    }
+    Ok(())
 }
 
 /// The peak of each of `n` equal slices of `[since, now)`; `None` where a

@@ -73,3 +73,95 @@ async fn overviews_show_the_latest_sample() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn open_alerts_show_on_the_overview_and_the_app() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = apps::ActiveModel {
+            slug: Set("blog".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        for (app_id, metric) in [(None, "disk"), (Some(app.id), "mem")] {
+            roolify::models::_entities::alerts::ActiveModel {
+                app_id: Set(app_id),
+                metric: Set(metric.into()),
+                value: Set(91.6),
+                threshold: Set(85.0),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        let home = server.get("/projects").await.text();
+        assert!(
+            home.contains("Server: Disk at 92 % for 5 minutes or more"),
+            "{home}"
+        );
+        assert!(home.contains("blog: Memory at 92 %"));
+        let page = server.get("/apps/blog").await.text();
+        assert!(page.contains("blog: Memory at 92 %"));
+        assert!(!page.contains("Server: Disk"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn saves_alert_thresholds() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let page = server.get("/settings/alerts").await;
+        page.assert_status_ok();
+        assert!(
+            page.text()
+                .contains("name=\"cpu_threshold\" min=\"1\" max=\"100\" step=\"1\" value=\"90\""),
+            "{}",
+            page.text()
+        );
+        server
+            .post("/settings/alerts")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("cpu_threshold", "75"),
+                ("cpu_enabled", "on"),
+                ("mem_threshold", "80"),
+                ("disk_threshold", "85"),
+                ("disk_enabled", "on"),
+            ])
+            .await
+            .assert_status_see_other();
+        let rules = roolify::alerts::rules(&ctx.db).await.unwrap();
+        let got: Vec<(String, f64, bool)> = rules
+            .into_iter()
+            .map(|r| (r.metric, r.threshold, r.enabled))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("cpu".into(), 75.0, true),
+                ("mem".into(), 80.0, false),
+                ("disk".into(), 85.0, true)
+            ]
+        );
+        let bad = server
+            .post("/settings/alerts")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("cpu_threshold", "0"),
+                ("mem_threshold", "80"),
+                ("disk_threshold", "85"),
+            ])
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("from 1 to 100"));
+    })
+    .await;
+}

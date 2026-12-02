@@ -133,6 +133,7 @@ impl Hooks for App {
             .add_route(controllers::deployments::routes())
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())
+            .add_route(controllers::alerts::routes())
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;

@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Settings · Roolify{% endblock title %}
 {% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% set section = "general" %}{% include "settings/_bar.html" %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div><p class="label">Panel</p><h1 class="page-title">Settings</h1>

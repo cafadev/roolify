@@ -1,3 +1,13 @@
+{% for m in metric_alerts | default(value=[]) %}
+  <div class="alert alert--down" role="status">
+    <span class="mark" aria-hidden="true"></span>
+    <div><b>{{ m.who }}: {{ m.label }} at {{ m.value }} for 5 minutes or more</b><small>Threshold {{ m.threshold }} · since {{ m.since }} UTC</small></div>
+    <div class="acts">
+      {% if m.slug and not here | default(value=false) %}<a class="btn btn-sm" href="/apps/{{ m.slug }}">Open app</a>{% endif %}
+      <a class="btn btn-sm" href="/settings/alerts">Alert settings</a>
+    </div>
+  </div>
+{% endfor %}
 {% for a in accents %}
   {% if a.status.state == "down" and (a.status.serving or not a.status.deploying) %}
   <div class="alert alert--down" role="status">

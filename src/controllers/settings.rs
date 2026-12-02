@@ -32,6 +32,7 @@ pub async fn view(
         v,
         "settings/show.html",
         data!({
+            "section": "general",
             "backups": backups,
             "backup_notice": notice,
             "panel_domain": s.panel_domain.as_deref().unwrap_or(NOT_SET),

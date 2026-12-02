@@ -142,8 +142,18 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         None => crate::metrics::gauges(&ctx.db, None, chrono::Utc::now().timestamp()).await?,
         Some(_) => Vec::new(),
     };
+    let ids: Vec<i64> = here.iter().map(|a| a.id).collect();
+    let metric_alerts: Vec<_> = crate::alerts::open(&ctx.db)
+        .await?
+        .into_iter()
+        .filter(|a| match a.app_id {
+            Some(id) => ids.contains(&id),
+            None => only.is_none(),
+        })
+        .collect();
     Ok(serde_json::json!({
         "gauges": gauges,
+        "metric_alerts": metric_alerts,
         "accents": accents,
         "projects": projects,
         "apps": here.iter().map(row).collect::<Vec<_>>(),
