@@ -1,4 +1,4 @@
-<div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s" hx-swap="outerHTML">
+<div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
   <div class="mtile"><span class="k">Apps up</span><span class="v">{{ summary.apps_up }} / {{ summary.apps_total }}</span></div>
   <div class="mtile"><span class="k">Deploys today</span><span class="v">{{ summary.deploys_today }}</span></div>
   {% include "projects/_accents.html" %}
@@ -7,7 +7,7 @@
     <span class="k">Project</span>
     <span class="name">{{ row.project.name }}</span>
     {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}
-    <span class="chips">{% for a in row.apps %}<span class="status status-{{ a.state }}">{{ a.app.slug }}</span>{% else %}<span>No apps yet</span>{% endfor %}</span>
+    <span class="chips">{% for a in row.apps %}{% set label = "Up" %}{% if a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}<span class="status status-{{ a.state }}" title="{{ label }}">{{ a.app.slug }}<span class="visually-hidden"> ({{ label }})</span></span>{% else %}<span>No apps yet</span>{% endfor %}</span>
   </a>
   {% endfor %}
 </div>

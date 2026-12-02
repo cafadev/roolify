@@ -75,8 +75,8 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::V
         .filter(|(p, _)| only.is_none_or(|o| o.id == p.id))
         .flat_map(|(_, a)| a.clone())
         .collect();
-    let all: Vec<apps::Model> = groups.iter().flat_map(|(_, a)| a.clone()).collect();
-    let states = status::states(&ctx.db, engine.as_ref(), &all).await?;
+    // A project page checks only its own apps; the overview checks them all.
+    let states = status::states(&ctx.db, engine.as_ref(), &here).await?;
     let row = |a: &apps::Model| {
         let s = states.get(&a.id);
         serde_json::json!({"app": a, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying)})
@@ -101,6 +101,7 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::V
         "apps": here.iter().map(row).collect::<Vec<_>>(),
         "summary": summary,
         "project": only,
+        "is_default": only.is_some_and(|p| p.id == DEFAULT_ID),
     }))
 }
 

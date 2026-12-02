@@ -19,6 +19,7 @@ struct State {
     fail_run: Option<String>,
     fail_remove: Option<String>,
     fail_inspect: Option<String>,
+    slow_inspect: Option<std::time::Duration>,
 }
 
 #[derive(Clone, Default)]
@@ -30,6 +31,10 @@ impl FakeEngine {
     }
     pub fn fail_run(&self, msg: &str) {
         self.0.lock().unwrap().fail_run = Some(msg.into());
+    }
+    /// Make `is_running` hang, like a wedged Docker daemon.
+    pub fn slow_inspect(&self, d: std::time::Duration) {
+        self.0.lock().unwrap().slow_inspect = Some(d);
     }
     pub fn fail_inspect(&self, msg: &str) {
         self.0.lock().unwrap().fail_inspect = Some(msg.into());
@@ -105,6 +110,11 @@ impl Engine for FakeEngine {
             .collect())
     }
     async fn is_running(&self, name: &str) -> Result<bool> {
+        self.record(format!("is_running {name}"));
+        let slow = self.0.lock().unwrap().slow_inspect;
+        if let Some(d) = slow {
+            tokio::time::sleep(d).await;
+        }
         let s = self.0.lock().unwrap();
         if let Some(m) = s.fail_inspect.clone() {
             return Err(Error::string(&m));

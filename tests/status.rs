@@ -168,3 +168,86 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_hung_docker_does_not_hang_the_page() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let engine = FakeEngine::default();
+    for slug in ["a1", "a2", "a3"] {
+        let a = app(ctx, slug).await;
+        let d = deployment(ctx, a.id, "succeeded", Some(&format!("roolify-{slug}-1"))).await;
+        make_current(ctx, &a, d).await;
+    }
+    engine.slow_inspect(std::time::Duration::from_secs(30));
+    let list = apps::Entity::find().all(&ctx.db).await.unwrap();
+    let started = std::time::Instant::now();
+    let states = status::states(&ctx.db, &engine as &dyn Engine, &list)
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(4),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(states.values().all(|s| s.state == AppState::Unknown));
+}
+
+#[tokio::test]
+#[serial]
+async fn project_tiles_check_only_that_projects_apps() {
+    request::<App, _, _>(|mut server, ctx| async move {
+        let engine = FakeEngine::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Engine>>(Arc::new(engine.clone()));
+        let admin = roolify::models::users::Model::create_with_password(
+            &ctx.db,
+            &roolify::models::users::RegisterParams {
+                email: "ops@example.com".into(),
+                password: "correct-horse-battery".into(),
+                name: "admin".into(),
+            },
+        )
+        .await
+        .unwrap();
+        sign_in(&mut server, &ctx, admin.pid.to_string())
+            .await
+            .unwrap();
+        let shop = roolify::models::_entities::projects::ActiveModel {
+            name: Set("Shop".into()),
+            slug: Set("shop".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        for (slug, project) in [("in-default", 1), ("in-shop", shop.id)] {
+            let a = apps::ActiveModel {
+                slug: Set(slug.into()),
+                image: Set("img".into()),
+                port: Set(80),
+                project_id: Set(project),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            let d = deployment(&ctx, a.id, "succeeded", Some(&format!("roolify-{slug}-1"))).await;
+            make_current(&ctx, &a, d).await;
+        }
+        server.get("/projects/shop/tiles").await.assert_status_ok();
+        let checked: Vec<String> = engine
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("is_running"))
+            .collect();
+        assert_eq!(checked, ["is_running roolify-in-shop-1"]);
+        // Polling pauses in a hidden tab.
+        let page = server.get("/projects").await.text();
+        assert!(page.contains("every 15s [document.visibilityState=='visible']"));
+        // State is readable without color.
+        assert!(page.contains("title=\"Down\""));
+    })
+    .await;
+}

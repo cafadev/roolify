@@ -15,6 +15,9 @@ use crate::{
     },
 };
 
+/// How long one container check may take before the app shows as unknown.
+pub const INSPECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What an app serves right now. A failed redeploy leaves the previous
 /// version up, so only "nothing serving" counts as down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -47,8 +50,9 @@ pub async fn states(
         .order_by_desc(deployments::Column::Id)
         .all(db)
         .await?;
-    let mut out = HashMap::new();
-    for app in list {
+    // One container check per app, all at once, each cut short: a wedged
+    // Docker daemon must not hold the page for bollard's 120 s default.
+    let checks = list.iter().map(|app| {
         let mine: Vec<&deployments::Model> = deps.iter().filter(|d| d.app_id == app.id).collect();
         let deploying = mine
             .iter()
@@ -63,23 +67,29 @@ pub async fn states(
             .current_deployment_id
             .and_then(|id| mine.iter().find(|d| d.id == id))
             .and_then(|d| d.container_name.clone());
-        let state = match current {
-            Some(name) => match engine.is_running(&name).await {
-                Ok(true) => AppState::Up,
-                Ok(false) => AppState::Down,
-                Err(_) => AppState::Unknown,
-            },
-            // Nothing was ever switched in: down once a deploy has failed.
-            None if mine
-                .iter()
-                .any(|d| Status::parse(&d.status) == Some(Status::Failed)) =>
-            {
-                AppState::Down
-            }
-            None => AppState::NotDeployed,
-        };
-        out.insert(app.id, AppStatus { state, deploying });
-    }
+        let failed = mine
+            .iter()
+            .any(|d| Status::parse(&d.status) == Some(Status::Failed));
+        async move {
+            let state = match current {
+                Some(name) => {
+                    match tokio::time::timeout(INSPECT_TIMEOUT, engine.is_running(&name)).await {
+                        Ok(Ok(true)) => AppState::Up,
+                        Ok(Ok(false)) => AppState::Down,
+                        Ok(Err(_)) | Err(_) => AppState::Unknown,
+                    }
+                }
+                // Nothing was ever switched in: down once a deploy has failed.
+                None if failed => AppState::Down,
+                None => AppState::NotDeployed,
+            };
+            (app.id, AppStatus { state, deploying })
+        }
+    });
+    let out: HashMap<i64, AppStatus> = futures_util::future::join_all(checks)
+        .await
+        .into_iter()
+        .collect();
     Ok(out)
 }
 

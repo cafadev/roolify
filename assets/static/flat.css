@@ -102,6 +102,7 @@ button { cursor: pointer; }
 code, .mono { font-family: var(--f-mono); font-size: 12px; }
 .muted { color: var(--ink-2); }
 .faint, .evh-muted { color: var(--ink-3); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .label, .k, .evh-label {
   font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3);

@@ -256,3 +256,32 @@ async fn moving_an_app_keeps_its_env_and_deployments() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_delete_panel_follows_the_default_project_not_its_slug() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/projects/default")
+            .form(&with_token(&t, &[("name", "Main"), ("slug", "main")]))
+            .await
+            .assert_status_see_other();
+        server
+            .post("/projects")
+            .form(&with_token(&t, &[("name", "Other"), ("slug", "default")]))
+            .await
+            .assert_status_see_other();
+        assert!(!server
+            .get("/projects/main")
+            .await
+            .text()
+            .contains("Delete project"));
+        assert!(server
+            .get("/projects/default")
+            .await
+            .text()
+            .contains("Delete project"));
+    })
+    .await;
+}
