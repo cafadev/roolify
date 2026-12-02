@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block title %}Sign in · Roolify{% endblock title %}
+{% block body %}
+<main class="login">
+  <form class="evh-card" method="post" action="/login">
+    <h1>Roolify</h1>
+    {% if error %}<p class="evh-field__error" role="alert">{{ error }}</p>{% endif %}
+    {{ csrf_field() | safe }}
+    <label class="evh-field">
+      <span class="evh-field__label">Email</span>
+      <input class="evh-input" type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
+    </label>
+    <label class="evh-field">
+      <span class="evh-field__label">Password</span>
+      <input class="evh-input" type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <button class="evh-btn evh-btn--primary" type="submit">Sign in</button>
+  </form>
+</main>
+{% endblock body %}

@@ -76,6 +76,7 @@ impl Hooks for App {
         ctx.shared_store.insert(key);
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
+        ctx.shared_store.insert(crate::lockout::Lockout::default());
         let engine: Arc<dyn Engine> = Arc::new(DockerEngine::connect()?);
         ctx.shared_store.insert(engine);
         let proxy: Arc<dyn Proxy> = Arc::new(CaddyProxy {
@@ -97,11 +98,16 @@ impl Hooks for App {
         if !ids.is_empty() {
             tracing::info!(?ids, "requeued interrupted deployments");
         }
-        Ok(router)
+        let ctx = ctx.clone();
+        Ok(router.layer(axum::middleware::from_fn(move |req, next| {
+            controllers::session::require_admin(ctx.clone(), req, next)
+        })))
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::session::routes())
+            .add_route(controllers::apps::routes())
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;
@@ -111,6 +117,7 @@ impl Hooks for App {
     #[allow(unused_variables)]
     fn register_tasks(tasks: &mut Tasks) {
         // tasks-inject (do not remove)
+        tasks.register(tasks::create_admin::CreateAdmin);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         truncate_table(&ctx.db, users::Entity).await?;

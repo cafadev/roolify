@@ -33,6 +33,7 @@ server:
     # Refuses cross-site form posts (Rails' protect_from_forgery).
     forgery_protection:
       enable: true
+      mode: token
 
 # Worker Configuration
 workers:
@@ -84,12 +85,17 @@ database:
 
 # Authentication Configuration
 auth:
+  # Cookie session for the single admin (src/controllers/session.rs)
+  session:
+    sign_in_path: /login
   # JWT authentication
   jwt:
     # Secret key for token generation and verification
     secret: kvRDa62xtWolBqMQfbGC
     # Token expiration time in seconds
     expiration: 604800 # 7 days
+
+
 
 # Roolify settings (src/settings.rs)
 settings:

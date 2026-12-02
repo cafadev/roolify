@@ -37,6 +37,7 @@ server:
     # Refuses cross-site form posts (Rails' protect_from_forgery).
     forgery_protection:
       enable: true
+      mode: token
 
 # Worker Configuration
 workers:
@@ -89,6 +90,9 @@ database:
 
 # Authentication Configuration
 auth:
+  # Cookie session for the single admin (src/controllers/session.rs)
+  session:
+    sign_in_path: /login
   # JWT authentication
   jwt:
     # Secret key for token generation and verification
@@ -105,6 +109,8 @@ auth:
     # `from:` is one of Bearer, Cookie, Query. Cookie and Query also take a
     # `name:`. A YAML list of these tries each in order and uses the first
     # that yields a token. See https://loco.rs/docs/how-to/jwt-locations
+
+
 
 # Roolify settings (src/settings.rs)
 settings:

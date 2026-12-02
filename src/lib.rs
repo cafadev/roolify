@@ -6,6 +6,7 @@ pub mod engine;
 pub mod initializers;
 pub mod listen;
 pub mod localhttp;
+pub mod lockout;
 pub mod loghub;
 pub mod models;
 pub mod proxy;

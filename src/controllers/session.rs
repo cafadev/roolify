@@ -1,0 +1,103 @@
+//! The single admin signs in with a cookie session. Every page except the
+//! login form, health probes and static files requires it.
+
+use axum::{
+    extract::Request,
+    http::{header, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use loco_rs::prelude::*;
+use serde::Deserialize;
+
+use crate::{lockout::Lockout, models::users};
+
+const WRONG: &str = "Wrong email or password.";
+const LOCKED: &str = "Too many failed attempts. Try again in 15 minutes.";
+
+#[derive(Deserialize)]
+pub struct LoginForm {
+    pub email: String,
+    pub password: String,
+}
+
+fn page(v: &TeraView, status: StatusCode, error: Option<&str>, email: &str) -> Result<Response> {
+    let html = format::render().view(
+        v,
+        "session/login.html",
+        data!({"error": error, "email": email}),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
+    page(&v, StatusCode::OK, None, "")
+}
+
+async fn create(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    session: Session,
+    Form(form): Form<LoginForm>,
+) -> Result<Response> {
+    let lockout = ctx.shared_store.get::<Lockout>().unwrap_or_default();
+    if lockout.check(&form.email).is_err() {
+        return page(&v, StatusCode::TOO_MANY_REQUESTS, Some(LOCKED), &form.email);
+    }
+    let user = users::Model::find_by_email(&ctx.db, &form.email).await.ok();
+    match user.filter(|u| u.verify_password(&form.password)) {
+        Some(u) => {
+            lockout.reset(&form.email);
+            Ok((
+                session.renew().set_user_id(u.pid.to_string()),
+                format::redirect("/apps")?,
+            )
+                .into_response())
+        }
+        None => {
+            lockout.fail(&form.email);
+            page(&v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email)
+        }
+    }
+}
+
+async fn destroy(session: Session) -> Result<Response> {
+    Ok((session.clear(), format::redirect("/login")?).into_response())
+}
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .add("/login", get(new))
+        .add("/login", post(create))
+        .add("/logout", post(destroy))
+}
+
+fn is_public(path: &str) -> bool {
+    matches!(path, "/login" | "/_ping" | "/_health" | "/_readiness") || path.starts_with("/static/")
+}
+
+/// Sends anyone without an admin session to the login page. HTMX requests
+/// get `HX-Redirect`, so the whole page navigates instead of swapping the
+/// login form into a fragment.
+pub async fn require_admin(ctx: AppContext, req: Request, next: Next) -> Response {
+    if is_public(req.uri().path()) {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let signed_in = match Session::from_parts(&parts, &ctx)
+        .await
+        .ok()
+        .and_then(|s| s.user_id())
+    {
+        Some(pid) => users::Model::find_by_pid(&ctx.db, &pid).await.is_ok(),
+        None => false,
+    };
+    if signed_in {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    if parts.headers.contains_key("hx-request") {
+        (StatusCode::OK, [("hx-redirect", "/login")]).into_response()
+    } else {
+        (StatusCode::SEE_OTHER, [(header::LOCATION, "/login")]).into_response()
+    }
+}
