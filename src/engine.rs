@@ -1,0 +1,231 @@
+//! Docker behind a small trait, so deploy logic can be tested with a fake.
+//! Every operation is idempotent: running twice ends in the same state.
+
+use std::{collections::BTreeMap, collections::HashMap, net::Ipv4Addr};
+
+use async_trait::async_trait;
+use bollard::{
+    errors::Error as DockerError,
+    models::{
+        ContainerCreateBody, EndpointSettings, HostConfig, NetworkCreateRequest, NetworkingConfig,
+        PortBinding, RestartPolicy, RestartPolicyNameEnum,
+    },
+    query_parameters::{
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
+        RemoveContainerOptionsBuilder,
+    },
+    Docker,
+};
+use futures_util::StreamExt;
+use loco_rs::{Error, Result};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContainerSpec {
+    pub name: String,
+    pub image: String,
+    pub env: Vec<(String, String)>,
+    pub labels: BTreeMap<String, String>,
+    pub network: String,
+    /// Host ports published on all interfaces, same number inside.
+    pub ports: Vec<u16>,
+    /// `source:target[:ro]` mounts.
+    pub binds: Vec<String>,
+    pub cmd: Option<Vec<String>>,
+}
+
+#[async_trait]
+pub trait Engine: Send + Sync {
+    async fn ensure_network(&self, name: &str) -> Result<()>;
+    async fn pull(&self, image: &str, on_line: &(dyn Fn(String) + Send + Sync)) -> Result<()>;
+    async fn run(&self, spec: &ContainerSpec) -> Result<()>;
+    async fn ip(&self, name: &str, network: &str) -> Result<Ipv4Addr>;
+    async fn remove(&self, name: &str) -> Result<()>;
+    async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
+}
+
+pub struct DockerEngine(Docker);
+
+impl DockerEngine {
+    /// # Errors
+    /// When no Docker socket is configured.
+    pub fn connect() -> Result<Self> {
+        Docker::connect_with_local_defaults()
+            .map(Self)
+            .map_err(Error::wrap)
+    }
+}
+
+fn not_found(e: &DockerError) -> bool {
+    matches!(
+        e,
+        DockerError::DockerResponseServerError {
+            status_code: 404,
+            ..
+        }
+    )
+}
+
+fn message(e: DockerError) -> Error {
+    match e {
+        DockerError::DockerResponseServerError { message, .. }
+        | DockerError::DockerStreamError { error: message } => Error::string(&message),
+        other => Error::wrap(other),
+    }
+}
+
+/// `nginx` → (`nginx`, `latest`); a reference with a tag or digest is kept whole.
+fn split_tag(image: &str) -> (&str, &str) {
+    let last = image.rsplit('/').next().unwrap_or(image);
+    if last.contains(':') || image.contains('@') {
+        (image, "")
+    } else {
+        (image, "latest")
+    }
+}
+
+#[async_trait]
+impl Engine for DockerEngine {
+    async fn ensure_network(&self, name: &str) -> Result<()> {
+        match self.0.inspect_network(name, None).await {
+            Ok(_) => return Ok(()),
+            Err(e) if not_found(&e) => {}
+            Err(e) => return Err(message(e)),
+        }
+        let req = NetworkCreateRequest {
+            name: name.to_string(),
+            driver: Some("bridge".into()),
+            ..Default::default()
+        };
+        match self.0.create_network(req).await {
+            Ok(_) => Ok(()),
+            // created concurrently
+            Err(DockerError::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(()),
+            Err(e) => Err(message(e)),
+        }
+    }
+
+    async fn pull(&self, image: &str, on_line: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
+        let (from, tag) = split_tag(image);
+        let mut opts = CreateImageOptionsBuilder::new().from_image(from);
+        if !tag.is_empty() {
+            opts = opts.tag(tag);
+        }
+        let mut stream = self.0.create_image(Some(opts.build()), None, None);
+        while let Some(item) = stream.next().await {
+            let info = item.map_err(message)?;
+            if let Some(detail) = info.error_detail {
+                return Err(Error::string(
+                    &detail.message.unwrap_or_else(|| "pull failed".into()),
+                ));
+            }
+            if let Some(status) = info.status {
+                on_line(status);
+            }
+        }
+        Ok(())
+    }
+
+    async fn run(&self, spec: &ContainerSpec) -> Result<()> {
+        match self.0.inspect_container(&spec.name, None).await {
+            Ok(info) if info.state.as_ref().and_then(|s| s.running) == Some(true) => return Ok(()),
+            Ok(_) => {}
+            Err(e) if not_found(&e) => {
+                let opts = CreateContainerOptionsBuilder::new()
+                    .name(&spec.name)
+                    .build();
+                self.0
+                    .create_container(Some(opts), create_body(spec))
+                    .await
+                    .map_err(message)?;
+            }
+            Err(e) => return Err(message(e)),
+        }
+        self.0
+            .start_container(&spec.name, None)
+            .await
+            .map_err(message)?;
+        Ok(())
+    }
+
+    async fn ip(&self, name: &str, network: &str) -> Result<Ipv4Addr> {
+        let info = self
+            .0
+            .inspect_container(name, None)
+            .await
+            .map_err(message)?;
+        info.network_settings
+            .and_then(|n| n.networks)
+            .and_then(|mut n| n.remove(network))
+            .and_then(|e| e.ip_address)
+            .and_then(|ip| ip.parse().ok())
+            .ok_or_else(|| Error::string(&format!("{name} has no address on {network}")))
+    }
+
+    async fn remove(&self, name: &str) -> Result<()> {
+        let opts = RemoveContainerOptionsBuilder::new().force(true).build();
+        match self.0.remove_container(name, Some(opts)).await {
+            Err(e) if !not_found(&e) => Err(message(e)),
+            _ => Ok(()),
+        }
+    }
+
+    async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
+        let filters = HashMap::from([("label", vec![format!("roolify.app={slug}")])]);
+        let opts = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let mut names: Vec<String> = self
+            .0
+            .list_containers(Some(opts))
+            .await
+            .map_err(message)?
+            .into_iter()
+            .filter_map(|c| c.names?.into_iter().next())
+            .map(|n| n.trim_start_matches('/').to_string())
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+}
+
+fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
+    let port_bindings = spec
+        .ports
+        .iter()
+        .map(|p| {
+            let binding = PortBinding {
+                host_ip: None,
+                host_port: Some(p.to_string()),
+            };
+            (format!("{p}/tcp"), Some(vec![binding]))
+        })
+        .collect::<HashMap<_, _>>();
+    ContainerCreateBody {
+        image: Some(spec.image.clone()),
+        env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
+        labels: Some(spec.labels.clone().into_iter().collect()),
+        cmd: spec.cmd.clone(),
+        exposed_ports: (!spec.ports.is_empty())
+            .then(|| spec.ports.iter().map(|p| format!("{p}/tcp")).collect()),
+        host_config: Some(HostConfig {
+            restart_policy: Some(RestartPolicy {
+                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+                maximum_retry_count: None,
+            }),
+            network_mode: Some(spec.network.clone()),
+            binds: (!spec.binds.is_empty()).then(|| spec.binds.clone()),
+            port_bindings: (!port_bindings.is_empty()).then_some(port_bindings),
+            ..Default::default()
+        }),
+        networking_config: Some(NetworkingConfig {
+            endpoints_config: Some(HashMap::from([(
+                spec.network.clone(),
+                EndpointSettings::default(),
+            )])),
+        }),
+        ..Default::default()
+    }
+}

@@ -1,0 +1,89 @@
+//! An in-memory `Engine` that records every call and can be told to fail.
+#![allow(dead_code)]
+
+use std::{
+    collections::BTreeMap,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+};
+
+use async_trait::async_trait;
+use loco_rs::{Error, Result};
+use roolify::engine::{ContainerSpec, Engine};
+
+#[derive(Default)]
+struct State {
+    containers: BTreeMap<String, ContainerSpec>,
+    calls: Vec<String>,
+    fail_pull: Option<String>,
+    fail_run: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct FakeEngine(Arc<Mutex<State>>);
+
+impl FakeEngine {
+    pub fn fail_pull(&self, msg: &str) {
+        self.0.lock().unwrap().fail_pull = Some(msg.into());
+    }
+    pub fn fail_run(&self, msg: &str) {
+        self.0.lock().unwrap().fail_run = Some(msg.into());
+    }
+    /// Pretend a container already exists, as after a crash.
+    pub fn add(&self, spec: ContainerSpec) {
+        self.0.lock().unwrap().containers.insert(spec.name.clone(), spec);
+    }
+    pub fn calls(&self) -> Vec<String> {
+        self.0.lock().unwrap().calls.clone()
+    }
+    pub fn container(&self, name: &str) -> Option<ContainerSpec> {
+        self.0.lock().unwrap().containers.get(name).cloned()
+    }
+    pub fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().containers.keys().cloned().collect()
+    }
+    fn record(&self, call: String) {
+        self.0.lock().unwrap().calls.push(call);
+    }
+}
+
+#[async_trait]
+impl Engine for FakeEngine {
+    async fn ensure_network(&self, name: &str) -> Result<()> {
+        self.record(format!("ensure_network {name}"));
+        Ok(())
+    }
+    async fn pull(&self, image: &str, on_line: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
+        self.record(format!("pull {image}"));
+        if let Some(m) = self.0.lock().unwrap().fail_pull.clone() {
+            return Err(Error::string(&m));
+        }
+        on_line(format!("Pulled {image}"));
+        Ok(())
+    }
+    async fn run(&self, spec: &ContainerSpec) -> Result<()> {
+        self.record(format!("run {}", spec.name));
+        let mut s = self.0.lock().unwrap();
+        if let Some(m) = s.fail_run.clone() {
+            return Err(Error::string(&m));
+        }
+        s.containers.entry(spec.name.clone()).or_insert_with(|| spec.clone());
+        Ok(())
+    }
+    async fn ip(&self, _name: &str, _network: &str) -> Result<Ipv4Addr> {
+        Ok(Ipv4Addr::LOCALHOST)
+    }
+    async fn remove(&self, name: &str) -> Result<()> {
+        self.record(format!("remove {name}"));
+        self.0.lock().unwrap().containers.remove(name);
+        Ok(())
+    }
+    async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
+            .values()
+            .filter(|c| c.labels.get("roolify.app").map(String::as_str) == Some(slug))
+            .map(|c| c.name.clone())
+            .collect())
+    }
+}

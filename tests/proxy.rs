@@ -138,7 +138,12 @@ async fn localhttp_times_out() {
 #[serial_test::serial]
 async fn sites_hold_the_panel_and_only_live_apps() {
     use loco_rs::testing::prelude::*;
-    use roolify::{app::App, models::_entities::{apps, deployments}, proxy::sites, settings::Settings};
+    use roolify::{
+        app::App,
+        models::_entities::{apps, deployments},
+        proxy::sites,
+        settings::Settings,
+    };
     use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
     let boot = boot_test::<App>().await.unwrap();
@@ -150,7 +155,10 @@ async fn sites_hold_the_panel_and_only_live_apps() {
         domain: Set(domain.map(Into::into)),
         ..Default::default()
     };
-    let blog = mk("blog", Some("blog.example.com")).insert(db).await.unwrap();
+    let blog = mk("blog", Some("blog.example.com"))
+        .insert(db)
+        .await
+        .unwrap();
     mk("idle", None).insert(db).await.unwrap();
     for name in ["roolify-blog-1", "roolify-blog-2"] {
         deployments::ActiveModel {
