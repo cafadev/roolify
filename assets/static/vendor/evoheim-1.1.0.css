@@ -166,11 +166,13 @@
   /* ─────────────────────────────────────────────
      Shape
      ───────────────────────────────────────────── */
-  --evh-radius-sm: 0.5rem;
-  --evh-radius-md: 0.875rem;
-  --evh-radius-lg: 1.25rem;
-  --evh-radius-xl: 1.5rem;
-  --evh-radius-card: 2rem;
+  /* shadcn/ui's scale (--radius: 0.625rem): quiet curves that don't compete with
+     the content. sm for list items, md for controls, lg for dialogs, xl for cards. */
+  --evh-radius-sm: 0.375rem;
+  --evh-radius-md: 0.5rem;
+  --evh-radius-lg: 0.625rem;
+  --evh-radius-xl: 0.875rem;
+  --evh-radius-card: var(--evh-radius-xl);
   --evh-radius-pill: 9999px;
 
   /* ─────────────────────────────────────────────
@@ -414,7 +416,7 @@
   justify-content: center;
   gap: 0.35rem;
   border: none;
-  border-radius: var(--evh-radius-sm);
+  border-radius: var(--evh-radius-md);
   background: none;
   font-family: inherit;
   font-size: var(--evh-text-sm);
@@ -489,7 +491,7 @@
 .evh-btn--danger {
   background: var(--evh-error-strong);
   color: #ffffff;
-  border-radius: var(--evh-radius-sm);
+  border-radius: var(--evh-radius-md);
 }
 
 .evh-btn--danger:hover:not(:disabled):not(.is-disabled) {
@@ -1223,7 +1225,7 @@
   width: 100%;
   padding: 0.5rem 0.875rem;
   border: 1px solid var(--evh-border);
-  border-radius: var(--evh-radius-sm);
+  border-radius: var(--evh-radius-md);
   background: var(--evh-surface);
   color: var(--evh-text-heading);
   font-family: var(--evh-font-sans);
@@ -1313,7 +1315,7 @@
   width: 100%;
   padding: 0.5rem 0.75rem;
   border: none;
-  border-radius: var(--evh-radius-md);
+  border-radius: var(--evh-radius-sm);
   background: transparent;
   color: var(--evh-text-body);
   font-family: var(--evh-font-sans);
@@ -1489,7 +1491,7 @@
   min-width: 14rem;
   padding: 0.75rem;
   border: none;
-  border-radius: var(--evh-radius-xl);
+  border-radius: var(--evh-radius-md);
   background: linear-gradient(135deg, var(--evh-glass-bg) 0%, var(--evh-glass-bg-hover) 100%);
   backdrop-filter: blur(var(--evh-blur-heavy)) saturate(200%);
   -webkit-backdrop-filter: blur(var(--evh-blur-heavy)) saturate(200%);
@@ -1547,7 +1549,7 @@
   width: 100%;
   padding: 0.875rem 1rem;
   border: none;
-  border-radius: var(--evh-radius-md);
+  border-radius: var(--evh-radius-sm);
   background: transparent;
   color: var(--evh-text-body);
   font-family: var(--evh-font-sans);
@@ -1732,7 +1734,7 @@
   z-index: 50;
   padding: 0.375rem 0.625rem;
   border: 1px solid var(--evh-glass-border-hover);
-  border-radius: var(--evh-radius-sm);
+  border-radius: var(--evh-radius-md);
   background: var(--evh-glass-bg-heavy);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);

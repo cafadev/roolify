@@ -1,8 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}{{ app.slug }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% include "_nav.html" %}
-<main>
   <h1>{{ app.slug }}</h1>
   <dl class="evh-card">
     <dt>Image</dt><dd><code>{{ app.image }}</code></dd>
@@ -31,5 +30,4 @@
     {{ csrf_field() | safe }}
     <button class="evh-btn evh-btn--danger" type="submit">Delete app</button>
   </form>
-</main>
 {% endblock body %}

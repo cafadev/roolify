@@ -1,8 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Apps · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% include "_nav.html" %}
-<main>
   <div class="row">
     <h1>Apps</h1>
     <a class="evh-btn evh-btn--primary" href="/apps/new">New app</a>
@@ -16,5 +15,4 @@
     {% endfor %}
   </ul>
   {% endif %}
-</main>
 {% endblock body %}

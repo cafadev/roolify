@@ -1,0 +1,242 @@
+/* ============================================================
+   ROOLIFY — strict flat, metro layout, on the Evoheim Design System 1.1.0
+   Ported from the Evoheim CRM's flat layer (static/css/crm.css) under the same
+   class names, so it can later move into the design system unchanged.
+   Color planes instead of outlines: no shadows, no gradients, no blur, 1px
+   hairlines, 2–3px radii. Short names are aliases of --evh-* tokens; a system
+   token is consumed, never redefined. Values the system has no token for are
+   app-local and say so.
+   Gold (--brand) is a seal: the logo, the active menu item, the one primary
+   button per screen, and the tile of a running deploy.
+   ============================================================ */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/fonts/inter-variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Montserrat";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/static/fonts/montserrat-400_700.woff2") format("woff2");
+}
+
+/* ── Tokens: light ── */
+:root {
+  --app: var(--evh-interactive-hover);
+  --surface: var(--evh-page);
+  --surface-2: #F6F5F1;           /* app-local: the card's hover plane */
+  --surface-3: var(--evh-surface-raised);
+  --line: #D8D5CE;                /* app-local: a hairline that shows on page and card */
+  --line-strong: #C2BEB5;
+  --ink: var(--evh-text-heading);
+  --ink-2: var(--evh-text-body);
+  --ink-3: var(--evh-text-subtle);
+  --brand: var(--evh-accent);
+  --ok: var(--evh-success-strong);
+  --info: var(--evh-info);
+  --bad: var(--evh-error-strong);
+  --bad-soft: color-mix(in srgb, var(--bad) 14%, var(--surface));
+  --ring: 0 0 0 3px color-mix(in srgb, var(--brand) 35%, transparent);
+  --f-body: var(--evh-font-sans);
+  --f-brand: "Montserrat", var(--evh-font-sans);
+  --f-mono: var(--evh-font-mono);
+  /* App-local: the system's radii are too round for flat mode. */
+  --r-ctl: 2px; --r-md: 3px;
+  --dur-1: 120ms; --dur-2: 220ms;
+  --fill: var(--surface-3);
+  /* Metro: tiles sit one step above the page. */
+  --tile: var(--surface);
+  --tile-2: var(--surface-3);
+  color-scheme: light;
+}
+
+/* ── Tokens: dark, the default the panel ships in ── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --app: var(--evh-page);
+    --surface: var(--evh-surface-raised);
+    --surface-2: #2B2B2B;
+    --surface-3: #313131;
+    --line: #333333;
+    --line-strong: var(--evh-neutral-700);
+    /* App-local: the system heading and body glare in long sessions. */
+    --ink: #ADADAD;
+    --ink-2: #919191;
+    --ok: var(--evh-success);
+    --bad: var(--evh-error);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --app: var(--evh-page);
+  --surface: var(--evh-surface-raised);
+  --surface-2: #2B2B2B;
+  --surface-3: #313131;
+  --line: #333333;
+  --line-strong: var(--evh-neutral-700);
+  --ink: #ADADAD;
+  --ink-2: #919191;
+  --ok: var(--evh-success);
+  --bad: var(--evh-error);
+  color-scheme: dark;
+}
+
+/* ============================================================
+   Base
+   ============================================================ */
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; font: 400 14px/1.55 var(--f-body); color: var(--ink); background: var(--app); -webkit-font-smoothing: antialiased; }
+body.evh-base { background-color: var(--app); }
+h1, h2, h3, h4 { margin: 0; font-weight: 400; letter-spacing: -.015em; color: var(--ink); text-wrap: balance; }
+p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-ctl); }
+::selection { background: color-mix(in srgb, var(--brand) 30%, transparent); }
+code, .mono { font-family: var(--f-mono); font-size: 12px; }
+.muted { color: var(--ink-2); }
+.faint, .evh-muted { color: var(--ink-3); }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.label, .k, .evh-label {
+  font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3);
+}
+
+/* ============================================================
+   Shell — a side menu on the page's own plane, no divider
+   ============================================================ */
+.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; padding: 28px 24px; display: flex; flex-direction: column; gap: 40px; }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--ink); }
+.brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
+.brand b { font: 600 12px/1 var(--f-brand); letter-spacing: .22em; }
+.side nav { display: grid; gap: 4px; }
+.side nav a { display: flex; align-items: center; gap: 14px; padding: 8px 0; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); transition: color var(--dur-2); }
+.side nav a:hover { color: var(--ink); }
+.side nav a.on { color: var(--ink); }
+.side nav a.on .ic { color: var(--brand); }
+.side .foot { margin-top: auto; display: grid; gap: 10px; font-size: 11px; color: var(--ink-3); }
+.side .foot form { margin: 0; }
+.side .foot button { padding: 0; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); }
+.side .foot button:hover { color: var(--ink); }
+
+.page { width: 100%; max-width: 1180px; padding: 32px 32px 64px 8px; display: grid; gap: 12px; align-content: start; }
+.page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.page-h .label a:hover { color: var(--ink); }
+.page-title { font: 300 30px/1.1 var(--f-body); letter-spacing: -.02em; margin-top: 6px; }
+.page-sub { margin-top: 6px; color: var(--ink-2); max-width: 72ch; }
+.page-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* Phone: the side menu becomes a top bar. */
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; height: auto; padding: 14px 16px; flex-direction: row; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .side nav { display: flex; gap: 18px; overflow-x: auto; }
+  .side nav .ic { display: none; }
+  .side .foot { margin: 0 0 0 auto; }
+  .side .foot small { display: none; }
+  .page { padding: 16px 16px 48px; }
+}
+
+/* ============================================================
+   Metro tiles
+   ============================================================ */
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.mtile { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 112px; padding: 18px; background: var(--tile); border-radius: var(--r-ctl); color: var(--ink); --fill: var(--tile-2); }
+a.mtile { transition: background var(--dur-2); }
+a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-strong)); }
+.mtile--wide { grid-column: span 2; }
+.mtile--full { grid-column: 1 / -1; }
+@media (max-width: 520px) { .mtile--wide { grid-column: auto; } }
+.mtile .v { font: 400 26px/1.15 var(--f-body); letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mtile .name { font: 500 16px/1.3 var(--f-body); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.mtile .foot { margin-top: auto; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.mtile .cap { margin-top: auto; font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; }
+/* Accent tiles appear only when something important happens: the hue is mixed
+   at 12% into the tile so it does not tire the eye; its text takes the hue. */
+.mtile--run { background: color-mix(in srgb, var(--brand) 12%, var(--tile)); }
+.mtile--down { background: color-mix(in srgb, var(--bad) 12%, var(--tile)); }
+.mtile--run .k { color: color-mix(in srgb, var(--brand) 70%, var(--ink-3)); }
+.mtile--down .k { color: color-mix(in srgb, var(--bad) 70%, var(--ink-3)); }
+.mtile--run .v, .mtile--run .name, .mtile--run .cap { color: var(--brand); }
+.mtile--down .v, .mtile--down .name, .mtile--down .cap { color: var(--bad); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+.chips span { font-size: 11px; padding: 3px 8px; background: var(--fill); color: var(--ink-2); border-radius: var(--r-ctl); }
+
+/* ── Status: a square mark, the CRM's lifecycle status ── */
+.status { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 1px; flex: none; background: var(--c, var(--ink-3)); }
+.status-up, .status-succeeded { --c: var(--ok); }
+.status-down, .status-failed { --c: var(--bad); }
+.status-deploying, .status-running, .status-queued { --c: var(--brand); }
+.status-not-deployed, .status-unknown { --c: var(--ink-3); }
+
+/* ============================================================
+   Controls
+   ============================================================ */
+.btn, .evh-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 14px; border-radius: var(--r-ctl); border: 1px solid transparent;
+  background: var(--fill); color: var(--ink); font: 500 13px/1 var(--f-body);
+  white-space: nowrap; cursor: pointer; transition: background var(--dur-2), color var(--dur-2);
+}
+.btn:hover, .evh-btn:hover { background: var(--line-strong); color: var(--ink); }
+.btn:active, .evh-btn:active { transform: scale(.98); }
+.btn-primary, .evh-btn--primary, .evh-btn--solid { background: var(--brand); color: var(--evh-neutral-950); }
+.btn-primary:hover, .evh-btn--primary:hover, .evh-btn--solid:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); color: var(--evh-neutral-950); }
+.btn-ghost, .evh-btn--ghost { background: transparent; color: var(--ink-2); }
+.btn-ghost:hover, .evh-btn--ghost:hover { background: var(--fill); color: var(--ink); }
+.btn-danger, .evh-btn--danger { background: var(--bad-soft); color: var(--bad); }
+.btn-danger:hover, .evh-btn--danger:hover { background: var(--bad); color: var(--surface); }
+.btn-sm, .evh-btn--sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
+form > .btn, form > .evh-btn { justify-self: start; }
+
+.input, .evh-input {
+  width: 100%; height: 40px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-ctl);
+  background-color: var(--fill); color: var(--ink); font: 400 13.5px var(--f-body);
+  transition: border-color var(--dur-2), box-shadow var(--dur-2);
+}
+textarea.input, textarea.evh-input { height: auto; min-height: 72px; padding: 10px 12px; resize: vertical; line-height: 1.5; }
+select.input { appearance: none; cursor: pointer; }
+.input::placeholder, .evh-input::placeholder { color: var(--ink-3); }
+.input:focus, .evh-input:focus { outline: none; border-color: var(--brand); background-color: var(--surface); box-shadow: var(--ring); }
+.input[aria-invalid="true"], .evh-input[aria-invalid="true"] { border-color: var(--bad); }
+.field, .evh-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > span:first-child, .evh-field__label { font-size: 12px; font-weight: 500; color: var(--ink-2); }
+.help { font-size: 11.5px; color: var(--ink-3); }
+.errorlist, .field .err { margin: 0; color: var(--bad); font-size: 12px; font-weight: 500; }
+.form { display: grid; gap: 14px; max-width: 560px; }
+
+/* ============================================================
+   Surfaces
+   ============================================================ */
+.panel, .evh-card { position: relative; min-width: 0; background: var(--surface); border: 0; border-radius: var(--r-md); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding: 20px; --fill: var(--surface-3); }
+.rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.rows li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; flex-wrap: wrap; }
+.rows li:first-child { border-top: 0; }
+.rows .m { margin-left: auto; color: var(--ink-3); font-size: 12px; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0; font-size: 13.5px; }
+.kv dt { color: var(--ink-3); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.data { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+.data th { text-align: left; padding: 0 14px; height: 36px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
+.data td { padding: 0 14px; height: 52px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
+.data tbody tr:last-child td { border-bottom: 0; }
+.data tbody tr:hover td { background: var(--surface-2); }
+.table-scroll { overflow-x: auto; }
+.notice { padding: 12px 14px; border-radius: var(--r-ctl); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
+
+/* ── Log ── */
+.log { margin: 0; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--f-mono); color: var(--ink-2); }
+
+/* ── Login ── */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.login .panel { width: min(24rem, 100%); display: grid; gap: 16px; padding: 28px; }
+.login .btn-primary { width: 100%; }

@@ -19,8 +19,16 @@ fn vendored_assets_match_their_pinned_hashes() {
             "650d88a96a017a50ca0e16ffcf8663ca9ebd12a7e2e73ab22086540e5924ce5f",
         ),
         (
-            "assets/static/vendor/evoheim-1.0.0.css",
-            "237010b4d7c4f210477a4b248c10b00c07b8c49e03002157746fdf241489d4fe",
+            "assets/static/vendor/evoheim-1.1.0.css",
+            "5eb757d03b6dc7e8e04a92273c83b65ad8290ebdda9416fcf774be52a1b8f6ce",
+        ),
+        (
+            "assets/static/fonts/inter-variable.woff2",
+            "a28eb6d3ccb534ae0c94ca999371df024aab60b08c3c8a5720ee9e32fa0faaa2",
+        ),
+        (
+            "assets/static/fonts/montserrat-400_700.woff2",
+            "6438d7b8ea9c7c3992d5e2fd2afdb1ff948570a3ef0bedae76247b51632960ba",
         ),
     ] {
         assert_eq!(sha(path), want, "{path}");

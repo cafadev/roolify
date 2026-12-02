@@ -1,20 +1,18 @@
 {% extends "layout.html" %}
 {% block title %}Sign in · Roolify{% endblock title %}
-{% block body %}
+{% block shell %}
 <main class="login">
-  <form class="evh-card" method="post" action="/login">
-    <h1>Roolify</h1>
-    {% if error %}<p class="evh-tag evh-tag--danger" role="alert">{{ error }}</p>{% endif %}
+  <form class="panel" method="post" action="/login">
+    <div class="brand"><span class="mark">R</span><b>ROOLIFY</b></div>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
     {{ csrf_field() | safe }}
-    <label class="evh-field">
-      <span class="evh-field__label">Email</span>
-      <input class="evh-input" type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
+    <label class="field"><span>Email</span>
+      <input class="input" type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
     </label>
-    <label class="evh-field">
-      <span class="evh-field__label">Password</span>
-      <input class="evh-input" type="password" name="password" autocomplete="current-password" required>
+    <label class="field"><span>Password</span>
+      <input class="input" type="password" name="password" autocomplete="current-password" required>
     </label>
-    <button class="evh-btn evh-btn--primary" type="submit">Sign in</button>
+    <button class="btn btn-primary" type="submit">Sign in</button>
   </form>
 </main>
-{% endblock body %}
+{% endblock shell %}

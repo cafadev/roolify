@@ -1,8 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Deploy #{{ d.id }} · {{ app.slug }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% include "_nav.html" %}
-<main>
   <div class="row">
     <h1><a href="/apps/{{ app.slug }}">{{ app.slug }}</a> · deploy #{{ d.id }}</h1>
     <span id="status" class="{{ tag }}">{{ d.status }}</span>
@@ -11,5 +10,4 @@
   {% if d.error %}<p class="evh-tag evh-tag--danger" role="alert">{{ d.error }}</p>{% endif %}
   <pre id="log" class="evh-card log"{% if not finished %} hx-sse:connect="/deployments/{{ d.id }}/stream?after={{ last_seq }}" hx-swap="beforeend" hx-sse:close="done"{% endif %}>{% for l in lines %}<span class="line">{{ l }}
 </span>{% endfor %}</pre>
-</main>
 {% endblock body %}

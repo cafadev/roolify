@@ -1,8 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}New app · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% include "_nav.html" %}
-<main>
   <h1>New app</h1>
   <form class="evh-card" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
     {{ csrf_field() | safe }}
@@ -15,5 +14,4 @@
     {% endfor %}
     <button class="evh-btn evh-btn--primary" type="submit">Create app</button>
   </form>
-</main>
 {% endblock body %}
