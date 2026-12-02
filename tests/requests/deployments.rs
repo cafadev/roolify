@@ -549,3 +549,165 @@ async fn editing_an_app_updates_it_and_its_route() {
     })
     .await;
 }
+
+/// A git app "web" on branch main with webhook secret "s3cret".
+async fn git_app(ctx: &AppContext) -> apps::Model {
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    apps::ActiveModel {
+        slug: Set("web".into()),
+        image: Set(String::new()),
+        port: Set(3000),
+        git_url: Set(Some("git@github.com:acme/web.git".into())),
+        git_branch: Set(Some("main".into())),
+        webhook_secret: Set(Some(key.seal("s3cret"))),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+fn push(branch: &str) -> Vec<u8> {
+    serde_json::json!({"ref": format!("refs/heads/{branch}"), "after": "c0ffee1234"})
+        .to_string()
+        .into_bytes()
+}
+
+fn github_headers(body: &[u8], secret: &str) -> Vec<(String, String)> {
+    let config: loco_rs::config::Webhook =
+        serde_json::from_value(serde_json::json!({"secret": secret})).unwrap();
+    loco_rs::controller::extractor::webhook::sign(&config, body, chrono::Utc::now().timestamp())
+}
+
+async fn deploys(ctx: &AppContext) -> Vec<deployments::Model> {
+    deployments::Entity::find().all(&ctx.db).await.unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_signed_push_deploys_the_pushed_commit() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        git_app(&ctx).await;
+        let body = push("main");
+        let mut req = server.post("/hooks/web").bytes(body.clone().into());
+        for (k, v) in github_headers(&body, "s3cret") {
+            req = req.add_header(k, v);
+        }
+        let res = req.await;
+        assert_eq!(res.status_code(), 202, "{}", res.text());
+        let d = deploys(&ctx).await;
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            (d[0].source.as_str(), d[0].commit_sha.as_deref()),
+            ("git", Some("c0ffee1234"))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn webhooks_refuse_bad_signatures_and_ignore_other_branches() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        git_app(&ctx).await;
+        let body = push("main");
+        let mut bad = server.post("/hooks/web").bytes(body.clone().into());
+        for (k, v) in github_headers(&body, "wrong") {
+            bad = bad.add_header(k, v);
+        }
+        assert_eq!(bad.await.status_code(), 401);
+        assert_eq!(
+            server
+                .post("/hooks/web")
+                .bytes(body.clone().into())
+                .await
+                .status_code(),
+            401
+        );
+
+        let other = push("feature");
+        let mut req = server.post("/hooks/web").bytes(other.clone().into());
+        for (k, v) in github_headers(&other, "s3cret") {
+            req = req.add_header(k, v);
+        }
+        let res = req.await;
+        assert_eq!(res.status_code(), 202);
+        assert!(res.text().contains("ignored"));
+        assert!(deploys(&ctx).await.is_empty());
+
+        // GitLab sends the secret itself.
+        let res = server
+            .post("/hooks/web")
+            .add_header("X-Gitlab-Token", "s3cret")
+            .bytes(body.clone().into())
+            .await;
+        assert_eq!(res.status_code(), 202);
+        assert_eq!(deploys(&ctx).await.len(), 1);
+
+        // An image app has no webhook.
+        blog(&ctx).await;
+        let res = server
+            .post("/hooks/blog")
+            .add_header("X-Gitlab-Token", "s3cret")
+            .bytes(body.into())
+            .await;
+        assert_eq!(res.status_code(), 404);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_git_app_gets_a_deploy_key_and_a_secret_shown_once() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let builder = support::fake_builder::FakeBuilder::default();
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::builder::Builder>>(Arc::new(builder.clone()));
+        server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "web"),
+                    ("source", "git"),
+                    ("git_url", "git@github.com:acme/web.git"),
+                    ("port", "3000"),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert!(app.deploy_key.is_some() && app.webhook_secret.is_some());
+        let page = server.get("/apps/web/settings").await.text();
+        assert!(page.contains("ssh-ed25519 AAAAfake roolify-web"));
+        assert!(page.contains("/hooks/web"));
+        let res = server
+            .post("/apps/web/webhook-secret")
+            .form(&with_token(&t, &[]))
+            .await;
+        res.assert_status_ok();
+        let key = ctx
+            .shared_store
+            .get::<roolify::secrets::SecretKey>()
+            .unwrap();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        let secret = key.open(app.webhook_secret.as_deref().unwrap()).unwrap();
+        assert!(
+            res.text().contains(&secret),
+            "shown once, right after rotating"
+        );
+        assert!(!server
+            .get("/apps/web/settings")
+            .await
+            .text()
+            .contains(&secret));
+    })
+    .await;
+}

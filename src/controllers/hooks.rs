@@ -1,0 +1,94 @@
+//! Push webhooks from Git hosts. Public: each request proves itself with
+//! the app's secret, as an HMAC signature (GitHub, Gitea, Forgejo) or as
+//! the secret itself in `X-Gitlab-Token` (GitLab).
+
+use axum::{body::Bytes, http::HeaderMap, http::StatusCode};
+use loco_rs::{controller::extractor::webhook, prelude::*};
+use serde::Deserialize;
+
+use crate::{deploy, models::apps, secrets::SecretKey};
+
+#[derive(Deserialize)]
+struct Push {
+    #[serde(rename = "ref", default)]
+    git_ref: String,
+    #[serde(default)]
+    after: String,
+}
+
+/// Equal without leaking where they differ through timing.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn signed(headers: &HeaderMap, body: &[u8], secret: &str) -> bool {
+    if let Some(token) = headers.get("x-gitlab-token") {
+        return same(token.as_bytes(), secret.as_bytes());
+    }
+    let Ok(config) =
+        serde_json::from_value::<loco_rs::config::Webhook>(serde_json::json!({"secret": secret}))
+    else {
+        return false;
+    };
+    webhook::verify(&config, headers, body, chrono::Utc::now().timestamp()).is_ok()
+}
+
+fn answer(status: StatusCode, body: serde_json::Value) -> Response {
+    (status, Json(body)).into_response()
+}
+
+async fn push(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response> {
+    let app = apps::Model::find_by_slug(&ctx.db, &slug)
+        .await?
+        .filter(apps::Model::is_git)
+        .ok_or(Error::NotFound)?;
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let secret = app
+        .webhook_secret
+        .as_deref()
+        .and_then(|s| key.open(s).ok())
+        .filter(|s| !s.is_empty());
+    if !secret.is_some_and(|s| signed(&headers, &body, &s)) {
+        return Ok(answer(
+            StatusCode::UNAUTHORIZED,
+            serde_json::json!({"error": "bad signature"}),
+        ));
+    }
+    if headers
+        .get("x-github-event")
+        .is_some_and(|e| e.as_bytes() == b"ping")
+    {
+        return Ok(answer(StatusCode::OK, serde_json::json!({"ok": "pong"})));
+    }
+    let Ok(push) = serde_json::from_slice::<Push>(&body) else {
+        return Ok(answer(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({"error": "not a push payload"}),
+        ));
+    };
+    let branch = app.git_branch.as_deref().unwrap_or("main");
+    let deleted = push.after.is_empty() || push.after.bytes().all(|b| b == b'0');
+    if push.git_ref != format!("refs/heads/{branch}") || deleted {
+        return Ok(answer(
+            StatusCode::ACCEPTED,
+            serde_json::json!({"ignored": format!("not a push to {branch}")}),
+        ));
+    }
+    let id = deploy::enqueue(&ctx, app.id, Some(push.after)).await?;
+    Ok(answer(
+        StatusCode::ACCEPTED,
+        serde_json::json!({"deployment": id}),
+    ))
+}
+
+pub fn routes() -> Routes {
+    Routes::new().add("/hooks/{slug}", post(push))
+}

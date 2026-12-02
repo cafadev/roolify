@@ -78,7 +78,10 @@ pub fn routes() -> Routes {
 }
 
 fn is_public(path: &str) -> bool {
-    matches!(path, "/login" | "/_ping" | "/_health" | "/_readiness") || path.starts_with("/static/")
+    matches!(path, "/login" | "/_ping" | "/_health" | "/_readiness")
+        || path.starts_with("/static/")
+        // Git hosts sign each push; the hook checks the signature itself.
+        || path.starts_with("/hooks/")
 }
 
 /// Sends anyone without an admin session to the login page. HTMX requests

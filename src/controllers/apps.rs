@@ -174,6 +174,9 @@ async fn create(
     {
         Ok(row) => {
             let app = row.insert(&ctx.db).await?;
+            if app.is_git() {
+                git_credentials(&ctx, &app, true).await?;
+            }
             super::navigate(&headers, &format!("/apps/{}", app.slug))
         }
         Err(Ok(errors)) => {
@@ -261,6 +264,66 @@ async fn environment(
     format::render().view(&v, "apps/environment.html", data)
 }
 
+/// A fresh webhook secret: 256 bits from two random UUIDs, as hex.
+fn new_secret() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// Give a git app what it needs to clone and to be pushed to: a deploy key
+/// when its URL is SSH and it has none, and a webhook secret when it has
+/// none (or always, with `rotate`). Returns the new secret, if any.
+async fn git_credentials(
+    ctx: &AppContext,
+    app: &apps::Model,
+    rotate: bool,
+) -> Result<Option<String>> {
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let mut row = apps::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(app.id),
+        ..Default::default()
+    };
+    let mut changed = false;
+    let needs = app.git_url.as_deref().is_some_and(apps::needs_key);
+    if needs && app.deploy_key.is_none() {
+        let builder = ctx
+            .shared_store
+            .get::<std::sync::Arc<dyn crate::builder::Builder>>()
+            .ok_or_else(|| Error::string("builder missing"))?;
+        let (private, public) = builder.keygen(&format!("roolify-{}", app.slug)).await?;
+        row.deploy_key = sea_orm::ActiveValue::Set(Some(key.seal(&private)));
+        row.deploy_key_pub = sea_orm::ActiveValue::Set(Some(public));
+        changed = true;
+    }
+    let mut secret = None;
+    if rotate || app.webhook_secret.is_none() {
+        let s = new_secret();
+        row.webhook_secret = sea_orm::ActiveValue::Set(Some(key.seal(&s)));
+        secret = Some(s);
+        changed = true;
+    }
+    if changed {
+        row.update(&ctx.db).await?;
+    }
+    Ok(secret)
+}
+
+/// Where a Git host should send pushes for `slug`.
+fn hook_url(settings: &Settings, slug: &str) -> String {
+    match (&settings.panel_domain, settings.public_ip) {
+        (Some(d), _) => format!("https://{d}/hooks/{slug}"),
+        (None, Some(ip)) => format!("http://{}/hooks/{slug}", sslip_host(None, ip)),
+        (None, None) => format!("/hooks/{slug}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn settings_view(
     ctx: &AppContext,
     v: &TeraView,
@@ -268,11 +331,14 @@ async fn settings_view(
     form: &AppForm,
     errors: &FormErrors,
     status: StatusCode,
+    new_secret: Option<&str>,
 ) -> Result<Response> {
     let mut data = frame(ctx, app, "settings").await?;
     data["projects"] = serde_json::json!(super::projects::options(ctx, app.project_id).await?);
     data["fields"] = fields(form, errors);
     data["git"] = serde_json::json!(app.is_git());
+    data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
+    data["new_secret"] = serde_json::json!(new_secret);
     let html = format::render().view(v, "apps/settings.html", data)?;
     Ok((status, html).into_response())
 }
@@ -290,6 +356,7 @@ async fn app_settings(
         &app.form(),
         &FormErrors::new(),
         StatusCode::OK,
+        None,
     )
     .await
 }
@@ -311,6 +378,9 @@ async fn update(
     {
         Ok(row) => {
             let saved = row.update(&ctx.db).await?;
+            if saved.is_git() {
+                git_credentials(&ctx, &saved, false).await?;
+            }
             if saved.domain != app.domain {
                 let proxy = ctx
                     .shared_store
@@ -328,11 +398,36 @@ async fn update(
                 &form,
                 &errors,
                 StatusCode::UNPROCESSABLE_ENTITY,
+                None,
             )
             .await
         }
         Err(Err(db)) => Err(db.into()),
     }
+}
+
+/// Replace the webhook secret and show the new one, this once.
+async fn rotate_secret(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let secret = git_credentials(&ctx, &app, true).await?;
+    let app = app_or_404(&ctx, &slug).await?;
+    settings_view(
+        &ctx,
+        &v,
+        &app,
+        &app.form(),
+        &FormErrors::new(),
+        StatusCode::OK,
+        secret.as_deref(),
+    )
+    .await
 }
 
 /// Keys and update times only: the values never leave the server.
@@ -442,6 +537,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/environment", get(environment))
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
+        .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/env", post(env_upsert))
         .add("/apps/{slug}/env/{key}", delete(env_delete))
 }

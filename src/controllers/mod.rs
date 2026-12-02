@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod deployments;
+pub mod hooks;
 pub mod projects;
 pub mod session;
 pub mod settings;

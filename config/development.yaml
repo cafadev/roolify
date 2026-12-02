@@ -38,6 +38,9 @@ server:
     forgery_protection:
       enable: true
       mode: token
+      # Git hosts sign their pushes instead; see controllers/hooks.rs.
+      exempt:
+        - /hooks/
 
 # Worker Configuration
 workers:

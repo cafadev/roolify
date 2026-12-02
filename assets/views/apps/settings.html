@@ -17,6 +17,25 @@
     </div>
     <button class="btn btn-primary" type="submit">Save</button>
   </form>
+  {% if git %}
+  <div class="mtile mtile--wide">
+    <span class="k">Deploy key</span>
+    {% if app.deploy_key_pub %}
+    <p class="help">Add it to the repository as a read-only deploy key.</p>
+    <textarea class="input mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
+    {% else %}<p class="muted">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
+  </div>
+  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/webhook-secret">
+    <span class="k">Push webhook</span>
+    {{ csrf_field() | safe }}
+    <p class="help">Send push events to this URL with the secret. Pushes to {{ app.git_branch }} deploy.</p>
+    <input class="input mono" readonly value="{{ hook_url }}" aria-label="Webhook URL">
+    {% if new_secret %}
+    <p class="notice notice--ok" role="status">New secret, shown once: <code>{{ new_secret }}</code></p>
+    {% else %}<p class="muted">The secret is never shown again. Make a new one to see it.</p>{% endif %}
+    <button class="btn" type="submit">New secret</button>
+  </form>
+  {% endif %}
   <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
     <span class="k">Project</span>
     {{ csrf_field() | safe }}
