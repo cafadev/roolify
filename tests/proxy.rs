@@ -1,0 +1,195 @@
+use roolify::{
+    listen::Listen,
+    localhttp::{request, Target},
+    proxy::{build_config, sslip_host, Site, Upstream},
+};
+use serde_json::json;
+use std::{path::Path, time::Duration};
+
+#[test]
+fn sslip_hosts() {
+    let ip = "203.0.113.7".parse().unwrap();
+    assert_eq!(sslip_host(None, ip), "203-0-113-7.sslip.io");
+    assert_eq!(sslip_host(Some("blog"), ip), "blog.203-0-113-7.sslip.io");
+}
+
+#[test]
+fn config_shape() {
+    let sites = vec![
+        Site {
+            host: "panel.example.com".into(),
+            upstream: Upstream::Unix("/run/roolify/web.sock".into()),
+            tls: true,
+        },
+        Site {
+            host: "blog.203-0-113-7.sslip.io".into(),
+            upstream: Upstream::Dial("roolify-blog-7:3000".into()),
+            tls: false,
+        },
+    ];
+    let cfg = build_config(
+        &sites,
+        Some("ops@example.com"),
+        Path::new("/run/roolify/caddy-admin.sock"),
+    );
+    assert_eq!(cfg["admin"]["listen"], "unix//run/roolify/caddy-admin.sock");
+    let srv = &cfg["apps"]["http"]["servers"]["roolify"];
+    assert_eq!(srv["listen"], json!([":80", ":443"]));
+    assert_eq!(
+        srv["automatic_https"]["skip"],
+        json!(["blog.203-0-113-7.sslip.io"])
+    );
+    let routes = srv["routes"].as_array().unwrap();
+    // sorted by host: "blog..." before "panel..."
+    assert_eq!(routes[1]["match"][0]["host"][0], "panel.example.com");
+    assert_eq!(
+        routes[1]["handle"][0]["upstreams"][0]["dial"],
+        "unix//run/roolify/web.sock"
+    );
+    assert_eq!(
+        routes[0]["handle"][0]["upstreams"][0]["dial"],
+        "roolify-blog-7:3000"
+    );
+    assert_eq!(
+        cfg["apps"]["tls"]["automation"]["policies"][0]["issuers"][0]["email"],
+        "ops@example.com"
+    );
+}
+
+#[test]
+fn no_email_means_no_tls_app() {
+    let cfg = build_config(&[], None, Path::new("/s"));
+    assert!(cfg["apps"].get("tls").is_none());
+}
+
+#[test]
+fn config_is_deterministic_whatever_the_input_order() {
+    let a = Site {
+        host: "a.example.com".into(),
+        upstream: Upstream::Dial("x:1".into()),
+        tls: true,
+    };
+    let b = Site {
+        host: "b.example.com".into(),
+        upstream: Upstream::Dial("y:1".into()),
+        tls: true,
+    };
+    let p = Path::new("/s");
+    assert_eq!(
+        build_config(&[a.clone(), b.clone()], None, p),
+        build_config(&[b, a], None, p)
+    );
+}
+
+#[tokio::test]
+async fn localhttp_posts_json_over_a_unix_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("admin.sock");
+    let router = axum::Router::new().route(
+        "/load",
+        axum::routing::post(|body: String| async move { body }),
+    );
+    let listen = Listen::Unix(path.clone());
+    tokio::spawn(
+        async move { roolify::listen::serve(router, &listen, std::future::pending()).await },
+    );
+    for _ in 0..50 {
+        if path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (status, body) = request(
+        &Target::Unix(path),
+        hyper::Method::POST,
+        "/load",
+        "localhost",
+        Some(json!({"k": 1})),
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, 200);
+    assert!(body.contains("\"k\":1"), "{body}");
+}
+
+#[tokio::test]
+async fn localhttp_times_out() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    // accept and never answer
+    tokio::spawn(async move {
+        let _keep = listener.accept().await;
+        std::future::pending::<()>().await;
+    });
+    let res = request(
+        &Target::Tcp(addr),
+        hyper::Method::GET,
+        "/",
+        "x",
+        None,
+        Duration::from_millis(200),
+    )
+    .await;
+    assert!(res.is_err());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn sites_hold_the_panel_and_only_live_apps() {
+    use loco_rs::testing::prelude::*;
+    use roolify::{app::App, models::_entities::{apps, deployments}, proxy::sites, settings::Settings};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let mk = |slug: &str, domain: Option<&str>| apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img".into()),
+        port: Set(3000),
+        domain: Set(domain.map(Into::into)),
+        ..Default::default()
+    };
+    let blog = mk("blog", Some("blog.example.com")).insert(db).await.unwrap();
+    mk("idle", None).insert(db).await.unwrap();
+    for name in ["roolify-blog-1", "roolify-blog-2"] {
+        deployments::ActiveModel {
+            app_id: Set(blog.id),
+            status: Set("succeeded".into()),
+            image: Set("img".into()),
+            container_name: Set(Some(name.into())),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+    let mut blog: apps::ActiveModel = blog.into();
+    blog.current_deployment_id = Set(Some(2));
+    blog.update(db).await.unwrap();
+
+    let settings = Settings {
+        listen: Listen::Unix("/run/roolify/web.sock".into()),
+        public_ip: Some("203.0.113.7".parse().unwrap()),
+        panel_domain: Some("panel.example.com".into()),
+        ..Settings::default()
+    };
+    let mut got: Vec<(String, String, bool)> = sites(db, &settings)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.host, format!("{:?}", s.upstream), s.tls))
+        .collect();
+    got.sort();
+    let unix = format!("{:?}", Upstream::Unix("/run/roolify/web.sock".into()));
+    let blog2 = format!("{:?}", Upstream::Dial("roolify-blog-2:3000".into()));
+    assert_eq!(
+        got,
+        vec![
+            ("203-0-113-7.sslip.io".into(), unix.clone(), false),
+            ("blog.203-0-113-7.sslip.io".into(), blog2.clone(), false),
+            ("blog.example.com".into(), blog2, true),
+            ("panel.example.com".into(), unix, true),
+        ]
+    );
+}
