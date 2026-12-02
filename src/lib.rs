@@ -1,10 +1,12 @@
 pub mod app;
 pub mod controllers;
 pub mod data;
+pub mod deploy;
 pub mod engine;
 pub mod initializers;
 pub mod listen;
 pub mod localhttp;
+pub mod loghub;
 pub mod models;
 pub mod proxy;
 pub mod secrets;

@@ -16,8 +16,16 @@ use std::path::Path;
 
 #[allow(unused_imports)]
 use crate::{
-    controllers, initializers, models::_entities::users, tasks, workers::downloader::DownloadWorker,
+    controllers,
+    engine::{DockerEngine, Engine},
+    initializers,
+    loghub::LogHub,
+    models::_entities::users,
+    proxy::{CaddyProxy, Proxy, ADMIN_SOCKET},
+    tasks,
+    workers::deploy::DeployWorker,
 };
+use std::sync::Arc;
 
 pub struct App;
 #[async_trait]
@@ -67,6 +75,13 @@ impl Hooks for App {
             .map_err(|e| loco_rs::Error::string(&e.to_string()))?;
         ctx.shared_store.insert(key);
         ctx.shared_store.insert(settings);
+        ctx.shared_store.insert(LogHub::default());
+        let engine: Arc<dyn Engine> = Arc::new(DockerEngine::connect()?);
+        ctx.shared_store.insert(engine);
+        let proxy: Arc<dyn Proxy> = Arc::new(CaddyProxy {
+            admin_socket: ADMIN_SOCKET.into(),
+        });
+        ctx.shared_store.insert(proxy);
         Ok(ctx)
     }
 
@@ -76,11 +91,20 @@ impl Hooks for App {
         )])
     }
 
+    /// Deploys cut short by a restart start over; each step is idempotent.
+    async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
+        let ids = crate::deploy::recover(ctx).await?;
+        if !ids.is_empty() {
+            tracing::info!(?ids, "requeued interrupted deployments");
+        }
+        Ok(router)
+    }
+
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
-        queue.register(DownloadWorker::build(ctx)).await?;
+        queue.register(DeployWorker::build(ctx)).await?;
         Ok(())
     }
 

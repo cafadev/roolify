@@ -50,6 +50,7 @@ workers:
 # Queue Configuration
 queue:
   kind: Sqlite
+  num_workers: 1
   
   # SQLite connection URI
   uri: <%= get_env(name="QUEUE_URL", default="sqlite://loco_development.sqlite?mode=rwc") %>

@@ -31,7 +31,11 @@ impl FakeEngine {
     }
     /// Pretend a container already exists, as after a crash.
     pub fn add(&self, spec: ContainerSpec) {
-        self.0.lock().unwrap().containers.insert(spec.name.clone(), spec);
+        self.0
+            .lock()
+            .unwrap()
+            .containers
+            .insert(spec.name.clone(), spec);
     }
     pub fn calls(&self) -> Vec<String> {
         self.0.lock().unwrap().calls.clone()
@@ -67,7 +71,9 @@ impl Engine for FakeEngine {
         if let Some(m) = s.fail_run.clone() {
             return Err(Error::string(&m));
         }
-        s.containers.entry(spec.name.clone()).or_insert_with(|| spec.clone());
+        s.containers
+            .entry(spec.name.clone())
+            .or_insert_with(|| spec.clone());
         Ok(())
     }
     async fn ip(&self, _name: &str, _network: &str) -> Result<Ipv4Addr> {

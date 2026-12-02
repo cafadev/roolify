@@ -95,4 +95,5 @@ auth:
 settings:
   listen: tcp:127.0.0.1:8000
   data_dir: target/test-data
-  health_timeout_secs: 2
+  health_timeout_secs: 3
+  public_ip: 203.0.113.7

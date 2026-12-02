@@ -63,6 +63,7 @@ workers:
 # Queue Configuration
 queue:
   kind: Sqlite
+  num_workers: 1
   
   # SQLite connection URI
   uri: <%= get_env(name="QUEUE_URL") %>

@@ -1,0 +1,33 @@
+use loco_rs::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::deploy::{self, Deps};
+
+pub struct DeployWorker {
+    pub ctx: AppContext,
+}
+
+#[derive(Deserialize, Debug, Serialize)]
+pub struct DeployArgs {
+    pub deployment_id: i64,
+}
+
+#[async_trait]
+impl BackgroundWorker<DeployArgs> for DeployWorker {
+    fn build(ctx: &AppContext) -> Self {
+        Self { ctx: ctx.clone() }
+    }
+
+    /// Always Ok: a deploy records its own failure, and the queue must not
+    /// retry it behind the admin's back.
+    async fn perform(&self, args: DeployArgs) -> Result<()> {
+        let res = match Deps::from_ctx(&self.ctx) {
+            Ok(deps) => deploy::run(&deps, args.deployment_id).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = res {
+            tracing::error!(deployment_id = args.deployment_id, error = %e, "deploy crashed");
+        }
+        Ok(())
+    }
+}

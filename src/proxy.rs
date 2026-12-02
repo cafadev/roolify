@@ -8,8 +8,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use loco_rs::{app::AppContext, Error, Result};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use loco_rs::{Error, Result};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 
 use crate::{
@@ -119,7 +119,7 @@ impl Proxy for CaddyProxy {
 ///
 /// # Errors
 /// Database failure.
-pub async fn sites(db: &sea_orm::DatabaseConnection, settings: &Settings) -> Result<Vec<Site>> {
+pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Vec<Site>> {
     let mut sites = Vec::new();
     let panel = match &settings.listen {
         Listen::Unix(p) => Upstream::Unix(p.clone()),
@@ -175,9 +175,12 @@ pub async fn sites(db: &sea_orm::DatabaseConnection, settings: &Settings) -> Res
 ///
 /// # Errors
 /// Database failure or Caddy refusing the config.
-pub async fn sync(ctx: &AppContext, proxy: &dyn Proxy) -> Result<()> {
-    let settings = Settings::from_ctx(ctx)?;
-    let sites = sites(&ctx.db, &settings).await?;
+pub async fn sync<C: ConnectionTrait>(
+    db: &C,
+    settings: &Settings,
+    proxy: &dyn Proxy,
+) -> Result<()> {
+    let sites = sites(db, settings).await?;
     proxy
         .load(&build_config(
             &sites,
