@@ -173,12 +173,13 @@ async fn stream_logs(
     Query(q): Query<StreamQuery>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let after = q.after.or_else(|| {
-        headers
-            .get("last-event-id")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse().ok())
-    });
+    // hx-sse reconnects to the page's `?after=` URL and also sends the newer
+    // Last-Event-ID: resume after whichever is later.
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok());
+    let after = q.after.max(last_event_id);
     let hub = ctx
         .shared_store
         .get::<LogHub>()
@@ -210,7 +211,11 @@ async fn stream_logs(
 
 /// Remove the app's route, rows and containers. Caddy loads the config
 /// without the app before the rows are committed.
-async fn delete_app(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+async fn delete_app(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
@@ -222,7 +227,7 @@ async fn delete_app(State(ctx): State<AppContext>, Path(slug): Path<String>) -> 
     for name in deps.engine.containers_for_app(&app.slug).await? {
         deps.engine.remove(&name).await?;
     }
-    format::redirect("/apps")
+    super::navigate(&headers, "/apps")
 }
 
 /// The latest deployments of an app, for its page.

@@ -141,6 +141,14 @@ async fn stream_replays_after_seq_without_duplicates() {
             .await
             .text();
         assert_eq!(line_ids(&body), ["4", "5"]);
+        // hx-sse reconnects to the page's ?after= URL and sends the newer
+        // Last-Event-ID: the newer one wins.
+        let body = server
+            .get(&format!("/deployments/{id}/stream?after=1"))
+            .add_header("Last-Event-ID", "3")
+            .await
+            .text();
+        assert_eq!(line_ids(&body), ["4", "5"]);
     })
     .await;
 }
@@ -254,10 +262,11 @@ async fn delete_removes_containers_route_and_rows() {
         }
         let res = server
             .post("/apps/blog/delete")
+            .add_header("HX-Request", "true")
             .form(&[("authenticity_token", t.as_str())])
             .await;
-        res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/apps");
+        res.assert_status_ok();
+        assert_eq!(res.header("hx-redirect"), "/apps");
         assert!(engine.names().is_empty());
         let configs = proxy.configs();
         assert_eq!(configs.len(), 1);

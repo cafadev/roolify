@@ -230,3 +230,49 @@ async fn show_lists_the_default_address() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn htmx_create_navigates_with_hx_redirect() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let res = server
+            .post("/apps")
+            .add_header("HX-Request", "true")
+            .form(&form(&t, &BLOG))
+            .await;
+        res.assert_status_ok();
+        assert_eq!(res.header("hx-redirect"), "/apps/blog");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn textarea_line_breaks_are_stored_as_lf() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let pem = "-----BEGIN KEY-----\r\nabc\r\n-----END KEY-----";
+        server
+            .post("/apps/blog/env")
+            .form(&form(&t, &[("key", "PEM"), ("value", pem)]))
+            .await
+            .assert_status_ok();
+        let row = env_vars::Entity::find()
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let key = ctx.shared_store.get::<SecretKey>().unwrap();
+        assert_eq!(
+            key.open(&row.value_sealed).unwrap(),
+            "-----BEGIN KEY-----\nabc\n-----END KEY-----"
+        );
+    })
+    .await;
+}

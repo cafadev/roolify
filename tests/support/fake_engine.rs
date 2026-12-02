@@ -17,6 +17,7 @@ struct State {
     calls: Vec<String>,
     fail_pull: Option<String>,
     fail_run: Option<String>,
+    fail_remove: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -28,6 +29,9 @@ impl FakeEngine {
     }
     pub fn fail_run(&self, msg: &str) {
         self.0.lock().unwrap().fail_run = Some(msg.into());
+    }
+    pub fn fail_remove(&self, msg: &str) {
+        self.0.lock().unwrap().fail_remove = Some(msg.into());
     }
     /// Pretend a container already exists, as after a crash.
     pub fn add(&self, spec: ContainerSpec) {
@@ -81,7 +85,11 @@ impl Engine for FakeEngine {
     }
     async fn remove(&self, name: &str) -> Result<()> {
         self.record(format!("remove {name}"));
-        self.0.lock().unwrap().containers.remove(name);
+        let mut s = self.0.lock().unwrap();
+        if let Some(m) = s.fail_remove.clone() {
+            return Err(Error::string(&m));
+        }
+        s.containers.remove(name);
         Ok(())
     }
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {

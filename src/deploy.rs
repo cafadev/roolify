@@ -158,7 +158,8 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
     deps.hub.publish(id, LogEvent::Status(Status::Running));
 
     let name = format!("roolify-{}-{id}", app.slug);
-    let outcome = steps(deps, &app, &d, &name).await;
+    let mut at = Step::Pull;
+    let outcome = steps(deps, &app, &d, &name, &mut at).await;
     let status = match outcome {
         Ok(()) => {
             set(deps, id, |r| {
@@ -169,25 +170,69 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
             Status::Succeeded
         }
         Err(e) => {
-            let msg = e.to_string();
-            log(deps, id, &format!("error: {msg}")).await?;
-            let current = apps::Entity::find_by_id(app.id)
-                .one(&deps.db)
-                .await?
-                .and_then(|a| a.current_deployment_id);
-            if current != Some(id) {
-                deps.engine.remove(&name).await?;
-            }
-            set(deps, id, |r| {
-                r.status = Set(Status::Failed.as_str().into());
-                r.error = Set(Some(msg));
-                r.finished_at = Set(Some(chrono::Utc::now().into()));
-            })
-            .await?;
+            fail(deps, id, &app, &name, at, &e.to_string()).await?;
             Status::Failed
         }
     };
     deps.hub.publish(id, LogEvent::Status(status));
+    Ok(())
+}
+
+/// Undo what a failed deploy left behind, then record the failure. Only
+/// recording it may fail: a deploy must never stay `running`.
+async fn fail(
+    deps: &Deps,
+    id: i64,
+    app: &apps::Model,
+    name: &str,
+    at: Step,
+    msg: &str,
+) -> Result<()> {
+    let _ = log(deps, id, &format!("error: {msg}")).await;
+    if at == Step::Switch {
+        // Caddy may have applied the config even though the call failed:
+        // load it again from what the database committed.
+        if let Err(e) = proxy::sync(&deps.db, &deps.settings, deps.proxy.as_ref()).await {
+            let _ = log(
+                deps,
+                id,
+                &format!("could not restore the proxy config: {e}"),
+            )
+            .await;
+        }
+    }
+    let current = apps::Entity::find_by_id(app.id)
+        .one(&deps.db)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|a| a.current_deployment_id);
+    if current != Some(id) {
+        if let Err(e) = deps.engine.remove(name).await {
+            let _ = log(deps, id, &format!("could not remove {name}: {e}")).await;
+        }
+    }
+    mark_failed(&deps.db, id, msg).await
+}
+
+/// Mark a deployment failed unless it already finished.
+///
+/// # Errors
+/// Database failure.
+pub async fn mark_failed(db: &DatabaseConnection, id: i64, msg: &str) -> Result<()> {
+    deployments::Entity::update_many()
+        .col_expr(deployments::Column::Status, Status::Failed.as_str().into())
+        .col_expr(deployments::Column::Error, Some(msg.to_string()).into())
+        .col_expr(
+            deployments::Column::FinishedAt,
+            Some(chrono::Utc::now()).into(),
+        )
+        .filter(deployments::Column::Id.eq(id))
+        .filter(
+            deployments::Column::Status.is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+        )
+        .exec(db)
+        .await?;
     Ok(())
 }
 
@@ -196,9 +241,16 @@ async fn step(deps: &Deps, id: i64, step: Step, line: &str) -> Result<()> {
     log(deps, id, &format!("==> {line}")).await
 }
 
-async fn steps(deps: &Deps, app: &apps::Model, d: &deployments::Model, name: &str) -> Result<()> {
+async fn steps(
+    deps: &Deps,
+    app: &apps::Model,
+    d: &deployments::Model,
+    name: &str,
+    at: &mut Step,
+) -> Result<()> {
     let id = d.id;
 
+    *at = Step::Pull;
     step(deps, id, Step::Pull, &format!("pull {}", d.image)).await?;
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();
@@ -224,6 +276,7 @@ async fn steps(deps: &Deps, app: &apps::Model, d: &deployments::Model, name: &st
     }
     pulled?;
 
+    *at = Step::Start;
     step(deps, id, Step::Start, &format!("start {name}")).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let spec = ContainerSpec {
@@ -241,9 +294,11 @@ async fn steps(deps: &Deps, app: &apps::Model, d: &deployments::Model, name: &st
     deps.engine.run(&spec).await?;
     set(deps, id, |r| r.container_name = Set(Some(name.to_string()))).await?;
 
+    *at = Step::Health;
     step(deps, id, Step::Health, "health").await?;
     health(deps, app, name).await?;
 
+    *at = Step::Switch;
     step(deps, id, Step::Switch, "switch").await?;
     let txn = deps.db.begin().await?;
     apps::ActiveModel {
@@ -258,11 +313,21 @@ async fn steps(deps: &Deps, app: &apps::Model, d: &deployments::Model, name: &st
     proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
     txn.commit().await?;
 
+    // The new version is live from here on: cleanup problems are logged,
+    // never a failed deploy.
+    *at = Step::Cleanup;
     step(deps, id, Step::Cleanup, "cleanup").await?;
-    for old in deps.engine.containers_for_app(&app.slug).await? {
-        if old != name {
-            deps.engine.remove(&old).await?;
-            log(deps, id, &format!("removed {old}")).await?;
+    let old = match deps.engine.containers_for_app(&app.slug).await {
+        Ok(names) => names,
+        Err(e) => {
+            log(deps, id, &format!("could not list old containers: {e}")).await?;
+            Vec::new()
+        }
+    };
+    for old in old.into_iter().filter(|o| o != name) {
+        match deps.engine.remove(&old).await {
+            Ok(()) => log(deps, id, &format!("removed {old}")).await?,
+            Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
         }
     }
     Ok(())

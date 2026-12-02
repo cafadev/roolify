@@ -70,7 +70,7 @@ pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Pat
         .collect();
     let mut cfg = json!({
         "admin": {"listen": format!("unix/{}", admin_socket.display())},
-        "apps": {"http": {"servers": {"roolify": {
+        "apps": {"http": {"grace_period": "5s", "servers": {"roolify": {
             "listen": [":80", ":443"],
             "routes": routes,
             "automatic_https": {"skip": skip},
@@ -102,7 +102,9 @@ impl Proxy for CaddyProxy {
             "/load",
             "localhost",
             Some(config.clone()),
-            Duration::from_secs(10),
+            // Under SQLite's 5 s busy timeout: the deploy holds a write
+            // transaction around this call.
+            Duration::from_secs(4),
         )
         .await?;
         if status.is_success() {

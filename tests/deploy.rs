@@ -282,3 +282,53 @@ async fn boot_requeues_queued_and_running_deployments() {
     }
     assert_eq!(deploy::recover(&w.ctx).await.unwrap(), vec![2, 3]);
 }
+
+#[tokio::test]
+#[serial]
+async fn errors_while_cleaning_up_a_failure_still_mark_it_failed() {
+    let w = world(healthy_port().await).await;
+    w.engine.fail_run("boom");
+    w.engine.fail_remove("docker is down");
+    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert!(d.error.unwrap().contains("boom"));
+}
+
+#[tokio::test]
+#[serial]
+async fn cleanup_errors_do_not_fail_a_live_deploy() {
+    let w = world(healthy_port().await).await;
+    w.engine.fail_remove("docker is down");
+    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    let logs = deployment_logs::since(&w.ctx.db, id, 0).await.unwrap();
+    assert!(logs
+        .iter()
+        .any(|l| l.line.contains("could not remove roolify-blog-1")));
+}
+
+#[tokio::test]
+#[serial]
+async fn caddy_error_after_apply_resyncs_from_the_committed_state() {
+    let w = world(healthy_port().await).await;
+    w.proxy.apply_then_fail_next("no answer within 4s");
+    let id = deploy::enqueue(&w.ctx, w.app_id).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "failed");
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+    let last = w.proxy.configs().last().unwrap().to_string();
+    assert!(last.contains("roolify-blog-1"), "{last}");
+    assert!(!last.contains("roolify-blog-2"), "{last}");
+    assert_eq!(w.engine.names(), ["roolify-blog-1"]);
+}

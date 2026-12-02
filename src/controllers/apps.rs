@@ -87,6 +87,7 @@ async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
 async fn create(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
+    headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
     let settings = settings(&ctx)?;
@@ -96,7 +97,7 @@ async fn create(
     {
         Ok(row) => {
             let app = row.insert(&ctx.db).await?;
-            format::redirect(&format!("/apps/{}", app.slug))
+            super::navigate(&headers, &format!("/apps/{}", app.slug))
         }
         Err(Ok(errors)) => {
             let html = format::render().view(
@@ -180,7 +181,8 @@ async fn env_upsert(
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?
-        .seal(&form.value);
+        // Browsers send textarea line breaks as CRLF; store what was typed.
+        .seal(&form.value.replace("\r\n", "\n"));
     env_vars::upsert(&ctx.db, app.id, key, sealed).await?;
     env_list(&ctx, &v, &app, StatusCode::OK, None).await
 }

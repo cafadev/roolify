@@ -23,19 +23,21 @@ struct Entry {
 pub struct Lockout(Arc<Mutex<HashMap<String, Entry>>>);
 
 impl Lockout {
+    /// Count one login attempt, before its password is checked. A success
+    /// calls `reset`, so only failures stay counted.
+    ///
     /// # Errors
     /// `Locked` while the email is locked.
-    pub fn check(&self, email: &str) -> Result<(), Locked> {
-        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match map.get(&email.to_lowercase()).and_then(|e| e.locked_until) {
-            Some(until) if until > Instant::now() => Err(Locked),
-            _ => Ok(()),
-        }
-    }
-
-    pub fn fail(&self, email: &str) {
+    pub fn attempt(&self, email: &str) -> Result<(), Locked> {
         let now = Instant::now();
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if map
+            .get(&email.to_lowercase())
+            .and_then(|e| e.locked_until)
+            .is_some_and(|until| until > now)
+        {
+            return Err(Locked);
+        }
         // ponytail: bounded by pruning idle entries once the map is large; a
         // distributed spray of emails still costs one small entry each.
         if map.len() > 10_000 {
@@ -51,6 +53,7 @@ impl Lockout {
             entry.locked_until = Some(now + WINDOW);
             entry.failures.clear();
         }
+        Ok(())
     }
 
     pub fn reset(&self, email: &str) {

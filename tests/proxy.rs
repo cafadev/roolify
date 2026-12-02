@@ -35,6 +35,9 @@ fn config_shape() {
     assert_eq!(cfg["admin"]["listen"], "unix//run/roolify/caddy-admin.sock");
     let srv = &cfg["apps"]["http"]["servers"]["roolify"];
     assert_eq!(srv["listen"], json!([":80", ":443"]));
+    // A reload must not wait for long-lived streams (the admin's own log
+    // stream) to drain.
+    assert_eq!(cfg["apps"]["http"]["grace_period"], "5s");
     assert_eq!(
         srv["automatic_https"]["skip"],
         json!(["blog.203-0-113-7.sslip.io"])

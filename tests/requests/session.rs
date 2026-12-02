@@ -146,3 +146,35 @@ async fn post_without_csrf_token_is_refused() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_concurrent_burst_gets_at_most_five_guesses() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        admin(&ctx).await;
+        let t = token(&server).await;
+        let tries = (0..12).map(|_| async {
+            server
+                .post("/login")
+                .form(&[
+                    ("email", EMAIL),
+                    ("password", "not-the-password"),
+                    ("authenticity_token", t.as_str()),
+                ])
+                .await
+        });
+        let codes: Vec<u16> = futures_util::future::join_all(tries)
+            .await
+            .iter()
+            .map(|r| r.status_code().as_u16())
+            .collect();
+        let guesses = codes.iter().filter(|c| **c == 401).count();
+        assert!(guesses <= 5, "{codes:?}");
+        assert_eq!(
+            codes.iter().filter(|c| **c == 429).count(),
+            12 - guesses,
+            "{codes:?}"
+        );
+    })
+    .await;
+}

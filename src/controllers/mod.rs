@@ -1,3 +1,19 @@
 pub mod apps;
 pub mod deployments;
 pub mod session;
+
+use axum::http::{HeaderMap, StatusCode};
+use loco_rs::prelude::*;
+
+/// Navigate the browser to `to`. An htmx request gets `HX-Redirect`, since
+/// htmx 4 would swap a followed 303 into the page instead of navigating.
+///
+/// # Errors
+/// Never in practice; mirrors `format::redirect`.
+pub fn navigate(headers: &HeaderMap, to: &str) -> Result<Response> {
+    if headers.contains_key("hx-request") {
+        Ok((StatusCode::OK, [("hx-redirect", to)]).into_response())
+    } else {
+        format::redirect(to)
+    }
+}

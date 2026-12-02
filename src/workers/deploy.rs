@@ -27,6 +27,7 @@ impl BackgroundWorker<DeployArgs> for DeployWorker {
         };
         if let Err(e) = res {
             tracing::error!(deployment_id = args.deployment_id, error = %e, "deploy crashed");
+            let _ = deploy::mark_failed(&self.ctx.db, args.deployment_id, &e.to_string()).await;
         }
         Ok(())
     }

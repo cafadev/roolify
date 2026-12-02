@@ -3,7 +3,7 @@
 
 use axum::{
     extract::Request,
-    http::{header, StatusCode},
+    http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -41,11 +41,19 @@ async fn create(
     Form(form): Form<LoginForm>,
 ) -> Result<Response> {
     let lockout = ctx.shared_store.get::<Lockout>().unwrap_or_default();
-    if lockout.check(&form.email).is_err() {
+    // Counted before the password is checked, so a concurrent burst cannot
+    // slip extra guesses past the limit.
+    if lockout.attempt(&form.email).is_err() {
         return page(&v, StatusCode::TOO_MANY_REQUESTS, Some(LOCKED), &form.email);
     }
     let user = users::Model::find_by_email(&ctx.db, &form.email).await.ok();
-    match user.filter(|u| u.verify_password(&form.password)) {
+    let password = form.password.clone();
+    // argon2 is CPU-bound: keep it off the threads that serve pages and deploys.
+    let verified =
+        tokio::task::spawn_blocking(move || user.filter(|u| u.verify_password(&password)))
+            .await
+            .map_err(Error::wrap)?;
+    match verified {
         Some(u) => {
             lockout.reset(&form.email);
             Ok((
@@ -54,10 +62,7 @@ async fn create(
             )
                 .into_response())
         }
-        None => {
-            lockout.fail(&form.email);
-            page(&v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email)
-        }
+        None => page(&v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email),
     }
 }
 
@@ -95,9 +100,5 @@ pub async fn require_admin(ctx: AppContext, req: Request, next: Next) -> Respons
     if signed_in {
         return next.run(Request::from_parts(parts, body)).await;
     }
-    if parts.headers.contains_key("hx-request") {
-        (StatusCode::OK, [("hx-redirect", "/login")]).into_response()
-    } else {
-        (StatusCode::SEE_OTHER, [(header::LOCATION, "/login")]).into_response()
-    }
+    super::navigate(&parts.headers, "/login").into_response()
 }
