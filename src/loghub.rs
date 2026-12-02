@@ -9,12 +9,13 @@ use std::{
 
 use tokio::sync::broadcast;
 
-use crate::models::deployments::Status;
+use crate::models::deployments::{Status, Step};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogEvent {
     Line { seq: i64, text: String },
     Status(Status),
+    Step(Step),
 }
 
 #[derive(Clone, Default)]

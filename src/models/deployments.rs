@@ -73,6 +73,31 @@ impl Status {
 }
 
 impl Step {
+    /// The steps in the order a deploy walks them.
+    pub const ALL: [Self; 5] = [
+        Self::Pull,
+        Self::Start,
+        Self::Health,
+        Self::Switch,
+        Self::Cleanup,
+    ];
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pull => "Pull",
+            Self::Start => "Start",
+            Self::Health => "Health",
+            Self::Switch => "Switch",
+            Self::Cleanup => "Cleanup",
+        }
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

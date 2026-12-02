@@ -11,7 +11,7 @@ use roolify::{
     models::{
         _entities::{apps, deployments, env_vars},
         deployment_logs,
-        deployments::Status,
+        deployments::{Status, Step},
     },
     proxy::Proxy,
 };
@@ -274,6 +274,63 @@ async fn delete_removes_containers_route_and_rows() {
         assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
         assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 0);
         assert_eq!(deployments::Entity::find().count(&ctx.db).await.unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn failed_deployment_shows_the_failed_step() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        let id = deployment(
+            &ctx,
+            app.id,
+            "failed",
+            &["==> pull img", "error: manifest unknown"],
+        )
+        .await;
+        let mut row: deployments::ActiveModel = deployments::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        row.step = Set(Some("pull".into()));
+        row.update(&ctx.db).await.unwrap();
+        let page = server.get(&format!("/deployments/{id}")).await.text();
+        assert!(
+            page.contains("data-step=\"pull\" data-state=\"failed\""),
+            "{page}"
+        );
+        assert!(page.contains("data-step=\"start\" data-state=\"pending\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn stream_sends_step_tiles_on_step_change() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = blog(&ctx).await;
+        let id = deployment(&ctx, app.id, "running", &["==> pull img"]).await;
+        let hub = ctx.shared_store.get::<LogHub>().unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            hub.publish(id, LogEvent::Step(Step::Health));
+            hub.publish(id, LogEvent::Status(Status::Succeeded));
+        });
+        let body = server
+            .get(&format!("/deployments/{id}/stream?after=1"))
+            .await
+            .text();
+        assert!(body.contains("id=\"steps\" hx-swap-oob=\"true\""), "{body}");
+        assert!(body.contains("data-step=\"start\" data-state=\"done\""));
+        assert!(body.contains("data-step=\"health\" data-state=\"current\""));
+        // The finished status renders every step done.
+        assert!(body.contains("data-step=\"cleanup\" data-state=\"done\""));
     })
     .await;
 }

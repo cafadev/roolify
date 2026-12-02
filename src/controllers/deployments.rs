@@ -24,7 +24,7 @@ use crate::{
         _entities::{apps, deployments},
         apps::Model as App,
         deployment_logs,
-        deployments::Status,
+        deployments::{Status, Step},
     },
     proxy,
 };
@@ -68,6 +68,59 @@ fn status_event(status: &str) -> Event {
     ))
 }
 
+/// What each step tile shows, given where the deployment stands.
+#[must_use]
+pub fn step_states(status: Status, at: Option<Step>) -> Vec<(Step, &'static str)> {
+    let at = at.and_then(|s| Step::ALL.iter().position(|x| *x == s));
+    Step::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let state = match (status, at) {
+                (Status::Succeeded, _) => "done",
+                (Status::Queued, _) | (_, None) => "pending",
+                (_, Some(a)) if i < a => "done",
+                (Status::Failed, Some(a)) if i == a => "failed",
+                (_, Some(a)) if i == a => "current",
+                _ => "pending",
+            };
+            (*step, state)
+        })
+        .collect()
+}
+
+/// The step tiles; `oob` marks them for an out-of-band swap from the stream.
+#[must_use]
+pub fn steps_html(status: Status, at: Option<Step>, oob: bool) -> String {
+    let tiles: String = step_states(status, at)
+        .into_iter()
+        .map(|(step, state)| {
+            let accent = match state {
+                "current" => " mtile--run",
+                "failed" => " mtile--down",
+                _ => "",
+            };
+            let note = match state {
+                "done" => "Done",
+                "current" => "In progress",
+                "failed" => "Failed",
+                _ => "Pending",
+            };
+            format!(
+                "<div class=\"mtile step{accent}\" data-step=\"{}\" data-state=\"{state}\"><span class=\"k\">{}</span><span class=\"cap\">{note}</span></div>",
+                step.as_str(),
+                step.label()
+            )
+        })
+        .collect();
+    let oob = if oob { " hx-swap-oob=\"true\"" } else { "" };
+    format!("<div id=\"steps\"{oob} class=\"grid steps\">{tiles}</div>")
+}
+
+fn steps_event(status: Status, at: Option<Step>) -> Event {
+    Event::default().data(steps_html(status, at, true))
+}
+
 fn done_event() -> Event {
     Event::default().event("done").data("")
 }
@@ -106,6 +159,11 @@ async fn show(
         data!({
             "d": d, "app": app, "lines": lines, "last_seq": last_seq,
             "tag": tag_class(&d.status),
+            "steps": steps_html(
+                Status::parse(&d.status).unwrap_or(Status::Queued),
+                d.step.as_deref().and_then(Step::parse),
+                false,
+            ),
             "finished": Status::parse(&d.status).is_some_and(Status::is_finished),
         }),
     )
@@ -123,6 +181,8 @@ struct Live {
     db: sea_orm::DatabaseConnection,
     id: i64,
     ended: bool,
+    status: Status,
+    at: Option<Step>,
 }
 
 /// Live events after the replay, as an unfold over the hub receiver.
@@ -141,8 +201,15 @@ fn live(state: Live) -> impl Stream<Item = Result<Event, Infallible>> {
                     s.queue.push_back(line_event(seq, &text));
                 }
                 Ok(LogEvent::Line { .. }) => {}
+                Ok(LogEvent::Step(step)) => {
+                    s.at = Some(step);
+                    s.status = Status::Running;
+                    s.queue.push_back(steps_event(s.status, s.at));
+                }
                 Ok(LogEvent::Status(st)) => {
+                    s.status = st;
                     s.queue.push_back(status_event(st.as_str()));
+                    s.queue.push_back(steps_event(s.status, s.at));
                     if st.is_finished() {
                         s.queue.push_back(done_event());
                         s.ended = true;
@@ -190,6 +257,9 @@ async fn stream_logs(
     let last = rows.last().map_or(after.unwrap_or(0), |r| r.seq);
     let mut replay: Vec<Event> = rows.iter().map(|r| line_event(r.seq, &r.line)).collect();
     replay.push(status_event(&d.status));
+    let status = Status::parse(&d.status).unwrap_or(Status::Queued);
+    let at = d.step.as_deref().and_then(Step::parse);
+    replay.push(steps_event(status, at));
     let finished = Status::parse(&d.status).is_some_and(Status::is_finished);
     if finished {
         replay.push(done_event());
@@ -202,6 +272,8 @@ async fn stream_logs(
         db: ctx.db.clone(),
         id,
         ended: finished,
+        status,
+        at,
     };
     let body = replay.chain(live(state));
     Ok(Sse::new(body)

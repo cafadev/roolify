@@ -238,6 +238,7 @@ pub async fn mark_failed(db: &DatabaseConnection, id: i64, msg: &str) -> Result<
 
 async fn step(deps: &Deps, id: i64, step: Step, line: &str) -> Result<()> {
     set(deps, id, |r| r.step = Set(Some(step.as_str().into()))).await?;
+    deps.hub.publish(id, LogEvent::Step(step));
     log(deps, id, &format!("==> {line}")).await
 }
 
