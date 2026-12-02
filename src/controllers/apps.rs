@@ -40,7 +40,7 @@ async fn index(
     format::render().view(&v, "apps/index.html", data!({"apps": list}))
 }
 
-/// The new-app form's fields, with the typed values and any errors.
+/// The app form's fields by name, with the typed values and any errors.
 fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
     let rows = [
         (
@@ -56,6 +56,20 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "text",
             "For example ghcr.io/acme/web:1.2",
             &form.image,
+        ),
+        (
+            "git_url",
+            "Repository",
+            "text",
+            "SSH (git@github.com:acme/web.git) gets a deploy key. HTTPS works for public repos.",
+            &form.git_url,
+        ),
+        (
+            "git_branch",
+            "Branch",
+            "text",
+            "Pushes to this branch deploy. Defaults to main.",
+            &form.git_branch,
         ),
         ("port", "Port the app listens on", "number", "", &form.port),
         (
@@ -73,11 +87,16 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.health_path,
         ),
     ];
-    rows.iter()
+    let map: serde_json::Map<String, serde_json::Value> = rows
+        .iter()
         .map(|(name, label, ty, hint, value)| {
-            serde_json::json!({"name": name, "label": label, "type": ty, "hint": hint, "value": value, "error": errors.get(name)})
+            (
+                (*name).to_string(),
+                serde_json::json!({"name": name, "label": label, "type": ty, "hint": hint, "value": value, "error": errors.get(name)}),
+            )
         })
-        .collect()
+        .collect();
+    serde_json::Value::Object(map)
 }
 
 fn selected_project(form: &AppForm) -> i64 {
@@ -99,7 +118,7 @@ async fn new_view(
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"fields": fields(form, errors), "projects": options, "project_error": errors.get("project_id"), "project": from}),
+        data!({"fields": fields(form, errors), "git": form.is_git(), "projects": options, "project_error": errors.get("project_id"), "project": from}),
     )?;
     Ok((status, html).into_response())
 }
@@ -242,14 +261,78 @@ async fn environment(
     format::render().view(&v, "apps/environment.html", data)
 }
 
+async fn settings_view(
+    ctx: &AppContext,
+    v: &TeraView,
+    app: &apps::Model,
+    form: &AppForm,
+    errors: &FormErrors,
+    status: StatusCode,
+) -> Result<Response> {
+    let mut data = frame(ctx, app, "settings").await?;
+    data["projects"] = serde_json::json!(super::projects::options(ctx, app.project_id).await?);
+    data["fields"] = fields(form, errors);
+    data["git"] = serde_json::json!(app.is_git());
+    let html = format::render().view(v, "apps/settings.html", data)?;
+    Ok((status, html).into_response())
+}
+
 async fn app_settings(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let (app, mut data) = page(&ctx, &slug, "settings").await?;
-    data["projects"] = serde_json::json!(super::projects::options(&ctx, app.project_id).await?);
-    format::render().view(&v, "apps/settings.html", data)
+    let app = app_or_404(&ctx, &slug).await?;
+    settings_view(
+        &ctx,
+        &v,
+        &app,
+        &app.form(),
+        &FormErrors::new(),
+        StatusCode::OK,
+    )
+    .await
+}
+
+/// Save an edit. A new domain reaches Caddy now; the rest applies on the
+/// next deploy.
+async fn update(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<AppForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    let settings = settings(&ctx)?;
+    match form
+        .validate_edit(&ctx.db, settings.panel_domain.as_deref(), &app)
+        .await
+    {
+        Ok(row) => {
+            let saved = row.update(&ctx.db).await?;
+            if saved.domain != app.domain {
+                let proxy = ctx
+                    .shared_store
+                    .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
+                    .ok_or_else(|| Error::string("proxy missing"))?;
+                crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+            }
+            super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
+        }
+        Err(Ok(errors)) => {
+            settings_view(
+                &ctx,
+                &v,
+                &app,
+                &form,
+                &errors,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+        Err(Err(db)) => Err(db.into()),
+    }
 }
 
 /// Keys and update times only: the values never leave the server.
@@ -358,6 +441,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}", get(show))
         .add("/apps/{slug}/environment", get(environment))
         .add("/apps/{slug}/settings", get(app_settings))
+        .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/env", post(env_upsert))
         .add("/apps/{slug}/env/{key}", delete(env_delete))
 }

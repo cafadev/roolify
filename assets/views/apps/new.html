@@ -14,12 +14,17 @@
     </select>
     {% if project_error %}<span class="err">{{ project_error }}</span>{% endif %}
   </label>
-  {% for f in fields %}
-  <label class="field"><span>{{ f.label }}</span>
-    <input class="input" type="{{ f.type }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.error %} aria-invalid="true"{% endif %}>
-    {% if f.error %}<span class="err">{{ f.error }}</span>{% elif f.hint %}<span class="help">{{ f.hint }}</span>{% endif %}
-  </label>
-  {% endfor %}
+  {% set f = fields.slug %}{% include "apps/_field.html" %}
+  <fieldset class="source">
+    <legend>Source</legend>
+    <label><input type="radio" name="source" value="image"{% if not git %} checked{% endif %}> Docker image</label>
+    <label><input type="radio" name="source" value="git"{% if git %} checked{% endif %}> Git repository</label>
+  </fieldset>
+  <div class="src src-image">{% set f = fields.image %}{% include "apps/_field.html" %}</div>
+  <div class="src src-git">{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}</div>
+  {% set f = fields.port %}{% include "apps/_field.html" %}
+  {% set f = fields.domain %}{% include "apps/_field.html" %}
+  {% set f = fields.health_path %}{% include "apps/_field.html" %}
   <button class="btn btn-primary" type="submit">Create app</button>
 </form>
 {% endblock body %}

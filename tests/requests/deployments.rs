@@ -15,7 +15,9 @@ use roolify::{
     },
     proxy::Proxy,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+};
 use serial_test::serial;
 use support::{fake_engine::FakeEngine, fake_proxy::FakeProxy};
 
@@ -438,6 +440,112 @@ async fn a_git_deploy_shows_clone_and_build_steps() {
         assert!(body.contains("data-step=\"clone\" data-state=\"done\""));
         assert!(body.contains("data-step=\"build\" data-state=\"current\""));
         assert!(!body.contains("data-step=\"pull\""));
+    })
+    .await;
+}
+
+fn with_token<'a>(t: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut f = vec![("authenticity_token", t)];
+    f.extend_from_slice(fields);
+    f
+}
+
+#[tokio::test]
+#[serial]
+async fn a_git_app_needs_a_repository() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let bad = server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[("slug", "web"), ("source", "git"), ("port", "3000")],
+            ))
+            .await;
+        assert!(bad.text().contains("Repository is required."));
+        server
+            .post("/apps")
+            .form(&with_token(
+                &t,
+                &[
+                    ("slug", "web"),
+                    ("source", "git"),
+                    ("git_url", "https://github.com/acme/web.git"),
+                    ("port", "3000"),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(
+            app.git_url.as_deref(),
+            Some("https://github.com/acme/web.git")
+        );
+        assert_eq!(app.git_branch.as_deref(), Some("main"));
+        assert_eq!(app.image, "");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn editing_an_app_updates_it_and_its_route() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (_, proxy) = fakes(&ctx);
+        blog(&ctx).await;
+        apps::ActiveModel {
+            slug: Set("other".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            domain: Set(Some("taken.example.com".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let taken = server
+            .post("/apps/blog/settings")
+            .form(&with_token(
+                &t,
+                &[
+                    ("image", "img:2"),
+                    ("port", "8080"),
+                    ("domain", "taken.example.com"),
+                ],
+            ))
+            .await;
+        assert!(taken
+            .text()
+            .contains("taken.example.com is already used by other."));
+        let before = proxy.configs().len();
+        let res = server
+            .post("/apps/blog/settings")
+            .form(&with_token(
+                &t,
+                &[
+                    ("image", "img:2"),
+                    ("port", "8080"),
+                    ("domain", "blog.example.com"),
+                ],
+            ))
+            .await;
+        res.assert_status_see_other();
+        let app = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("blog"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((app.image.as_str(), app.port), ("img:2", 8080));
+        assert_eq!(app.domain.as_deref(), Some("blog.example.com"));
+        assert!(
+            proxy.configs().len() > before,
+            "the new domain reached Caddy"
+        );
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(page.contains("value=\"img:2\""));
     })
     .await;
 }

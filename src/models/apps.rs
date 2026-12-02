@@ -26,13 +26,21 @@ impl Model {
     }
 }
 
-/// The new-app form as typed. Empty optional fields mean "none".
+/// The app form as typed, for create and edit. Empty optional fields mean
+/// "none".
 #[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct AppForm {
     #[serde(default)]
     pub slug: String,
+    /// "image" (the default) or "git".
+    #[serde(default)]
+    pub source: String,
     #[serde(default)]
     pub image: String,
+    #[serde(default)]
+    pub git_url: String,
+    #[serde(default)]
+    pub git_branch: String,
     #[serde(default)]
     pub port: String,
     #[serde(default)]
@@ -52,34 +60,79 @@ fn opt(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+impl Model {
+    /// Built from a Git repo rather than pulled as an image.
+    #[must_use]
+    pub const fn is_git(&self) -> bool {
+        self.git_url.is_some()
+    }
+
+    /// The form prefilled with this app, for its Settings page.
+    #[must_use]
+    pub fn form(&self) -> AppForm {
+        AppForm {
+            slug: self.slug.clone(),
+            source: if self.is_git() { "git" } else { "image" }.into(),
+            image: self.image.clone(),
+            git_url: self.git_url.clone().unwrap_or_default(),
+            git_branch: self.git_branch.clone().unwrap_or_default(),
+            port: self.port.to_string(),
+            domain: self.domain.clone().unwrap_or_default(),
+            health_path: self.health_path.clone().unwrap_or_default(),
+            project_id: self.project_id.to_string(),
+        }
+    }
+}
+
+type Checked<T> = Result<T, Result<FormErrors, DbErr>>;
+
 impl AppForm {
-    /// Check every field, including uniqueness against other apps and the
-    /// panel's own domain, and return the row to insert.
-    ///
-    /// # Errors
-    /// `Err(Ok(errors))` for invalid input, `Err(Err(db))` for database failure.
-    pub async fn validate(
+    #[must_use]
+    pub fn is_git(&self) -> bool {
+        self.source.trim() == "git"
+    }
+
+    /// Check what create and edit share: the source, port, domain and health
+    /// path. `editing` is the app being edited, which may keep its domain.
+    async fn check_runtime(
         &self,
         db: &DatabaseConnection,
         panel_domain: Option<&str>,
-    ) -> Result<ActiveModel, Result<FormErrors, DbErr>> {
-        let mut errors = FormErrors::new();
-        let slug = self.slug.trim();
-        let image = self.image.trim();
-        if let Err(e) = validate_slug(slug) {
-            errors.insert("slug", e.to_string());
-        } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some() {
-            errors.insert("slug", format!("{slug} is already taken."));
-        }
-        if image.is_empty() {
-            errors.insert("image", "Image is required.".into());
-        } else if image.chars().any(char::is_whitespace) {
-            errors.insert("image", "Image must not contain spaces.".into());
+        editing: Option<i64>,
+        errors: &mut FormErrors,
+    ) -> Result<ActiveModel, DbErr> {
+        use sea_orm::ActiveValue::Set;
+        let mut row = <ActiveModel as Default>::default();
+        if self.is_git() {
+            let url = self.git_url.trim();
+            if url.is_empty() {
+                errors.insert("git_url", "Repository is required.".into());
+            } else if let Err(e) = validate_git_url(url) {
+                errors.insert("git_url", e.to_string());
+            }
+            let branch = opt(&self.git_branch).unwrap_or_else(|| "main".into());
+            if branch.chars().any(char::is_whitespace) {
+                errors.insert("git_branch", "Branch must not contain spaces.".into());
+            }
+            row.image = Set(String::new());
+            row.git_url = Set(Some(url.to_string()));
+            row.git_branch = Set(Some(branch));
+        } else {
+            let image = self.image.trim();
+            if image.is_empty() {
+                errors.insert("image", "Image is required.".into());
+            } else if image.chars().any(char::is_whitespace) {
+                errors.insert("image", "Image must not contain spaces.".into());
+            }
+            row.image = Set(image.to_string());
+            row.git_url = Set(None);
+            row.git_branch = Set(None);
         }
         let port = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0);
         if port.is_none() {
             errors.insert("port", "Port must be between 1 and 65535.".into());
         }
+        row.port = Set(i64::from(port.unwrap_or_default()));
         let domain = opt(&self.domain);
         if let Some(d) = &domain {
             if let Err(e) = validate_domain(d) {
@@ -89,12 +142,45 @@ impl AppForm {
             } else if let Some(other) = Entity::find()
                 .filter(Column::Domain.eq(d.as_str()))
                 .one(db)
-                .await
-                .map_err(Err)?
+                .await?
+                .filter(|o| Some(o.id) != editing)
             {
                 errors.insert("domain", format!("{d} is already used by {}.", other.slug));
             }
         }
+        row.domain = Set(domain);
+        let health_path = opt(&self.health_path);
+        if let Some(p) = &health_path {
+            if let Err(e) = validate_health_path(p) {
+                errors.insert("health_path", e.to_string());
+            }
+        }
+        row.health_path = Set(health_path);
+        Ok(row)
+    }
+
+    /// Check every field for a new app, including uniqueness against other
+    /// apps and the panel's own domain, and return the row to insert.
+    ///
+    /// # Errors
+    /// `Err(Ok(errors))` for invalid input, `Err(Err(db))` for database failure.
+    pub async fn validate(
+        &self,
+        db: &DatabaseConnection,
+        panel_domain: Option<&str>,
+    ) -> Checked<ActiveModel> {
+        use sea_orm::ActiveValue::Set;
+        let mut errors = FormErrors::new();
+        let slug = self.slug.trim();
+        if let Err(e) = validate_slug(slug) {
+            errors.insert("slug", e.to_string());
+        } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some() {
+            errors.insert("slug", format!("{slug} is already taken."));
+        }
+        let mut row = self
+            .check_runtime(db, panel_domain, None, &mut errors)
+            .await
+            .map_err(Err)?;
         let project_id = match self.project_id.trim() {
             "" => Some(super::projects::DEFAULT_ID),
             s => s.parse::<i64>().ok(),
@@ -110,24 +196,40 @@ impl AppForm {
         if project_id.is_none() {
             errors.insert("project_id", "Pick a project.".into());
         }
-        let health_path = opt(&self.health_path);
-        if let Some(p) = &health_path {
-            if let Err(e) = validate_health_path(p) {
-                errors.insert("health_path", e.to_string());
-            }
-        }
         if !errors.is_empty() {
             return Err(Ok(errors));
         }
-        Ok(ActiveModel {
-            slug: sea_orm::ActiveValue::Set(slug.to_string()),
-            image: sea_orm::ActiveValue::Set(image.to_string()),
-            port: sea_orm::ActiveValue::Set(i64::from(port.unwrap_or_default())),
-            domain: sea_orm::ActiveValue::Set(domain),
-            health_path: sea_orm::ActiveValue::Set(health_path),
-            project_id: sea_orm::ActiveValue::Set(project_id.unwrap_or_default()),
-            ..Default::default()
-        })
+        row.slug = Set(slug.to_string());
+        row.project_id = Set(project_id.unwrap_or_default());
+        Ok(row)
+    }
+
+    /// Check an edit of `app`: its source stays, the rest may change.
+    ///
+    /// # Errors
+    /// `Err(Ok(errors))` for invalid input, `Err(Err(db))` for database failure.
+    pub async fn validate_edit(
+        &self,
+        db: &DatabaseConnection,
+        panel_domain: Option<&str>,
+        app: &Model,
+    ) -> Checked<ActiveModel> {
+        let mut form = self.clone();
+        form.source = app.form().source;
+        let mut errors = FormErrors::new();
+        let mut row = form
+            .check_runtime(db, panel_domain, Some(app.id), &mut errors)
+            .await
+            .map_err(Err)?;
+        if !errors.is_empty() {
+            return Err(Ok(errors));
+        }
+        row.id = sea_orm::ActiveValue::Unchanged(app.id);
+        if app.is_git() {
+            // The built image stays until the next build replaces it.
+            row.image = sea_orm::ActiveValue::NotSet;
+        }
+        Ok(row)
     }
 }
 
@@ -164,6 +266,27 @@ pub fn validate_domain(domain: &str) -> Result<(), FieldError> {
     } else {
         Err(FieldError("Use a lowercase domain like app.example.com."))
     }
+}
+
+/// # Errors
+/// When `url` is not an SSH (`git@host:org/repo`, `ssh://`) or HTTPS URL.
+pub fn validate_git_url(url: &str) -> Result<(), FieldError> {
+    let shaped = (url.starts_with("git@") && url.contains(':'))
+        || url.starts_with("ssh://")
+        || url.starts_with("https://");
+    if shaped && !url.chars().any(char::is_whitespace) {
+        Ok(())
+    } else {
+        Err(FieldError(
+            "Use an SSH URL like git@github.com:acme/web.git or an HTTPS URL.",
+        ))
+    }
+}
+
+/// Whether cloning `url` needs a deploy key.
+#[must_use]
+pub fn needs_key(url: &str) -> bool {
+    !url.starts_with("https://")
 }
 
 /// # Errors

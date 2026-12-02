@@ -5,6 +5,18 @@
 {% block body %}
 {% set heading = "Settings" %}{% include "apps/_head.html" %}
 <div class="grid">
+  <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    <span class="k">General</span>
+    <p class="help">Image, repository, port and health check apply on the next deploy. A new domain applies when you save.</p>
+    {{ csrf_field() | safe }}
+    <div class="cols">
+    {% if git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% endif %}
+    {% set f = fields.port %}{% include "apps/_field.html" %}
+    {% set f = fields.domain %}{% include "apps/_field.html" %}
+    {% set f = fields.health_path %}{% include "apps/_field.html" %}
+    </div>
+    <button class="btn btn-primary" type="submit">Save</button>
+  </form>
   <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
     <span class="k">Project</span>
     {{ csrf_field() | safe }}
