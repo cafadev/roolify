@@ -8,17 +8,14 @@
   <p class="page-sub">Ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
 </header>
 <form class="search" method="get" action="/projects/{{ project.slug }}/services/new" role="search">
-  <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ untested_total + tested | length }} templates"></label>
+  <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates"></label>
   <button class="btn" type="submit">Search</button>
 </form>
 <div class="grid">
-  <p class="label mtile--full">Tested</p>
-  {% for t in tested %}{% include "services/_card.html" %}{% endfor %}
-  <p class="label mtile--full">Untested</p>
-  {% if q %}
+  <p class="label mtile--full">Tested · {{ tested | length }}</p>
+  {% for t in tested %}{% include "services/_card.html" %}{% else %}<p class="muted mtile--full">No tested template matches "{{ q }}".</p>{% endfor %}
+  <p class="label mtile--full">Untested · {{ untested | length }}</p>
+  <p class="muted mtile--full">Not checked on Roolify yet: they may need more memory than a small server has, or settings Roolify does not fill in.</p>
   {% for t in untested %}{% include "services/_card.html" %}{% else %}<p class="muted mtile--full">No untested template matches "{{ q }}".</p>{% endfor %}
-  {% else %}
-  <p class="muted mtile--full">{{ untested_total }} more templates have not been tested here and may need changes to start. Search to find one.</p>
-  {% endif %}
 </div>
 {% endblock body %}

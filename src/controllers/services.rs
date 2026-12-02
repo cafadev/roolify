@@ -43,23 +43,20 @@ async fn index(
     let p = project(&ctx, &slug).await?;
     let all = catalog::list()?;
     let q = s.q.trim().to_lowercase();
-    let tested: Vec<_> = all.iter().filter(|t| t.tested).collect();
     let matches = |t: &&Entry| {
-        [&t.name, &t.slogan, &t.category]
-            .iter()
-            .any(|f| f.to_lowercase().contains(&q))
+        q.is_empty()
+            || [&t.name, &t.slogan, &t.category]
+                .iter()
+                .any(|f| f.to_lowercase().contains(&q))
     };
-    let untested: Vec<_> = if q.is_empty() {
-        Vec::new()
-    } else {
-        all.iter().filter(|t| !t.tested).filter(matches).collect()
-    };
+    let (tested, untested): (Vec<&Entry>, Vec<&Entry>) =
+        all.iter().filter(matches).partition(|t| t.tested);
     format::render().view(
         &v,
         "services/index.html",
         data!({
             "project": p, "section": "apps", "q": s.q.trim(), "tested": tested,
-            "untested": untested, "untested_total": all.iter().filter(|t| !t.tested).count(),
+            "untested": untested, "total": all.len(),
         }),
     )
 }

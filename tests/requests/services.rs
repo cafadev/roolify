@@ -11,14 +11,16 @@ use super::support::{config, signed_in};
 
 #[tokio::test]
 #[serial]
-async fn the_catalog_lists_tested_templates_and_finds_untested_ones() {
+async fn the_catalog_lists_every_template_and_filters_by_search() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
         let page = server.get("/projects/default/services/new").await;
         page.assert_status_ok();
         let html = page.text();
         assert!(html.contains("uptime-kuma") && html.contains("Tested"));
-        assert!(!html.contains("href=\"/projects/default/services/new/n8n\""));
+        // Untested templates show without a search too.
+        assert!(html.contains("href=\"/projects/default/services/new/n8n\""));
+        assert!(html.contains("Untested"));
         let found = server
             .get("/projects/default/services/new?q=N8N")
             .await
@@ -28,6 +30,8 @@ async fn the_catalog_lists_tested_templates_and_finds_untested_ones() {
             "{found}"
         );
         assert!(found.contains("Untested"));
+        // A search narrows the tested list as well.
+        assert!(!found.contains("href=\"/projects/default/services/new/uptime-kuma\""));
         server
             .get("/projects/default/services/new/nope")
             .await
