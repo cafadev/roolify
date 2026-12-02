@@ -328,6 +328,8 @@ fn history_rows(rows: &[deployments::Model]) -> Vec<serde_json::Value> {
                 "step": d.step.as_deref().and_then(Step::parse).map(Step::label),
                 "created_at": d.created_at.format("%Y-%m-%d %H:%M").to_string(),
                 "duration": took,
+                "source": d.source,
+                "commit": d.commit_sha.as_deref().map(|c| c.chars().take(7).collect::<String>()),
             })
         })
         .collect()
@@ -339,8 +341,19 @@ async fn app_deployments(
     ViewEngine(v): ViewEngine<TeraView>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
+    deployments_view(&ctx, &v, &slug, None).await
+}
+
+async fn deployments_view(
+    ctx: &AppContext,
+    v: &TeraView,
+    slug: &str,
+    notice: Option<&str>,
+) -> Result<Response> {
     use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
-    let (app, mut data) = super::apps::page(&ctx, &slug, "deployments").await?;
+    let ctx = ctx.clone();
+    let (app, mut data) = super::apps::page(&ctx, slug, "deployments").await?;
+    data["notice"] = serde_json::json!(notice);
     let rows = deployments::Entity::find()
         .filter(deployments::Column::AppId.eq(app.id))
         .order_by_desc(deployments::Column::Id)
@@ -358,13 +371,55 @@ async fn app_deployments(
         false,
     )));
     data["deployments"] = serde_json::json!(history_rows(&rows));
-    format::render().view(&v, "apps/deployments.html", data)
+    let html = format::render().view(v, "apps/deployments.html", data)?;
+    let status = if notice.is_some() {
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        axum::http::StatusCode::OK
+    };
+    Ok((status, html).into_response())
+}
+
+/// Serve an earlier successful deploy's image again, without a rebuild.
+async fn rollback(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let d = find(&ctx, id).await?;
+    let app = apps::Entity::find_by_id(d.app_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if d.status != Status::Succeeded.as_str() || app.current_deployment_id == Some(d.id) {
+        let why = "Only an earlier successful deploy can be rolled back to.";
+        return deployments_view(&ctx, &v, &app.slug, Some(why)).await;
+    }
+    let deps = Deps::from_ctx(&ctx)?;
+    if !deps.engine.image_exists(&d.image).await? {
+        let why = "That image was pruned; redeploy instead.";
+        return deployments_view(&ctx, &v, &app.slug, Some(why)).await;
+    }
+    let back = deployments::ActiveModel {
+        app_id: sea_orm::ActiveValue::Set(app.id),
+        status: sea_orm::ActiveValue::Set(Status::Queued.as_str().into()),
+        image: sea_orm::ActiveValue::Set(d.image),
+        source: sea_orm::ActiveValue::Set("rollback".into()),
+        commit_sha: sea_orm::ActiveValue::Set(d.commit_sha),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await?;
+    deploy::queue(&ctx, back.id).await?;
+    super::navigate(&headers, &format!("/deployments/{}", back.id))
 }
 
 pub fn routes() -> Routes {
     Routes::new()
         .add("/apps/{slug}/deploy", post(deploy))
         .add("/apps/{slug}/deployments", get(app_deployments))
+        .add("/deployments/{id}/rollback", post(rollback))
         .add("/apps/{slug}/delete", post(delete_app))
         .add("/deployments/{id}", get(show))
         .add("/deployments/{id}/stream", get(stream_logs))

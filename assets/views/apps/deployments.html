@@ -4,6 +4,7 @@
 {% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
 {% block body %}
 {% set heading = "Deployments" %}{% include "apps/_head.html" %}
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if running %}
 <p class="label">Deploy #{{ running }} in progress · <a href="/deployments/{{ running }}">watch the live log</a></p>
 {{ steps | safe }}
@@ -11,15 +12,16 @@
 <div class="panel">
   {% if deployments | length == 0 %}<p class="muted">Not deployed yet. Deploy pulls the image and starts it.</p>{% else %}
   <div class="scroll"><table class="data">
-    <thead><tr><th>Deploy</th><th>Status</th><th>Image</th><th>Started (UTC)</th><th>Duration</th></tr></thead>
+    <thead><tr><th>Deploy</th><th>Status</th><th>Image</th><th>Started (UTC)</th><th>Duration</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody>
       {% for d in deployments %}
       <tr>
         <td><a href="/deployments/{{ d.id }}">#{{ d.id }}</a></td>
         <td><span class="{{ d.tag }}">{{ d.status }}{% if d.status == "failed" and d.step %} at {{ d.step }}{% endif %}</span></td>
-        <td><code>{{ d.image }}</code></td>
+        <td><code>{{ d.image }}</code>{% if d.commit %} <span class="muted mono">{{ d.commit }}</span>{% endif %}{% if d.source == "rollback" %} <span class="muted">rollback</span>{% endif %}</td>
         <td>{{ d.created_at }}</td>
         <td>{% if d.duration %}{{ d.duration }}{% else %}—{% endif %}</td>
+        <td class="row-acts">{% if app.current_deployment_id == d.id %}<span class="status status-up">Live</span>{% elif d.status == "succeeded" %}<form method="post" action="/deployments/{{ d.id }}/rollback">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Roll back</button></form>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

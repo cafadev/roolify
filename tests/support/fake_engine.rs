@@ -20,12 +20,17 @@ struct State {
     fail_remove: Option<String>,
     fail_inspect: Option<String>,
     slow_inspect: Option<std::time::Duration>,
+    /// Images no longer on disk; every other image exists.
+    pruned: Vec<String>,
 }
 
 #[derive(Clone, Default)]
 pub struct FakeEngine(Arc<Mutex<State>>);
 
 impl FakeEngine {
+    pub fn prune_image(&self, image: &str) {
+        self.0.lock().unwrap().pruned.push(image.into());
+    }
     pub fn fail_pull(&self, msg: &str) {
         self.0.lock().unwrap().fail_pull = Some(msg.into());
     }
@@ -129,5 +134,8 @@ impl Engine for FakeEngine {
             .containers
             .get(name)
             .map(|c| c.image.clone()))
+    }
+    async fn image_exists(&self, image: &str) -> Result<bool> {
+        Ok(!self.0.lock().unwrap().pruned.iter().any(|p| p == image))
     }
 }

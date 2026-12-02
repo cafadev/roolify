@@ -711,3 +711,48 @@ async fn a_git_app_gets_a_deploy_key_and_a_secret_shown_once() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn rolls_back_to_an_earlier_image_still_on_disk() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (engine, _) = fakes(&ctx);
+        let app = blog(&ctx).await;
+        let old = deployment(&ctx, app.id, "succeeded", &[]).await;
+        let live = deployment(&ctx, app.id, "succeeded", &[]).await;
+        let mut a: apps::ActiveModel = app.clone().into();
+        a.current_deployment_id = Set(Some(live));
+        a.update(&ctx.db).await.unwrap();
+
+        let page = server.get("/apps/blog/deployments").await.text();
+        assert!(page.contains(&format!("action=\"/deployments/{old}/rollback\"")));
+        assert!(!page.contains(&format!("action=\"/deployments/{live}/rollback\"")));
+        assert!(page.contains("Live"));
+
+        let res = server
+            .post(&format!("/deployments/{old}/rollback"))
+            .form(&with_token(&t, &[]))
+            .await;
+        res.assert_status_see_other();
+        let all = deploys(&ctx).await;
+        let back = all.last().unwrap();
+        assert_eq!(
+            (back.source.as_str(), back.status.as_str()),
+            ("rollback", "queued")
+        );
+        assert_eq!(back.image, "traefik/whoami:v1.11.0");
+        assert_eq!(res.header("location"), format!("/deployments/{}", back.id));
+
+        engine.prune_image("traefik/whoami:v1.11.0");
+        let res = server
+            .post(&format!("/deployments/{old}/rollback"))
+            .form(&with_token(&t, &[]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("That image was pruned; redeploy instead."));
+    })
+    .await;
+}

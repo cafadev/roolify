@@ -45,6 +45,8 @@ pub trait Engine: Send + Sync {
     async fn image_of(&self, name: &str) -> Result<Option<String>>;
     /// Whether the container runs; a missing container does not.
     async fn is_running(&self, name: &str) -> Result<bool>;
+    /// Whether the image is on this host.
+    async fn image_exists(&self, image: &str) -> Result<bool>;
 }
 
 pub struct DockerEngine(Docker);
@@ -206,6 +208,21 @@ impl Engine for DockerEngine {
         match self.0.inspect_container(name, None).await {
             Ok(info) => Ok(info.config.and_then(|c| c.image)),
             Err(e) if not_found(&e) => Ok(None),
+            Err(e) => Err(message(e)),
+        }
+    }
+
+    async fn image_exists(&self, image: &str) -> Result<bool> {
+        match self
+            .0
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(e) if not_found(&e) => Ok(false),
             Err(e) => Err(message(e)),
         }
     }

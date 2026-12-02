@@ -339,7 +339,7 @@ async fn steps(
         }
     }
     if d.source != "image" {
-        prune(deps, app, id).await?;
+        prune(deps, app, d).await?;
     }
     Ok(())
 }
@@ -469,9 +469,10 @@ async fn build(
 
 /// Keep the newest built images, so a rollback needs no rebuild; drop the
 /// rest and trim the build cache. Never fails a live deploy.
-async fn prune(deps: &Deps, app: &apps::Model, id: i64) -> Result<()> {
+async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result<()> {
+    let id = d.id;
     // This deploy is not marked succeeded yet, so its image goes first.
-    let mut keep = vec![format!("roolify/{}:{id}", app.slug)];
+    let mut keep = vec![d.image.clone()];
     for d in deployments::Entity::find()
         .filter(deployments::Column::AppId.eq(app.id))
         .filter(deployments::Column::Status.eq(Status::Succeeded.as_str()))
