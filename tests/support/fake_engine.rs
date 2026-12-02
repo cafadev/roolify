@@ -18,6 +18,7 @@ struct State {
     fail_pull: Option<String>,
     fail_run: Option<String>,
     fail_remove: Option<String>,
+    fail_inspect: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -29,6 +30,9 @@ impl FakeEngine {
     }
     pub fn fail_run(&self, msg: &str) {
         self.0.lock().unwrap().fail_run = Some(msg.into());
+    }
+    pub fn fail_inspect(&self, msg: &str) {
+        self.0.lock().unwrap().fail_inspect = Some(msg.into());
     }
     pub fn fail_remove(&self, msg: &str) {
         self.0.lock().unwrap().fail_remove = Some(msg.into());
@@ -99,6 +103,13 @@ impl Engine for FakeEngine {
             .filter(|c| c.labels.get("roolify.app").map(String::as_str) == Some(slug))
             .map(|c| c.name.clone())
             .collect())
+    }
+    async fn is_running(&self, name: &str) -> Result<bool> {
+        let s = self.0.lock().unwrap();
+        if let Some(m) = s.fail_inspect.clone() {
+            return Err(Error::string(&m));
+        }
+        Ok(s.containers.contains_key(name))
     }
     async fn image_of(&self, name: &str) -> Result<Option<String>> {
         Ok(self

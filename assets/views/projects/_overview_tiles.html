@@ -1,0 +1,13 @@
+<div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s" hx-swap="outerHTML">
+  <div class="mtile"><span class="k">Apps up</span><span class="v">{{ summary.apps_up }} / {{ summary.apps_total }}</span></div>
+  <div class="mtile"><span class="k">Deploys today</span><span class="v">{{ summary.deploys_today }}</span></div>
+  {% include "projects/_accents.html" %}
+  {% for row in projects %}
+  <a class="mtile mtile--wide" href="/projects/{{ row.project.slug }}">
+    <span class="k">Project</span>
+    <span class="name">{{ row.project.name }}</span>
+    {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}
+    <span class="chips">{% for a in row.apps %}<span class="status status-{{ a.state }}">{{ a.app.slug }}</span>{% else %}<span>No apps yet</span>{% endfor %}</span>
+  </a>
+  {% endfor %}
+</div>

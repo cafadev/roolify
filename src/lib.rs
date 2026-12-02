@@ -13,5 +13,6 @@ pub mod models;
 pub mod proxy;
 pub mod secrets;
 pub mod settings;
+pub mod status;
 pub mod tasks;
 pub mod workers;

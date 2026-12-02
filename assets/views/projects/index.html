@@ -6,14 +6,5 @@
   <div><p class="label">Overview</p><h1 class="page-title">Projects</h1></div>
   <div class="page-actions"><a class="btn btn-primary" href="/projects/new">New project</a></div>
 </header>
-<div class="grid">
-  {% for row in projects %}
-  <a class="mtile mtile--wide" href="/projects/{{ row.project.slug }}">
-    <span class="k">Project</span>
-    <span class="name">{{ row.project.name }}</span>
-    {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}
-    <span class="chips">{% for a in row.apps %}<span>{{ a.slug }}</span>{% else %}<span>No apps yet</span>{% endfor %}</span>
-  </a>
-  {% endfor %}
-</div>
+{% include "projects/_overview_tiles.html" %}
 {% endblock body %}

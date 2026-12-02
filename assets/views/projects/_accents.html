@@ -1,0 +1,16 @@
+{% for a in accents %}
+  {% if a.deploying %}
+  <a class="mtile mtile--wide mtile--run" href="/deployments/{{ a.deploying }}">
+    <span class="k">Deploy running</span>
+    <span class="v">{{ a.app.slug }} #{{ a.deploying }}</span>
+    <span class="cap">See the live log →</span>
+  </a>
+  {% endif %}
+  {% if a.state == "down" %}
+  <a class="mtile mtile--wide mtile--down" href="/apps/{{ a.app.slug }}">
+    <span class="k">Down</span>
+    <span class="v">{{ a.app.slug }}</span>
+    <span class="cap">Nothing is serving · open the app →</span>
+  </a>
+  {% endif %}
+{% endfor %}

@@ -74,6 +74,16 @@ async fn project_form_rules() {
         errs.get("slug").map(String::as_str),
         Some("default is already taken.")
     );
+    // /projects/new is the form, so no project may be called "new".
+    let errs = form("New", "new")
+        .validate(db, None)
+        .await
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(
+        errs.get("slug").map(String::as_str),
+        Some("new is reserved.")
+    );
     // Renaming a project may keep its own slug.
     assert!(form("Default", "default")
         .validate(db, Some(DEFAULT_ID))

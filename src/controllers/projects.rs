@@ -1,13 +1,19 @@
 //! Projects: folders of apps. The home of the panel.
 
+use std::sync::Arc;
+
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use sea_orm::{PaginatorTrait, QueryOrder};
 
-use crate::models::{
-    _entities::{apps, projects},
-    apps::FormErrors,
-    projects::{Model as Project, ProjectForm, DEFAULT_ID},
+use crate::{
+    engine::Engine,
+    models::{
+        _entities::{apps, projects},
+        apps::FormErrors,
+        projects::{Model as Project, ProjectForm, DEFAULT_ID},
+    },
+    status::{self, AppState},
 };
 
 async fn project_or_404(ctx: &AppContext, slug: &str) -> Result<Project> {
@@ -17,6 +23,9 @@ async fn project_or_404(ctx: &AppContext, slug: &str) -> Result<Project> {
 }
 
 /// Every project with its apps, by name.
+///
+/// # Errors
+/// Database failure.
 pub async fn with_apps(ctx: &AppContext) -> Result<Vec<(projects::Model, Vec<apps::Model>)>> {
     let list = projects::Entity::find()
         .order_by_asc(projects::Column::Name)
@@ -40,6 +49,9 @@ pub async fn with_apps(ctx: &AppContext) -> Result<Vec<(projects::Model, Vec<app
 }
 
 /// Project choices for a select, with `selected` marking one.
+///
+/// # Errors
+/// Database failure.
 pub async fn options(ctx: &AppContext, selected: i64) -> Result<Vec<serde_json::Value>> {
     let list = projects::Entity::find()
         .order_by_asc(projects::Column::Name)
@@ -49,6 +61,47 @@ pub async fn options(ctx: &AppContext, selected: i64) -> Result<Vec<serde_json::
         .into_iter()
         .map(|p| serde_json::json!({"id": p.id, "name": p.name, "selected": p.id == selected}))
         .collect())
+}
+
+/// The data behind a tile grid: the whole panel, or one project.
+async fn tiles(ctx: &AppContext, only: Option<&Project>) -> Result<serde_json::Value> {
+    let engine = ctx
+        .shared_store
+        .get::<Arc<dyn Engine>>()
+        .ok_or_else(|| Error::string("engine missing"))?;
+    let groups = with_apps(ctx).await?;
+    let here: Vec<apps::Model> = groups
+        .iter()
+        .filter(|(p, _)| only.is_none_or(|o| o.id == p.id))
+        .flat_map(|(_, a)| a.clone())
+        .collect();
+    let all: Vec<apps::Model> = groups.iter().flat_map(|(_, a)| a.clone()).collect();
+    let states = status::states(&ctx.db, engine.as_ref(), &all).await?;
+    let row = |a: &apps::Model| {
+        let s = states.get(&a.id);
+        serde_json::json!({"app": a, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying)})
+    };
+    let accents: Vec<_> = here
+        .iter()
+        .filter(|a| {
+            states
+                .get(&a.id)
+                .is_some_and(|s| s.deploying.is_some() || s.state == AppState::Down)
+        })
+        .map(row)
+        .collect();
+    let projects: Vec<_> = groups
+        .iter()
+        .map(|(p, a)| serde_json::json!({"project": p, "apps": a.iter().map(row).collect::<Vec<_>>()}))
+        .collect();
+    let summary = status::summary(&ctx.db, &states).await?;
+    Ok(serde_json::json!({
+        "accents": accents,
+        "projects": projects,
+        "apps": here.iter().map(row).collect::<Vec<_>>(),
+        "summary": summary,
+        "project": only,
+    }))
 }
 
 fn form_view(
@@ -69,12 +122,26 @@ async fn index(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<TeraView>,
 ) -> Result<Response> {
-    let list: Vec<_> = with_apps(&ctx)
-        .await?
-        .into_iter()
-        .map(|(p, a)| serde_json::json!({"project": p, "apps": a}))
-        .collect();
-    format::render().view(&v, "projects/index.html", data!({"projects": list}))
+    let data = tiles(&ctx, None).await?;
+    format::render().view(&v, "projects/index.html", data)
+}
+
+async fn index_tiles(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+) -> Result<Response> {
+    let data = tiles(&ctx, None).await?;
+    format::render().view(&v, "projects/_overview_tiles.html", data)
+}
+
+async fn project_tiles(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<TeraView>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
+    let data = tiles(&ctx, Some(&p)).await?;
+    format::render().view(&v, "projects/_project_tiles.html", data)
 }
 
 async fn new(ViewEngine(v): ViewEngine<TeraView>) -> Result<Response> {
@@ -102,30 +169,25 @@ async fn create(
     }
 }
 
-fn show_view(
-    v: &TeraView,
-    project: &Project,
-    apps: &[apps::Model],
-    form: &ProjectForm,
-    errors: &FormErrors,
-    notice: Option<&str>,
+struct ShowState<'a> {
+    form: &'a ProjectForm,
+    errors: &'a FormErrors,
+    notice: Option<&'a str>,
     status: StatusCode,
-) -> Result<Response> {
-    let html = format::render().view(
-        v,
-        "projects/show.html",
-        data!({"project": project, "apps": apps, "form": form, "errors": errors, "notice": notice}),
-    )?;
-    Ok((status, html).into_response())
 }
 
-async fn project_apps(ctx: &AppContext, id: i64) -> Result<Vec<apps::Model>> {
-    use sea_orm::{ColumnTrait, QueryFilter};
-    Ok(apps::Entity::find()
-        .filter(apps::Column::ProjectId.eq(id))
-        .order_by_asc(apps::Column::Slug)
-        .all(&ctx.db)
-        .await?)
+async fn show_view(
+    ctx: &AppContext,
+    v: &TeraView,
+    project: &Project,
+    s: ShowState<'_>,
+) -> Result<Response> {
+    let mut data = tiles(ctx, Some(project)).await?;
+    data["form"] = serde_json::to_value(s.form).map_err(Error::wrap)?;
+    data["errors"] = serde_json::to_value(s.errors).map_err(Error::wrap)?;
+    data["notice"] = serde_json::to_value(s.notice).map_err(Error::wrap)?;
+    let html = format::render().view(v, "projects/show.html", data)?;
+    Ok((s.status, html).into_response())
 }
 
 fn form_of(p: &Project) -> ProjectForm {
@@ -142,16 +204,14 @@ async fn show(
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
-    let list = project_apps(&ctx, p.id).await?;
-    show_view(
-        &v,
-        &p,
-        &list,
-        &form_of(&p),
-        &FormErrors::new(),
-        None,
-        StatusCode::OK,
-    )
+    let form = form_of(&p);
+    let state = ShowState {
+        form: &form,
+        errors: &FormErrors::new(),
+        notice: None,
+        status: StatusCode::OK,
+    };
+    show_view(&ctx, &v, &p, state).await
 }
 
 async fn update(
@@ -169,16 +229,13 @@ async fn update(
             super::navigate(&headers, &format!("/projects/{}", saved.slug))
         }
         Err(Ok(errors)) => {
-            let list = project_apps(&ctx, p.id).await?;
-            show_view(
-                &v,
-                &p,
-                &list,
-                &form,
-                &errors,
-                None,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
+            let state = ShowState {
+                form: &form,
+                errors: &errors,
+                notice: None,
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            show_view(&ctx, &v, &p, state).await
         }
         Err(Err(db)) => Err(db.into()),
     }
@@ -204,16 +261,14 @@ async fn delete(
         None
     };
     if let Some(why) = refusal {
-        let list = project_apps(&ctx, p.id).await?;
-        return show_view(
-            &v,
-            &p,
-            &list,
-            &form_of(&p),
-            &FormErrors::new(),
-            Some(why),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        );
+        let form = form_of(&p);
+        let state = ShowState {
+            form: &form,
+            errors: &FormErrors::new(),
+            notice: Some(why),
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        return show_view(&ctx, &v, &p, state).await;
     }
     projects::Entity::delete_by_id(p.id).exec(&ctx.db).await?;
     super::navigate(&headers, "/projects")
@@ -226,10 +281,12 @@ async fn root() -> Result<Response> {
 pub fn routes() -> Routes {
     Routes::new()
         .add("/", get(root))
+        .add("/tiles", get(index_tiles))
         .add("/projects", get(index))
         .add("/projects", post(create))
         .add("/projects/new", get(new))
         .add("/projects/{slug}", get(show))
         .add("/projects/{slug}", post(update))
         .add("/projects/{slug}/delete", post(delete))
+        .add("/projects/{slug}/tiles", get(project_tiles))
 }

@@ -1,0 +1,13 @@
+<div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles" hx-trigger="every 15s" hx-swap="outerHTML">
+  {% include "projects/_accents.html" %}
+  {% for a in apps %}
+  <a class="mtile" href="/apps/{{ a.app.slug }}">
+    <span class="k">App</span>
+    <span class="name">{{ a.app.slug }}</span>
+    <span class="status status-{{ a.state }}">{% if a.state == "up" %}Up{% elif a.state == "down" %}Down{% elif a.state == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span>
+    <span class="foot mono">{{ a.app.image }}</span>
+  </a>
+  {% else %}
+  <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">No apps in this project yet.</span></div>
+  {% endfor %}
+</div>

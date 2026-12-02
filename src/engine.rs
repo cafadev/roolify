@@ -43,6 +43,8 @@ pub trait Engine: Send + Sync {
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
     /// The image a container was created from, or `None` when it does not exist.
     async fn image_of(&self, name: &str) -> Result<Option<String>>;
+    /// Whether the container runs; a missing container does not.
+    async fn is_running(&self, name: &str) -> Result<bool>;
 }
 
 pub struct DockerEngine(Docker);
@@ -190,6 +192,14 @@ impl Engine for DockerEngine {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    async fn is_running(&self, name: &str) -> Result<bool> {
+        match self.0.inspect_container(name, None).await {
+            Ok(info) => Ok(info.state.and_then(|s| s.running) == Some(true)),
+            Err(e) if not_found(&e) => Ok(false),
+            Err(e) => Err(message(e)),
+        }
     }
 
     async fn image_of(&self, name: &str) -> Result<Option<String>> {

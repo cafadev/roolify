@@ -61,6 +61,8 @@ impl ProjectForm {
         }
         if let Err(e) = validate_slug(slug) {
             errors.insert("slug", e.to_string());
+        } else if slug == "new" {
+            errors.insert("slug", "new is reserved.".into());
         } else if let Some(other) = Model::find_by_slug(db, slug).await.map_err(Err)? {
             if Some(other.id) != exclude_id {
                 errors.insert("slug", format!("{slug} is already taken."));

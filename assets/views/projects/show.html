@@ -11,17 +11,7 @@
   <div class="page-actions"><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new">New app</a></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
-<div class="grid">
-  {% for a in apps %}
-  <a class="mtile" href="/apps/{{ a.slug }}">
-    <span class="k">App</span>
-    <span class="name">{{ a.slug }}</span>
-    <span class="foot mono">{{ a.image }}</span>
-  </a>
-  {% else %}
-  <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">No apps in this project yet.</span></div>
-  {% endfor %}
-</div>
+{% include "projects/_project_tiles.html" %}
 <div class="grid">
   <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}" hx-post="/projects/{{ project.slug }}" hx-target="main" hx-select="main" hx-swap="outerHTML">
     <span class="k">Edit project</span>
