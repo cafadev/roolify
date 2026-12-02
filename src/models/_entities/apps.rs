@@ -18,6 +18,7 @@ pub struct Model {
     pub domain: Option<String>,
     pub health_path: Option<String>,
     pub current_deployment_id: Option<i64>,
+    pub project_id: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

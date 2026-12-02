@@ -4,4 +4,5 @@ pub use super::apps::Entity as Apps;
 pub use super::deployment_logs::Entity as DeploymentLogs;
 pub use super::deployments::Entity as Deployments;
 pub use super::env_vars::Entity as EnvVars;
+pub use super::projects::Entity as Projects;
 pub use super::users::Entity as Users;

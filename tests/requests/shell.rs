@@ -11,7 +11,10 @@ async fn side_menu_marks_the_active_section() {
         signed_in(&mut server, &ctx).await;
         let page = server.get("/apps").await.text();
         assert!(page.contains("class=\"side\""), "no side menu");
-        assert!(page.contains("aria-current=\"page\" href=\"/projects\""), "Projects not active");
+        assert!(
+            page.contains("aria-current=\"page\" href=\"/projects\""),
+            "Projects not active"
+        );
         assert!(page.contains("/static/vendor/evoheim-1.1.0.css"));
         assert!(page.contains("data-theme=\"dark\""));
         let login = server.get("/login").await.text();

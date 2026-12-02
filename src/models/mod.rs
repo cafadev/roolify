@@ -13,3 +13,4 @@ pub mod users;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct FieldError(pub &'static str);
+pub mod projects;
