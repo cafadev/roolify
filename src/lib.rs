@@ -4,6 +4,7 @@ pub mod data;
 pub mod initializers;
 pub mod listen;
 pub mod models;
+pub mod secrets;
 pub mod settings;
 pub mod tasks;
 pub mod workers;

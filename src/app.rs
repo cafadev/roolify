@@ -59,6 +59,17 @@ impl Hooks for App {
         Ok(())
     }
 
+    /// Load the secret key before anything can read or write env values, so a
+    /// bad key file stops the boot instead of failing the first deploy.
+    async fn after_context(ctx: AppContext) -> Result<AppContext> {
+        let settings = crate::settings::Settings::from_ctx(&ctx)?;
+        let key = crate::secrets::SecretKey::load_or_create(&settings.data_dir.join("secret.key"))
+            .map_err(|e| loco_rs::Error::string(&e.to_string()))?;
+        ctx.shared_store.insert(key);
+        ctx.shared_store.insert(settings);
+        Ok(ctx)
+    }
+
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
         Ok(vec![Box::new(
             initializers::view_engine::ViewEngineInitializer,
