@@ -464,6 +464,34 @@ async fn a_git_app_needs_a_repository() {
             ))
             .await;
         assert!(bad.text().contains("Repository is required."));
+        for (url, branch, msg) in [
+            (
+                "https://me:ghp_token@github.com/acme/web.git",
+                "main",
+                "Use a deploy key",
+            ),
+            ("https://github.com/acme/web.git", "-x", "Use a branch name"),
+            (
+                "https://github.com/acme/web.git",
+                "a..b",
+                "Use a branch name",
+            ),
+        ] {
+            let res = server
+                .post("/apps")
+                .form(&with_token(
+                    &t,
+                    &[
+                        ("slug", "web"),
+                        ("source", "git"),
+                        ("git_url", url),
+                        ("git_branch", branch),
+                        ("port", "3000"),
+                    ],
+                ))
+                .await;
+            assert!(res.text().contains(msg), "{url} {branch}");
+        }
         server
             .post("/apps")
             .form(&with_token(
@@ -570,8 +598,10 @@ async fn git_app(ctx: &AppContext) -> apps::Model {
     .unwrap()
 }
 
+const SHA: &str = "c0ffee1234c0ffee1234c0ffee1234c0ffee1234";
+
 fn push(branch: &str) -> Vec<u8> {
-    serde_json::json!({"ref": format!("refs/heads/{branch}"), "after": "c0ffee1234"})
+    serde_json::json!({"ref": format!("refs/heads/{branch}"), "after": SHA})
         .to_string()
         .into_bytes()
 }
@@ -603,7 +633,7 @@ async fn a_signed_push_deploys_the_pushed_commit() {
         assert_eq!(d.len(), 1);
         assert_eq!(
             (d[0].source.as_str(), d[0].commit_sha.as_deref()),
-            ("git", Some("c0ffee1234"))
+            ("git", Some(SHA))
         );
     })
     .await;
@@ -638,6 +668,18 @@ async fn webhooks_refuse_bad_signatures_and_ignore_other_branches() {
         let res = req.await;
         assert_eq!(res.status_code(), 202);
         assert!(res.text().contains("ignored"));
+        assert!(deploys(&ctx).await.is_empty());
+
+        // A commit must look like a commit: never a git option.
+        let evil =
+            serde_json::json!({"ref": "refs/heads/main", "after": "--upload-pack=touch /tmp/x"})
+                .to_string();
+        let res = server
+            .post("/hooks/web")
+            .add_header("X-Gitlab-Token", "s3cret")
+            .bytes(evil.into_bytes().into())
+            .await;
+        assert_eq!(res.status_code(), 400);
         assert!(deploys(&ctx).await.is_empty());
 
         // GitLab sends the secret itself.

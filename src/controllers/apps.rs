@@ -418,7 +418,7 @@ async fn rotate_secret(
     }
     let secret = git_credentials(&ctx, &app, true).await?;
     let app = app_or_404(&ctx, &slug).await?;
-    settings_view(
+    let mut res = settings_view(
         &ctx,
         &v,
         &app,
@@ -427,7 +427,13 @@ async fn rotate_secret(
         StatusCode::OK,
         secret.as_deref(),
     )
-    .await
+    .await?;
+    // The page carries the secret: keep it out of every cache.
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
 }
 
 /// Keys and update times only: the values never leave the server.

@@ -74,8 +74,20 @@ async fn push(
             serde_json::json!({"error": "not a push payload"}),
         ));
     };
+    // The commit ends up in git's argv: only a full hex object id passes.
+    let hex = (40..=64).contains(&push.after.len())
+        && push
+            .after
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    if !hex {
+        return Ok(answer(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({"error": "after is not a commit id"}),
+        ));
+    }
     let branch = app.git_branch.as_deref().unwrap_or("main");
-    let deleted = push.after.is_empty() || push.after.bytes().all(|b| b == b'0');
+    let deleted = push.after.bytes().all(|b| b == b'0');
     if push.git_ref != format!("refs/heads/{branch}") || deleted {
         return Ok(answer(
             StatusCode::ACCEPTED,

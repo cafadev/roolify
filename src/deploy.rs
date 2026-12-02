@@ -78,6 +78,9 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         .await?
         .ok_or(Error::NotFound)?;
     let git = app.git_url.is_some();
+    // Row and tag land together: a crash in between must not leave a git
+    // deployment without its image tag.
+    let txn = ctx.db.begin().await?;
     let mut d = deployments::ActiveModel {
         app_id: Set(app.id),
         status: Set(Status::Queued.as_str().into()),
@@ -86,14 +89,15 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         commit_sha: Set(commit),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert(&txn)
     .await?;
     if git {
         // The tag names the deployment, so each build is its own image.
         let mut row: deployments::ActiveModel = d.into();
         row.image = Set(format!("roolify/{}:{}", app.slug, row.id.as_ref()));
-        d = row.update(&ctx.db).await?;
+        d = row.update(&txn).await?;
     }
+    txn.commit().await?;
     queue(ctx, d.id).await
 }
 

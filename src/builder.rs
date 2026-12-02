@@ -1,7 +1,7 @@
 //! Clone and build an app from Git. The real builder shells out to the
 //! tools the host already has: git, ssh-keygen, railpack and docker.
 
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Stdio};
+use std::{path::Path, process::Stdio};
 
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
@@ -89,6 +89,11 @@ async fn pump<R: tokio::io::AsyncRead + Unpin>(
 
 fn quiet(_: String) {}
 
+/// `s` as one POSIX shell word.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// The real builder.
 pub struct CliBuilder {
     /// Where SSH remembers host keys it accepted on first use.
@@ -136,12 +141,21 @@ impl Builder for CliBuilder {
         let mut ssh = None;
         if let Some(key) = key {
             let file = work.join("deploy_key");
-            tokio::fs::write(&file, key).await?;
-            tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).await?;
+            let _ = tokio::fs::remove_file(&file).await;
+            // Created 0600, never readable by others even for a moment.
+            let mut f = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&file)
+                .await?;
+            tokio::io::AsyncWriteExt::write_all(&mut f, key.as_bytes()).await?;
+            drop(f);
+            // git runs this through a shell: quote the paths.
             ssh = Some(format!(
                 "ssh -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={}",
-                file.display(),
-                self.known_hosts.display()
+                shell_quote(&file.display().to_string()),
+                shell_quote(&self.known_hosts.display().to_string())
             ));
         }
         let git = |args: &[&str]| {
@@ -169,7 +183,7 @@ impl Builder for CliBuilder {
         .await?;
         if let Some(sha) = commit {
             run(
-                &mut git(&["-C", &src_s, "fetch", "--depth", "1", "origin", sha]),
+                &mut git(&["-C", &src_s, "fetch", "--depth", "1", "origin", "--", sha]),
                 on_line,
             )
             .await?;

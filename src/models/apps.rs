@@ -111,8 +111,8 @@ impl AppForm {
                 errors.insert("git_url", e.to_string());
             }
             let branch = opt(&self.git_branch).unwrap_or_else(|| "main".into());
-            if branch.chars().any(char::is_whitespace) {
-                errors.insert("git_branch", "Branch must not contain spaces.".into());
+            if let Err(e) = validate_branch(&branch) {
+                errors.insert("git_branch", e.to_string());
             }
             row.image = Set(String::new());
             row.git_url = Set(Some(url.to_string()));
@@ -271,6 +271,18 @@ pub fn validate_domain(domain: &str) -> Result<(), FieldError> {
 /// # Errors
 /// When `url` is not an SSH (`git@host:org/repo`, `ssh://`) or HTTPS URL.
 pub fn validate_git_url(url: &str) -> Result<(), FieldError> {
+    // A token in the URL would be stored and logged in clear.
+    if let Some(rest) = url.strip_prefix("https://") {
+        if rest
+            .split('/')
+            .next()
+            .is_some_and(|host| host.contains('@'))
+        {
+            return Err(FieldError(
+                "Use a deploy key over SSH instead of a token in the URL.",
+            ));
+        }
+    }
     let shaped = (url.starts_with("git@") && url.contains(':'))
         || url.starts_with("ssh://")
         || url.starts_with("https://");
@@ -280,6 +292,23 @@ pub fn validate_git_url(url: &str) -> Result<(), FieldError> {
         Err(FieldError(
             "Use an SSH URL like git@github.com:acme/web.git or an HTTPS URL.",
         ))
+    }
+}
+
+/// # Errors
+/// When `branch` is not a plain branch name git would take as one.
+pub fn validate_branch(branch: &str) -> Result<(), FieldError> {
+    let bad = branch.starts_with('-')
+        || branch.contains("..")
+        || branch.ends_with('/')
+        || branch.ends_with(".lock")
+        || branch
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c));
+    if bad {
+        Err(FieldError("Use a branch name like main or release/1.2."))
+    } else {
+        Ok(())
     }
 }
 
