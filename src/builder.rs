@@ -17,9 +17,47 @@ pub const RAILPACK_FRONTEND: &str = "ghcr.io/railwayapp/railpack-frontend:v0.43.
 pub const BUILDKIT: &str = "roolify";
 
 /// Built images kept per app, so a rollback needs no rebuild.
-/// The most build cache kept on disk. The $4 droplet has 10 GiB in all, and
-/// the OS, Docker, swap and images already take most of it.
-pub const CACHE_CAP: &str = "1gb";
+/// Below this much free disk after a build, the whole build cache goes. A
+/// $4 droplet (10 GB) has about 3 GiB free and a Node build needs 2.6 GiB.
+const SMALL_DISK: u64 = 6 * 1024 * 1024 * 1024;
+
+/// `buildx prune` arguments for `free` bytes left on Docker's disk: keep a
+/// 2 GB cache where there is room, none where there is not. (`--keep-storage`
+/// now means reserved space, a floor, and trims nothing.)
+#[must_use]
+pub fn cache_trim_args(free: u64) -> Vec<&'static str> {
+    if free < SMALL_DISK {
+        vec!["--all"]
+    } else {
+        vec!["--max-used-space", "2gb"]
+    }
+}
+
+/// Whether `docker info --format '{{json .DriverStatus}}'` shows the
+/// containerd image store, whose built-in builder runs Railpack's merge ops.
+#[must_use]
+pub fn containerd_store(driver_status: &str) -> bool {
+    driver_status.contains("io.containerd.snapshotter")
+}
+
+/// Free bytes where Docker keeps its data, or 0 when unknown (trim it all).
+fn docker_free() -> u64 {
+    ["/var/lib/docker", "/"]
+        .iter()
+        .find_map(|p| rustix::fs::statvfs(*p).ok())
+        .map_or(0, |s| s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+/// Trim `builder`'s cache, after a build that worked or failed alike.
+async fn trim_cache(builder: Option<&str>) {
+    let mut cmd = Command::new("docker");
+    match builder {
+        Some(b) => cmd.args(["buildx", "prune", "--builder", b, "-f"]),
+        None => cmd.args(["builder", "prune", "-f"]),
+    };
+    cmd.args(cache_trim_args(docker_free()));
+    let _ = run(&mut cmd, &quiet).await;
+}
 
 pub const KEEP_IMAGES: usize = 3;
 
@@ -42,7 +80,7 @@ pub trait Builder: Send + Sync {
     ) -> Result<String>;
     /// Build `work/src` into the image `tag`, labelled with the app.
     async fn build(&self, work: &Path, tag: &str, slug: &str, on_line: OnLine<'_>) -> Result<()>;
-    /// Remove the app's built images except `keep`, and trim the build cache.
+    /// Remove the app's built images except `keep`. Builds trim their cache.
     async fn prune(&self, slug: &str, keep: &[String]) -> Result<Vec<String>>;
 }
 
@@ -218,14 +256,15 @@ impl Builder for CliBuilder {
         let label = format!("roolify.app={slug}");
         if src.join("Dockerfile").exists() {
             on_line("Dockerfile found: docker build".into());
-            run(
+            let built = run(
                 Command::new("docker")
                     .args(["build", "--progress", "plain", "-t", tag, "--label", &label])
                     .arg(&src),
                 on_line,
             )
-            .await?;
-            return Ok(());
+            .await;
+            trim_cache(None).await;
+            return built.map(|_| ());
         }
         on_line("No Dockerfile: railpack".into());
         let plan = src.join("railpack-plan.json");
@@ -238,57 +277,63 @@ impl Builder for CliBuilder {
             on_line,
         )
         .await?;
-        // Railpack's plans need BuildKit's merge op, which Docker's
-        // built-in builder lacks unless the daemon uses the containerd
-        // image store: build on a BuildKit container instead.
-        if run(
-            Command::new("docker").args(["buildx", "inspect", BUILDKIT]),
+        // Railpack's plans need BuildKit's merge op. Docker's built-in
+        // builder has it with the containerd image store (Docker 29's
+        // default): build there, with no second copy of the layers. Older
+        // daemons get a BuildKit container, stopped between builds.
+        let info = run(
+            Command::new("docker").args(["info", "--format", "{{json .DriverStatus}}"]),
             &quiet,
         )
         .await
-        .is_err()
-        {
-            run(
-                Command::new("docker").args([
-                    "buildx",
-                    "create",
-                    "--name",
-                    BUILDKIT,
-                    "--driver",
-                    "docker-container",
-                ]),
-                on_line,
+        .unwrap_or_default()
+        .join("");
+        let builder = if containerd_store(&info) {
+            None
+        } else {
+            if run(
+                Command::new("docker").args(["buildx", "inspect", BUILDKIT]),
+                &quiet,
             )
-            .await?;
+            .await
+            .is_err()
+            {
+                run(
+                    Command::new("docker").args([
+                        "buildx",
+                        "create",
+                        "--name",
+                        BUILDKIT,
+                        "--driver",
+                        "docker-container",
+                    ]),
+                    on_line,
+                )
+                .await?;
+            }
+            Some(BUILDKIT)
+        };
+        let mut cmd = Command::new("docker");
+        cmd.args(["buildx", "build", "--progress", "plain", "--load"]);
+        if let Some(b) = builder {
+            cmd.args(["--builder", b]);
         }
-        let built = run(
-            Command::new("docker")
-                .args([
-                    "buildx",
-                    "build",
-                    "--builder",
-                    BUILDKIT,
-                    "--progress",
-                    "plain",
-                    "--load",
-                ])
-                .args([
-                    "--build-arg",
-                    &format!("BUILDKIT_SYNTAX={RAILPACK_FRONTEND}"),
-                ])
-                .args(["-t", tag, "--label", &label, "-f"])
-                .arg(&plan)
-                .arg(&src),
-            on_line,
-        )
-        .await;
-        // The BuildKit container holds memory the apps need: stop it
-        // between builds. Its cache survives on its volume.
-        let _ = run(
-            Command::new("docker").args(["buildx", "stop", BUILDKIT]),
-            &quiet,
-        )
-        .await;
+        cmd.args([
+            "--build-arg",
+            &format!("BUILDKIT_SYNTAX={RAILPACK_FRONTEND}"),
+        ])
+        .args(["-t", tag, "--label", &label, "-f"])
+        .arg(&plan)
+        .arg(&src);
+        let built = run(&mut cmd, on_line).await;
+        // Trim while the builder still runs (a stopped one answers "driver
+        // not running" and keeps everything), whether the build worked or
+        // not: a failed Node build left 2.6 GB behind on a $4 droplet.
+        trim_cache(builder).await;
+        if let Some(b) = builder {
+            // The BuildKit container holds memory the apps need.
+            let _ = run(Command::new("docker").args(["buildx", "stop", b]), &quiet).await;
+        }
         built.map(|_| ())
     }
 
@@ -313,45 +358,6 @@ impl Builder for CliBuilder {
             {
                 removed.push(image);
             }
-        }
-        // --max-used-space caps the cache; the old --keep-storage now means
-        // reserved space, a floor, and trims nothing.
-        run(
-            Command::new("docker").args(["builder", "prune", "-f", "--max-used-space", CACHE_CAP]),
-            &quiet,
-        )
-        .await?;
-        // Railpack's cache lives on its own builder, stopped between builds;
-        // a stopped builder answers "driver not running" and keeps it all.
-        // On a $4 droplet one Node build left 2.6 GB there and the disk at 97 %.
-        // --max-used-space 1gb freed nothing there (buildx counted 795 MB of
-        // a 2 GB overlay), so it all goes: the next build pulls its layers
-        // again. ponytail: drop everything; keep a cache when disks allow it.
-        if run(
-            Command::new("docker").args(["buildx", "inspect", "--bootstrap", BUILDKIT]),
-            &quiet,
-        )
-        .await
-        .is_ok()
-        {
-            let pruned = run(
-                Command::new("docker").args([
-                    "buildx",
-                    "prune",
-                    "--builder",
-                    BUILDKIT,
-                    "-f",
-                    "--all",
-                ]),
-                &quiet,
-            )
-            .await;
-            let _ = run(
-                Command::new("docker").args(["buildx", "stop", BUILDKIT]),
-                &quiet,
-            )
-            .await;
-            pruned?;
         }
         Ok(removed)
     }

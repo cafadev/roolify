@@ -21,7 +21,8 @@ The script:
 
 1. Installs Docker (with the compose and buildx plugins), git, minisign and
    [railpack](https://github.com/railwayapp/railpack).
-2. Adds a 2 GiB swap file when the server has less than 2 GiB of RAM and no swap.
+2. Adds a swap file when the server has less than 2 GiB of RAM and no swap:
+   1 GiB on a disk under 20 GiB, 2 GiB otherwise.
 3. Downloads the release tarball and checks its minisign signature before
    using anything in it.
 4. Installs the binary to `/usr/local/bin/roolify`, the config to

@@ -91,3 +91,24 @@ async fn makes_an_ed25519_deploy_key() {
     assert!(private.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
     assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" roolify-web"));
 }
+
+#[test]
+fn the_containerd_image_store_is_detected_from_docker_info() {
+    use roolify::builder::containerd_store;
+    assert!(containerd_store(
+        r#"[["driver-type","io.containerd.snapshotter.v1"]]"#
+    ));
+    assert!(!containerd_store(
+        r#"[["Backing Filesystem","btrfs"],["Supports d_type","true"]]"#
+    ));
+    assert!(!containerd_store(""));
+}
+
+#[test]
+fn a_small_free_disk_drops_the_whole_build_cache() {
+    use roolify::builder::cache_trim_args;
+    let gib = 1024 * 1024 * 1024;
+    // A $4 droplet had 3 GiB free before a Node build that needed 2.6 GiB.
+    assert_eq!(cache_trim_args(3 * gib), ["--all"]);
+    assert_eq!(cache_trim_args(20 * gib), ["--max-used-space", "2gb"]);
+}

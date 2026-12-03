@@ -3,8 +3,8 @@
 #
 #   curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash
 #
-# It installs Docker (with compose and buildx), git and railpack, adds 2 GiB
-# of swap below 2 GiB of RAM, verifies the release signature, writes the
+# It installs Docker (with compose and buildx), git and railpack, adds swap
+# below 2 GiB of RAM (1 GiB on a disk under 20 GiB, else 2), verifies the release signature, writes the
 # systemd units and asks in the terminal for the admin and an optional panel
 # domain. Running it again keeps the data, the secrets and the admin, and
 # installs the release again.
@@ -75,13 +75,18 @@ systemctl enable --now docker >/dev/null
 apt-get clean
 
 mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+# Swap lives on the same disk as builds: 1 GiB on a disk under 20 GiB (the
+# $4 droplet has 10), 2 GiB otherwise.
+disk_gib=$(df --output=size -BG / | tail -1 | tr -dc 0-9)
+swap_gib=2
+[ "$disk_gib" -lt 20 ] && swap_gib=1
 if [ "$mem_kib" -lt $((2 * 1024 * 1024)) ] && [ -z "$(swapon --show --noheadings)" ]; then
-  say "Adding 2 GiB of swap"
+  say "Adding $swap_gib GiB of swap"
   if ! swapon /swapfile 2>/dev/null; then
     # A file left half made by an earlier run, or none yet. fallocate is not
     # supported on every file system; dd always is.
     rm -f /swapfile
-    fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+    fallocate -l "${swap_gib}G" /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=$((swap_gib * 1024)) status=none
     chmod 600 /swapfile
     mkswap /swapfile >/dev/null
     swapon /swapfile
