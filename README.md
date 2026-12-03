@@ -1,58 +1,263 @@
-# Welcome to Loco :train:
+# Roolify
 
-[Loco](https://loco.rs) is a web and API framework running on Rust.
+Roolify is a self-hosted PaaS that runs on a $4 server next to the apps it
+deploys. It covers the features most people use from Coolify and Dokploy:
+Git and image deploys, Docker Compose, databases, domains with HTTPS, backups
+and alerts. The panel is a single Rust binary with SQLite, so it leaves most
+of a 512 MiB server to your apps. Open source under Apache-2.0.
 
-This is the **SaaS starter** which includes a `User` model and authentication based on JWT.
-It also include configuration sections that help you pick either a frontend or a server-side template set up for your fullstack server.
+## Install
 
-
-## Quick Start
-
-```sh
-cargo loco start
-```
+On a fresh server, as root:
 
 ```sh
-$ cargo loco start
-Finished dev [unoptimized + debuginfo] target(s) in 21.63s
-    Running `target/debug/myapp start`
-
-    :
-    :
-    :
-
-controller/app_routes.rs:203: [Middleware] Adding log trace id
-
-                      ▄     ▀
-                                 ▀  ▄
-                  ▄       ▀     ▄  ▄ ▄▀
-                                    ▄ ▀▄▄
-                        ▄     ▀    ▀  ▀▄▀█▄
-                                          ▀█▄
-▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄   ▄▄▄▄▄▄▄▄▄▄▄ ▄▄▄▄▄▄▄▄▄ ▀▀█
- ██████  █████   ███ █████   ███ █████   ███ ▀█
- ██████  █████   ███ █████   ▀▀▀ █████   ███ ▄█▄
- ██████  █████   ███ █████       █████   ███ ████▄
- ██████  █████   ███ █████   ▄▄▄ █████   ███ █████
- ██████  █████   ███  ████   ███ █████   ███ ████▀
-   ▀▀▀██▄ ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀ ██▀
-       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                https://loco.rs
-
-environment: development
-   database: automigrate
-     logger: debug
-compilation: debug
-      modes: server
-
-listening on http://localhost:5150
+curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash
 ```
 
-## Full Stack Serving
+Supported systems: Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on x86_64 or
+aarch64.
 
-You can check your [configuration](config/development.yaml) to pick either frontend setup or server-side rendered template, and activate the relevant configuration sections.
+The script:
 
+1. Installs Docker (with the compose and buildx plugins), git, minisign and
+   [railpack](https://github.com/railwayapp/railpack).
+2. Adds a 2 GiB swap file when the server has less than 2 GiB of RAM and no swap.
+3. Downloads the release tarball and checks its minisign signature before
+   using anything in it.
+4. Installs the binary to `/usr/local/bin/roolify`, the config to
+   `/etc/roolify/config/`, and the data directory at `/var/lib/roolify`.
+5. Writes `/etc/roolify/roolify.env` (mode 0600) with a generated session
+   secret, and the `roolify.service` systemd unit.
+6. Creates the admin and starts the panel.
 
-## Getting help
+It asks in the terminal for:
 
-Check out [a quick tour](https://loco.rs/docs/tutorials/the-tour/) or [build your first app](https://loco.rs/docs/tutorials/your-first-app/).
+- the panel domain, pointed at the server (leave it empty to use the IP);
+- an email for Let's Encrypt notices, if you gave a domain;
+- the admin email and password (at least 12 characters). The password is
+  asked in the terminal, never over the web.
+
+Without a domain, the panel answers at `http://<ip-with-dashes>.sslip.io`.
+
+On the first install the script prints a **recovery key** once. Store it
+offline: together with an S3 backup, it is what restores the panel on a new
+server.
+
+Running the script again keeps the data, the secrets and the admin, and
+installs the release again.
+
+### Unattended install
+
+Set these variables to skip the questions or change the source:
+
+| Variable | Meaning |
+| --- | --- |
+| `ROOLIFY_ADMIN_EMAIL` | Admin email |
+| `ROOLIFY_ADMIN_PASSWORD` | Admin password |
+| `ROOLIFY_PANEL_DOMAIN` | Panel domain; set it empty to use the IP |
+| `ROOLIFY_ACME_EMAIL` | Email for Let's Encrypt |
+| `ROOLIFY_VERSION` | A release tag (default: the latest) |
+| `ROOLIFY_REPO` | `owner/name` to download from (default `cafadev/roolify`) |
+| `ROOLIFY_TARBALL` | A local release tarball, with its `.minisig` beside it |
+| `ROOLIFY_PUBLIC_IP` | The server's IPv4, if the script cannot find it |
+
+## Features
+
+- **Git deploys.** Clone and build with railpack, on push through a webhook
+  (GitHub, GitLab, Gitea, Forgejo). Private repos use a per-app deploy key.
+- **Image deploys.** Pull and run any Docker image.
+- **Docker Compose.** Deploy your own compose file; every service joins the
+  `roolify` network as `<app>-<service>`.
+- **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume
+  and generated credentials.
+- **Service catalog.** Coolify's 359 compose templates, installed as Compose
+  apps with generated secrets.
+- **Domains and HTTPS.** Caddy routes each app and gets certificates from
+  Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
+- **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
+  back in the panel.
+- **Zero-downtime deploys and rollback.** The previous version serves until
+  the new one passes its health check. The last 3 images are kept for rollback.
+- **Metrics and alerts.** CPU, RAM and disk for the host and each app,
+  sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes.
+- **Notifications.** Deploys, alerts and failed backups by email (SMTP),
+  webhook, Discord, Telegram or Slack.
+- **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
+  dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
+  the panel database. Apps restore from the panel; the panel itself restores
+  with a CLI task (see below).
+- **Self-update.** From Settings > Update, with signature check and automatic
+  rollback if the new version does not start.
+- **JSON API.** List apps, trigger a deploy, read its status and logs.
+
+## Architecture
+
+The panel runs on the host as a systemd service and listens on a Unix
+socket, `/run/roolify/web.sock`. Caddy runs in a container on the `roolify`
+Docker network and is the only thing listening on ports 80 and 443. The panel
+rebuilds Caddy's whole config from the database and loads it through Caddy's
+admin API on another Unix socket, `/run/roolify/caddy-admin.sock`, which only
+the host can reach. Apps run as containers on the same network. State lives
+in SQLite under `/var/lib/roolify`, and the job queue is SQLite too.
+
+```
+            :80 / :443
+                |
+   +------------v------------+        +-----------------------------+
+   | Caddy (container)       |<-------| roolify panel (systemd)     |
+   | admin: caddy-admin.sock |  JSON  | web.sock, SQLite, workers   |
+   +------------+------------+ config | /var/lib/roolify            |
+                |                     +--------------+--------------+
+                | roolify network                    | docker CLI / API
+   +------------v-----------------------------------v-+
+   | app containers, databases, compose services      |
+   +--------------------------------------------------+
+```
+
+## Resource use
+
+Measured on a DigitalOcean $4 droplet (512 MiB RAM, 1 vCPU, 10 GiB disk,
+Ubuntu 24.04):
+
+| What | Result |
+| --- | --- |
+| Install | 96 s |
+| Deploy an image app | 2 s |
+| Build and deploy a Node app from Git (railpack) | about 3.5 min |
+| Panel memory (RSS) | about 12 to 28 MiB |
+| Caddy memory | about 9 to 24 MiB |
+
+Git builds use the swap file. If you build from Git often, the $6 droplet
+(1 GiB) is the better fit.
+
+CI enforces a RAM gate (`scripts/ram-gate.sh`): with five apps registered,
+the panel must idle within 40 MiB and Caddy within 24 MiB.
+
+## Updating
+
+Open Settings > Update in the panel. Roolify reads the latest release,
+verifies its minisign signature against the key embedded in the binary,
+snapshots `roolify.db`, keeps the current binary and config as `.prev`,
+swaps in the new ones and restarts. If the new version fails to start, the
+`roolify-rollback.service` unit puts the previous binary, config and
+database back. Self-update only runs under the systemd unit that
+`install.sh` writes.
+
+## Backups and restoring the panel
+
+Add an S3-compatible bucket in Settings, then set a schedule or run a backup
+now, for the panel and for each app with data. A backup is a folder in the
+bucket, `roolify/<app>/<id>/`.
+
+To move the panel to a new server:
+
+1. Install Roolify on the new server with `install.sh`.
+2. Stop the panel and load its environment:
+
+   ```sh
+   systemctl stop roolify
+   set -a; . /etc/roolify/roolify.env; set +a
+   ```
+
+3. Restore from the bucket. The secrets come from the environment so they
+   stay out of the process list and shell history:
+
+   ```sh
+   export ROOLIFY_S3_SECRET='<bucket secret key>'
+   export ROOLIFY_RECOVERY_KEY='<recovery key from install>'
+   cd /var/lib/roolify
+   roolify -e production task restore_panel \
+     endpoint:https://s3.example.com region:us-east-1 bucket:my-bucket \
+     access_key:<key id> [from:<backup id>] [force:true]
+   ```
+
+   `region` defaults to `us-east-1`. Without `from`, the newest panel backup
+   is used. `force:true` is needed only if the new panel already has apps,
+   tokens or a bucket. The replaced `roolify.db` and `secret.key` are kept
+   beside the new ones with an `.old` suffix.
+
+4. Start it again: `systemctl start roolify`.
+
+## API
+
+Create a token in Settings > API. The token is shown once and can be
+revoked. Every call sends it as `Authorization: Bearer <token>`.
+
+| Method | Path | Does |
+| --- | --- | --- |
+| `GET` | `/api/apps` | List apps: slug, kind, domain, current deployment |
+| `POST` | `/api/apps/{slug}/deploy` | Queue a deploy; answers `202` with its id and URL |
+| `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
+
+```sh
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/apps/blog/deploy
+# {"deployment":{"id":42,"url":"/api/deployments/42"}}
+
+curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/deployments/42
+```
+
+## Development
+
+Roolify is a [Loco](https://loco.rs) app. Read `AGENTS.md` and
+`.claude/skills/loco/` before changing code.
+
+Prerequisites: a stable Rust toolchain, and Docker for the integration tests.
+
+Before you push, run the same gates as CI:
+
+```sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Tests that need Docker are `#[ignore]`d. On Linux, as root (they create
+`/run/roolify` and bind Caddy to ports 80 and 443):
+
+```sh
+sudo -E env "PATH=$PATH" cargo test --test engine_docker --test e2e -- --ignored --test-threads=1
+```
+
+The catalog smoke test starts a tested template, checks it answers HTTP and
+stays under 150 MiB. CI runs it for the 15 templates in `TESTED`
+(`src/catalog.rs`):
+
+```sh
+SMOKE=uptime-kuma cargo test --test smoke_templates -- --ignored --nocapture
+```
+
+To run the whole stack (panel, Caddy and apps) on a Docker host the way
+production runs it, including Docker Desktop on macOS:
+
+```sh
+scripts/dev-stack.sh up
+ROOLIFY_ADMIN_PASSWORD=... scripts/dev-stack.sh admin you@example.com
+# open http://127-0-0-1.sslip.io
+scripts/dev-stack.sh logs
+scripts/dev-stack.sh down
+```
+
+## Releasing
+
+1. Bump `version` in `Cargo.toml`.
+2. Push a tag `vX.Y.Z` that matches it. The release workflow fails if they
+   differ.
+
+The workflow builds static musl binaries for x86_64 and aarch64, packs each
+with `scripts/package-release.sh`, signs them with minisign, and publishes
+them with `install.sh` as a GitHub release. It needs the
+`MINISIGN_SECRET_KEY` repository secret. The matching public key is
+`packaging/minisign.pub`; it is also embedded in the binary and in
+`install.sh`.
+
+## Credits and license
+
+Roolify is licensed under the [Apache License 2.0](LICENSE).
+
+The service catalog bundles the compose templates and app logos from
+[Coolify](https://github.com/coollabsio/coolify) (Apache-2.0), vendored at
+the commit in `assets/catalog/COOLIFY_COMMIT`. Each logo belongs to its
+project. Roolify is built on [Loco](https://loco.rs) (Apache-2.0). See
+[NOTICE](NOTICE).
