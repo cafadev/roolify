@@ -72,6 +72,7 @@ if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1 ||
   curl -fsSL https://get.docker.com | sh >/dev/null
 fi
 systemctl enable --now docker >/dev/null
+apt-get clean
 
 mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
 if [ "$mem_kib" -lt $((2 * 1024 * 1024)) ] && [ -z "$(swapon --show --noheadings)" ]; then

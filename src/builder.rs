@@ -17,6 +17,10 @@ pub const RAILPACK_FRONTEND: &str = "ghcr.io/railwayapp/railpack-frontend:v0.43.
 pub const BUILDKIT: &str = "roolify";
 
 /// Built images kept per app, so a rollback needs no rebuild.
+/// The most build cache kept on disk. The $4 droplet has 10 GiB in all, and
+/// the OS, Docker, swap and images already take most of it.
+pub const CACHE_CAP: &str = "1gb";
+
 pub const KEEP_IMAGES: usize = 3;
 
 pub type OnLine<'a> = &'a (dyn Fn(String) + Send + Sync);
@@ -310,25 +314,45 @@ impl Builder for CliBuilder {
                 removed.push(image);
             }
         }
+        // --max-used-space caps the cache; the old --keep-storage now means
+        // reserved space, a floor, and trims nothing.
         run(
-            Command::new("docker").args(["builder", "prune", "-f", "--keep-storage", "2gb"]),
+            Command::new("docker").args(["builder", "prune", "-f", "--max-used-space", CACHE_CAP]),
             &quiet,
         )
         .await?;
-        // Railpack's cache lives on its own builder; trim it too when it exists.
-        let _ = run(
-            Command::new("docker").args([
-                "buildx",
-                "prune",
-                "--builder",
-                BUILDKIT,
-                "-f",
-                "--keep-storage",
-                "2gb",
-            ]),
+        // Railpack's cache lives on its own builder, stopped between builds;
+        // a stopped builder answers "driver not running" and keeps it all.
+        // On a $4 droplet one Node build left 2.6 GB there and the disk at 97 %.
+        // --max-used-space 1gb freed nothing there (buildx counted 795 MB of
+        // a 2 GB overlay), so it all goes: the next build pulls its layers
+        // again. ponytail: drop everything; keep a cache when disks allow it.
+        if run(
+            Command::new("docker").args(["buildx", "inspect", "--bootstrap", BUILDKIT]),
             &quiet,
         )
-        .await;
+        .await
+        .is_ok()
+        {
+            let pruned = run(
+                Command::new("docker").args([
+                    "buildx",
+                    "prune",
+                    "--builder",
+                    BUILDKIT,
+                    "-f",
+                    "--all",
+                ]),
+                &quiet,
+            )
+            .await;
+            let _ = run(
+                Command::new("docker").args(["buildx", "stop", BUILDKIT]),
+                &quiet,
+            )
+            .await;
+            pruned?;
+        }
         Ok(removed)
     }
 }
