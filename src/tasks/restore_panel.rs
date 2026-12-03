@@ -65,7 +65,16 @@ impl Task for RestorePanel {
         };
         let op = backup::operator(&target, &env("ROOLIFY_S3_SECRET")?)?;
         migration::Migrator::up(&ctx.db, None).await?;
-        let has_data = apps::Entity::find().count(&ctx.db).await? > 0;
+        // A fresh install has its admin and nothing else.
+        let has_data = apps::Entity::find().count(&ctx.db).await? > 0
+            || crate::models::_entities::backup_targets::Entity::find()
+                .count(&ctx.db)
+                .await?
+                > 0
+            || crate::models::_entities::api_tokens::Entity::find()
+                .count(&ctx.db)
+                .await?
+                > 0;
         let db_path = db_path(&ctx.config.database.uri)
             .unwrap_or_else(|| settings.data_dir.join("roolify.db"));
         let plan = PanelRestore {

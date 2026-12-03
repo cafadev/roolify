@@ -147,13 +147,22 @@ fn marker(data_dir: &Path) -> PathBuf {
     data_dir.join("updates").join("pending")
 }
 
+/// A release tarball is about 15 MiB; refuse anything far larger.
+const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
+
 async fn download(url: &str) -> Result<Vec<u8>> {
     let res = crate::http::client()?
         .get(url)
+        .timeout(std::time::Duration::from_secs(300))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| Error::string(&format!("download failed: {}", e.without_url())))?;
+    if res.content_length().is_some_and(|n| n > MAX_DOWNLOAD) {
+        return Err(Error::string(
+            "the download is larger than a release can be",
+        ));
+    }
     Ok(res
         .bytes()
         .await
@@ -201,10 +210,12 @@ pub async fn apply(
     let file = dir.join(format!("{}.tar.gz", a.tag));
     tokio::fs::write(&file, &tarball).await?;
     let out = tokio::process::Command::new("tar")
-        .arg("-xzf")
+        .args(["--no-same-owner", "-xzf"])
         .arg(&file)
         .arg("-C")
         .arg(&unpacked)
+        // Only the two files a release carries, whatever else it holds.
+        .args(["roolify", "config/production.yaml"])
         .output()
         .await?;
     if !out.status.success() {
@@ -232,18 +243,37 @@ pub async fn apply(
             tokio::fs::copy(config, prev(config)).await?;
         }
     }
+    // The marker goes first so a crash mid-swap still rolls back; a swap
+    // that fails here puts the old files back and drops it.
     tokio::fs::write(marker(&paths.data_dir), snapshot.display().to_string()).await?;
-    replace(&new_exe, &paths.exe, 0o755).await?;
     let new_config = unpacked.join("config/production.yaml");
-    if let (Some(config), true) = (&paths.config, new_config.is_file()) {
-        replace(&new_config, config, 0o644).await?;
+    let swapped = async {
+        replace(&new_exe, &paths.exe, 0o755).await?;
+        if let (Some(config), true) = (&paths.config, new_config.is_file()) {
+            replace(&new_config, config, 0o644).await?;
+        }
+        Ok::<(), Error>(())
+    }
+    .await;
+    if let Err(e) = swapped {
+        let _ = replace(&prev(&paths.exe), &paths.exe, 0o755).await;
+        if let Some(config) = &paths.config {
+            let _ = replace(&prev(config), config, 0o644).await;
+        }
+        let _ = tokio::fs::remove_file(marker(&paths.data_dir)).await;
+        return Err(e);
     }
     let _ = tokio::fs::remove_dir_all(&unpacked).await;
     let _ = tokio::fs::remove_file(&file).await;
     Ok(())
 }
 
-/// The running version booted past its migrations: the update stands.
+/// How long a new version must run before its update counts as done. A
+/// crash loop inside this window trips systemd's start limit while the
+/// marker is still there, so the rollback unit acts.
+pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// The running version booted and stayed up: the update stands.
 ///
 /// # Errors
 /// When the marker exists and cannot be removed.

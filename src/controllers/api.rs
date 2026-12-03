@@ -38,7 +38,8 @@ async fn authorized(ctx: &AppContext, headers: &HeaderMap) -> std::result::Resul
     match api_tokens::authenticate(&ctx.db, token).await {
         Ok(Some(_)) => Ok(()),
         Ok(None) => Err(refuse(StatusCode::UNAUTHORIZED, "unknown or revoked token")),
-        Err(e) => Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+        // A token revoked mid-call fails the update; either way, no DB text.
+        Err(_) => Err(refuse(StatusCode::UNAUTHORIZED, "unknown or revoked token")),
     }
 }
 

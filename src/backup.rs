@@ -639,9 +639,15 @@ pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
     for ext in ["db-wal", "db-shm"] {
         let _ = tokio::fs::remove_file(p.db_path.with_extension(ext)).await;
     }
+    // What was here stays beside it as .old, in case the key was wrong.
+    if p.db_path.exists() {
+        tokio::fs::rename(&p.db_path, p.db_path.with_extension("db.old")).await?;
+    }
     tokio::fs::rename(&staged, &p.db_path).await?;
     let key_path = p.data_dir.join("secret.key");
-    let _ = std::fs::remove_file(&key_path);
+    if key_path.exists() {
+        std::fs::rename(&key_path, p.data_dir.join("secret.key.old"))?;
+    }
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

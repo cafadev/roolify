@@ -112,8 +112,14 @@ impl Hooks for App {
             crate::proxy::sync(&ctx.db, &settings, deps.proxy.as_ref()).await?;
         }
         if settings.manage_runtime {
-            // Past migrations and boot: an update that got here stands.
-            crate::update::confirm(&settings.data_dir)?;
+            // An update stands once this version has stayed up a while.
+            let data_dir = settings.data_dir.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(crate::update::SETTLE).await;
+                if let Err(e) = crate::update::confirm(&data_dir) {
+                    tracing::warn!(error = %e, "could not confirm the update");
+                }
+            });
             crate::backup::spawn_scheduler(ctx.clone());
             crate::metrics::spawn_sampler(ctx.clone());
         }

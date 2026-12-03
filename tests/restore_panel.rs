@@ -45,6 +45,11 @@ async fn restores_the_newest_panel_backup_and_the_key() {
         std::fs::read(dir.path().join("roolify.db")).unwrap(),
         b"newest"
     );
+    // What was there stays beside it, in case the recovery key was wrong.
+    assert_eq!(
+        std::fs::read(dir.path().join("roolify.db.old")).unwrap(),
+        b"fresh"
+    );
     assert!(!dir.path().join("roolify.db-wal").exists());
     let key = dir.path().join("secret.key");
     assert_eq!(std::fs::read(&key).unwrap(), [7u8; 32]);

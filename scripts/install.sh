@@ -42,6 +42,9 @@ ask() {
   printf -v "$var" '%s' "$value"
 }
 
+# Everything runs from main, called on the last line: a download cut short
+# by the network defines a function and runs nothing.
+main() {
 [ "$(id -u)" = 0 ] || die "run it as root (sudo bash)"
 # In a subshell: os-release defines VERSION, NAME and others.
 # shellcheck disable=SC1091
@@ -60,8 +63,9 @@ esac
 
 say "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq ca-certificates curl git openssh-client minisign >/dev/null
+# </dev/null: under `curl | bash`, stdin is the rest of this script.
+apt-get update -qq </dev/null
+apt-get install -y -qq ca-certificates curl git openssh-client minisign >/dev/null </dev/null
 
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
   say "Installing Docker"
@@ -72,8 +76,15 @@ systemctl enable --now docker >/dev/null
 mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
 if [ "$mem_kib" -lt $((2 * 1024 * 1024)) ] && [ -z "$(swapon --show --noheadings)" ]; then
   say "Adding 2 GiB of swap"
-  [ -f /swapfile ] || { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null; }
-  swapon /swapfile
+  if ! swapon /swapfile 2>/dev/null; then
+    # A file left half made by an earlier run, or none yet. fallocate is not
+    # supported on every file system; dd always is.
+    rm -f /swapfile
+    fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null
+    swapon /swapfile
+  fi
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
 fi
 
@@ -106,21 +117,26 @@ fi
 # Nothing from the tarball is used before its signature checks out.
 minisign -Vq -P "$PUBKEY" -m "$tmp/$name" -x "$tmp/$name.minisig" || die "the release signature does not verify"
 mkdir -p "$tmp/x"
-tar -xzf "$tmp/$name" -C "$tmp/x"
+tar --no-same-owner -xzf "$tmp/$name" -C "$tmp/x" roolify config/production.yaml
 install -d -m 0755 "$ETC/config" "$LIB"
 install -d -m 0700 "$DATA"
 install -m 0755 "$tmp/x/roolify" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 install -m 0644 "$tmp/x/config/production.yaml" "$ETC/config/production.yaml"
 
-# No database yet means no admin yet, even if an earlier run stopped midway.
+# The admin exists once this marker does, even if an earlier run stopped
+# midway (a mistyped password leaves a database but no admin).
 first_install=false
-[ -f "$DATA/roolify.db" ] || first_install=true
+[ -f "$DATA/.admin-created" ] || first_install=true
 if [ ! -f "$ENV_FILE" ]; then
   ask ROOLIFY_PANEL_DOMAIN "Panel domain, pointed at this server (leave empty to use its IP): "
   if [ -n "${ROOLIFY_PANEL_DOMAIN:-}" ]; then
     ask ROOLIFY_ACME_EMAIL "Email for Let's Encrypt notices: "
   fi
-  ip=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+  # These go into a file systemd and this script both read: plain values only.
+  [[ "${ROOLIFY_PANEL_DOMAIN:-}" =~ ^[A-Za-z0-9.-]*$ ]] || die "the domain may hold letters, digits, dots and dashes only"
+  [[ "${ROOLIFY_ACME_EMAIL:-}" =~ ^[A-Za-z0-9._%+@-]*$ ]] || die "that email address has characters this script does not accept"
+  ip=${ROOLIFY_PUBLIC_IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')}
+  [[ "$ip" =~ ^[0-9.]+$ ]] || die "could not find this server's IPv4 address; set ROOLIFY_PUBLIC_IP"
   secret=$(head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n')
   (
     umask 077
@@ -202,11 +218,17 @@ if $first_install; then
     set +a
     cd "$DATA"
     if [ -n "${ROOLIFY_ADMIN_PASSWORD:-}" ]; then
-      ROOLIFY_ADMIN_PASSWORD=$ROOLIFY_ADMIN_PASSWORD "$BIN" -e production task create_admin "email:$ROOLIFY_ADMIN_EMAIL"
+      out=$(ROOLIFY_ADMIN_PASSWORD=$ROOLIFY_ADMIN_PASSWORD "$BIN" -e production task create_admin "email:$ROOLIFY_ADMIN_EMAIL" </dev/null 2>&1) || status=$?
     else
-      "$BIN" -e production task create_admin "email:$ROOLIFY_ADMIN_EMAIL" </dev/tty
+      out=$("$BIN" -e production task create_admin "email:$ROOLIFY_ADMIN_EMAIL" </dev/tty 2>&1) || status=$?
+    fi
+    # An install from before the marker existed already has its admin.
+    if [ "${status:-0}" != 0 ] && ! grep -q "an admin already exists" <<<"$out"; then
+      printf '%s\n' "$out" | tail -5 >&2
+      die "could not create the admin; run the script again"
     fi
   )
+  touch "$DATA/.admin-created"
 fi
 
 say "Starting Roolify"
@@ -233,3 +255,6 @@ if $first_install && [ -f "$DATA/secret.key" ]; then
   echo "  $(base64 -w0 "$DATA/secret.key")"
   echo
 fi
+}
+
+main "$@"
