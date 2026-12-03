@@ -55,8 +55,10 @@ async fn apply(
         let (ctx, v) = (ctx.clone(), v.clone());
         async move { page(&ctx, &v, Some(&msg), None, StatusCode::UNPROCESSABLE_ENTITY).await }
     };
-    // systemd sets INVOCATION_ID; only its Restart=always brings the panel back.
-    if std::env::var_os("INVOCATION_ID").is_none() {
+    // Only the unit install.sh writes brings the panel back after the exit
+    // (Restart=always) and rolls it back; it sets this. INVOCATION_ID was not
+    // enough: any systemd service has it, CI runners included.
+    if std::env::var_os("ROOLIFY_SELF_UPDATE").is_none() {
         return refuse("Self-update needs the systemd service that install.sh sets up.".into())
             .await;
     }

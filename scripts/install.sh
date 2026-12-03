@@ -198,6 +198,8 @@ StartLimitBurst=5
 
 [Service]
 EnvironmentFile=$ENV_FILE
+# This unit restarts and rolls back the panel: self-update may run.
+Environment=ROOLIFY_SELF_UPDATE=1
 WorkingDirectory=$DATA
 ExecStart=$BIN start --server-and-worker -e production
 Restart=always
