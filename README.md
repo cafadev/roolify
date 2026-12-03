@@ -163,8 +163,9 @@ To move the panel to a new server:
    stay out of the process list and shell history:
 
    ```sh
-   export ROOLIFY_S3_SECRET='<bucket secret key>'
-   export ROOLIFY_RECOVERY_KEY='<recovery key from install>'
+   read -rsp 'Bucket secret key: ' ROOLIFY_S3_SECRET; echo
+   read -rsp 'Recovery key: ' ROOLIFY_RECOVERY_KEY; echo
+   export ROOLIFY_S3_SECRET ROOLIFY_RECOVERY_KEY
    cd /var/lib/roolify
    roolify -e production task restore_panel \
      endpoint:https://s3.example.com region:us-east-1 bucket:my-bucket \
