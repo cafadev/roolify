@@ -23,7 +23,10 @@
   </fieldset>
   <div class="src src-image">{% set f = fields.image %}{% include "apps/_field.html" %}</div>
   <div class="src src-compose">{% include "apps/_compose.html" %}{% set f = fields.compose_service %}{% include "apps/_field.html" %}</div>
-  <div class="src src-git">{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}</div>
+  <div class="src src-git">
+    {% if small_host %}<p class="notice">This server is tight for building from Git. Builds need at least 1 GB of memory and 25 GB of disk. You can also build the image in CI, push it to a registry and deploy it here as a Docker image.</p>{% endif %}
+    {% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}
+  </div>
   {% set f = fields.port %}{% include "apps/_field.html" %}
   {% set f = fields.domain %}{% include "apps/_field.html" %}
   {% set f = fields.health_path %}{% include "apps/_field.html" %}

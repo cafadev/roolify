@@ -128,8 +128,67 @@ Ubuntu 24.04):
 | Panel memory (RSS) | about 12 to 28 MiB |
 | Caddy memory | about 9 to 24 MiB |
 
-Git builds use the swap file. If you build from Git often, the $6 droplet
-(1 GiB) is the better fit.
+The panel itself fits anywhere. What sizes the server is building from Git:
+a Node build needs about 2.6 GB of build cache while it runs, plus swap on
+512 MB of memory. On the 10 GB server it worked with 1.2 GB to spare.
+
+## Server size
+
+| Use | Memory | Disk |
+| --- | --- | --- |
+| Run apps, databases and Compose services; deploy Docker images | 512 MB | 10 GB |
+| Also build apps from Git (Railpack or a Dockerfile) | 1 GB | 25 GB |
+
+The installer and the "New app" page warn when the server is below the
+second row. Approximate monthly prices, Linux, on demand, US regions, as of
+December 2026. Check each provider before you buy:
+
+| Provider | 512 MB memory | 1 GB memory |
+| --- | --- | --- |
+| DigitalOcean | Basic droplet, 10 GB disk: $4 | Basic droplet, 25 GB disk: $6 |
+| AWS Lightsail | 20 GB disk: $5 ($3.50 IPv6 only) | 40 GB disk: $7 ($5 IPv6 only) |
+| Azure | B1ls: about $3.80, plus disk and public IP | B1s: about $7.60, plus disk and public IP |
+| Google Cloud | No 512 MB machine type | e2-micro: about $6.10, plus disk; one is free in us-west1, us-central1 or us-east1 |
+
+DigitalOcean and Lightsail prices include the disk, a public IPv4 address
+(except the IPv6-only Lightsail plans) and transfer. Azure and Google Cloud
+charge the disk and the public IP apart from the VM.
+
+### Build in CI, deploy the image
+
+On a 512 MB server, let CI build the image and have Roolify run it. Create
+the app as a Docker image (for example `ghcr.io/you/app:latest`), create an
+API token in Settings > API, and save it as the `ROOLIFY_TOKEN` secret:
+
+```yaml
+name: Deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          push: true
+          tags: ghcr.io/${{ github.repository }}:latest
+      - run: >
+          curl -fsS -X POST -H "Authorization: Bearer ${{ secrets.ROOLIFY_TOKEN }}"
+          https://panel.example.com/api/apps/my-app/deploy
+```
+
+Each deploy pulls the tag again. Roolify does not store registry
+credentials yet, so the image must be public.
 
 CI enforces a RAM gate (`scripts/ram-gate.sh`): with five apps registered,
 the panel must idle within 40 MiB and Caddy within 24 MiB.

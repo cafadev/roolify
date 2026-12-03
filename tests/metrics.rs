@@ -199,3 +199,13 @@ async fn prune_drops_rows_older_than_a_day() {
         .collect();
     assert_eq!(left, vec![100, 86_500]);
 }
+
+#[test]
+fn git_builds_need_1_gb_of_memory_and_20_gb_of_disk() {
+    let gib = 1024 * 1024 * 1024;
+    // The $4 droplet: 458 MiB usable, 8.7 GiB disk.
+    assert!(!metrics::fits_builds(458 * 1024 * 1024, 8 * gib + gib / 2));
+    // A 1 GB droplet reports a little under 1 GiB of memory.
+    assert!(metrics::fits_builds(957 * 1024 * 1024, 24 * gib));
+    assert!(!metrics::fits_builds(4 * gib, 9 * gib));
+}

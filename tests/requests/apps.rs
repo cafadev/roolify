@@ -335,3 +335,39 @@ fn volume_names_never_collide_across_apps() {
     use roolify::models::app_volumes::docker_name;
     assert_ne!(docker_name("web", "db-data"), docker_name("web-db", "data"));
 }
+
+#[tokio::test]
+#[serial]
+async fn the_git_source_warns_on_a_server_too_small_to_build() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("meminfo"),
+            "MemTotal: 469000 kB\nMemAvailable: 200000 kB\n",
+        )
+        .unwrap();
+        let mut s = ctx
+            .shared_store
+            .get::<roolify::settings::Settings>()
+            .unwrap();
+        s.proc_root = dir.path().into();
+        ctx.shared_store.insert(s.clone());
+        let page = server.get("/apps/new").await.text();
+        assert!(
+            page.contains("at least 1 GB of memory and 25 GB of disk"),
+            "{page}"
+        );
+
+        std::fs::write(
+            dir.path().join("meminfo"),
+            "MemTotal: 4000000 kB\nMemAvailable: 2000000 kB\n",
+        )
+        .unwrap();
+        let big_disk =
+            roolify::metrics::host_capacity(&s).map_or(0, |c| c.1) >= 20 * 1024 * 1024 * 1024;
+        let page = server.get("/apps/new").await.text();
+        assert_eq!(page.contains("at least 1 GB of memory"), !big_disk);
+    })
+    .await;
+}

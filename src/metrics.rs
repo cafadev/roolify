@@ -99,6 +99,26 @@ pub fn cgroup_dir(root: &Path, id: &str) -> Option<PathBuf> {
     .find(|p| p.is_dir())
 }
 
+/// Whether a host with `mem` bytes of memory and `disk` bytes of disk can
+/// build from Git with room to spare: 1 GB of memory (a 1 GB server shows a
+/// little less) and 20 GiB of disk. A Node build needs about 2.6 GB of cache
+/// while it runs.
+#[must_use]
+pub fn fits_builds(mem: u64, disk: u64) -> bool {
+    const MIB: u64 = 1024 * 1024;
+    mem >= 900 * MIB && disk >= 20 * 1024 * MIB
+}
+
+/// `(memory, disk)` totals in bytes for the host the panel runs on.
+#[must_use]
+pub fn host_capacity(settings: &Settings) -> Option<(u64, u64)> {
+    let mem = meminfo(&std::fs::read_to_string(settings.proc_root.join("meminfo")).ok()?)?.0;
+    let s = rustix::fs::statvfs(&settings.data_dir)
+        .or_else(|_| rustix::fs::statvfs("/"))
+        .ok()?;
+    Some((mem, s.f_blocks.saturating_mul(s.f_frsize)))
+}
+
 fn disk_pct(path: &Path) -> Option<f64> {
     let s = rustix::fs::statvfs(path).ok()?;
     let used = s.f_blocks.saturating_sub(s.f_bfree);

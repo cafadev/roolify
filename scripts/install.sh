@@ -256,6 +256,13 @@ else
   url=http://$(echo "$ROOLIFY_PUBLIC_IP" | tr . -).sslip.io
 fi
 say "Roolify is up: $url"
+if [ "$mem_kib" -lt $((900 * 1024)) ] || [ "$disk_gib" -lt 20 ]; then
+  echo
+  echo "Note: this server has $((mem_kib / 1024)) MB of memory and ${disk_gib} GB of disk. Apps,"
+  echo "databases and Compose services fit. Building from Git needs at least 1 GB of"
+  echo "memory and 25 GB of disk; on this server, build images in CI and deploy them"
+  echo "as Docker images instead (see the README)."
+fi
 if $first_install && [ -f "$DATA/secret.key" ]; then
   echo
   echo "Recovery key (shown once). Store it offline: with the S3 backup it restores the panel."

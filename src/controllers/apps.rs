@@ -124,10 +124,12 @@ async fn new_view(
     from: Option<&projects::Model>,
 ) -> Result<Response> {
     let options = super::projects::options(ctx, selected_project(form)).await?;
+    let small_host = crate::metrics::host_capacity(&settings(ctx)?)
+        .is_some_and(|(mem, disk)| !crate::metrics::fits_builds(mem, disk));
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from}),
+        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from}),
     )?;
     Ok((status, html).into_response())
 }
