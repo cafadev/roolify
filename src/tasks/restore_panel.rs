@@ -3,7 +3,8 @@
 //! its S3 backup on a new server. The bucket secret and the recovery key
 //! come from ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY, never the command
 //! line, so they stay out of the process list and shell history. Stop the
-//! panel first: `systemctl stop roolify`.
+//! panel first: `systemctl stop roolify`, then run it with the panel's
+//! environment: `set -a; . /etc/roolify/roolify.env; set +a`.
 
 use loco_rs::prelude::*;
 use migration::MigratorTrait;

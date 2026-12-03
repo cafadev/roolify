@@ -16,7 +16,7 @@
 set -euo pipefail
 
 REPO=${ROOLIFY_REPO:-cafadev/roolify}
-VERSION=${ROOLIFY_VERSION:-latest}
+RELEASE=${ROOLIFY_VERSION:-latest}
 # The release signing key; the binary embeds the same one.
 PUBKEY=RWTZip8h/zwl1W6+67qaAAIfkOb+MmFL1FgOf99cuAEqOsxZMqpRPqw8
 RAILPACK=0.43.0
@@ -35,18 +35,22 @@ die() { printf 'roolify install: %s\n' "$*" >&2; exit 1; }
 # Read an answer from the terminal, even when the script comes from a pipe.
 ask() {
   local var=$1 prompt=$2 value=""
-  if [ -n "${!var:-}" ]; then return; fi
+  # Set, even to empty, counts as answered: ROOLIFY_PANEL_DOMAIN= means none.
+  if [ -n "${!var+x}" ]; then return; fi
   [ -r /dev/tty ] || die "no terminal to ask for $var; set it in the environment"
   read -rp "$prompt" value </dev/tty
   printf -v "$var" '%s' "$value"
 }
 
 [ "$(id -u)" = 0 ] || die "run it as root (sudo bash)"
+# In a subshell: os-release defines VERSION, NAME and others.
 # shellcheck disable=SC1091
-. /etc/os-release
-case "$ID:$VERSION_ID" in
+os=$(. /etc/os-release && echo "$ID:$VERSION_ID")
+# shellcheck disable=SC1091
+pretty=$(. /etc/os-release && echo "$PRETTY_NAME")
+case "$os" in
   ubuntu:22.04 | ubuntu:24.04 | debian:12) ;;
-  *) die "unsupported system: $PRETTY_NAME (Ubuntu 22.04/24.04 or Debian 12)" ;;
+  *) die "unsupported system: $pretty (Ubuntu 22.04/24.04 or Debian 12)" ;;
 esac
 case "$(uname -m)" in
   x86_64) ARCH=x86_64 RP_ARCH=x86_64 RP_SUM=$RAILPACK_SHA256_X86_64 ;;
@@ -83,7 +87,7 @@ if ! railpack --version 2>/dev/null | grep -q "$RAILPACK"; then
   rm -rf "$tmp"
 fi
 
-say "Installing Roolify ($VERSION)"
+say "Installing Roolify ($RELEASE)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 name=roolify-$ARCH-linux.tar.gz
@@ -91,10 +95,10 @@ if [ -n "${ROOLIFY_TARBALL:-}" ]; then
   cp "$ROOLIFY_TARBALL" "$tmp/$name"
   cp "$ROOLIFY_TARBALL.minisig" "$tmp/$name.minisig"
 else
-  if [ "$VERSION" = latest ]; then
+  if [ "$RELEASE" = latest ]; then
     base=https://github.com/$REPO/releases/latest/download
   else
-    base=https://github.com/$REPO/releases/download/$VERSION
+    base=https://github.com/$REPO/releases/download/$RELEASE
   fi
   curl -fsSL -o "$tmp/$name" "$base/$name"
   curl -fsSL -o "$tmp/$name.minisig" "$base/$name.minisig"
@@ -108,9 +112,10 @@ install -d -m 0700 "$DATA"
 install -m 0755 "$tmp/x/roolify" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 install -m 0644 "$tmp/x/config/production.yaml" "$ETC/config/production.yaml"
 
+# No database yet means no admin yet, even if an earlier run stopped midway.
 first_install=false
+[ -f "$DATA/roolify.db" ] || first_install=true
 if [ ! -f "$ENV_FILE" ]; then
-  first_install=true
   ask ROOLIFY_PANEL_DOMAIN "Panel domain, pointed at this server (leave empty to use its IP): "
   if [ -n "${ROOLIFY_PANEL_DOMAIN:-}" ]; then
     ask ROOLIFY_ACME_EMAIL "Email for Let's Encrypt notices: "
@@ -120,6 +125,7 @@ if [ ! -f "$ENV_FILE" ]; then
   (
     umask 077
     cat >"$ENV_FILE" <<ENV
+LOCO_ENV=production
 LOCO_CONFIG_FOLDER=$ETC/config
 ROOLIFY_DATA_DIR=$DATA
 ROOLIFY_SESSION_SECRET=$secret
@@ -171,8 +177,8 @@ After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
 OnFailure=roolify-rollback.service
-StartLimitIntervalSec=120
-StartLimitBurst=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 EnvironmentFile=$ENV_FILE
@@ -195,7 +201,11 @@ if $first_install; then
     . "$ENV_FILE"
     set +a
     cd "$DATA"
-    "$BIN" task create_admin "email:$ROOLIFY_ADMIN_EMAIL" -e production </dev/tty
+    if [ -n "${ROOLIFY_ADMIN_PASSWORD:-}" ]; then
+      ROOLIFY_ADMIN_PASSWORD=$ROOLIFY_ADMIN_PASSWORD "$BIN" -e production task create_admin "email:$ROOLIFY_ADMIN_EMAIL"
+    else
+      "$BIN" -e production task create_admin "email:$ROOLIFY_ADMIN_EMAIL" </dev/tty
+    fi
   )
 fi
 

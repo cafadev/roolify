@@ -11,5 +11,5 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/config" "$out"
 install -m 0755 "$bin" "$stage/roolify"
 install -m 0644 "$root/config/production.yaml" "$stage/config/production.yaml"
-tar -C "$stage" -czf "$out/roolify-$arch-linux.tar.gz" roolify config
+COPYFILE_DISABLE=1 tar -C "$stage" -czf "$out/roolify-$arch-linux.tar.gz" roolify config
 echo "$out/roolify-$arch-linux.tar.gz"
