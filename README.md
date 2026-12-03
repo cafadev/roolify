@@ -66,7 +66,8 @@ Set these variables to skip the questions or change the source:
 
 - **Git deploys.** Clone and build with railpack, on push through a webhook
   (GitHub, GitLab, Gitea, Forgejo). Private repos use a per-app deploy key.
-- **Image deploys.** Pull and run any Docker image.
+- **Image deploys.** Pull and run any Docker image, public or from a
+  private registry with a login saved in Settings > Registries.
 - **Docker Compose.** Deploy your own compose file; every service joins the
   `roolify` network as `<app>-<service>`.
 - **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume
@@ -187,8 +188,10 @@ jobs:
           https://panel.example.com/api/apps/my-app/deploy
 ```
 
-Each deploy pulls the tag again. Roolify does not store registry
-credentials yet, so the image must be public.
+Each deploy pulls the tag again. For a private image, add a login in
+Settings > Registries: the registry host (`ghcr.io`), a username and a
+token that can read packages. A deploy sends the login only to the
+registry its image comes from. Compose apps do not use these logins yet.
 
 CI enforces a RAM gate (`scripts/ram-gate.sh`): with five apps registered,
 the panel must idle within 40 MiB and Caddy within 24 MiB.

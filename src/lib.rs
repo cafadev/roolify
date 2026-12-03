@@ -19,6 +19,7 @@ pub mod metrics;
 pub mod models;
 pub mod notify;
 pub mod proxy;
+pub mod registry;
 pub mod secrets;
 pub mod settings;
 pub mod status;

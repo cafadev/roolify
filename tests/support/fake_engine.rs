@@ -9,7 +9,10 @@ use std::{
 
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
-use roolify::engine::{ContainerSpec, Engine};
+use roolify::{
+    engine::{ContainerSpec, Engine},
+    registry::Login,
+};
 
 #[derive(Default)]
 struct State {
@@ -75,8 +78,16 @@ impl Engine for FakeEngine {
         self.record(format!("ensure_network {name}"));
         Ok(())
     }
-    async fn pull(&self, image: &str, on_line: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
-        self.record(format!("pull {image}"));
+    async fn pull(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()> {
+        match login {
+            Some(l) => self.record(format!("pull {image} as {}", l.username)),
+            None => self.record(format!("pull {image}")),
+        }
         if let Some(m) = self.0.lock().unwrap().fail_pull.clone() {
             return Err(Error::string(&m));
         }

@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, collections::HashMap, net::Ipv4Addr};
 
 use async_trait::async_trait;
 use bollard::{
+    auth::DockerCredentials,
     errors::Error as DockerError,
     models::{
         ContainerCreateBody, EndpointSettings, HostConfig, NetworkCreateRequest, NetworkingConfig,
@@ -18,6 +19,8 @@ use bollard::{
 };
 use futures_util::StreamExt;
 use loco_rs::{Error, Result};
+
+use crate::registry::Login;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerSpec {
@@ -38,7 +41,13 @@ pub struct ContainerSpec {
 #[async_trait]
 pub trait Engine: Send + Sync {
     async fn ensure_network(&self, name: &str) -> Result<()>;
-    async fn pull(&self, image: &str, on_line: &(dyn Fn(String) + Send + Sync)) -> Result<()>;
+    /// Pull `image`, sending `login` to its registry when there is one.
+    async fn pull(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()>;
     async fn run(&self, spec: &ContainerSpec) -> Result<()>;
     async fn ip(&self, name: &str, network: &str) -> Result<Ipv4Addr>;
     async fn remove(&self, name: &str) -> Result<()>;
@@ -119,13 +128,24 @@ impl Engine for DockerEngine {
         }
     }
 
-    async fn pull(&self, image: &str, on_line: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
+    async fn pull(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()> {
         let (from, tag) = split_tag(image);
         let mut opts = CreateImageOptionsBuilder::new().from_image(from);
         if !tag.is_empty() {
             opts = opts.tag(tag);
         }
-        let mut stream = self.0.create_image(Some(opts.build()), None, None);
+        let credentials = login.map(|l| DockerCredentials {
+            username: Some(l.username.clone()),
+            password: Some(l.password.clone()),
+            serveraddress: Some(l.server_address()),
+            ..Default::default()
+        });
+        let mut stream = self.0.create_image(Some(opts.build()), None, credentials);
         while let Some(item) = stream.next().await {
             let info = item.map_err(message)?;
             if let Some(detail) = info.error_detail {

@@ -423,11 +423,20 @@ async fn pull(deps: &Deps, d: &deployments::Model, at: &mut Step) -> Result<()> 
     let id = d.id;
     *at = Step::Pull;
     step(deps, id, Step::Pull, &format!("pull {}", d.image)).await?;
+    let login = crate::registry::login_for(&deps.db, &deps.key, &d.image).await?;
+    if let Some(l) = &login {
+        log(
+            deps,
+            id,
+            &format!("logging in to {} as {}", l.host, l.username),
+        )
+        .await?;
+    }
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();
     let pulled = deps
         .engine
-        .pull(&d.image, &move |l| {
+        .pull(&d.image, login.as_ref(), &move |l| {
             sink.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(l)

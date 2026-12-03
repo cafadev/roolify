@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block title %}Registries · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Registries</h1>
+  <p class="page-sub">Logins for private image registries. A deploy sends the login of the registry its image comes from, and no other. Images without a host, such as <code>acme/web</code>, come from <code>docker.io</code>.</p></div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  {% for r in registries %}
+  <div class="mtile mtile--wide">
+    <span class="k">Registry</span>
+    <span class="name mono">{{ r.host }}</span>
+    <span class="foot">{{ r.username }} · saved {{ r.updated }}</span>
+    <form method="post" action="/settings/registries/{{ r.id }}/delete" hx-post="/settings/registries/{{ r.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove the login for {{ r.host }}? Private images there stop pulling.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form>
+  </div>
+  {% else %}
+  <div class="mtile mtile--wide"><span class="k">Registries</span><span class="v">None yet</span></div>
+  {% endfor %}
+  <form class="mtile mtile--full form" method="post" action="/settings/registries">
+    <span class="k">Add or replace a login</span>
+    {{ csrf_field() | safe }}
+    <label class="field"><span>Registry</span><input class="input mono" name="host" placeholder="ghcr.io" required></label>
+    <label class="field"><span>Username</span><input class="input" name="username" autocomplete="off" required></label>
+    <label class="field"><span>Password or token</span><input class="input" type="password" name="password" autocomplete="new-password" required></label>
+    <span class="foot">For GHCR, use a personal access token with <code>read:packages</code>. The token is stored encrypted.</span>
+    <button class="btn btn-primary" type="submit">Save login</button>
+  </form>
+</div>
+{% endblock body %}

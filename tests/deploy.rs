@@ -168,6 +168,31 @@ async fn happy_path_switches_and_removes_the_previous_container() {
 
 #[tokio::test]
 #[serial]
+async fn the_pull_logs_in_only_to_the_images_registry() {
+    let w = world(healthy_port().await).await;
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    roolify::registry::save(&w.ctx.db, &key, "ghcr.io", "other", "x")
+        .await
+        .unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert!(w.engine.calls().contains(&"pull img:1".to_string()));
+
+    roolify::registry::save(&w.ctx.db, &key, "docker.io", "bot", "tok")
+        .await
+        .unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(w.engine.calls().contains(&"pull img:1 as bot".to_string()));
+}
+
+#[tokio::test]
+#[serial]
 async fn pull_failure_keeps_old_version() {
     let w = world(healthy_port().await).await;
     w.engine.fail_pull("manifest unknown");

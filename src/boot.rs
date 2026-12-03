@@ -38,7 +38,7 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
             if existing.is_some() {
                 engine.remove(CADDY_NAME).await?;
             }
-            engine.pull(CADDY_IMAGE, &|_| {}).await?;
+            engine.pull(CADDY_IMAGE, None, &|_| {}).await?;
         }
     }
     // A socket file nobody answers on is left from a stopped Caddy, and
