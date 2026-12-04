@@ -3,6 +3,7 @@
 {% for g in gauges %}
 <div class="stat tone-{{ g.tone }}{% if g.stale %} is-stale{% endif %}">
   <div class="num"><b>{{ g.num }}<small>{{ g.unit }}</small></b><span>{{ g.label }}<br>{% if g.stale %}not reporting{% else %}{{ g.caption }}{% endif %}</span></div>
+  {% if g.bars | length > 0 %}<div class="bars">{% for b in g.bars %}<div class="bar"><span>{{ b.label }}<em>{{ b.value }}</em></span><i style="--w:{{ b.pct }}%"></i></div>{% endfor %}</div>{% endif %}
   <svg class="chart" viewBox="0 0 300 74" preserveAspectRatio="none" aria-hidden="true">
     <defs>
       <pattern id="hatch-{{ gauges_of }}-{{ loop.index }}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="currentColor" stroke-width="1.3" opacity=".85"/></pattern>
@@ -12,7 +13,6 @@
     <path d="{{ g.area }}" fill="url(#hatch-{{ gauges_of }}-{{ loop.index }})" mask="url(#mask-{{ gauges_of }}-{{ loop.index }})"/>
     <path d="{{ g.line }}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
   </svg>
-  {% if g.bars | length > 0 %}<div class="bars">{% for b in g.bars %}<div class="bar"><span>{{ b.label }}<em>{{ b.value }}</em></span><i style="--w:{{ b.pct }}%"></i></div>{% endfor %}</div>{% endif %}
 </div>
 {% endfor %}
 </div>

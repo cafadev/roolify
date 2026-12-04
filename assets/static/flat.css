@@ -334,9 +334,11 @@ select.input { appearance: none; cursor: pointer; }
 .tone-cpu { --c: var(--brand); color: var(--brand); }
 .tone-mem { --c: var(--evh-secondary); color: var(--evh-secondary); }
 .tone-disk { --c: var(--evh-success); color: var(--evh-success); }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); padding: 6px 0 4px; }
-.stat { padding: 0 26px; border-left: 1px solid var(--line); display: grid; gap: 14px; align-content: start; min-width: 0; }
-.stat:first-child { padding-left: 0; border-left: 0; }
+/* Each stat is a filled card; its chart runs to the card's bottom edge. */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.stat { background: var(--tile); border-radius: 6px; padding: 22px 22px 0; display: flex; flex-direction: column; gap: 16px; min-width: 0; overflow: hidden; }
+.stat:not(:has(.chart)) { padding-bottom: 22px; }
+.stat .chart { margin: auto -22px 0; width: calc(100% + 44px); flex: none; }
 .stat.is-stale { opacity: .55; }
 .num { display: flex; align-items: flex-start; gap: 10px; color: var(--ink); }
 .num b { font: 200 52px/.9 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); font-variant-numeric: tabular-nums; }
@@ -349,18 +351,13 @@ select.input { appearance: none; cursor: pointer; }
 .bar em { font: 400 11.5px/1.2 var(--f-body); font-style: normal; letter-spacing: 0; text-transform: none; color: var(--ink); }
 .bar i { height: 2px; background: var(--line); border-radius: 2px; position: relative; overflow: hidden; }
 .bar i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--c, var(--brand)); border-radius: 2px; }
-@media (max-width: 760px) {
-  .stat { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--line); }
-  .stat:first-child { padding-top: 0; border-top: 0; }
-  .stats { gap: 18px; }
-}
+
 
 /* Tiles lose their fill: a hairline outline on the page's plane. */
-.mtile { background: transparent; border: 1px solid var(--line); border-radius: 6px; }
-a.mtile:hover { background: var(--surface-2); }
+.mtile { border-radius: 6px; }
 .mtile .v { font: 200 34px/1.05 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); }
 .mtile--run, .mtile--down, .mtile--ok { border-color: transparent; }
-.panel { background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+.panel { background: var(--tile); border: 0; border-radius: 6px; }
 .grid { gap: 12px; }
 .grid > .label.mtile--full { margin: 26px 0 4px; }
 
@@ -368,8 +365,7 @@ a.mtile:hover { background: var(--surface-2); }
    column on the page's plane behind a hairline. */
 .rail nav a.on { background: var(--brand); color: var(--evh-neutral-950); }
 .rail nav a.on:hover { color: var(--evh-neutral-950); }
-.appbar { background: transparent; border-right: 1px solid var(--line); }
-@media (max-width: 760px) { .appbar { border-right: 0; border-bottom: 1px solid var(--line); } }
+.appbar { background: transparent; }
 .page-title { font-weight: 200; font-size: 34px; }
 .btn, .evh-btn, .input, .evh-input { border-radius: 6px; }
 .btn { background: transparent; border-color: var(--line); }
@@ -393,7 +389,7 @@ dialog.drawer.is-loading { opacity: .6; }
 .drawer-body { display: grid; gap: 14px; }
 .drawer-body .page-h { margin-bottom: 4px; padding-right: 40px; }
 .drawer-body .page-title { font-size: 26px; }
-.drawer-body .form, .drawer-body .panel { max-width: none; border: 0; padding: 0; }
+.drawer-body .form, .drawer-body .panel { max-width: none; border: 0; padding: 0; background: transparent; }
 @media (prefers-reduced-motion: reduce) { dialog.drawer, dialog.drawer[open] { animation: none; transition: none; } }
 .btn-primary { background: var(--brand); color: var(--evh-neutral-950); }
 .btn-primary:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); }
@@ -404,5 +400,4 @@ td .bar { min-width: 110px; }
 .stats--plain .num b { font-size: 40px; }
 @media (max-width: 760px) {
   .stats--plain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stats--plain .stat { border-top: 0; padding-top: 0; }
 }
