@@ -342,3 +342,13 @@ async fn host_gauges_split_the_number_and_name_the_busiest_apps() {
     assert_eq!(mem.bars[0].label, "api");
     assert_eq!(mem.bars[0].value, "300 MiB");
 }
+
+#[test]
+fn a_chart_with_one_sample_draws_a_flat_line_across() {
+    let mut values = vec![None; 29];
+    values.push(Some(50.0));
+    let (line, area) = metrics::chart(&values, 100.0, 300.0, 74.0);
+    assert!(line.starts_with("M0,37"), "{line}");
+    assert!(line.contains("300,37"), "{line}");
+    assert!(area.ends_with('Z'));
+}

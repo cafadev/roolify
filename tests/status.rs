@@ -153,7 +153,7 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         running(&engine, "roolify-up-1", "up");
         let calm = server.get("/projects").await.text();
         assert!(!calm.contains("alert--run") && !calm.contains("alert--down"));
-        assert!(calm.contains("1 / 1"), "apps up / total");
+        assert!(calm.contains("1<small>/ 1</small>"), "apps up / total");
 
         let gone = app(&ctx, "gone").await;
         let d = deployment(&ctx, gone.id, "succeeded", Some("roolify-gone-1")).await;
@@ -162,15 +162,15 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         let busy = server.get("/tiles").await.text();
         assert_eq!(busy.matches("alert--run").count(), 1);
         assert_eq!(busy.matches("alert--down").count(), 1);
-        assert!(busy.contains("1 / 2"));
+        assert!(busy.contains("1<small>/ 2</small>"));
         // Alerts lead; the four counts fill one row; projects follow.
         let (alert, stats, projects) = (
             busy.find("alert--down").unwrap(),
-            busy.find("Apps up").unwrap(),
+            busy.find("Apps<br>up").unwrap(),
             busy.find("class=\"label mtile--full\">Projects").unwrap(),
         );
         assert!(alert < stats && stats < projects);
-        assert!(busy.contains("<span class=\"k\">Apps down</span><span class=\"v\">1</span>"));
+        assert!(busy.contains("<b>1</b><span>Apps<br>down</span>"), "{busy}");
         assert!(busy.contains("gone is down: nothing is serving."));
         assert!(busy.contains("Project Default · Its container stopped."));
         assert!(busy.contains("Deploying up #"));
@@ -262,7 +262,7 @@ async fn project_tiles_check_only_that_projects_apps() {
         let page = server.get("/projects").await.text();
         assert!(page.contains("every 15s [document.visibilityState=='visible']"));
         // State is readable without color.
-        assert!(page.contains("title=\"Down\""));
+        assert!(page.contains("(Down)</span>"), "{page}");
     })
     .await;
 }

@@ -430,6 +430,11 @@ pub fn chart(values: &[Option<f64>], max: f64, w: f64, h: f64) -> (String, Strin
         .enumerate()
         .filter_map(|(i, v)| Some((i as f64 * step, h - (*v)?.clamp(0.0, max) / max * h)))
         .collect();
+    // One sample (a panel that just started) is a level, not a dot.
+    let pts = match pts.as_slice() {
+        [only] => vec![(0.0, only.1), (w, only.1)],
+        _ => pts,
+    };
     let line = smooth(&pts);
     let area = match (pts.first(), pts.last()) {
         (Some(a), Some(b)) => format!("{line} L{},{h} L{},{h} Z", b.0, a.0),

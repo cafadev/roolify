@@ -15,7 +15,7 @@
     <span class="name">{{ row.project.name }}</span>
     {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}
     <span class="mono faint">{{ row.apps | length }} component{% if row.apps | length != 1 %}s{% endif %}</span>
-    <span class="dotrow">{% for a in row.apps %}<span class="dot dot-{{ a.state }}" title="{{ a.app.slug }}: {{ a.state }}"></span>{% else %}<span class="faint">No apps yet</span>{% endfor %}</span>
+    <span class="dotrow">{% for a in row.apps %}{% set label = "Up" %}{% if a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}<span class="dot dot-{{ a.state }}" title="{{ a.app.slug }}: {{ label }}"><span class="visually-hidden">{{ a.app.slug }} ({{ label }})</span></span>{% else %}<span class="faint">No apps yet</span>{% endfor %}</span>
   </a>
   {% endfor %}
 </div>

@@ -402,3 +402,7 @@ dialog.drawer.is-loading { opacity: .6; }
 .pill--pub { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
 td .bar { min-width: 110px; }
 .stats--plain .num b { font-size: 40px; }
+@media (max-width: 760px) {
+  .stats--plain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats--plain .stat { border-top: 0; padding-top: 0; }
+}
