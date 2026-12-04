@@ -1,3 +1,4 @@
+pub mod advanced;
 pub mod alerts;
 pub mod app;
 pub mod backup;
@@ -25,5 +26,6 @@ pub mod settings;
 pub mod status;
 pub mod tasks;
 pub mod update;
+pub mod vars;
 pub mod views;
 pub mod workers;

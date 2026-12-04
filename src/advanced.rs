@@ -1,0 +1,413 @@
+//! A component's advanced settings, written in Compose syntax: entrypoint,
+//! user, healthcheck, start order, published ports and the container
+//! options a shared server can afford. One parser serves the template
+//! converter and the Settings form, so both follow the same rule: what
+//! cannot reach the server is accepted, what can is refused with a reason.
+
+use serde_yaml_ng::{Mapping, Value};
+
+/// Capabilities that do not give a container control of the server.
+pub const SAFE_CAPS: [&str; 12] = [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "SETUID",
+    "SETGID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SYS_PTRACE",
+    "SYS_NICE",
+    "IPC_LOCK",
+    "SYS_RESOURCE",
+];
+
+/// Host files a container may read.
+const HOST_FILES: [&str; 3] = ["/etc/localtime", "/etc/timezone", "/dev/urandom"];
+
+/// Host folders that belong to the server, never to an app.
+const SYSTEM_PATHS: [&str; 10] = [
+    "/var", "/run", "/proc", "/sys", "/dev", "/etc", "/lib", "/usr", "/boot", "/root",
+];
+
+/// Keys the component holds in fields of its own.
+const OWN_FIELDS: [&str; 3] = ["image", "environment", "command"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Health {
+    /// Docker's form: `CMD` or `CMD-SHELL` first.
+    pub test: Vec<String>,
+    pub interval_secs: u64,
+    pub timeout_secs: u64,
+    pub retries: u32,
+    pub start_secs: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortMap {
+    pub host: u16,
+    pub container: u16,
+    pub udp: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Advanced {
+    pub entrypoint: Option<Vec<String>>,
+    pub user: Option<String>,
+    pub working_dir: Option<String>,
+    pub healthcheck: Option<Health>,
+    /// Components of the same App this one starts after.
+    pub depends_on: Vec<String>,
+    pub ports: Vec<PortMap>,
+    /// Extra names on the App network.
+    pub aliases: Vec<String>,
+    /// `source:target:ro` binds of the allowed host files.
+    pub host_files: Vec<String>,
+    /// `(name, soft, hard)`.
+    pub ulimits: Vec<(String, i64, i64)>,
+    pub shm_size: Option<i64>,
+    pub init: Option<bool>,
+    pub read_only: Option<bool>,
+    pub tmpfs: Vec<String>,
+    pub sysctls: Vec<(String, String)>,
+    pub mem_limit: Option<i64>,
+    pub pids_limit: Option<i64>,
+    pub stop_signal: Option<String>,
+    pub cap_add: Vec<String>,
+    pub cap_drop: Vec<String>,
+    pub security_opt: Vec<String>,
+    pub extra_hosts: Vec<String>,
+    /// Keys Roolify does not apply, for the install page to list.
+    pub ignored: Vec<String>,
+}
+
+/// Parse settings typed in the panel.
+///
+/// # Errors
+/// The reason, worded for the person reading the form.
+pub fn parse(yaml: &str) -> Result<Advanced, String> {
+    if yaml.trim().is_empty() {
+        return Ok(Advanced::default());
+    }
+    match serde_yaml_ng::from_str::<Value>(yaml) {
+        Ok(Value::Mapping(m)) => from_service(&m),
+        Ok(Value::Null) => Ok(Advanced::default()),
+        Ok(_) => Err("Write one setting per line, as key: value.".into()),
+        Err(e) => Err(format!("This is not valid YAML: {e}")),
+    }
+}
+
+/// Read a Compose service. Named volumes are left to the caller; only
+/// host paths are judged here.
+///
+/// # Errors
+/// The reason the service cannot run on a shared server.
+pub fn from_service(svc: &Mapping) -> Result<Advanced, String> {
+    let mut a = Advanced::default();
+    for (k, v) in svc {
+        let Some(k) = k.as_str() else { continue };
+        match k {
+            k if OWN_FIELDS.contains(&k) => {}
+            "volumes" => host_volumes(v, &mut a)?,
+            "privileged" if v.as_bool() == Some(true) => return Err("Runs privileged.".into()),
+            "network_mode" => {
+                return Err(if text(v).is_some_and(|m| m.starts_with("host")) {
+                    "Uses the host network.".into()
+                } else {
+                    "Uses another container's network.".into()
+                })
+            }
+            "pid" | "ipc" if text(v).as_deref() == Some("host") => {
+                return Err(format!("Shares the server's {k} namespace."))
+            }
+            "devices" => return Err("Needs devices of the server.".into()),
+            "volumes_from" => return Err("Shares volumes with another service.".into()),
+            "cap_add" => {
+                for cap in strings(v) {
+                    let cap = cap.to_uppercase();
+                    let cap = cap.trim_start_matches("CAP_").to_string();
+                    if !SAFE_CAPS.contains(&cap.as_str()) {
+                        return Err(format!("Asks for capability {cap}."));
+                    }
+                    a.cap_add.push(cap);
+                }
+            }
+            "cap_drop" => a.cap_drop = strings(v),
+            "security_opt" => {
+                for opt in strings(v) {
+                    if opt.contains("unconfined") {
+                        return Err("Turns off the kernel's security profile.".into());
+                    }
+                    if opt.starts_with("no-new-privileges") {
+                        a.security_opt.push(opt);
+                    } else {
+                        a.ignored.push(format!("security_opt {opt}"));
+                    }
+                }
+            }
+            "healthcheck" => a.healthcheck = health(v)?,
+            "depends_on" => {
+                a.depends_on = match v {
+                    Value::Mapping(m) => m.keys().filter_map(text).collect(),
+                    _ => strings(v),
+                }
+            }
+            "ports" => ports(v, &mut a),
+            "container_name" | "hostname" => a.aliases.extend(text(v)),
+            "entrypoint" => a.entrypoint = Some(argv(v)?),
+            "user" => a.user = text(v),
+            "working_dir" => a.working_dir = text(v),
+            "ulimits" => a.ulimits = ulimits(v)?,
+            "shm_size" => a.shm_size = Some(size_of(k, v)?),
+            "mem_limit" => a.mem_limit = Some(size_of(k, v)?),
+            "init" => a.init = v.as_bool(),
+            "read_only" => a.read_only = v.as_bool(),
+            "tmpfs" => a.tmpfs = strings(v),
+            "sysctls" => a.sysctls = sysctls(v)?,
+            "pids_limit" => a.pids_limit = v.as_i64(),
+            "stop_signal" => a.stop_signal = text(v),
+            "extra_hosts" => {
+                a.extra_hosts = match v {
+                    Value::Mapping(m) => m
+                        .iter()
+                        .filter_map(|(h, ip)| Some(format!("{}:{}", text(h)?, text(ip)?)))
+                        .collect(),
+                    _ => strings(v),
+                }
+            }
+            "privileged" => {}
+            other => a.ignored.push(other.into()),
+        }
+    }
+    Ok(a)
+}
+
+/// Bytes in `256m`, `1gb`, `1G` or `512000`.
+#[must_use]
+pub fn sizes(s: &str) -> Option<i64> {
+    let s = s.trim().to_ascii_lowercase();
+    let s = s.strip_suffix('b').unwrap_or(&s);
+    let (num, mult) = match s.chars().last()? {
+        'k' => (&s[..s.len() - 1], 1i64 << 10),
+        'm' => (&s[..s.len() - 1], 1 << 20),
+        'g' => (&s[..s.len() - 1], 1 << 30),
+        _ => (s, 1),
+    };
+    let n: f64 = num.trim().parse().ok()?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    (n >= 0.0).then_some((n * mult as f64) as i64)
+}
+
+/// Seconds in a Compose duration such as `5s`, `1m30s` or `500ms`,
+/// rounded up.
+fn secs(s: &str) -> Option<u64> {
+    let re = regex::Regex::new(r"(\d+)(ms|us|ns|h|m|s)").expect("static regex");
+    let mut ms: u64 = 0;
+    let mut any = false;
+    for c in re.captures_iter(s) {
+        any = true;
+        let n: u64 = c[1].parse().ok()?;
+        ms += match &c[2] {
+            "h" => n * 3_600_000,
+            "m" => n * 60_000,
+            "s" => n * 1000,
+            "ms" => n,
+            _ => 0,
+        };
+    }
+    any.then(|| ms.div_ceil(1000))
+}
+
+fn text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    match v {
+        Value::Sequence(items) => items.iter().filter_map(text).collect(),
+        other => text(other).into_iter().collect(),
+    }
+}
+
+fn argv(v: &Value) -> Result<Vec<String>, String> {
+    match v {
+        Value::Sequence(_) => Ok(strings(v)),
+        other => {
+            let s = text(other).unwrap_or_default();
+            shlex::split(&s).ok_or_else(|| format!("entrypoint has unbalanced quotes: {s}"))
+        }
+    }
+}
+
+fn size_of(key: &str, v: &Value) -> Result<i64, String> {
+    text(v)
+        .as_deref()
+        .and_then(sizes)
+        .ok_or_else(|| format!("{key} is not a size such as 256m or 1g."))
+}
+
+fn health(v: &Value) -> Result<Option<Health>, String> {
+    let Value::Mapping(m) = v else {
+        return Err("healthcheck takes test, interval, timeout and retries.".into());
+    };
+    let get = |k: &str| m.get(Value::String(k.into()));
+    if get("disable").and_then(Value::as_bool) == Some(true) {
+        return Ok(None);
+    }
+    let test = match get("test") {
+        Some(Value::Sequence(_)) => strings(get("test").unwrap_or(&Value::Null)),
+        Some(other) => vec!["CMD-SHELL".into(), text(other).unwrap_or_default()],
+        None => return Err("healthcheck needs a test.".into()),
+    };
+    if test.first().is_some_and(|t| t == "NONE") {
+        return Ok(None);
+    }
+    let dur = |k: &str, default: u64| {
+        get(k)
+            .and_then(text)
+            .map_or(Some(default), |s| secs(&s))
+            .ok_or_else(|| format!("healthcheck {k} is not a duration such as 5s."))
+    };
+    Ok(Some(Health {
+        test,
+        interval_secs: dur("interval", 30)?,
+        timeout_secs: dur("timeout", 30)?,
+        retries: get("retries")
+            .and_then(Value::as_u64)
+            .and_then(|r| u32::try_from(r).ok())
+            .unwrap_or(3),
+        start_secs: dur("start_period", 0)?,
+    }))
+}
+
+fn ports(v: &Value, a: &mut Advanced) {
+    for p in v.as_sequence().into_iter().flatten() {
+        let parsed = match p {
+            Value::Mapping(m) => {
+                let num = |k: &str| {
+                    m.get(Value::String(k.into()))
+                        .and_then(text)
+                        .and_then(|s| s.parse().ok())
+                };
+                let udp = m
+                    .get(Value::String("protocol".into()))
+                    .and_then(text)
+                    .is_some_and(|s| s == "udp");
+                num("published")
+                    .zip(num("target"))
+                    .map(|(host, container)| PortMap {
+                        host,
+                        container,
+                        udp,
+                    })
+            }
+            other => text(other).and_then(|s| short_port(&s)),
+        };
+        match parsed {
+            Some(pm) => a.ports.push(pm),
+            None => a.ignored.push(format!(
+                "ports {}",
+                text(p).unwrap_or_else(|| "entry".into())
+            )),
+        }
+    }
+}
+
+/// `[ip:]host:container[/proto]`; a lone container port or a range is
+/// not something a shared server can publish.
+fn short_port(s: &str) -> Option<PortMap> {
+    let (spec, proto) = s.split_once('/').unwrap_or((s, "tcp"));
+    let parts: Vec<&str> = spec.rsplitn(3, ':').collect();
+    let [container, host, ..] = parts.as_slice() else {
+        return None;
+    };
+    Some(PortMap {
+        host: host.parse().ok()?,
+        container: container.parse().ok()?,
+        udp: proto == "udp",
+    })
+}
+
+fn ulimits(v: &Value) -> Result<Vec<(String, i64, i64)>, String> {
+    let Value::Mapping(m) = v else {
+        return Err("ulimits takes a name with a number or soft and hard.".into());
+    };
+    m.iter()
+        .map(|(k, v)| {
+            let name = text(k).unwrap_or_default();
+            match v {
+                Value::Mapping(sh) => {
+                    let get = |x: &str| sh.get(Value::String(x.into())).and_then(Value::as_i64);
+                    get("soft")
+                        .zip(get("hard"))
+                        .map(|(s, h)| (name.clone(), s, h))
+                        .ok_or_else(|| format!("ulimit {name} needs soft and hard."))
+                }
+                other => other
+                    .as_i64()
+                    .map(|n| (name.clone(), n, n))
+                    .ok_or_else(|| format!("ulimit {name} is not a number.")),
+            }
+        })
+        .collect()
+}
+
+fn sysctls(v: &Value) -> Result<Vec<(String, String)>, String> {
+    let pairs: Vec<(String, String)> = match v {
+        Value::Mapping(m) => m
+            .iter()
+            .filter_map(|(k, v)| Some((text(k)?, text(v)?)))
+            .collect(),
+        _ => strings(v)
+            .into_iter()
+            .filter_map(|s| s.split_once('=').map(|(k, v)| (k.into(), v.into())))
+            .collect(),
+    };
+    if let Some((k, _)) = pairs.iter().find(|(k, _)| !k.starts_with("net.")) {
+        return Err(format!("Sets kernel parameter {k}, outside net.*."));
+    }
+    Ok(pairs)
+}
+
+fn host_volumes(v: &Value, a: &mut Advanced) -> Result<(), String> {
+    for entry in v.as_sequence().into_iter().flatten() {
+        let (source, target) = match entry {
+            Value::Mapping(m) => {
+                let get = |k: &str| m.get(Value::String(k.into())).and_then(text);
+                (
+                    get("source").unwrap_or_default(),
+                    get("target").unwrap_or_default(),
+                )
+            }
+            other => {
+                let s = text(other).unwrap_or_default();
+                let mut parts = s.splitn(3, ':');
+                (
+                    parts.next().unwrap_or_default().to_string(),
+                    parts.next().unwrap_or_default().to_string(),
+                )
+            }
+        };
+        if !source.starts_with('/') {
+            continue;
+        }
+        if source.contains("docker.sock") || source.contains("podman.sock") {
+            return Err("Needs full control of the server (Docker socket).".into());
+        }
+        let path = source.trim_end_matches('/');
+        if HOST_FILES.contains(&path) {
+            a.host_files.push(format!("{path}:{target}:ro"));
+        } else if SYSTEM_PATHS
+            .iter()
+            .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+        {
+            return Err(format!("Needs {path} from the server."));
+        }
+    }
+    Ok(())
+}
