@@ -359,7 +359,7 @@ fn a_curve_never_leaves_the_box_of_each_segment() {
     let pts = [(0.0, 74.0), (10.0, 0.0), (280.0, 74.0), (290.0, 74.0)];
     let d = metrics::smooth(&pts);
     let nums: Vec<f64> = d
-        .split(|c: char| c == ' ' || c == ',' || c == 'M' || c == 'C')
+        .split([' ', ',', 'M', 'C'])
         .filter(|s| !s.is_empty())
         .map(|s| s.parse().unwrap())
         .collect();
