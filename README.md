@@ -68,6 +68,9 @@ Set these variables to skip the questions or change the source:
   (GitHub, GitLab, Gitea, Forgejo). Private repos use a per-app deploy key.
 - **Image deploys.** Pull and run any Docker image, public or from a
   private registry with a login saved in Settings > Registries.
+- **Apps with components.** Several containers in one App, on the App's
+  own network, each deployed with zero downtime, without a compose file.
+  See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
   `roolify` network as `<app>-<service>`.
 - **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume
@@ -91,6 +94,42 @@ Set these variables to skip the questions or change the source:
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
+
+## Apps and components
+
+An App groups containers, called components. Components of one App reach
+each other by name on the App's network, as in `http://api:8000`. Each
+component deploys on its own: the new container must pass its check before
+it gets its name and before Caddy routes to it, and the old one gets
+SIGTERM and a grace period to finish its work.
+
+| Role | Port | Passes its check when | Route |
+| --- | --- | --- | --- |
+| `public` | yes | its health path answers, or its port accepts | sslip host and domain |
+| `internal` | yes | same as public | none, only its App reaches it |
+| `worker` | no | it is still up, with no restart, after 10 s | none |
+| `job` | no | it exits with code 0 | none |
+
+- **Image of another component.** A worker can run the web component's
+  image with its own command. When the web component gets a new image, its
+  workers deploy that image right after.
+- **Jobs.** A job runs the image of the component it serves, to the end,
+  before that component switches. Use it for migrations. A failed job keeps
+  the old version serving.
+- **One at a time.** For anything that must never run twice at once, such
+  as a scheduler. The old container stops before the new one starts.
+  Databases and components with volumes always work this way.
+- **Grace period.** Seconds the old container gets after SIGTERM, 30 by
+  default.
+- **App env vars.** Every component gets them; its own vars win.
+- **Deploy all.** Gets every image, runs the jobs, then switches internal
+  components, workers and public ones, in that order. The first failure
+  stops it, and the rest keep their old version.
+
+A typical App: `web` (public, from Git), `worker` (worker, image of web,
+command `bin/worker`), `scheduler` (worker, image of web, one at a time),
+`migrate` (job, image of web, command `bin/migrate`). Roolify's own example
+is Orkestrr, a Django and Rust app with Celery, deployed this way.
 
 ## Architecture
 
@@ -250,7 +289,8 @@ revoked. Every call sends it as `Authorization: Bearer <token>`.
 | Method | Path | Does |
 | --- | --- | --- |
 | `GET` | `/api/apps` | List apps: slug, kind, domain, current deployment |
-| `POST` | `/api/apps/{slug}/deploy` | Queue a deploy; answers `202` with its id and URL |
+| `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
+| `POST` | `/api/apps/{slug}/deploy?all=true` | Deploy all for the App of that component (or of an App slug); answers `202` with `app_deployment.id` and the component deployment ids |
 | `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
 
 ```sh
