@@ -33,6 +33,20 @@ pub struct Model {
     pub compose: Option<String>,
     /// The Compose service Caddy routes to, if any.
     pub compose_service: Option<String>,
+    /// The App this component belongs to. Always set by the model.
+    pub group_id: Option<i64>,
+    /// Unique within the App: the short name siblings reach it by.
+    pub name: Option<String>,
+    /// public, internal, worker or job.
+    pub role: String,
+    /// Overrides the image's command; split with shell-word rules.
+    pub command: Option<String>,
+    /// Another component of the same App whose image this one runs.
+    pub image_from: Option<i64>,
+    /// Stop the old container before starting the new one.
+    pub one_at_a_time: bool,
+    /// Seconds an old container gets between SIGTERM and SIGKILL.
+    pub grace_secs: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

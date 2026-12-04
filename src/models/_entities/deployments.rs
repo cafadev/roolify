@@ -21,6 +21,8 @@ pub struct Model {
     /// image, git or rollback.
     pub source: String,
     pub commit_sha: Option<String>,
+    /// The App deploy that created this row, if any.
+    pub group_deployment_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

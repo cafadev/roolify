@@ -4,11 +4,14 @@ pub type Apps = Entity;
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> std::result::Result<Self, DbErr>
+    async fn before_save<C>(self, db: &C, insert: bool) -> std::result::Result<Self, DbErr>
     where
         C: ConnectionTrait,
     {
-        if !insert && self.updated_at.is_unchanged() {
+        if insert {
+            return in_a_group(self, db).await;
+        }
+        if self.updated_at.is_unchanged() {
             let mut this = self;
             this.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
             Ok(this)
@@ -18,7 +21,115 @@ impl ActiveModelBehavior for ActiveModel {
     }
 }
 
+/// Database kinds: never two containers on one volume, never routed.
+pub const DATABASE_KINDS: [&str; 4] = ["postgres", "mysql", "redis", "mongodb"];
+
+/// What a component is for. Decides its check, its route and its port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Has a port; Caddy routes it.
+    Public,
+    /// Has a port; only its App reaches it.
+    Internal,
+    /// No port; passes its check by staying up.
+    Worker,
+    /// No port; runs to completion before the components it serves switch.
+    Job,
+}
+
+impl Role {
+    pub const ALL: [Self; 4] = [Self::Public, Self::Internal, Self::Worker, Self::Job];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Internal => "internal",
+            Self::Worker => "worker",
+            Self::Job => "job",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+
+    /// Whether components of this role listen on a port.
+    #[must_use]
+    pub const fn has_port(self) -> bool {
+        matches!(self, Self::Public | Self::Internal)
+    }
+}
+
+/// The role a new component gets when none is given.
+fn default_role(kind: &str, compose_service: Option<&str>) -> Role {
+    match kind {
+        k if DATABASE_KINDS.contains(&k) => Role::Internal,
+        "compose" if compose_service.is_none() => Role::Internal,
+        _ => Role::Public,
+    }
+}
+
+/// A component inserted without an App gets an App of one, with its slug,
+/// in its project. Every insert site goes through here.
+async fn in_a_group<C: ConnectionTrait>(
+    mut this: ActiveModel,
+    db: &C,
+) -> std::result::Result<ActiveModel, DbErr> {
+    use sea_orm::ActiveValue::{NotSet, Set};
+    let slug = match &this.slug {
+        Set(s) | sea_orm::ActiveValue::Unchanged(s) => s.clone(),
+        NotSet => return Ok(this),
+    };
+    if matches!(this.name, NotSet | Set(None)) {
+        this.name = Set(Some(slug.clone()));
+    }
+    if matches!(this.role, NotSet) {
+        let kind = match &this.kind {
+            Set(k) => Some(k.clone()),
+            _ => None,
+        };
+        let service = match &this.compose_service {
+            Set(s) => s.clone(),
+            _ => None,
+        };
+        this.role = Set(
+            default_role(kind.as_deref().unwrap_or("app"), service.as_deref())
+                .as_str()
+                .into(),
+        );
+    }
+    if matches!(this.group_id, NotSet | Set(None)) {
+        let project_id = match &this.project_id {
+            Set(p) => *p,
+            _ => super::projects::DEFAULT_ID,
+        };
+        let g = super::_entities::app_groups::ActiveModel {
+            project_id: Set(project_id),
+            name: Set(slug.clone()),
+            slug: Set(slug),
+            ..Default::default()
+        }
+        .insert(db)
+        .await?;
+        this.group_id = Set(Some(g.id));
+    }
+    Ok(this)
+}
+
 impl Model {
+    #[must_use]
+    pub fn role(&self) -> Role {
+        Role::parse(&self.role).unwrap_or(Role::Public)
+    }
+
+    /// Whether a deploy stops the old container before starting the new one.
+    #[must_use]
+    pub fn stops_first(&self, has_volumes: bool) -> bool {
+        self.one_at_a_time || has_volumes || DATABASE_KINDS.contains(&self.kind.as_str())
+    }
+
     /// # Errors
     /// Database failure.
     pub async fn find_by_slug(db: &DatabaseConnection, slug: &str) -> Result<Option<Self>, DbErr> {

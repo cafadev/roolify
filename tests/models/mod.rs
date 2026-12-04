@@ -7,5 +7,6 @@ mod env_vars;
 mod deployments;
 
 mod deployment_logs;
+mod groups;
 mod projects;
 mod validation;
