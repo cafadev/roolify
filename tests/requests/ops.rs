@@ -63,12 +63,13 @@ async fn overviews_show_the_latest_sample() {
         sample(&ctx, None, 12.34).await;
         sample(&ctx, Some(app.id), 3.0).await;
         let home = server.get("/projects").await.text();
-        assert!(home.contains("12.3 %"), "{home}");
-        assert!(home.contains("63 %"));
-        assert!(home.contains("<polyline points=\""));
+        assert!(home.contains("12.3<small>%</small>"), "{home}");
+        assert!(home.contains("63<small>%</small>"));
+        assert!(home.contains("<path d=\"M"));
         let page = server.get("/apps/blog").await.text();
-        assert!(page.contains("3.0 %"));
-        assert!(page.contains("48 MiB · 9 %"));
+        assert!(page.contains("3.0<small>%</small>"));
+        assert!(page.contains("48<small>MiB</small>"));
+        assert!(page.contains("9 % of"), "{page}");
         assert!(!page.contains("Disk"));
     })
     .await;

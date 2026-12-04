@@ -393,12 +393,74 @@ pub fn spark(values: &[Option<f64>], max: f64, w: f64, h: f64) -> String {
         .join(" ")
 }
 
-/// One tile: the latest value and the last hour as a sparkline.
+/// A smooth SVG path through `points` (Catmull-Rom as cubic Béziers).
+#[must_use]
+pub fn smooth(points: &[(f64, f64)]) -> String {
+    let r = |v: f64| (v * 10.0).round() / 10.0;
+    let Some(first) = points.first() else {
+        return String::new();
+    };
+    let mut d = format!("M{},{}", r(first.0), r(first.1));
+    for i in 0..points.len().saturating_sub(1) {
+        let p0 = points[i.saturating_sub(1)];
+        let (p1, p2) = (points[i], points[i + 1]);
+        let p3 = points.get(i + 2).copied().unwrap_or(p2);
+        d.push_str(&format!(
+            " C{},{} {},{} {},{}",
+            r(p1.0 + (p2.0 - p0.0) / 6.0),
+            r(p1.1 + (p2.1 - p0.1) / 6.0),
+            r(p2.0 - (p3.0 - p1.0) / 6.0),
+            r(p2.1 - (p3.1 - p1.1) / 6.0),
+            r(p2.0),
+            r(p2.1)
+        ));
+    }
+    d
+}
+
+/// The line and the filled area under it for `values` in a `w` by `h`
+/// box, where `max` reaches the top. Empty buckets are skipped.
+#[must_use]
+pub fn chart(values: &[Option<f64>], max: f64, w: f64, h: f64) -> (String, String) {
+    #[allow(clippy::cast_precision_loss)]
+    let step = w / (values.len().max(2) - 1) as f64;
+    #[allow(clippy::cast_precision_loss)]
+    let pts: Vec<(f64, f64)> = values
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| Some((i as f64 * step, h - (*v)?.clamp(0.0, max) / max * h)))
+        .collect();
+    let line = smooth(&pts);
+    let area = match (pts.first(), pts.last()) {
+        (Some(a), Some(b)) => format!("{line} L{},{h} L{},{h} Z", b.0, a.0),
+        _ => String::new(),
+    };
+    (line, area)
+}
+
+/// One share under a gauge: an app and its part.
+#[derive(Debug, Clone, Serialize)]
+pub struct Bar {
+    pub label: String,
+    pub value: String,
+    pub pct: f64,
+}
+
+/// One gauge: the latest value, split for display, and the last hour as a
+/// smooth chart.
 #[derive(Debug, Clone, Serialize)]
 pub struct Gauge {
     pub label: &'static str,
+    /// The whole value, as text ("412 MiB · 40 %").
     pub value: String,
-    pub spark: String,
+    pub num: String,
+    pub unit: String,
+    pub caption: String,
+    pub line: String,
+    pub area: String,
+    /// cpu, mem or disk: picks the chart's color.
+    pub tone: &'static str,
+    pub bars: Vec<Bar>,
     /// The latest sample is over a minute old: the series stopped.
     pub stale: bool,
 }
@@ -418,11 +480,70 @@ pub fn memory(bytes: i64) -> String {
     }
 }
 
+fn split(text: &str) -> (String, String) {
+    match text.split_once(' ') {
+        Some((n, u)) => (n.into(), u.into()),
+        None => (text.into(), String::new()),
+    }
+}
+
+/// The apps of the newest app rows, busiest first by `key`, at most 3.
+async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows::Model)>> {
+    let recent = rows::Entity::find()
+        .filter(rows::Column::AppId.is_not_null())
+        .filter(rows::Column::At.gte(now - 120))
+        .order_by_asc(rows::Column::At)
+        .all(db)
+        .await?;
+    let mut latest: HashMap<i64, rows::Model> = HashMap::new();
+    for r in recent {
+        if let Some(id) = r.app_id {
+            latest.insert(id, r);
+        }
+    }
+    let names: HashMap<i64, String> = apps::Entity::find()
+        .filter(apps::Column::Id.is_in(latest.keys().copied()))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|a| (a.id, a.name.unwrap_or(a.slug)))
+        .collect();
+    Ok(latest
+        .into_iter()
+        .filter_map(|(id, r)| Some((names.get(&id)?.clone(), r)))
+        .collect())
+}
+
+fn bars(
+    apps: &[(String, rows::Model)],
+    key: fn(&rows::Model) -> f64,
+    value: fn(&rows::Model) -> String,
+    pct: fn(&rows::Model) -> f64,
+) -> Vec<Bar> {
+    let mut sorted: Vec<&(String, rows::Model)> = apps.iter().collect();
+    sorted.sort_by(|a, b| key(&b.1).total_cmp(&key(&a.1)));
+    sorted
+        .into_iter()
+        .take(3)
+        .map(|(label, r)| Bar {
+            label: label.clone(),
+            value: value(r),
+            pct: pct(r).clamp(0.0, 100.0),
+        })
+        .collect()
+}
+
 /// Gauges for the host (`None`) or an app; empty before the first sample.
+/// `disk_total` is the data disk's size, for the disk gauge's caption.
 ///
 /// # Errors
 /// Database failure.
-pub async fn gauges(db: &DatabaseConnection, app_id: Option<i64>, now: i64) -> Result<Vec<Gauge>> {
+pub async fn gauges(
+    db: &DatabaseConnection,
+    app_id: Option<i64>,
+    now: i64,
+    disk_total: Option<u64>,
+) -> Result<Vec<Gauge>> {
     let since = now - HOUR;
     let filter = match app_id {
         Some(id) => rows::Column::AppId.eq(id),
@@ -438,31 +559,76 @@ pub async fn gauges(db: &DatabaseConnection, app_id: Option<i64>, now: i64) -> R
         return Ok(Vec::new());
     };
     let stale = last.at < now - 60;
-    let line = |f: fn(&rows::Model) -> Option<f64>| {
+    let draw = |f: fn(&rows::Model) -> Option<f64>| {
         let pts: Vec<(i64, f64)> = rs.iter().filter_map(|r| Some((r.at, f(r)?))).collect();
-        spark(&buckets(&pts, since, now, 60), 100.0, 120.0, 32.0)
+        chart(&buckets(&pts, since, now, 30), 100.0, 300.0, 74.0)
     };
+    let top = match app_id {
+        None => top_apps(db, now).await?,
+        Some(_) => Vec::new(),
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let total = (last.mem_pct > 0.0).then(|| (last.mem as f64 * 100.0 / last.mem_pct) as i64);
+    let (num, unit) = split(&memory(last.mem));
+    let caption = match (app_id, total) {
+        (None, Some(t)) => format!("of {}", memory(round_mib(t))),
+        (Some(_), Some(t)) => format!("{:.0} % of {}", last.mem_pct, memory(round_mib(t))),
+        _ => String::new(),
+    };
+    let (cpu_line, cpu_area) = draw(|r| Some(r.cpu));
+    let (mem_line, mem_area) = draw(|r| Some(r.mem_pct));
     let mut out = vec![
         Gauge {
             label: "CPU",
             value: format!("{:.1} %", last.cpu),
-            spark: line(|r| Some(r.cpu)),
+            num: format!("{:.1}", last.cpu),
+            unit: "%".into(),
+            caption: "last hour".into(),
+            line: cpu_line,
+            area: cpu_area,
+            tone: "cpu",
+            bars: bars(&top, |r| r.cpu, |r| format!("{:.1} %", r.cpu), |r| r.cpu),
             stale,
         },
         Gauge {
             label: "Memory",
             value: format!("{} · {:.0} %", memory(last.mem), last.mem_pct),
-            spark: line(|r| Some(r.mem_pct)),
+            num,
+            unit,
+            caption,
+            line: mem_line,
+            area: mem_area,
+            tone: "mem",
+            #[allow(clippy::cast_precision_loss)]
+            bars: bars(&top, |r| r.mem as f64, |r| memory(r.mem), |r| r.mem_pct),
             stale,
         },
     ];
     if let Some(d) = last.disk_pct {
+        let (line, area) = draw(|r| r.disk_pct);
+        #[allow(clippy::cast_precision_loss)]
+        let caption = disk_total.map_or_else(String::new, |t| {
+            format!("of {:.0} GB", t as f64 / (1024.0 * 1024.0 * 1024.0))
+        });
         out.push(Gauge {
             label: "Disk",
             value: format!("{d:.0} %"),
-            spark: line(|r| r.disk_pct),
+            num: format!("{d:.0}"),
+            unit: "%".into(),
+            caption,
+            line,
+            area,
+            tone: "disk",
+            bars: Vec::new(),
             stale,
         });
     }
     Ok(out)
+}
+
+/// A total worked out from a percent lands a few bytes off; round it to
+/// the MiB so 1023.9 MiB reads as 1.0 GB.
+fn round_mib(bytes: i64) -> i64 {
+    const MIB: i64 = 1024 * 1024;
+    (bytes + MIB / 2) / MIB * MIB
 }

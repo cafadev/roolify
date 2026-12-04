@@ -256,3 +256,89 @@ fn host_memory_honors_a_cgroup_limit_below_the_machine() {
         Some((GIB, GIB))
     );
 }
+
+#[test]
+fn smooth_draws_a_curve_through_every_point() {
+    let d = metrics::smooth(&[(0.0, 10.0), (5.0, 0.0), (10.0, 10.0)]);
+    assert!(d.starts_with("M0,10"), "{d}");
+    assert_eq!(d.matches(" C").count(), 2, "{d}");
+    assert_eq!(metrics::smooth(&[]), "");
+}
+
+async fn row(
+    db: &sea_orm::DatabaseConnection,
+    at: i64,
+    app_id: Option<i64>,
+    cpu: f64,
+    mem_mib: i64,
+    pct: f64,
+) {
+    rows::ActiveModel {
+        at: Set(at),
+        app_id: Set(app_id),
+        cpu: Set(cpu),
+        mem: Set(mem_mib * 1024 * 1024),
+        mem_pct: Set(pct),
+        disk_pct: Set(app_id.is_none().then_some(61.0)),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn host_gauges_split_the_number_and_name_the_busiest_apps() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let now = 1_000_000;
+    let gib = 1024 * 1024 * 1024;
+    // Before any app row: gauges, no bars.
+    row(db, now - 30, None, 2.7, 412, 412.0 / 1024.0 * 100.0).await;
+    let g = metrics::gauges(db, None, now, Some(25 * gib))
+        .await
+        .unwrap();
+    assert!(g.iter().all(|g| g.bars.is_empty()));
+    let mem = g.iter().find(|g| g.label == "Memory").unwrap();
+    assert_eq!(
+        (mem.num.as_str(), mem.unit.as_str(), mem.caption.as_str()),
+        ("412", "MiB", "of 1.0 GB")
+    );
+    let disk = g.iter().find(|g| g.label == "Disk").unwrap();
+    assert_eq!(
+        (disk.num.as_str(), disk.unit.as_str(), disk.caption.as_str()),
+        ("61", "%", "of 25 GB")
+    );
+    assert!(
+        mem.line.starts_with('M') && mem.area.ends_with('Z'),
+        "{} | {}",
+        mem.line,
+        mem.area
+    );
+
+    let mk = |slug: &'static str| apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    };
+    let api = mk("api").insert(db).await.unwrap();
+    let web = mk("web").insert(db).await.unwrap();
+    row(db, now - 20, Some(api.id), 2.0, 300, 29.0).await;
+    row(db, now - 20, Some(web.id), 5.0, 100, 10.0).await;
+    let g = metrics::gauges(db, None, now, Some(25 * gib))
+        .await
+        .unwrap();
+    let cpu = g.iter().find(|g| g.label == "CPU").unwrap();
+    assert_eq!(
+        cpu.bars
+            .iter()
+            .map(|b| b.label.as_str())
+            .collect::<Vec<_>>(),
+        ["web", "api"]
+    );
+    let mem = g.iter().find(|g| g.label == "Memory").unwrap();
+    assert_eq!(mem.bars[0].label, "api");
+    assert_eq!(mem.bars[0].value, "300 MiB");
+}

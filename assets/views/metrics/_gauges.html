@@ -1,10 +1,21 @@
+{% if gauges | length > 0 %}
+<div class="stats mtile--full">
 {% for g in gauges %}
-<div class="mtile">
-  <span class="k">{{ g.label }}</span>
-  <span class="v">{{ g.value }}</span>
-  <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ g.spark }}"/></svg>
-  <span class="foot">{% if g.stale %}Not reporting · last hour{% else %}Last hour{% endif %}</span>
+<div class="stat tone-{{ g.tone }}{% if g.stale %} is-stale{% endif %}">
+  <div class="num"><b>{{ g.num }}<small>{{ g.unit }}</small></b><span>{{ g.label }}<br>{% if g.stale %}not reporting{% else %}{{ g.caption }}{% endif %}</span></div>
+  <svg class="chart" viewBox="0 0 300 74" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <pattern id="hatch-{{ gauges_of }}-{{ loop.index }}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="currentColor" stroke-width="1.3" opacity=".85"/></pattern>
+      <linearGradient id="fade-{{ gauges_of }}-{{ loop.index }}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      <mask id="mask-{{ gauges_of }}-{{ loop.index }}"><rect width="300" height="74" fill="url(#fade-{{ gauges_of }}-{{ loop.index }})"/></mask>
+    </defs>
+    <path d="{{ g.area }}" fill="url(#hatch-{{ gauges_of }}-{{ loop.index }})" mask="url(#mask-{{ gauges_of }}-{{ loop.index }})"/>
+    <path d="{{ g.line }}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
+  </svg>
+  {% if g.bars | length > 0 %}<div class="bars">{% for b in g.bars %}<div class="bar"><span>{{ b.label }}<em>{{ b.value }}</em></span><i style="--w:{{ b.pct }}%"></i></div>{% endfor %}</div>{% endif %}
+</div>
+{% endfor %}
 </div>
 {% else %}
 <div class="mtile mtile--wide"><span class="k">{{ gauges_of }}</span><span class="v">No data yet</span><span class="foot">CPU and memory appear about 30 seconds after {{ gauges_when }}.</span></div>
-{% endfor %}
+{% endif %}

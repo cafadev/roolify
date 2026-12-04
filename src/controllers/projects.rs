@@ -139,7 +139,15 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         .collect();
     let summary = status::summary(&ctx.db, &states).await?;
     let gauges = match only {
-        None => crate::metrics::gauges(&ctx.db, None, chrono::Utc::now().timestamp()).await?,
+        None => {
+            crate::metrics::gauges(
+                &ctx.db,
+                None,
+                chrono::Utc::now().timestamp(),
+                crate::metrics::host_capacity(&settings).map(|(_, d)| d),
+            )
+            .await?
+        }
         Some(_) => Vec::new(),
     };
     let ids: Vec<i64> = here.iter().map(|a| a.id).collect();
