@@ -1,9 +1,11 @@
 <div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
   {% include "projects/_alerts.html" %}
-  <div class="mtile"><span class="k">Apps up</span><span class="v">{{ summary.apps_up }} / {{ summary.apps_total }}</span></div>
-  <div class="mtile"><span class="k">Apps down</span><span class="v">{{ summary.apps_down }}</span></div>
-  <div class="mtile"><span class="k">Deploys today</span><span class="v">{{ summary.deploys_today }}</span></div>
-  <div class="mtile"><span class="k">Projects</span><span class="v">{{ projects | length }}</span></div>
+  <div class="stats stats--plain mtile--full">
+    <div class="stat"><div class="num"><b>{{ summary.apps_up }}<small>/ {{ summary.apps_total }}</small></b><span>Apps<br>up</span></div></div>
+    <div class="stat{% if summary.apps_down > 0 %} tone-down{% endif %}"><div class="num"><b>{{ summary.apps_down }}</b><span>Apps<br>down</span></div></div>
+    <div class="stat"><div class="num"><b>{{ summary.deploys_today }}</b><span>Deploys<br>today</span></div></div>
+    <div class="stat"><div class="num"><b>{{ projects | length }}</b><span>Projects</span></div></div>
+  </div>
   <p class="label mtile--full">Server</p>
   {% set gauges_of = "Server" %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
   <p class="label mtile--full">Projects</p>
@@ -12,7 +14,8 @@
     <span class="k">Project</span>
     <span class="name">{{ row.project.name }}</span>
     {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}
-    <span class="chips">{% for a in row.apps %}{% set label = "Up" %}{% if a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}<span class="status status-{{ a.state }}" title="{{ label }}">{{ a.app.slug }}<span class="visually-hidden"> ({{ label }})</span></span>{% else %}<span>No apps yet</span>{% endfor %}</span>
+    <span class="mono faint">{{ row.apps | length }} component{% if row.apps | length != 1 %}s{% endif %}</span>
+    <span class="dotrow">{% for a in row.apps %}<span class="dot dot-{{ a.state }}" title="{{ a.app.slug }}: {{ a.state }}"></span>{% else %}<span class="faint">No apps yet</span>{% endfor %}</span>
   </a>
   {% endfor %}
 </div>

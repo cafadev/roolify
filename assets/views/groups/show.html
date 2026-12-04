@@ -13,21 +13,28 @@
     <h1 class="page-title">{{ group.name }}</h1>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/groups/{{ group.slug }}/components/new">Add component</a>
+    <a class="btn" href="/groups/{{ group.slug }}/components/new" data-drawer>Add component</a>
     <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}<button class="btn btn-primary" type="submit">Deploy all</button></form>
   </div>
 </header>
 <div class="grid">
+  <div class="stats stats--plain mtile--full">
+    <div class="stat"><div class="num"><b>{{ summary.count }}</b><span>Components<br>{{ summary.up }} up</span></div></div>
+    {% set m = summary.memory | split(pat=" ") %}
+    <div class="stat tone-mem"><div class="num"><b>{{ m | first }}<small>{{ m | last }}</small></b><span>Memory<br>all components</span></div></div>
+    <div class="stat{% if summary.last and summary.last.status == "failed" %} tone-down{% endif %}"><div class="num"><b>{% if summary.last %}{{ summary.last.status }}{% else %}—{% endif %}</b><span>Last App deploy<br>{% if summary.last %}{{ summary.last.created_at }}{% else %}none yet{% endif %}</span></div></div>
+  </div>
   <div class="panel mtile--full">
     <div class="scroll"><table class="data">
-      <thead><tr><th>Component</th><th>Role</th><th>Image</th><th>State</th><th>Last deploy</th></tr></thead>
+      <thead><tr><th>Component</th><th>Role</th><th>Image</th><th>State</th><th>Memory</th><th>Last deploy</th></tr></thead>
       <tbody>
         {% for c in components %}
         <tr>
           <td><a href="/apps/{{ c.app.slug }}">{{ c.name }}</a></td>
-          <td>{{ c.app.role }}{% if c.app.one_at_a_time %} · one at a time{% endif %}</td>
+          <td><span class="pill{% if c.app.role == "public" %} pill--pub{% endif %}">{{ c.app.role }}</span>{% if c.app.one_at_a_time %} <span class="faint">one at a time</span>{% endif %}</td>
           <td class="mono">{% if c.source %}image of {{ c.source }}{% elif c.app.git_url %}{{ c.app.git_url }} · {{ c.app.git_branch }}{% else %}{{ c.app.image }}{% endif %}</td>
           <td>{% if c.deploying %}<span class="status status-deploying">Deploying</span>{% else %}<span class="status status-{{ c.state }}">{% if c.state == "up" %}Up{% elif c.state == "down" %}Down{% elif c.state == "not-deployed" %}{% if c.app.role == "job" %}Runs before its source switches{% else %}Not deployed{% endif %}{% else %}Unknown{% endif %}</span>{% endif %}{% if c.address %} · <a class="mono" href="{{ c.address }}">{{ c.address }}</a>{% endif %}</td>
+          <td class="tone-mem">{% if c.mem %}<div class="bar"><span><em>{{ c.mem }}</em></span><i style="--w:{{ c.mem_pct }}%"></i></div>{% else %}<span class="faint">—</span>{% endif %}</td>
           <td>{% if c.latest %}<a href="/deployments/{{ c.latest.id }}">#{{ c.latest.id }}</a> · {{ c.latest.status }}{% else %}—{% endif %}</td>
         </tr>
         {% endfor %}

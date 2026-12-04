@@ -58,6 +58,7 @@ async fn show(
     let engine: Arc<dyn Engine> = shared(&ctx, "engine")?;
     let settings: Settings = shared(&ctx, "settings")?;
     let states = crate::status::states(&ctx.db, engine.as_ref(), &members).await?;
+    let usage = crate::metrics::latest_by_app(&ctx.db, chrono::Utc::now().timestamp()).await?;
     let components: Vec<_> = members
         .iter()
         .map(|c| {
@@ -71,12 +72,26 @@ async fn show(
                 "source": source, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
                 "latest": s.and_then(|s| s.latest.clone()),
                 "address": super::projects::address(c, &settings),
+                "mem": usage.get(&c.id).map(|r| crate::metrics::memory(r.mem)),
+                "mem_pct": usage.get(&c.id).map(|r| r.mem_pct),
             })
         })
         .collect();
     let history = history(&ctx, g.id, &members).await?;
+    let mem: i64 = members
+        .iter()
+        .filter_map(|c| usage.get(&c.id))
+        .map(|r| r.mem)
+        .sum();
+    let up = components.iter().filter(|c| c["state"] == "up").count();
+    let summary = serde_json::json!({
+        "count": members.len(), "up": up,
+        "memory": crate::metrics::memory(mem),
+        "last": history.first(),
+    });
     let mut data = serde_json::json!({
         "group": g, "project": project, "components": components, "history": history,
+        "summary": summary,
         "env_error": null, "env_key": "",
     });
     if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =

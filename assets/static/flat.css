@@ -379,3 +379,26 @@ a.mtile:hover { background: var(--surface-2); }
 .btn-danger { border-color: transparent; }
 .data th { font-size: 10px; letter-spacing: .16em; }
 .data tbody tr:hover td { background: transparent; }
+.stats--plain .num b { font-size: 44px; }
+.tone-down .num b { color: var(--bad); }
+
+/* Drawers: a native dialog that slides in from the right. */
+dialog.drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(520px, 100%); height: 100dvh; max-height: none; max-width: 100%; padding: 28px 28px 24px; border: 0; border-left: 1px solid var(--line); background: var(--app); color: var(--ink); overflow-y: auto; transform: translateX(0); transition: transform var(--dur-2) cubic-bezier(.2,.8,.2,1), opacity var(--dur-2); }
+dialog.drawer[open] { animation: drawer-in 280ms cubic-bezier(.2,.8,.2,1); }
+dialog.drawer.is-closing { transform: translateX(100%); }
+dialog.drawer::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.drawer.is-loading { opacity: .6; }
+@keyframes drawer-in { from { transform: translateX(100%); } }
+.drawer-x { position: absolute; top: 18px; right: 18px; }
+.drawer-body { display: grid; gap: 14px; }
+.drawer-body .page-h { margin-bottom: 4px; padding-right: 40px; }
+.drawer-body .page-title { font-size: 26px; }
+.drawer-body .form, .drawer-body .panel { max-width: none; border: 0; padding: 0; }
+@media (prefers-reduced-motion: reduce) { dialog.drawer, dialog.drawer[open] { animation: none; transition: none; } }
+.btn-primary { background: var(--brand); color: var(--evh-neutral-950); }
+.btn-primary:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); }
+.btn-danger { background: var(--bad-soft); }
+.pill { font: 600 10px/1 var(--f-body); letter-spacing: .12em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px; background: var(--surface-2); color: var(--ink-3); }
+.pill--pub { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
+td .bar { min-width: 110px; }
+.stats--plain .num b { font-size: 40px; }

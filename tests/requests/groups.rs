@@ -401,3 +401,31 @@ async fn an_app_slug_left_by_a_deleted_component_is_still_taken() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        shop(&ctx).await;
+        let project = server.get("/projects/default").await.text();
+        for href in [
+            "/projects/default/apps/new",
+            "/projects/default/databases/new",
+        ] {
+            assert!(
+                project.contains(&format!("href=\"{href}\" data-drawer")),
+                "{href}"
+            );
+            server.get(href).await.assert_status_ok();
+        }
+        let app = server.get("/groups/shop").await.text();
+        assert!(app.contains("href=\"/groups/shop/components/new\" data-drawer"));
+        let home = server.get("/projects").await.text();
+        assert!(home.contains("href=\"/projects/new\" data-drawer"));
+        assert!(home.contains("<dialog class=\"drawer\""));
+        assert!(home.contains("/static/drawer.js"));
+    })
+    .await;
+}

@@ -487,20 +487,29 @@ fn split(text: &str) -> (String, String) {
     }
 }
 
-/// The apps of the newest app rows, busiest first by `key`, at most 3.
-async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows::Model)>> {
+/// The newest row of each app sampled in the last 2 minutes.
+///
+/// # Errors
+/// Database failure.
+pub async fn latest_by_app(db: &DatabaseConnection, now: i64) -> Result<HashMap<i64, rows::Model>> {
     let recent = rows::Entity::find()
         .filter(rows::Column::AppId.is_not_null())
         .filter(rows::Column::At.gte(now - 120))
         .order_by_asc(rows::Column::At)
         .all(db)
         .await?;
-    let mut latest: HashMap<i64, rows::Model> = HashMap::new();
+    let mut latest = HashMap::new();
     for r in recent {
         if let Some(id) = r.app_id {
             latest.insert(id, r);
         }
     }
+    Ok(latest)
+}
+
+/// The apps of the newest app rows, with their names.
+async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows::Model)>> {
+    let latest = latest_by_app(db, now).await?;
     let names: HashMap<i64, String> = apps::Entity::find()
         .filter(apps::Column::Id.is_in(latest.keys().copied()))
         .all(db)

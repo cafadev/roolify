@@ -9,7 +9,7 @@
     <h1 class="page-title">Apps</h1>
     {% if project.description %}<p class="page-sub">{{ project.description }}</p>{% endif %}
   </div>
-  <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not grid %}aria-current="true" {% endif %}href="?">List</a><a {% if grid %}aria-current="true" {% endif %}href="?view=grid">Grid</a></nav><a class="btn" href="/projects/{{ project.slug }}/services/new">New service</a><a class="btn" href="/projects/{{ project.slug }}/databases/new">New database</a><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new">New app</a></div>
+  <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not grid %}aria-current="true" {% endif %}href="?">List</a><a {% if grid %}aria-current="true" {% endif %}href="?view=grid">Grid</a></nav><a class="btn" href="/projects/{{ project.slug }}/services/new">New service</a><a class="btn" href="/projects/{{ project.slug }}/databases/new" data-drawer>New database</a><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new" data-drawer>New app</a></div>
 </header>
 {% include "projects/_project_tiles.html" %}
 {% endblock body %}
