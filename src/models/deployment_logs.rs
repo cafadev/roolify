@@ -27,7 +27,7 @@ impl ActiveModel {}
 // implement your custom finders, selectors oriented logic here
 impl Entity {}
 
-use sea_orm::{QueryOrder, QuerySelect, TransactionTrait};
+use sea_orm::{ConnectionTrait, QueryOrder};
 
 /// Lines stored per deployment before the log is cut.
 pub const MAX_LINES: i64 = 5000;
@@ -44,31 +44,26 @@ pub async fn append(
     deployment_id: i64,
     line: &str,
 ) -> Result<Option<i64>, DbErr> {
-    let txn = db.begin().await?;
-    let last: Option<i64> = Entity::find()
-        .select_only()
-        .column_as(Column::Seq.max(), "max")
-        .filter(Column::DeploymentId.eq(deployment_id))
-        .into_tuple::<Option<i64>>()
-        .one(&txn)
-        .await?
-        .flatten();
-    let seq = last.unwrap_or(0) + 1;
-    let line = match seq {
-        s if s <= MAX_LINES => line,
-        s if s == MAX_LINES + 1 => TRUNCATED,
-        _ => return Ok(None),
-    };
-    ActiveModel {
-        deployment_id: sea_orm::ActiveValue::Set(deployment_id),
-        seq: sea_orm::ActiveValue::Set(seq),
-        line: sea_orm::ActiveValue::Set(line.to_string()),
-        ..Default::default()
-    }
-    .insert(&txn)
-    .await?;
-    txn.commit().await?;
-    Ok(Some(seq))
+    // One statement, not read-then-write in a transaction: SQLite refuses a
+    // write from a transaction whose read snapshot went stale (code 517,
+    // "database is locked") whenever another writer, such as the metrics
+    // sampler, commits in between. That failed real deploys.
+    let stmt = sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO deployment_logs (deployment_id, seq, line) \
+         SELECT $1, n, CASE WHEN n > $2 THEN $3 ELSE $4 END \
+         FROM (SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM deployment_logs WHERE deployment_id = $1) \
+         WHERE n <= $2 + 1 \
+         RETURNING seq",
+        [
+            deployment_id.into(),
+            MAX_LINES.into(),
+            TRUNCATED.into(),
+            line.into(),
+        ],
+    );
+    let row = db.query_one_raw(stmt).await?;
+    row.map(|r| r.try_get::<i64>("", "seq")).transpose()
 }
 
 /// Lines with a seq greater than `after_seq`, oldest first.

@@ -114,7 +114,12 @@ async fn create(
     }
     if let Err(e) = validate_slug(slug) {
         errors.insert("slug", e.to_string());
-    } else if apps::Model::find_by_slug(&ctx.db, slug).await?.is_some() {
+    } else if apps::Model::find_by_slug(&ctx.db, slug).await?.is_some()
+        || (group.is_none()
+            && crate::models::groups::find_by_slug(&ctx.db, slug)
+                .await?
+                .is_some())
+    {
         errors.insert("slug", format!("{slug} is already taken."));
     }
     let kind = databases::find(form.kind.trim());

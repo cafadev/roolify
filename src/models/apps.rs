@@ -263,11 +263,33 @@ impl AppForm {
         errors: &mut FormErrors,
     ) {
         use sea_orm::ActiveValue::Set;
-        if let Some(role) = opt(&self.role) {
-            match Role::parse(&role) {
-                Some(r) => row.role = Set(r.as_str().into()),
-                None => {
-                    errors.insert("role", "Pick public, internal, worker or job.".into());
+        let role = opt(&self.role).map(|r| Role::parse(&r));
+        match role {
+            Some(Some(r)) => row.role = Set(r.as_str().into()),
+            Some(None) => {
+                errors.insert("role", "Pick public, internal, worker or job.".into());
+            }
+            None => {}
+        }
+        if role == Some(Some(Role::Job)) && !self.is_reuse() {
+            errors.insert("role", "A job runs the image of another component.".into());
+        }
+        // A component others run must keep an image of its own.
+        if let Some(id) = editing {
+            if role == Some(Some(Role::Job)) || self.is_reuse() {
+                let users: Vec<String> = Entity::find()
+                    .filter(Column::ImageFrom.eq(id))
+                    .all(db)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|u| u.name.unwrap_or(u.slug))
+                    .collect();
+                if !users.is_empty() {
+                    errors.insert(
+                        "role",
+                        format!("Keep an image of its own: used by {}.", users.join(", ")),
+                    );
                 }
             }
         }
@@ -440,7 +462,12 @@ impl AppForm {
         if group.is_none() {
             if let Err(e) = validate_slug(slug) {
                 errors.insert("slug", e.to_string());
-            } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some() {
+            } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some()
+                || super::groups::find_by_slug(db, slug)
+                    .await
+                    .map_err(Err)?
+                    .is_some()
+            {
                 errors.insert("slug", format!("{slug} is already taken."));
             }
         }

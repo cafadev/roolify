@@ -478,6 +478,69 @@ async fn deploy_all_sends_one_notification() {
 
 #[tokio::test]
 #[serial]
+async fn a_failed_job_in_deploy_all_leaves_no_deploy_running() {
+    let w = world(healthy_port().await).await;
+    let api = own(&w, "api", "internal", "img:api").await;
+    let worker = sibling(&w, "w", "worker", Some(w.app_id)).await;
+    sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    w.engine.job_exit(1);
+    let (gid, ids) = deploy_all(&w).await;
+    assert_eq!(group_deployment(&w.ctx, gid).await.status, "failed");
+    for id in ids {
+        let d = deployment(&w.ctx, id).await;
+        assert_eq!(
+            d.status, "failed",
+            "deployment {id} of {}: {:?}",
+            d.app_id, d.error
+        );
+    }
+    for (c, id) in [(api.id, 0), (worker.id, 1)] {
+        let _ = id;
+        assert_eq!(app(&w.ctx, c).await.current_deployment_id, None);
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_that_runs_another_image_deploys_alone_with_that_image() {
+    let w = world(healthy_port().await).await;
+    let worker = sibling(&w, "w", "worker", Some(w.app_id)).await;
+    let id = deploy::enqueue(&w.ctx, worker.id, None).await.unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(
+        (d.source.as_str(), d.image.as_str()),
+        ("dependent", "img:1")
+    );
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+
+    let job = sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    let err = deploy::enqueue(&w.ctx, job.id, None).await.unwrap_err();
+    assert!(err.to_string().contains("runs when"), "{err}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_one_at_a_time_component_keeps_its_grace_period() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.one_at_a_time = Set(true);
+        a.grace_secs = Set(120);
+    })
+    .await;
+    deploy_once(&w).await;
+    let calls = w.engine.calls();
+    assert!(
+        position(&calls, "stop_graceful roolify-blog-1 120")
+            < position(&calls, "run roolify-blog-2"),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn the_pull_logs_in_only_to_the_images_registry() {
     let w = world(healthy_port().await).await;
     let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
@@ -831,7 +894,7 @@ async fn a_volume_app_stops_the_old_container_first_and_mounts_its_volume() {
     let calls = w.engine.calls();
     let stopped = calls
         .iter()
-        .position(|c| c == "stop roolify-blog-1")
+        .position(|c| c == "stop_graceful roolify-blog-1 30")
         .unwrap();
     let started = calls
         .iter()

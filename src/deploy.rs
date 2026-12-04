@@ -83,6 +83,38 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if app.role() == Role::Job {
+        return Err(Error::BadRequest(
+            "A job runs when the component whose image it uses deploys.".into(),
+        ));
+    }
+    // A component that runs another one's image takes that one's live image.
+    if let Some(src) = app.image_from {
+        let source = apps::Entity::find_by_id(src)
+            .one(&ctx.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let live = match source.current_deployment_id {
+            Some(id) => deployments::Entity::find_by_id(id).one(&ctx.db).await?,
+            None => None,
+        };
+        let Some(live) = live else {
+            return Err(Error::BadRequest(format!(
+                "Deploy {} first: {} runs its image.",
+                source.slug, app.slug
+            )));
+        };
+        let d = deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set(Status::Queued.as_str().into()),
+            image: Set(live.image),
+            source: Set("dependent".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await?;
+        return queue(ctx, d.id).await;
+    }
     // Row and tag land together: a crash in between must not leave a git
     // deployment without its image tag.
     let txn = ctx.db.begin().await?;
@@ -492,6 +524,7 @@ async fn dependent_row(
 async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<String>> {
     let Run { mut legs, jobs } = run;
     let mut failed: Option<(usize, String)> = None;
+    let mut done = vec![false; legs.len()];
 
     for (i, leg) in legs.iter_mut().enumerate() {
         if leg.d.source == "dependent" {
@@ -530,7 +563,10 @@ async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<St
                 .await
             };
             match swapped {
-                Ok(()) => finish(deps, leg, Ok(()), announce_each).await?,
+                Ok(()) => {
+                    finish(deps, leg, Ok(()), announce_each).await?;
+                    done[i] = true;
+                }
                 Err(e) => {
                     failed = Some((i, e.to_string()));
                     break;
@@ -546,7 +582,13 @@ async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<St
     };
     finish(deps, &mut legs[i], Err(msg.clone()), announce_each).await?;
     let why = format!("skipped: {} failed", legs[i].short());
-    for leg in legs.iter().skip(i + 1) {
+    // Every other unfinished deployment of the run ends here too: one that
+    // was only prepared, or a dependent still queued, never swaps.
+    for (_, leg) in legs
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != i && !done[*j])
+    {
         mark_failed(&deps.db, leg.d.id, &why).await?;
         deps.hub.publish(leg.d.id, LogEvent::Status(Status::Failed));
     }
@@ -786,13 +828,14 @@ async fn swap(
     let app_net = groups::network(app.group_id.unwrap_or_default());
     deps.engine.ensure_network(&app_net).await?;
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
+    let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
     if app.stops_first(!volumes.is_empty()) {
         // Two containers must never write the same volume: stop the old
         // version first, at the cost of a few seconds of downtime. It is
         // only stopped: a failed deploy starts it again, cleanup removes it.
         for old in deps.engine.containers_for_app(&app.slug).await? {
             if old != name {
-                deps.engine.stop(&old).await?;
+                deps.engine.stop_graceful(&old, grace).await?;
                 log(deps, id, &format!("stopped {old} before starting")).await?;
                 stopped.push(old);
             }
@@ -852,7 +895,6 @@ async fn swap(
             Vec::new()
         }
     };
-    let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
     for old in old.into_iter().filter(|o| o != name) {
         // SIGTERM first: the old version finishes what it holds.
         if let Err(e) = deps.engine.stop_graceful(&old, grace).await {

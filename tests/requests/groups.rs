@@ -9,7 +9,9 @@ use roolify::{
     models::_entities::{app_groups, apps, deployments, group_deployments, group_env_vars},
     proxy::Proxy,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+};
 use serial_test::serial;
 
 use super::{
@@ -274,6 +276,128 @@ async fn a_database_can_join_an_existing_app() {
             (db.name.as_deref(), db.role.as_str()),
             (Some("postgres"), "internal")
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_must_run_another_components_image() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        shop(&ctx).await;
+        let res = server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("group", "shop"),
+                ("name", "migrate"),
+                ("role", "job"),
+                ("source", "image"),
+                ("image", "img:m"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("A job runs the image of another component"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_source_cannot_become_a_job() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        runs_shop(&ctx, &shop, "w").await;
+        let res = server
+            .post("/apps/shop/settings")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("image", "img:1"),
+                ("port", "80"),
+                ("role", "worker"),
+                ("source", "image"),
+                ("image_from", ""),
+            ])
+            .await;
+        res.assert_status_see_other();
+        let ok = apps::Entity::find_by_id(shop.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ok.role, "worker");
+        let res = server
+            .post("/apps/shop/settings")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("image", "img:1"),
+                ("port", "80"),
+                ("role", "job"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("used by w"), "{}", res.text());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_page_links_to_its_app() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        shop(&ctx).await;
+        let html = server.get("/apps/shop").await.text();
+        assert!(html.contains("href=\"/groups/shop\""), "{html}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_slug_left_by_a_deleted_component_is_still_taken() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        let mut w = runs_shop(&ctx, &shop, "w").await.into_active_model();
+        w.image_from = Set(None);
+        w.image = Set("img:w".into());
+        w.update(&ctx.db).await.unwrap();
+        server
+            .post("/apps/shop/delete")
+            .form(&[("authenticity_token", t.as_str())])
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "shop"),
+                ("source", "image"),
+                ("image", "img"),
+                ("port", "80"),
+                ("project_id", "1"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("already taken"));
+        let db = server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "shop"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+            ])
+            .await;
+        assert_eq!(db.status_code(), 422);
     })
     .await;
 }
