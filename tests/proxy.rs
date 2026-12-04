@@ -225,3 +225,56 @@ async fn sites_hold_the_panel_and_only_live_apps() {
         ]
     );
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn only_public_components_get_a_route() {
+    use loco_rs::testing::prelude::*;
+    use roolify::{
+        app::App,
+        models::_entities::{apps, deployments},
+        proxy::sites,
+        settings::Settings,
+    };
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let api = apps::ActiveModel {
+        slug: Set("api".into()),
+        image: Set("img".into()),
+        port: Set(3000),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(api.id),
+        status: Set("succeeded".into()),
+        image: Set("img".into()),
+        container_name: Set(Some("roolify-api-1".into())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = api.into();
+    a.current_deployment_id = Set(Some(d.id));
+    let api = a.update(db).await.unwrap();
+    let settings = Settings {
+        public_ip: Some("203.0.113.7".parse().unwrap()),
+        ..Settings::default()
+    };
+    let hosts = |s: Vec<roolify::proxy::Site>| s.into_iter().map(|s| s.host).collect::<Vec<_>>();
+    assert!(hosts(sites(db, &settings).await.unwrap())
+        .contains(&"api.203-0-113-7.sslip.io".to_string()));
+
+    let mut a: apps::ActiveModel = api.into();
+    a.role = Set("internal".into());
+    a.update(db).await.unwrap();
+    assert_eq!(
+        hosts(sites(db, &settings).await.unwrap()),
+        ["203-0-113-7.sslip.io"]
+    );
+}

@@ -19,6 +19,8 @@ pub struct Settings {
     #[serde(deserialize_with = "empty_none")]
     pub acme_email: Option<String>,
     pub health_timeout_secs: u64,
+    /// How long a worker must stay up, with no restart, to pass its check.
+    pub worker_settle_secs: u64,
     /// Start Caddy and the `roolify` network at boot. On in production.
     pub manage_runtime: bool,
     /// Where cgroup v2 is mounted; the dev stack points it at the host's.
@@ -51,6 +53,7 @@ impl Default for Settings {
             panel_domain: None,
             acme_email: None,
             health_timeout_secs: 60,
+            worker_settle_secs: 10,
             manage_runtime: false,
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             proc_root: PathBuf::from("/proc"),

@@ -106,4 +106,5 @@ settings:
   listen: tcp:127.0.0.1:8000
   data_dir: target/test-data
   health_timeout_secs: 3
+  worker_settle_secs: 0
   public_ip: 203.0.113.7

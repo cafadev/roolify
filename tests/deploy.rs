@@ -166,6 +166,88 @@ async fn happy_path_switches_and_removes_the_previous_container() {
     );
 }
 
+/// Change the component's columns before a deploy.
+async fn set_component(ctx: &AppContext, id: i64, f: impl FnOnce(&mut apps::ActiveModel)) {
+    let mut a: apps::ActiveModel = app(ctx, id).await.into();
+    f(&mut a);
+    a.update(&ctx.db).await.unwrap();
+}
+
+async fn deploy_once(w: &World) -> deployments::Model {
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    deployment(&w.ctx, id).await
+}
+
+fn position(calls: &[String], call: &str) -> usize {
+    calls
+        .iter()
+        .position(|c| c == call)
+        .unwrap_or_else(|| panic!("{call} missing from {calls:?}"))
+}
+
+#[tokio::test]
+#[serial]
+async fn the_new_container_gets_its_name_after_its_check_and_the_old_one_stops_gracefully() {
+    let w = world(healthy_port().await).await;
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let calls = w.engine.calls();
+    let order = [
+        "run roolify-blog-2".to_string(),
+        format!("connect roolify-blog-2 roolify-app-{group} blog"),
+        "stop_graceful roolify-blog-1 30".to_string(),
+        "remove roolify-blog-1".to_string(),
+    ];
+    let at: Vec<usize> = order.iter().map(|c| position(&calls, c)).collect();
+    assert!(at.windows(2).all(|p| p[0] < p[1]), "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_worker_passes_its_check_by_staying_up_and_gets_no_route() {
+    let w = world(dead_port()).await;
+    set_component(&w.ctx, w.app_id, |a| a.role = Set("worker".into())).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert!(w
+        .proxy
+        .configs()
+        .iter()
+        .all(|c| !c.to_string().contains("roolify-blog-2")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_worker_that_restarts_fails_its_check() {
+    let w = world(dead_port()).await;
+    set_component(&w.ctx, w.app_id, |a| a.role = Set("worker".into())).await;
+    w.engine.set_restarts("roolify-blog-2", 1);
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.step.as_deref(), Some("health"));
+    assert!(d.error.unwrap().contains("restarted"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_command_reaches_the_container_as_argv() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.command = Set(Some(r#"worker --queue "a b""#.into()));
+    })
+    .await;
+    deploy_once(&w).await;
+    assert_eq!(
+        w.engine.container("roolify-blog-2").unwrap().cmd,
+        Some(vec!["worker".into(), "--queue".into(), "a b".into()])
+    );
+}
+
 #[tokio::test]
 #[serial]
 async fn the_pull_logs_in_only_to_the_images_registry() {

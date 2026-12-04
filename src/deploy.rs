@@ -22,8 +22,10 @@ use crate::{
     loghub::{LogEvent, LogHub},
     models::{
         _entities::{apps, deployments, env_vars},
+        apps::Role,
         deployment_logs,
         deployments::{Status, Step},
+        groups,
     },
     proxy::{self, Proxy},
     secrets::SecretKey,
@@ -323,22 +325,46 @@ async fn steps(
     at: &mut Step,
     stopped: &mut Vec<String>,
 ) -> Result<()> {
-    let id = d.id;
     if d.source == "compose" {
         return compose_steps(deps, app, d, at).await;
     }
 
-    match d.source.as_str() {
-        "git" => build(deps, app, d, at).await?,
-        "rollback" => {}
-        _ => pull(deps, d, at).await?,
-    }
+    prepare(deps, app, d, at).await?;
+    swap(deps, app, d, name, at, stopped).await
+}
 
+/// Get the deployment's image: build it, pull it, or (rollback) reuse it.
+async fn prepare(
+    deps: &Deps,
+    app: &apps::Model,
+    d: &deployments::Model,
+    at: &mut Step,
+) -> Result<()> {
+    match d.source.as_str() {
+        "git" => build(deps, app, d, at).await,
+        "rollback" => Ok(()),
+        _ => pull(deps, d, at).await,
+    }
+}
+
+/// Start the new container, check it, give it its name on the App
+/// network, switch the route, and stop the old one gracefully.
+async fn swap(
+    deps: &Deps,
+    app: &apps::Model,
+    d: &deployments::Model,
+    name: &str,
+    at: &mut Step,
+    stopped: &mut Vec<String>,
+) -> Result<()> {
+    let id = d.id;
     *at = Step::Start;
     step(deps, id, Step::Start, &format!("start {name}")).await?;
     deps.engine.ensure_network(NETWORK).await?;
+    let app_net = groups::network(app.group_id.unwrap_or_default());
+    deps.engine.ensure_network(&app_net).await?;
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
-    if !volumes.is_empty() || app.kind != "app" {
+    if app.stops_first(!volumes.is_empty()) {
         // Two containers must never write the same volume: stop the old
         // version first, at the cost of a few seconds of downtime. It is
         // only stopped: a failed deploy starts it again, cleanup removes it.
@@ -371,15 +397,7 @@ async fn steps(
             })
             .collect(),
         aliases: vec![app.slug.clone()],
-        // The official Redis image takes no password variable: the server
-        // reads it from its own environment, never from the panel's argv.
-        cmd: (app.kind == "redis").then(|| {
-            vec![
-                "sh".into(),
-                "-c".into(),
-                "exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes".into(),
-            ]
-        }),
+        cmd: command(app)?,
         ..ContainerSpec::default()
     };
     deps.engine.run(&spec).await?;
@@ -387,7 +405,13 @@ async fn steps(
 
     *at = Step::Health;
     step(deps, id, Step::Health, "health").await?;
-    health(deps, app, name).await?;
+    match app.role() {
+        Role::Worker | Role::Job => worker_check(deps, name).await?,
+        Role::Public | Role::Internal => health(deps, app, name).await?,
+    }
+    // Siblings reach it by name only once it passed its check.
+    let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
+    deps.engine.connect(name, &app_net, &[short]).await?;
 
     *at = Step::Switch;
     step(deps, id, Step::Switch, "switch").await?;
@@ -406,7 +430,12 @@ async fn steps(
             Vec::new()
         }
     };
+    let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
     for old in old.into_iter().filter(|o| o != name) {
+        // SIGTERM first: the old version finishes what it holds.
+        if let Err(e) = deps.engine.stop_graceful(&old, grace).await {
+            log(deps, id, &format!("could not stop {old}: {e}")).await?;
+        }
         match deps.engine.remove(&old).await {
             Ok(()) => log(deps, id, &format!("removed {old}")).await?,
             Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
@@ -671,6 +700,38 @@ async fn env(deps: &Deps, app_id: i64) -> Result<Vec<(String, String)>> {
             Ok((v.key, value))
         })
         .collect()
+}
+
+/// The container's command: the component's own, split like a shell
+/// would (no shell runs), or the Redis default.
+fn command(app: &apps::Model) -> Result<Option<Vec<String>>> {
+    if let Some(c) = app.command.as_deref().filter(|c| !c.trim().is_empty()) {
+        return shlex::split(c)
+            .map(Some)
+            .ok_or_else(|| Error::string(&format!("command has unbalanced quotes: {c}")));
+    }
+    // The official Redis image takes no password variable: the server
+    // reads it from its own environment, never from the panel's argv.
+    Ok((app.kind == "redis").then(|| {
+        vec![
+            "sh".into(),
+            "-c".into(),
+            "exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes".into(),
+        ]
+    }))
+}
+
+/// A worker passes when it is still up, never restarted, after the
+/// settle time.
+async fn worker_check(deps: &Deps, name: &str) -> Result<()> {
+    let settle = deps.settings.worker_settle_secs;
+    tokio::time::sleep(Duration::from_secs(settle)).await;
+    if deps.engine.is_running(name).await? && deps.engine.restarts(name).await? == 0 {
+        return Ok(());
+    }
+    Err(Error::string(&format!(
+        "worker stopped or restarted during its first {settle}s"
+    )))
 }
 
 /// Poll every second until the app answers or the timeout passes. With a
