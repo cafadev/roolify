@@ -370,8 +370,17 @@ pub struct Gauge {
 
 const HOUR: i64 = 3600;
 
-fn mib(bytes: i64) -> String {
-    format!("{} MiB", bytes / (1024 * 1024))
+/// Memory as people read it: MiB under a GiB, GB with one decimal above.
+#[must_use]
+pub fn memory(bytes: i64) -> String {
+    const MIB: i64 = 1024 * 1024;
+    if bytes < 1024 * MIB {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        #[allow(clippy::cast_precision_loss)]
+        let gb = bytes as f64 / (1024.0 * MIB as f64);
+        format!("{gb:.1} GB")
+    }
 }
 
 /// Gauges for the host (`None`) or an app; empty before the first sample.
@@ -407,7 +416,7 @@ pub async fn gauges(db: &DatabaseConnection, app_id: Option<i64>, now: i64) -> R
         },
         Gauge {
             label: "Memory",
-            value: format!("{} · {:.0} %", mib(last.mem), last.mem_pct),
+            value: format!("{} · {:.0} %", memory(last.mem), last.mem_pct),
             spark: line(|r| Some(r.mem_pct)),
             stale,
         },

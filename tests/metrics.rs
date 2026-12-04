@@ -209,3 +209,12 @@ fn git_builds_need_1_gb_of_memory_and_20_gb_of_disk() {
     assert!(metrics::fits_builds(957 * 1024 * 1024, 24 * gib));
     assert!(!metrics::fits_builds(4 * gib, 9 * gib));
 }
+
+#[test]
+fn memory_reads_in_mib_until_a_gib_then_in_gb() {
+    const MIB: i64 = 1024 * 1024;
+    assert_eq!(metrics::memory(512 * MIB), "512 MiB");
+    assert_eq!(metrics::memory(1023 * MIB), "1023 MiB");
+    assert_eq!(metrics::memory(1024 * MIB), "1.0 GB");
+    assert_eq!(metrics::memory(6737 * MIB), "6.6 GB");
+}
