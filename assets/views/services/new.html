@@ -7,16 +7,23 @@
   <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="page-title">{% include "services/_logo.html" %}{{ template.name }}</h1>
   <p class="page-sub">{{ template.slogan }}</p></div>
 </header>
-{% if not template.tested %}<p class="notice" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}
+{% if blocked %}<p class="notice" role="alert">{{ blocked }} Roolify does not install it: on a shared server it could reach the server itself.</p>
+{% else %}{% if not template.tested %}<p class="notice" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}
 <form class="panel form" method="post" action="/services" hx-post="/services" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
   <input type="hidden" name="template" value="{{ template.name }}">
-  <label class="field"><span>Name</span>
+  {% if errors.template %}<p class="err">{{ errors.template }}</p>{% endif %}
+  <label class="field"><span>App name</span>
     <input class="input" name="slug" value="{{ form.slug }}"{% if errors.slug %} aria-invalid="true"{% endif %}>
-    {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Its address and container names start with this.</span>{% endif %}
+    {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Each component is named after it, as in {{ form.slug }}-{{ components[0].name | default(value="web") }}.</span>{% endif %}
   </label>
-  <p class="help">Runs {% for s in services %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.{% if public %} The public address goes to <code>{{ public.service }}</code> on port {{ public.port }}.{% else %} It gets no public address.{% endif %}</p>
+  <p class="help">{{ components | length }} component{% if components | length != 1 %}s{% endif %}, deployed one at a time. Change an image to pick another version.</p>
+  {% for c in components %}<label class="field"><span>{{ c.name }} · {{ c.role }}{% if c.port %} · port {{ c.port }}{% endif %}</span>
+    <input class="input mono" name="image:{{ c.name }}" value="{{ c.image }}"{% if errors.images %} aria-invalid="true"{% endif %}>
+  </label>{% endfor %}
+  {% if errors.images %}<span class="err">{{ errors.images }}</span>{% endif %}
+  {% if ignored | length > 0 %}<p class="help">Not applied: {% for i in ignored %}<code>{{ i }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
   <button class="btn btn-primary" type="submit">Install {{ template.name }}</button>
-</form>
+</form>{% endif %}
 {% endblock body %}

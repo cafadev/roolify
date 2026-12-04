@@ -245,7 +245,9 @@ fn argv(v: &Value) -> Result<Vec<String>, String> {
 }
 
 fn size_of(key: &str, v: &Value) -> Result<i64, String> {
+    // `${MEM:-2g}` takes its default, as Compose does with no .env.
     text(v)
+        .map(|s| crate::vars::interpolate(&s, &std::collections::BTreeMap::new()))
         .as_deref()
         .and_then(sizes)
         .ok_or_else(|| format!("{key} is not a size such as 256m or 1g."))
@@ -262,7 +264,8 @@ fn health(v: &Value) -> Result<Option<Health>, String> {
     let test = match get("test") {
         Some(Value::Sequence(_)) => strings(get("test").unwrap_or(&Value::Null)),
         Some(other) => vec!["CMD-SHELL".into(), text(other).unwrap_or_default()],
-        None => return Err("healthcheck needs a test.".into()),
+        // Only timings: the image's own healthcheck stays in charge.
+        None => return Ok(None),
     };
     if test.first().is_some_and(|t| t == "NONE") {
         return Ok(None);

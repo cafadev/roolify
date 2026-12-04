@@ -573,6 +573,9 @@ async fn update(
             if saved.is_git() {
                 git_credentials(&ctx, &saved, false).await?;
             }
+            if saved.domain != app.domain {
+                follow_address(&ctx, &app, &saved, &settings).await?;
+            }
             if saved.domain != app.domain || saved.role != app.role {
                 let proxy = ctx
                     .shared_store
@@ -596,6 +599,33 @@ async fn update(
         }
         Err(Err(db)) => Err(db.into()),
     }
+}
+
+/// App variables that held the component's old address now hold the new
+/// one: a template's URL variables follow a domain change.
+async fn follow_address(
+    ctx: &AppContext,
+    before: &apps::Model,
+    after: &apps::Model,
+    settings: &Settings,
+) -> Result<()> {
+    let (Some(g), Some(old), Some(new)) = (
+        after.group_id,
+        crate::proxy::app_url(before, settings),
+        crate::proxy::app_url(after, settings),
+    ) else {
+        return Ok(());
+    };
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    for v in crate::models::groups::env(&ctx.db, g).await? {
+        if key.open(&v.value_sealed).ok().as_deref() == Some(old.as_str()) {
+            crate::models::groups::env_upsert(&ctx.db, g, &v.key, key.seal(&new)).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Replace the webhook secret and show the new one, this once.

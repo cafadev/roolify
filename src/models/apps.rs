@@ -597,6 +597,12 @@ static SLUG: LazyLock<regex::Regex> =
 /// A component's short name: what siblings type in a URL.
 static NAME: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z0-9][a-z0-9_-]{0,30}$").unwrap());
+/// Whether `name` can be a component's short name.
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    NAME.is_match(name)
+}
+
 static LABEL: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").unwrap());
 

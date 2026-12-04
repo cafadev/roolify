@@ -115,95 +115,174 @@ fn categories_are_normalized() {
     assert_eq!(category("RSS"), ("rss", "RSS"));
 }
 
-async fn install(server: &axum_test::TestServer, t: &str, slug: &str) -> axum_test::TestResponse {
-    server
-        .post("/services")
-        .form(&[
-            ("authenticity_token", t),
-            ("template", "umami"),
-            ("slug", slug),
-            ("project_id", "1"),
-        ])
-        .await
+async fn install<'a>(
+    server: &axum_test::TestServer,
+    t: &'a str,
+    slug: &'a str,
+    extra: &[(&'a str, &'a str)],
+) -> axum_test::TestResponse {
+    let mut form = vec![
+        ("authenticity_token", t),
+        ("template", "umami"),
+        ("slug", slug),
+        ("project_id", "1"),
+    ];
+    form.extend_from_slice(extra);
+    server.post("/services").form(&form).await
 }
 
 #[tokio::test]
 #[serial]
-async fn installing_a_template_creates_a_compose_app_with_its_secrets() {
+async fn install_creates_an_app_with_components() {
+    use roolify::models::_entities::{app_groups, app_volumes, group_deployments, group_env_vars};
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let form = server
             .get("/projects/default/services/new/umami")
             .await
             .text();
-        assert!(form.contains("postgresql"), "{form}");
-        install(&server, &t, "stats")
-            .await
-            .assert_status_see_other();
-        install(&server, &t, "stats2")
-            .await
-            .assert_status_see_other();
+        assert!(
+            form.contains("name=\"image:postgresql\" value=\"postgres:16-alpine\""),
+            "{form}"
+        );
+        let res = install(
+            &server,
+            &t,
+            "stats",
+            &[("image:postgresql", "postgres:17-alpine")],
+        )
+        .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/groups/stats");
 
-        let app = apps::Entity::find()
-            .filter(apps::Column::Slug.eq("stats"))
+        let g = app_groups::Entity::find()
+            .filter(app_groups::Column::Slug.eq("stats"))
             .one(&ctx.db)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(app.kind, "compose");
-        assert_eq!(app.compose_service.as_deref(), Some("umami"));
-        assert_eq!(app.port, 3000);
-        assert!(app
-            .compose
-            .unwrap()
-            .contains("ghcr.io/umami-software/umami"));
-        let keys = |id| {
-            let db = ctx.db.clone();
-            async move {
-                let mut v: Vec<(String, Vec<u8>)> = env_vars::Entity::find()
-                    .filter(env_vars::Column::AppId.eq(id))
-                    .all(&db)
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .map(|e| (e.key, e.value_sealed))
-                    .collect();
-                v.sort();
-                v
-            }
-        };
-        let a = keys(app.id).await;
-        let names: Vec<&str> = a.iter().map(|(k, _)| k.as_str()).collect();
+        let mut parts = apps::Entity::find()
+            .filter(apps::Column::GroupId.eq(g.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        parts.sort_by(|a, b| a.slug.cmp(&b.slug));
+        let shape: Vec<(&str, &str, &str, i64)> = parts
+            .iter()
+            .map(|a| (a.slug.as_str(), a.role.as_str(), a.image.as_str(), a.port))
+            .collect();
         assert_eq!(
-            names,
+            shape,
             [
-                "SERVICE_PASSWORD_64_UMAMI",
-                "SERVICE_PASSWORD_POSTGRES",
-                "SERVICE_USER_POSTGRES"
+                ("stats-postgresql", "internal", "postgres:17-alpine", 0),
+                (
+                    "stats-umami",
+                    "public",
+                    "ghcr.io/umami-software/umami:3.5.0",
+                    3000
+                ),
             ]
         );
-        let other = apps::Entity::find()
-            .filter(apps::Column::Slug.eq("stats2"))
-            .one(&ctx.db)
+        assert!(parts.iter().all(|a| a.kind != "compose"));
+        let volumes = app_volumes::Entity::find()
+            .filter(app_volumes::Column::AppId.eq(parts[0].id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(volumes[0].mount_path, "/var/lib/postgresql/data");
+        let own = env_vars::Entity::find()
+            .filter(env_vars::Column::AppId.eq(parts[1].id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert!(own.iter().any(|v| v.key == "DATABASE_URL"));
+        let app_vars: Vec<String> = group_env_vars::Entity::find()
+            .filter(group_env_vars::Column::GroupId.eq(g.id))
+            .all(&ctx.db)
             .await
             .unwrap()
-            .unwrap();
-        let key = ctx
-            .shared_store
-            .get::<roolify::secrets::SecretKey>()
-            .unwrap();
-        let b = keys(other.id).await;
-        assert_ne!(key.open(&a[1].1).unwrap(), key.open(&b[1].1).unwrap());
-        let queued = deployments::Entity::find()
-            .filter(deployments::Column::AppId.eq(app.id))
+            .into_iter()
+            .map(|v| v.key)
+            .collect();
+        assert!(
+            app_vars.contains(&"SERVICE_PASSWORD_POSTGRES".to_string()),
+            "{app_vars:?}"
+        );
+        assert!(app_vars.contains(&"POSTGRES_DB".to_string()));
+        let queued = group_deployments::Entity::find()
+            .filter(group_deployments::Column::GroupId.eq(g.id))
             .all(&ctx.db)
             .await
             .unwrap();
         assert_eq!(queued.len(), 1);
+        let none = deployments::Entity::find()
+            .filter(deployments::Column::AppId.eq(parts[0].id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(none.len(), 1);
 
-        let taken = install(&server, &t, "stats").await;
+        let taken = install(&server, &t, "stats", &[]).await;
         assert_eq!(taken.status_code(), 422);
         assert!(taken.text().contains("stats is already taken."));
+        let bad = install(&server, &t, "stats3", &[("image:umami", "umami latest")]).await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("umami: Image must not contain spaces."));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn install_reports_slug_collision() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        // A component stats-umami already exists on its own.
+        server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "stats-umami"),
+                ("image", "nginx:1"),
+                ("port", "80"),
+            ])
+            .await
+            .assert_status_see_other();
+        let res = install(&server, &t, "stats", &[]).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(
+            res.text().contains("stats-umami is already taken."),
+            "{}",
+            res.text()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn blocked_template_has_no_install_button() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let page = server
+            .get("/projects/default/services/new/portainer")
+            .await
+            .text();
+        assert!(
+            page.contains("Needs full control of the server (Docker socket)."),
+            "{page}"
+        );
+        assert!(!page.contains("action=\"/services\""));
+        let res = server
+            .post("/services")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("template", "portainer"),
+                ("slug", "p"),
+                ("project_id", "1"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
     })
     .await;
 }

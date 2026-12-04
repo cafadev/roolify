@@ -485,3 +485,51 @@ async fn every_page_offers_a_light_and_dark_switch() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn app_variables_holding_the_address_follow_a_new_domain() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        let key = ctx
+            .shared_store
+            .get::<roolify::secrets::SecretKey>()
+            .unwrap();
+        for (k, v) in [
+            ("SERVICE_FQDN_SHOP", "http://shop.203-0-113-7.sslip.io"),
+            ("OTHER", "keep me"),
+        ] {
+            group_env_vars::ActiveModel {
+                group_id: Set(shop.group_id.unwrap()),
+                key: Set(k.into()),
+                value_sealed: Set(key.seal(v)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        server
+            .post("/apps/shop/settings")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("image", "img:1"),
+                ("port", "80"),
+                ("domain", "shop.example.com"),
+            ])
+            .await
+            .assert_status_see_other();
+        let vars: std::collections::BTreeMap<String, String> = group_env_vars::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|v| (v.key, key.open(&v.value_sealed).unwrap()))
+            .collect();
+        assert_eq!(vars["SERVICE_FQDN_SHOP"], "https://shop.example.com");
+        assert_eq!(vars["OTHER"], "keep me");
+    })
+    .await;
+}

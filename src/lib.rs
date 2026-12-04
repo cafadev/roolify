@@ -7,6 +7,7 @@ pub mod builder;
 pub mod catalog;
 pub mod compose;
 pub mod controllers;
+pub mod convert;
 pub mod data;
 pub mod deploy;
 pub mod engine;
