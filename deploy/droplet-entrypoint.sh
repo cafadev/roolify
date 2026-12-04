@@ -9,7 +9,12 @@ if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
   sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control
 fi
 dockerd >/var/log/dockerd.log 2>&1 &
-until docker info >/dev/null 2>&1; do sleep 0.5; done
+tries=0
+until docker info >/dev/null 2>&1; do
+  tries=$((tries + 1))
+  if [ "$tries" -gt 120 ]; then cat /var/log/dockerd.log; echo "dockerd did not start" >&2; exit 1; fi
+  sleep 0.5
+done
 mkdir -p /run/roolify "$ROOLIFY_DATA_DIR"
 # The panel on localhost:8085 too, for a browser that should see a local
 # development host rather than an sslip.io name.

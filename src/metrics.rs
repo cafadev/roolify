@@ -102,7 +102,7 @@ pub fn host_memory(
     let (total, avail) = meminfo(meminfo_text)?;
     let limit = cgroup_max
         .and_then(|m| m.trim().parse::<u64>().ok())
-        .filter(|m| *m < total);
+        .filter(|m| *m > 0 && *m < total);
     if let (Some(limit), Some(current)) = (limit, cgroup_current) {
         let used = mem_bytes(current, cgroup_stat.unwrap_or(""))?;
         return Some((limit, used.min(limit)));
@@ -405,12 +405,18 @@ pub fn smooth(points: &[(f64, f64)]) -> String {
         let p0 = points[i.saturating_sub(1)];
         let (p1, p2) = (points[i], points[i + 1]);
         let p3 = points.get(i + 2).copied().unwrap_or(p2);
+        // Clamp the control points to the segment's box: the curve then
+        // never overshoots a step or hooks back across a gap.
+        let (x0, x1) = (p1.0.min(p2.0), p1.0.max(p2.0));
+        let (y0, y1) = (p1.1.min(p2.1), p1.1.max(p2.1));
+        let cx = |x: f64| x.clamp(x0, x1);
+        let cy = |y: f64| y.clamp(y0, y1);
         d.push_str(&format!(
             " C{},{} {},{} {},{}",
-            r(p1.0 + (p2.0 - p0.0) / 6.0),
-            r(p1.1 + (p2.1 - p0.1) / 6.0),
-            r(p2.0 - (p3.0 - p1.0) / 6.0),
-            r(p2.1 - (p3.1 - p1.1) / 6.0),
+            r(cx(p1.0 + (p2.0 - p0.0) / 6.0)),
+            r(cy(p1.1 + (p2.1 - p0.1) / 6.0)),
+            r(cx(p2.0 - (p3.0 - p1.0) / 6.0)),
+            r(cy(p2.1 - (p3.1 - p1.1) / 6.0)),
             r(p2.0),
             r(p2.1)
         ));
@@ -437,7 +443,10 @@ pub fn chart(values: &[Option<f64>], max: f64, w: f64, h: f64) -> (String, Strin
     };
     let line = smooth(&pts);
     let area = match (pts.first(), pts.last()) {
-        (Some(a), Some(b)) => format!("{line} L{},{h} L{},{h} Z", b.0, a.0),
+        (Some(a), Some(b)) => {
+            let r = |v: f64| (v * 10.0).round() / 10.0;
+            format!("{line} L{},{h} L{},{h} Z", r(b.0), r(a.0))
+        }
         _ => String::new(),
     };
     (line, area)

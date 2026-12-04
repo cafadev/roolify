@@ -55,7 +55,7 @@ droplet_up() {
   docker build -q -t roolify-dev-droplet -f "$root/deploy/droplet.Dockerfile" "$root/deploy" >/dev/null
   docker rm -f "$panel" roolify-caddy "$droplet" >/dev/null 2>&1 || true
   docker run -d --name "$droplet" --privileged --cgroupns private \
-    --memory "$1" --memory-swap "$1" -p 80:80 -p 443:443 -p 127.0.0.1:8085:8085 \
+    --memory "$1" --memory-swap "$1" -p 127.0.0.1:80:80 -p 127.0.0.1:443:443 -p 127.0.0.1:8085:8085 \
     -v roolify-dev-droplet-docker:/var/lib/docker -v roolify-dev-droplet-data:/var/lib/roolify \
     -v "$bin:$bin:ro" -v "$root/config:/app/config:ro" -v "$root/assets:/app/assets:ro" -w /app \
     -e ROOLIFY_DATA_DIR=/var/lib/roolify \
@@ -78,7 +78,7 @@ case "${1:-up}" in
     if [ "${2:-}" = --memory ]; then droplet_up "${3:?usage: dev-stack.sh up --memory 1g}"; fi
     build
     runtime
-    docker rm -f "$panel" >/dev/null 2>&1 || true
+    docker rm -f "$panel" "$droplet" >/dev/null 2>&1 || true
     docker run --rm -v /run/roolify:/run/roolify -v "$data:$data" alpine \
       sh -c "rm -f /run/roolify/web.sock; mkdir -p $data/data"
     docker run -d --name "$panel" --network host "${common[@]}" roolify-dev-runtime \

@@ -352,3 +352,27 @@ fn a_chart_with_one_sample_draws_a_flat_line_across() {
     assert!(line.contains("300,37"), "{line}");
     assert!(area.ends_with('Z'));
 }
+
+#[test]
+fn a_curve_never_leaves_the_box_of_each_segment() {
+    // A step and a gap: plain Catmull-Rom overshoots and hooks backwards.
+    let pts = [(0.0, 74.0), (10.0, 0.0), (280.0, 74.0), (290.0, 74.0)];
+    let d = metrics::smooth(&pts);
+    let nums: Vec<f64> = d
+        .split(|c: char| c == ' ' || c == ',' || c == 'M' || c == 'C')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap())
+        .collect();
+    for xy in nums.chunks(2) {
+        assert!(
+            (0.0..=290.0).contains(&xy[0]),
+            "x {} out of range in {d}",
+            xy[0]
+        );
+        assert!(
+            (0.0..=74.0).contains(&xy[1]),
+            "y {} out of range in {d}",
+            xy[1]
+        );
+    }
+}

@@ -32,22 +32,49 @@
     setTimeout(() => { dlg.close(); dlg.classList.remove('is-closing'); body.replaceChildren(); }, 220);
   }
 
+  let busy = false;
   document.addEventListener('click', async (e) => {
     const a = e.target.closest('a[data-drawer]');
-    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    if (await load(a.href)) {
-      dlg.showModal();
-      body.querySelector('input:not([type=hidden]), select, textarea')?.focus();
+    if (busy) return;
+    busy = true;
+    try {
+      if (await load(a.href)) {
+        dlg.showModal();
+        body.querySelector('input:not([type=hidden]), select, textarea')?.focus();
+      }
+    } catch {
+      location.href = a.href; // no drawer, the page still works
+    } finally {
+      busy = false;
     }
   });
-  dlg.addEventListener('submit', (e) => {
+  dlg.addEventListener('submit', async (e) => {
     const f = e.target;
     e.preventDefault();
-    load(f.action, { method: (f.method || 'post').toUpperCase(), body: new URLSearchParams(new FormData(f)) });
+    if (busy) return;
+    busy = true;
+    try {
+      await load(f.action, { method: 'POST', body: new URLSearchParams(new FormData(f, e.submitter)) });
+      body.querySelector('[aria-invalid="true"]')?.focus();
+    } catch {
+      f.submit(); // fall back to a plain post
+    } finally {
+      busy = false;
+    }
   });
+  // Close only on a click that both starts and ends outside the sheet:
+  // a click in its padding, or a selection dragged out of a field, stays.
+  const outside = (e) => {
+    const r = dlg.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let downOutside = false;
+  dlg.addEventListener('mousedown', (e) => { downOutside = outside(e); });
   dlg.addEventListener('click', (e) => {
-    if (e.target === dlg || e.target.closest('[data-close]')) close();
+    if (e.target.closest('[data-close]') || (downOutside && outside(e))) close();
+    downOutside = false;
   });
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
 })();
