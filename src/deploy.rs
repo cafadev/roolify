@@ -1102,7 +1102,11 @@ async fn switch(deps: &Deps, app: &apps::Model, id: i64) -> Result<()> {
     }
     .update(&txn)
     .await?;
-    proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    // Caddy routes only public components: reloading it for the others
+    // changes nothing and only risks a hiccup for live traffic.
+    if app.role() == Role::Public {
+        proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    }
     txn.commit().await?;
     Ok(())
 }

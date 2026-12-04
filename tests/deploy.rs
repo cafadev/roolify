@@ -213,11 +213,8 @@ async fn a_worker_passes_its_check_by_staying_up_and_gets_no_route() {
     set_component(&w.ctx, w.app_id, |a| a.role = Set("worker".into())).await;
     let d = deploy_once(&w).await;
     assert_eq!(d.status, "succeeded", "{:?}", d.error);
-    assert!(w
-        .proxy
-        .configs()
-        .iter()
-        .all(|c| !c.to_string().contains("roolify-blog-2")));
+    // Caddy is not reloaded for a component it does not route.
+    assert!(w.proxy.configs().is_empty());
 }
 
 #[tokio::test]
