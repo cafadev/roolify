@@ -1,19 +1,19 @@
 //! Docker behind a small trait, so deploy logic can be tested with a fake.
 //! Every operation is idempotent: running twice ends in the same state.
 
-use std::{collections::BTreeMap, collections::HashMap, net::Ipv4Addr};
+use std::{collections::BTreeMap, collections::HashMap, net::Ipv4Addr, time::Duration};
 
 use async_trait::async_trait;
 use bollard::{
     auth::DockerCredentials,
     errors::Error as DockerError,
     models::{
-        ContainerCreateBody, EndpointSettings, HostConfig, NetworkCreateRequest, NetworkingConfig,
-        PortBinding, RestartPolicy, RestartPolicyNameEnum,
+        ContainerCreateBody, EndpointSettings, HostConfig, NetworkConnectRequest,
+        NetworkCreateRequest, NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
-        RemoveContainerOptionsBuilder,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
     },
     Docker,
 };
@@ -36,6 +36,8 @@ pub struct ContainerSpec {
     pub cmd: Option<Vec<String>>,
     /// Names other containers on the network reach this one by.
     pub aliases: Vec<String>,
+    /// Runs once: no restart policy (a job).
+    pub one_shot: bool,
 }
 
 #[async_trait]
@@ -63,6 +65,22 @@ pub trait Engine: Send + Sync {
     async fn start(&self, name: &str) -> Result<()>;
     /// `(container id, app slug)` for every running container of an app.
     async fn running_apps(&self) -> Result<Vec<(String, String)>>;
+    /// Join a running container to another network under `aliases`.
+    /// Already joined is not an error.
+    async fn connect(&self, name: &str, network: &str, aliases: &[String]) -> Result<()>;
+    /// SIGTERM, then SIGKILL after `grace`. A missing container is fine.
+    async fn stop_graceful(&self, name: &str, grace: Duration) -> Result<()>;
+    /// How many times Docker restarted the container.
+    async fn restarts(&self, name: &str) -> Result<i64>;
+    /// Run a one-shot container to its end, hand over its output lines,
+    /// remove it and return its exit code. Past `timeout` it is killed,
+    /// removed, and the call fails.
+    async fn run_job(
+        &self,
+        spec: &ContainerSpec,
+        timeout: Duration,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<i64>;
 }
 
 pub struct DockerEngine(Docker);
@@ -250,6 +268,86 @@ impl Engine for DockerEngine {
             .map_err(message)
     }
 
+    async fn connect(&self, name: &str, network: &str, aliases: &[String]) -> Result<()> {
+        let info = self
+            .0
+            .inspect_container(name, None)
+            .await
+            .map_err(message)?;
+        let joined = info
+            .network_settings
+            .and_then(|n| n.networks)
+            .is_some_and(|n| n.contains_key(network));
+        if joined {
+            return Ok(());
+        }
+        let req = NetworkConnectRequest {
+            container: name.to_string(),
+            endpoint_config: Some(EndpointSettings {
+                aliases: (!aliases.is_empty()).then(|| aliases.to_vec()),
+                ..Default::default()
+            }),
+        };
+        self.0.connect_network(network, req).await.map_err(message)
+    }
+
+    async fn stop_graceful(&self, name: &str, grace: Duration) -> Result<()> {
+        let t = i32::try_from(grace.as_secs()).unwrap_or(i32::MAX);
+        let opts = StopContainerOptionsBuilder::new().t(t).build();
+        match self.0.stop_container(name, Some(opts)).await {
+            Err(e) if !not_found(&e) => Err(message(e)),
+            _ => Ok(()),
+        }
+    }
+
+    async fn restarts(&self, name: &str) -> Result<i64> {
+        let info = self
+            .0
+            .inspect_container(name, None)
+            .await
+            .map_err(message)?;
+        Ok(info.restart_count.unwrap_or(0))
+    }
+
+    async fn run_job(
+        &self,
+        spec: &ContainerSpec,
+        timeout: Duration,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<i64> {
+        let spec = ContainerSpec {
+            one_shot: true,
+            ..spec.clone()
+        };
+        self.remove(&spec.name).await?;
+        self.run(&spec).await?;
+        let waited = tokio::time::timeout(timeout, async {
+            let mut wait = self.0.wait_container(&spec.name, None);
+            match wait.next().await {
+                Some(Ok(r)) => Ok(r.status_code),
+                Some(Err(DockerError::DockerContainerWaitError { code, .. })) => Ok(code),
+                Some(Err(e)) => Err(message(e)),
+                None => Err(Error::string("the job's wait ended without a status")),
+            }
+        })
+        .await;
+        let opts = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
+        let mut logs = self.0.logs(&spec.name, Some(opts));
+        while let Some(Ok(chunk)) = logs.next().await {
+            for line in chunk.to_string().lines() {
+                on_line(line.to_string());
+            }
+        }
+        self.remove(&spec.name).await?;
+        match waited {
+            Ok(code) => code,
+            Err(_) => Err(Error::string(&format!(
+                "job timed out after {}s",
+                timeout.as_secs()
+            ))),
+        }
+    }
+
     async fn start(&self, name: &str) -> Result<()> {
         self.0
             .start_container(
@@ -316,7 +414,11 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
             .then(|| spec.ports.iter().map(|p| format!("{p}/tcp")).collect()),
         host_config: Some(HostConfig {
             restart_policy: Some(RestartPolicy {
-                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+                name: Some(if spec.one_shot {
+                    RestartPolicyNameEnum::NO
+                } else {
+                    RestartPolicyNameEnum::UNLESS_STOPPED
+                }),
                 maximum_retry_count: None,
             }),
             network_mode: Some(spec.network.clone()),

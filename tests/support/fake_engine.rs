@@ -25,12 +25,27 @@ struct State {
     slow_inspect: Option<std::time::Duration>,
     /// Images no longer on disk; every other image exists.
     pruned: Vec<String>,
+    job_exit: i64,
+    job_hang: bool,
+    restarts: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Default)]
 pub struct FakeEngine(Arc<Mutex<State>>);
 
 impl FakeEngine {
+    /// Every job exits with `code`.
+    pub fn job_exit(&self, code: i64) {
+        self.0.lock().unwrap().job_exit = code;
+    }
+    /// Every job runs past its timeout.
+    pub fn job_hang(&self) {
+        self.0.lock().unwrap().job_hang = true;
+    }
+    /// Docker restarted `name` this many times.
+    pub fn set_restarts(&self, name: &str, n: i64) {
+        self.0.lock().unwrap().restarts.insert(name.into(), n);
+    }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
     }
@@ -167,5 +182,43 @@ impl Engine for FakeEngine {
             .iter()
             .filter_map(|(n, c)| Some((n.clone(), c.labels.get("roolify.app")?.clone())))
             .collect())
+    }
+    async fn connect(&self, name: &str, network: &str, aliases: &[String]) -> Result<()> {
+        self.record(format!("connect {name} {network} {}", aliases.join(",")));
+        Ok(())
+    }
+    async fn stop_graceful(&self, name: &str, grace: std::time::Duration) -> Result<()> {
+        self.record(format!("stop_graceful {name} {}", grace.as_secs()));
+        Ok(())
+    }
+    async fn restarts(&self, name: &str) -> Result<i64> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .restarts
+            .get(name)
+            .copied()
+            .unwrap_or(0))
+    }
+    async fn run_job(
+        &self,
+        spec: &ContainerSpec,
+        timeout: std::time::Duration,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<i64> {
+        self.record(format!("run_job {} {}", spec.name, spec.image));
+        let (code, hang) = {
+            let s = self.0.lock().unwrap();
+            (s.job_exit, s.job_hang)
+        };
+        if hang {
+            return Err(Error::string(&format!(
+                "job timed out after {}s",
+                timeout.as_secs()
+            )));
+        }
+        on_line(format!("job {} ran", spec.name));
+        Ok(code)
     }
 }

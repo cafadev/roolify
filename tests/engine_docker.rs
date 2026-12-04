@@ -96,3 +96,99 @@ async fn the_login_reaches_the_registry() {
         "{msg}"
     );
 }
+
+fn alpine(name: &str, network: &str, cmd: &[&str]) -> ContainerSpec {
+    ContainerSpec {
+        name: name.into(),
+        image: "alpine:3.20".into(),
+        network: network.into(),
+        cmd: Some(cmd.iter().map(|s| (*s).to_string()).collect()),
+        ..ContainerSpec::default()
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_job_reports_its_exit_code_and_lines() {
+    let e = DockerEngine::connect().unwrap();
+    e.ensure_network("roolify-test").await.unwrap();
+    e.pull("alpine:3.20", None, &|_| {}).await.unwrap();
+    let lines = std::sync::Mutex::new(Vec::new());
+    let spec = alpine(
+        "roolify-t-job",
+        "roolify-test",
+        &["sh", "-c", "echo hi; exit 3"],
+    );
+    let code = e
+        .run_job(&spec, std::time::Duration::from_secs(30), &|l| {
+            lines.lock().unwrap().push(l);
+        })
+        .await
+        .unwrap();
+    assert_eq!(code, 3);
+    assert!(lines.lock().unwrap().iter().any(|l| l.trim() == "hi"));
+    assert!(
+        e.image_of("roolify-t-job").await.unwrap().is_none(),
+        "removed"
+    );
+
+    let hang = alpine("roolify-t-hang", "roolify-test", &["sleep", "60"]);
+    let err = e
+        .run_job(&hang, std::time::Duration::from_secs(2), &|_| {})
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("timed out"), "{err}");
+    assert!(
+        e.image_of("roolify-t-hang").await.unwrap().is_none(),
+        "removed"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_connected_alias_resolves_on_the_new_network() {
+    let e = DockerEngine::connect().unwrap();
+    for n in ["roolify-test", "roolify-test-app"] {
+        e.ensure_network(n).await.unwrap();
+    }
+    e.pull("alpine:3.20", None, &|_| {}).await.unwrap();
+    let target = alpine("roolify-t-target", "roolify-test", &["sleep", "60"]);
+    e.run(&target).await.unwrap();
+    e.connect("roolify-t-target", "roolify-test-app", &["named".into()])
+        .await
+        .unwrap();
+    e.connect("roolify-t-target", "roolify-test-app", &["named".into()])
+        .await
+        .unwrap();
+    let probe = alpine(
+        "roolify-t-probe",
+        "roolify-test-app",
+        &["getent", "hosts", "named"],
+    );
+    let code = e
+        .run_job(&probe, std::time::Duration::from_secs(30), &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    e.stop_graceful("roolify-t-target", std::time::Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(!e.is_running("roolify-t-target").await.unwrap());
+    e.remove("roolify-t-target").await.unwrap();
+    e.stop_graceful("roolify-t-target", std::time::Duration::from_secs(1))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_crashing_container_counts_restarts() {
+    let e = DockerEngine::connect().unwrap();
+    e.ensure_network("roolify-test").await.unwrap();
+    e.pull("alpine:3.20", None, &|_| {}).await.unwrap();
+    let crash = alpine("roolify-t-crash", "roolify-test", &["sh", "-c", "exit 1"]);
+    e.run(&crash).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert!(e.restarts("roolify-t-crash").await.unwrap() >= 1);
+    e.remove("roolify-t-crash").await.unwrap();
+}
