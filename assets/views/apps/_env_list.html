@@ -1,17 +1,17 @@
 <section id="env" class="mtile mtile--full">
-  <span class="k">Environment variables</span>
+  <span class="k">{% if env_title %}{{ env_title }}{% else %}Environment variables{% endif %}</span>
   <p class="help">Values are encrypted and never shown again. Changes apply on the next deploy.</p>
   {% if env | length > 0 %}
   <ul class="rows">
     {% for e in env %}
     <li>
       <code>{{ e.key }}</code><span class="faint" aria-label="hidden value">••••••</span><span class="m">updated {{ e.updated_at }}</span>
-      <button class="btn btn-ghost btn-sm" hx-delete="/apps/{{ app.slug }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
+      <button class="btn btn-ghost btn-sm" hx-delete="{{ env_base }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>
     </li>
     {% endfor %}
   </ul>
   {% endif %}
-  <form class="env-form" hx-post="/apps/{{ app.slug }}/env" hx-target="#env" hx-swap="outerHTML">
+  <form class="env-form" hx-post="{{ env_base }}/env" hx-target="#env" hx-swap="outerHTML">
     {{ csrf_field() | safe }}
     <label class="field"><span>Key</span>
       <input class="input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>

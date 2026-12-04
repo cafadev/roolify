@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 
 use crate::views::Views;
-use sea_orm::{PaginatorTrait, QueryOrder};
+use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
 
 use crate::{
@@ -81,8 +81,8 @@ impl ViewQuery {
 }
 
 /// Where an app answers: its domain, else its sslip address.
-fn address(a: &apps::Model, settings: &Settings) -> Option<String> {
-    if a.kind != "app" {
+pub fn address(a: &apps::Model, settings: &Settings) -> Option<String> {
+    if a.role() != crate::models::apps::Role::Public || a.kind == "compose" {
         return None;
     }
     a.domain
@@ -151,7 +151,13 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
             None => only.is_none(),
         })
         .collect();
+    // A project lists Apps; an App of one opens its component directly.
+    let group_rows = match only {
+        Some(p) => app_rows(ctx, p.id, &here, &states, &settings).await?,
+        None => Vec::new(),
+    };
     Ok(serde_json::json!({
+        "app_groups": group_rows,
         "gauges": gauges,
         "metric_alerts": metric_alerts,
         "accents": accents,
@@ -162,6 +168,54 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         "is_default": only.is_some_and(|p| p.id == DEFAULT_ID),
         "grid": grid,
     }))
+}
+
+/// One row per App of a project: a state dot per component, its public
+/// address, and the newest deploy of any component.
+async fn app_rows(
+    ctx: &AppContext,
+    project_id: i64,
+    here: &[apps::Model],
+    states: &std::collections::HashMap<i64, status::AppStatus>,
+    settings: &Settings,
+) -> Result<Vec<serde_json::Value>> {
+    let list = crate::models::groups::Entity::find()
+        .filter(crate::models::groups::Column::ProjectId.eq(project_id))
+        .order_by_asc(crate::models::groups::Column::Name)
+        .all(&ctx.db)
+        .await?;
+    Ok(list
+        .into_iter()
+        .filter_map(|g| {
+            let members: Vec<&apps::Model> =
+                here.iter().filter(|a| a.group_id == Some(g.id)).collect();
+            let first = members.first()?;
+            let link = if members.len() == 1 {
+                format!("/apps/{}", first.slug)
+            } else {
+                format!("/groups/{}", g.slug)
+            };
+            let dots: Vec<_> = members
+                .iter()
+                .map(|a| {
+                    let s = states.get(&a.id);
+                    serde_json::json!({
+                        "name": a.name.clone().unwrap_or_else(|| a.slug.clone()),
+                        "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
+                    })
+                })
+                .collect();
+            let address = members.iter().find_map(|a| address(a, settings));
+            let latest = members
+                .iter()
+                .filter_map(|a| states.get(&a.id).and_then(|s| s.latest.clone()))
+                .max_by_key(|l| l.id);
+            Some(serde_json::json!({
+                "group": g, "link": link, "dots": dots, "address": address, "latest": latest,
+                "single": members.len() == 1, "app": first,
+            }))
+        })
+        .collect())
 }
 
 fn form_view(

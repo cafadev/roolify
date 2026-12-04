@@ -165,6 +165,25 @@ pub struct AppForm {
     /// Empty means the default project.
     #[serde(default)]
     pub project_id: String,
+    /// The App to add this component to; empty makes a new App.
+    #[serde(default)]
+    pub group: String,
+    /// The short name inside the App.
+    #[serde(default)]
+    pub name: String,
+    /// public, internal, worker or job; empty keeps the default.
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub command: String,
+    /// Id of the component whose image this one runs (source "reuse").
+    #[serde(default)]
+    pub image_from: String,
+    /// A checkbox: present means on.
+    #[serde(default)]
+    pub one_at_a_time: Option<String>,
+    #[serde(default)]
+    pub grace_secs: String,
 }
 
 /// Field name to message, shown next to each field.
@@ -187,9 +206,10 @@ impl Model {
     pub fn form(&self) -> AppForm {
         AppForm {
             slug: self.slug.clone(),
-            source: match (self.kind.as_str(), self.is_git()) {
-                ("compose", _) => "compose",
-                (_, true) => "git",
+            source: match (self.kind.as_str(), self.is_git(), self.image_from) {
+                ("compose", _, _) => "compose",
+                (_, true, _) => "git",
+                (_, _, Some(_)) => "reuse",
                 _ => "image",
             }
             .into(),
@@ -202,6 +222,13 @@ impl Model {
             compose: self.compose.clone().unwrap_or_default(),
             compose_service: self.compose_service.clone().unwrap_or_default(),
             project_id: self.project_id.to_string(),
+            group: String::new(),
+            name: self.name.clone().unwrap_or_default(),
+            role: self.role.clone(),
+            command: self.command.clone().unwrap_or_default(),
+            image_from: self.image_from.map(|i| i.to_string()).unwrap_or_default(),
+            one_at_a_time: self.one_at_a_time.then(|| "on".into()),
+            grace_secs: self.grace_secs.to_string(),
         }
     }
 }
@@ -217,6 +244,69 @@ impl AppForm {
     #[must_use]
     pub fn is_compose(&self) -> bool {
         self.source.trim() == "compose"
+    }
+
+    /// Runs another component's image instead of one of its own.
+    #[must_use]
+    pub fn is_reuse(&self) -> bool {
+        self.source.trim() == "reuse"
+    }
+
+    /// The component fields every form shares: role, command, image_from,
+    /// one at a time and grace period. `group_id` is the App it lives in.
+    async fn check_component(
+        &self,
+        db: &DatabaseConnection,
+        group_id: Option<i64>,
+        editing: Option<i64>,
+        row: &mut ActiveModel,
+        errors: &mut FormErrors,
+    ) {
+        use sea_orm::ActiveValue::Set;
+        if let Some(role) = opt(&self.role) {
+            match Role::parse(&role) {
+                Some(r) => row.role = Set(r.as_str().into()),
+                None => {
+                    errors.insert("role", "Pick public, internal, worker or job.".into());
+                }
+            }
+        }
+        let command = opt(&self.command);
+        if command
+            .as_deref()
+            .is_some_and(|c| shlex::split(c).is_none())
+        {
+            errors.insert("command", "Close every quote in the command.".into());
+        }
+        row.command = Set(command);
+        row.one_at_a_time = Set(self.one_at_a_time.is_some());
+        let grace = match self.grace_secs.trim() {
+            "" => Some(30),
+            g => g.parse::<i64>().ok().filter(|g| (0..=3600).contains(g)),
+        };
+        match grace {
+            Some(g) => row.grace_secs = Set(g),
+            None => {
+                errors.insert("grace_secs", "Grace period is 0 to 3600 seconds.".into());
+            }
+        }
+        if !self.is_reuse() {
+            row.image_from = Set(None);
+            return;
+        }
+        let source = self.image_from.trim().parse::<i64>().ok();
+        match (source, group_id) {
+            (Some(src), Some(g)) => match validate_image_from(db, g, editing, src).await {
+                Ok(()) => row.image_from = Set(Some(src)),
+                Err(e) => {
+                    errors.insert("image_from", e.to_string());
+                }
+            },
+            _ => {
+                errors.insert("image_from", "Pick a component of this App.".into());
+            }
+        }
+        row.image = Set(String::new());
     }
 
     /// Check what create and edit share: the source, port, domain and health
@@ -269,6 +359,10 @@ impl AppForm {
             row.image = Set(String::new());
             row.git_url = Set(Some(url.to_string()));
             row.git_branch = Set(Some(branch));
+        } else if self.is_reuse() {
+            row.image = Set(String::new());
+            row.git_url = Set(None);
+            row.git_branch = Set(None);
         } else {
             let image = self.image.trim();
             if image.is_empty() {
@@ -279,6 +373,12 @@ impl AppForm {
             row.image = Set(image.to_string());
             row.git_url = Set(None);
             row.git_branch = Set(None);
+        }
+        if opt(&self.role)
+            .and_then(|r| Role::parse(&r))
+            .is_some_and(|r| !r.has_port())
+        {
+            port_needed = false;
         }
         let port = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0);
         if port.is_none() && (port_needed || !self.port.trim().is_empty()) {
@@ -323,17 +423,49 @@ impl AppForm {
     ) -> Checked<ActiveModel> {
         use sea_orm::ActiveValue::Set;
         let mut errors = FormErrors::new();
-        let slug = self.slug.trim();
-        if let Err(e) = validate_slug(slug) {
-            errors.insert("slug", e.to_string());
-        } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some() {
-            errors.insert("slug", format!("{slug} is already taken."));
+        let group = match opt(&self.group) {
+            Some(g) => Some(
+                super::groups::find_by_slug(db, &g)
+                    .await
+                    .map_err(Err)?
+                    .ok_or(Err(DbErr::RecordNotFound(format!("App {g}"))))?,
+            ),
+            None => None,
+        };
+        let slug = match &group {
+            Some(g) => self.component_slug(db, g, &mut errors).await.map_err(Err)?,
+            None => self.slug.trim().to_string(),
+        };
+        let slug = slug.as_str();
+        if group.is_none() {
+            if let Err(e) = validate_slug(slug) {
+                errors.insert("slug", e.to_string());
+            } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some() {
+                errors.insert("slug", format!("{slug} is already taken."));
+            }
         }
         let mut row = self
             .check_runtime(db, panel_domain, None, &mut errors)
             .await
             .map_err(Err)?;
-        let project_id = match self.project_id.trim() {
+        self.check_component(
+            db,
+            group.as_ref().map(|g| g.id),
+            None,
+            &mut row,
+            &mut errors,
+        )
+        .await;
+        if let Some(g) = &group {
+            row.group_id = Set(Some(g.id));
+            row.name = Set(Some(self.name.trim().to_string()));
+        }
+        let project_id = match group
+            .as_ref()
+            .map(|g| g.project_id.to_string())
+            .as_deref()
+            .unwrap_or(self.project_id.trim())
+        {
             "" => Some(super::projects::DEFAULT_ID),
             s => s.parse::<i64>().ok(),
         };
@@ -356,6 +488,39 @@ impl AppForm {
         Ok(row)
     }
 
+    /// The slug of a new component of App `g`: `<app>-<name>`, after
+    /// checking the name is free in the App and the slug on the host.
+    async fn component_slug(
+        &self,
+        db: &DatabaseConnection,
+        g: &super::groups::Model,
+        errors: &mut FormErrors,
+    ) -> Result<String, DbErr> {
+        let name = self.name.trim();
+        if !NAME.is_match(name) {
+            errors.insert(
+                "name",
+                "Use lowercase letters, digits, - or _, starting with a letter.".into(),
+            );
+            return Ok(String::new());
+        }
+        let taken_here = super::groups::components(db, g.id)
+            .await?
+            .iter()
+            .any(|c| c.name.as_deref() == Some(name));
+        if taken_here {
+            errors.insert("name", format!("{name} is already used in this App."));
+            return Ok(String::new());
+        }
+        let slug = format!("{}-{}", g.slug, name.replace('_', "-"));
+        if validate_slug(&slug).is_err() {
+            errors.insert("name", format!("{slug} is too long for a component."));
+        } else if Model::find_by_slug(db, &slug).await?.is_some() {
+            errors.insert("name", format!("{slug} is already taken."));
+        }
+        Ok(slug)
+    }
+
     /// Check an edit of `app`: its source stays, the rest may change.
     ///
     /// # Errors
@@ -373,6 +538,8 @@ impl AppForm {
             .check_runtime(db, panel_domain, Some(app.id), &mut errors)
             .await
             .map_err(Err)?;
+        form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
+            .await;
         if !errors.is_empty() {
             return Err(Ok(errors));
         }
@@ -391,12 +558,12 @@ use super::FieldError;
 
 static SLUG: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$").unwrap());
+/// A component's short name: what siblings type in a URL.
+static NAME: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9_-]{0,30}$").unwrap());
 static LABEL: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").unwrap());
 
-/// # Errors
-/// When `slug` is not 2 to 32 lowercase letters, digits or dashes, starting
-/// with a letter and not ending with a dash.
 /// A component may run the image of another component of its App that
 /// has a source of its own: not itself, not a job, not a dependent.
 ///
@@ -423,6 +590,9 @@ pub async fn validate_image_from(
     }
 }
 
+/// # Errors
+/// When `slug` is not 2 to 32 lowercase letters, digits or dashes, starting
+/// with a letter and not ending with a dash.
 pub fn validate_slug(slug: &str) -> Result<(), FieldError> {
     if SLUG.is_match(slug) {
         Ok(())

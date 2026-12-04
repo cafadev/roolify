@@ -9,6 +9,13 @@
 <form class="panel form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
+  <label class="field"><span>App</span>
+    <select class="input" name="group"{% if errors.group %} aria-invalid="true"{% endif %}>
+      <option value="">A new App</option>
+      {% for g in app_groups %}<option value="{{ g.slug }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
+    </select>
+    {% if errors.group %}<span class="err">{{ errors.group }}</span>{% else %}<span class="help">In an existing App, its components reach the database by its name.</span>{% endif %}
+  </label>
   <fieldset class="source">
     <legend>Database</legend>
     {% for k in kinds %}<label><input type="radio" name="kind" value="{{ k.kind }}"{% if k.selected %} checked{% endif %}> {{ k.label }}</label>{% endfor %}

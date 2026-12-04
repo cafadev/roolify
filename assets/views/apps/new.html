@@ -4,10 +4,14 @@
 {% block appbar %}{% if project %}{% set section = "apps" %}{% include "projects/_bar.html" %}{% endif %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="page-title">New app</h1></div>
+  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="page-title">{% if group %}New component in {{ group.name }}{% else %}New app{% endif %}</h1></div>
 </header>
 <form class="panel form" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
+  {% if group %}
+  <input type="hidden" name="group" value="{{ group.slug }}">
+  {% set f = fields.name %}{% include "apps/_field.html" %}
+  {% else %}
   <label class="field"><span>Project</span>
     <select class="input" name="project_id"{% if project_error %} aria-invalid="true"{% endif %}>
       {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
@@ -15,21 +19,32 @@
     {% if project_error %}<span class="err">{{ project_error }}</span>{% endif %}
   </label>
   {% set f = fields.slug %}{% include "apps/_field.html" %}
+  {% endif %}
   <fieldset class="source">
     <legend>Source</legend>
     <label><input type="radio" name="source" value="image"{% if not git and not compose %} checked{% endif %}> Docker image</label>
     <label><input type="radio" name="source" value="git"{% if git %} checked{% endif %}> Git repository</label>
     <label><input type="radio" name="source" value="compose"{% if compose %} checked{% endif %}> Docker Compose</label>
+    {% if group and component.sources %}<label><input type="radio" name="source" value="reuse"{% if component.reuse %} checked{% endif %}> Image of another component</label>{% endif %}
   </fieldset>
+  {% if group %}<div class="src src-reuse"><label class="field"><span>Run the image of</span>
+    <select class="input" name="image_from"{% if component.image_from_error %} aria-invalid="true"{% endif %}>
+      {% for c in component.sources %}<option value="{{ c.id }}"{% if c.selected %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+    {% if component.image_from_error %}<span class="err">{{ component.image_from_error }}</span>{% else %}<span class="help">When that component deploys a new image, this one deploys it right after.</span>{% endif %}
+  </label></div>{% endif %}
   <div class="src src-image">{% set f = fields.image %}{% include "apps/_field.html" %}</div>
   <div class="src src-compose">{% include "apps/_compose.html" %}{% set f = fields.compose_service %}{% include "apps/_field.html" %}</div>
   <div class="src src-git">
     {% if small_host %}<p class="notice">This server is tight for building from Git. Builds need at least 1 GB of memory and 25 GB of disk. You can also build the image in CI, push it to a registry and deploy it here as a Docker image.</p>{% endif %}
     {% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}
   </div>
+  {% if group %}{% include "apps/_component.html" %}{% endif %}
+  <div class="when-port">
   {% set f = fields.port %}{% include "apps/_field.html" %}
   {% set f = fields.domain %}{% include "apps/_field.html" %}
   {% set f = fields.health_path %}{% include "apps/_field.html" %}
-  <button class="btn btn-primary" type="submit">Create app</button>
+  </div>
+  <button class="btn btn-primary" type="submit">{% if group %}Add component{% else %}Create app{% endif %}</button>
 </form>
 {% endblock body %}

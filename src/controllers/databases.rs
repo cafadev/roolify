@@ -27,6 +27,9 @@ pub struct DatabaseForm {
     pub kind: String,
     #[serde(default)]
     pub project_id: String,
+    /// An App of the project to join; empty makes a new App.
+    #[serde(default)]
+    pub group: String,
 }
 
 async fn form_view(
@@ -44,10 +47,18 @@ async fn form_view(
         .iter()
         .map(|k| serde_json::json!({"kind": k.kind, "label": k.label, "selected": k.kind == form.kind}))
         .collect();
+    let app_groups: Vec<_> = crate::models::groups::Entity::find()
+        .filter(crate::models::groups::Column::ProjectId.eq(project_id))
+        .order_by_asc(crate::models::groups::Column::Name)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|g| serde_json::json!({"slug": g.slug, "name": g.name, "selected": g.slug == form.group}))
+        .collect();
     let html = format::render().view(
         v,
         "databases/new.html",
-        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps"}),
+        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups}),
     )?;
     Ok((status, html).into_response())
 }
@@ -74,8 +85,33 @@ async fn create(
     headers: HeaderMap,
     Form(form): Form<DatabaseForm>,
 ) -> Result<Response> {
-    let slug = form.slug.trim();
+    let name = form.slug.trim();
     let mut errors = FormErrors::new();
+    let group = match form.group.trim() {
+        "" => None,
+        g => crate::models::groups::find_by_slug(&ctx.db, g)
+            .await?
+            .filter(|g| g.project_id.to_string() == form.project_id.trim()),
+    };
+    if !form.group.trim().is_empty() && group.is_none() {
+        errors.insert("group", "Pick an App of this project.".into());
+    }
+    // Inside an App the typed name is the short name; the slug gets the
+    // App's prefix so it stays unique on the host.
+    let slug = match &group {
+        Some(g) => format!("{}-{name}", g.slug),
+        None => name.to_string(),
+    };
+    let slug = slug.as_str();
+    if let Some(g) = &group {
+        let used = crate::models::groups::components(&ctx.db, g.id)
+            .await?
+            .iter()
+            .any(|c| c.name.as_deref() == Some(name));
+        if used {
+            errors.insert("slug", format!("{name} is already used in this App."));
+        }
+    }
     if let Err(e) = validate_slug(slug) {
         errors.insert("slug", e.to_string());
     } else if apps::Model::find_by_slug(&ctx.db, slug).await?.is_some() {
@@ -102,6 +138,8 @@ async fn create(
     let txn = ctx.db.begin().await?;
     let app = app_rows::ActiveModel {
         slug: Set(slug.to_string()),
+        name: Set(Some(name.to_string())),
+        group_id: Set(group.as_ref().map(|g| g.id)),
         kind: Set(kind.kind.to_string()),
         image: Set(kind.image.to_string()),
         port: Set(i64::from(kind.port)),

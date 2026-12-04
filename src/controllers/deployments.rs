@@ -8,7 +8,7 @@
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 
 use axum::{
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::sse::{Event, KeepAlive, Sse},
 };
 use futures_util::{stream, Stream, StreamExt};
@@ -298,6 +298,21 @@ async fn delete_app(
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
+    let users: Vec<String> = apps::Entity::find()
+        .filter(apps::Column::ImageFrom.eq(app.id))
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|u| u.name.unwrap_or(u.slug))
+        .collect();
+    if !users.is_empty() {
+        let msg = format!(
+            "{} cannot be deleted: used by {}. Delete or change those first.",
+            app.slug,
+            users.join(", ")
+        );
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
+    }
     let deps = Deps::from_ctx(&ctx)?;
     if app.kind == "compose" {
         // Containers go; named volumes stay, like every app's volumes.
@@ -313,6 +328,9 @@ async fn delete_app(
     let txn = ctx.db.begin().await?;
     crate::backup::forget_app(&txn, app.id).await?;
     apps::Entity::delete_by_id(app.id).exec(&txn).await?;
+    if let Some(g) = app.group_id {
+        crate::models::groups::delete_if_empty(&txn, g).await?;
+    }
     proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
     txn.commit().await?;
     for name in deps.engine.containers_for_app(&app.slug).await? {

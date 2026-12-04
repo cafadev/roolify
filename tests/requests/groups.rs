@@ -1,13 +1,57 @@
 //! The App page: Deploy all, components, App env vars.
 use loco_rs::testing::prelude::*;
+use std::sync::Arc;
+
+use loco_rs::app::AppContext;
 use roolify::{
     app::App,
-    models::_entities::{apps, deployments, group_deployments},
+    engine::Engine,
+    models::_entities::{app_groups, apps, deployments, group_deployments, group_env_vars},
+    proxy::Proxy,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serial_test::serial;
 
-use super::support::{config, signed_in};
+use super::{
+    fakes::{fake_engine::FakeEngine, fake_proxy::FakeProxy},
+    support::{config, signed_in},
+};
+
+fn fakes(ctx: &AppContext) {
+    ctx.shared_store
+        .insert::<Arc<dyn Engine>>(Arc::new(FakeEngine::default()));
+    ctx.shared_store
+        .insert::<Arc<dyn Proxy>>(Arc::new(FakeProxy::default()));
+}
+
+async fn shop(ctx: &AppContext) -> apps::Model {
+    apps::ActiveModel {
+        slug: Set("shop".into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+/// A component of `shop` that runs shop's image.
+async fn runs_shop(ctx: &AppContext, shop: &apps::Model, name: &str) -> apps::Model {
+    apps::ActiveModel {
+        slug: Set(format!("shop-{name}")),
+        name: Set(Some(name.into())),
+        image: Set(String::new()),
+        port: Set(0),
+        role: Set("worker".into()),
+        image_from: Set(Some(shop.id)),
+        group_id: Set(shop.group_id),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
 
 #[tokio::test]
 #[serial]
@@ -55,6 +99,180 @@ async fn deploy_all_queues_every_component() {
                 .await
                 .status_code(),
             404
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_joins_an_app_under_its_name() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        let add = |name: &'static str| {
+            server.post("/apps").form(&[
+                ("authenticity_token", t.as_str()),
+                ("group", "shop"),
+                ("name", name),
+                ("role", "worker"),
+                ("source", "image"),
+                ("image", "img:w"),
+                ("port", ""),
+            ])
+        };
+        add("w").await.assert_status_see_other();
+        let w = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("shop-w"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(w.group_id, shop.group_id);
+        assert_eq!(
+            (w.role.as_str(), w.port, w.name.as_deref()),
+            ("worker", 0, Some("w"))
+        );
+
+        let again = add("w").await;
+        assert_eq!(again.status_code(), 422);
+        assert!(again.text().contains("is already used in this App"));
+
+        apps::ActiveModel {
+            slug: Set("shop-x".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let taken = add("x").await;
+        assert_eq!(taken.status_code(), 422);
+        assert!(taken.text().contains("already taken"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn app_env_vars_are_sealed_and_never_shown() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        server
+            .post("/groups/shop/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "API_KEY"),
+                ("value", "s3cret"),
+            ])
+            .await
+            .assert_status_ok();
+        let rows = group_env_vars::Entity::find().all(&ctx.db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].group_id, shop.group_id.unwrap());
+        assert!(!String::from_utf8_lossy(&rows[0].value_sealed).contains("s3cret"));
+        let page = server.get("/groups/shop").await;
+        page.assert_status_ok();
+        let html = page.text();
+        assert!(html.contains("API_KEY") && !html.contains("s3cret"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_others_run_cannot_be_deleted() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        runs_shop(&ctx, &shop, "w").await;
+        let del = |slug: &str| {
+            server
+                .post(&format!("/apps/{slug}/delete"))
+                .form(&[("authenticity_token", t.as_str())])
+        };
+        let refused = del("shop").await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused.text().contains("used by w"));
+        del("shop-w").await.assert_status_see_other();
+        del("shop").await.assert_status_see_other();
+        assert!(app_groups::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_project_page_lists_apps_with_a_dot_per_component() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        runs_shop(&ctx, &shop, "w").await;
+        apps::ActiveModel {
+            slug: Set("solo".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let html = server.get("/projects/default").await.text();
+        assert!(html.contains("href=\"/groups/shop\""), "{html}");
+        assert!(html.contains("href=\"/apps/solo\""), "{html}");
+        let shop_row = html
+            .split("/groups/shop")
+            .nth(1)
+            .unwrap()
+            .split("</tr>")
+            .next()
+            .unwrap();
+        assert_eq!(
+            shop_row.matches("class=\"dot dot-").count(),
+            2,
+            "{shop_row}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_database_can_join_an_existing_app() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&ctx).await;
+        server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "postgres"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+                ("group", "shop"),
+            ])
+            .await
+            .assert_status_see_other();
+        let db = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("shop-postgres"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(db.group_id, shop.group_id);
+        assert_eq!(
+            (db.name.as_deref(), db.role.as_str()),
+            (Some("postgres"), "internal")
         );
     })
     .await;

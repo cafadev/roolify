@@ -10,7 +10,7 @@ use serde::Deserialize;
 use crate::{
     models::{
         _entities::projects as project_rows,
-        apps::{self, AppForm, FormErrors},
+        apps::{self, AppForm, FormErrors, Role},
         env_vars, projects,
     },
     proxy::sslip_host,
@@ -95,6 +95,27 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "Without it, a TCP connect counts as healthy.",
             &form.health_path,
         ),
+        (
+            "name",
+            "Name in the App",
+            "text",
+            "Other components reach this one by it, as in http://name:port.",
+            &form.name,
+        ),
+        (
+            "command",
+            "Command (optional)",
+            "text",
+            "Replaces the image's command. Quotes work as in a shell; no shell runs.",
+            &form.command,
+        ),
+        (
+            "grace_secs",
+            "Grace period (seconds)",
+            "number",
+            "How long the old container gets to finish its work after SIGTERM.",
+            &form.grace_secs,
+        ),
     ];
     let map: serde_json::Map<String, serde_json::Value> = rows
         .iter()
@@ -108,6 +129,41 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
     serde_json::Value::Object(map)
 }
 
+/// What the component fields need: the chosen role, the "one at a time"
+/// box, and the App's components a new one may take its image from.
+///
+/// # Errors
+/// Database failure.
+pub async fn component_data(
+    ctx: &AppContext,
+    form: &AppForm,
+    errors: &FormErrors,
+    group_id: i64,
+    editing: Option<i64>,
+) -> Result<serde_json::Value> {
+    let sources: Vec<_> = crate::models::groups::components(&ctx.db, group_id)
+        .await?
+        .into_iter()
+        .filter(|c| Some(c.id) != editing && c.image_from.is_none() && c.role() != Role::Job)
+        .map(|c| {
+            serde_json::json!({
+                "id": c.id, "name": c.name.unwrap_or(c.slug),
+                "selected": form.image_from.trim() == c.id.to_string(),
+            })
+        })
+        .collect();
+    let role = match form.role.trim() {
+        "" => "public",
+        r => r,
+    };
+    Ok(serde_json::json!({
+        "role": role, "roles": Role::ALL.map(Role::as_str),
+        "reuse": form.is_reuse(), "sources": sources,
+        "one_at_a_time": form.one_at_a_time.is_some(),
+        "role_error": errors.get("role"), "image_from_error": errors.get("image_from"),
+    }))
+}
+
 fn selected_project(form: &AppForm) -> i64 {
     form.project_id
         .trim()
@@ -115,7 +171,7 @@ fn selected_project(form: &AppForm) -> i64 {
         .unwrap_or(projects::DEFAULT_ID)
 }
 
-async fn new_view(
+pub async fn new_view(
     ctx: &AppContext,
     v: &Views,
     form: &AppForm,
@@ -126,10 +182,18 @@ async fn new_view(
     let options = super::projects::options(ctx, selected_project(form)).await?;
     let small_host = crate::metrics::host_capacity(&settings(ctx)?)
         .is_some_and(|(mem, disk)| !crate::metrics::fits_builds(mem, disk));
+    let group = match form.group.trim() {
+        "" => None,
+        g => crate::models::groups::find_by_slug(&ctx.db, g).await?,
+    };
+    let component = match &group {
+        Some(g) => component_data(ctx, form, errors, g.id, None).await?,
+        None => serde_json::Value::Null,
+    };
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from}),
+        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component}),
     )?;
     Ok((status, html).into_response())
 }
@@ -215,7 +279,15 @@ pub async fn frame(
     let project = project_rows::Entity::find_by_id(app.project_id)
         .one(&ctx.db)
         .await?;
-    Ok(serde_json::json!({"app": app, "project": project, "section": section}))
+    let group = match app.group_id {
+        Some(g) => {
+            crate::models::groups::Entity::find_by_id(g)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
+    };
+    Ok(serde_json::json!({"app": app, "project": project, "group": group, "section": section}))
 }
 
 /// The app named in the URL and its frame.
@@ -321,6 +393,7 @@ async fn environment(
     data["env"] = serde_json::json!(env_rows(&env));
     data["env_error"] = serde_json::Value::Null;
     data["env_key"] = serde_json::json!("");
+    data["env_base"] = serde_json::json!(format!("/apps/{}", app.slug));
     format::render().view(&v, "apps/environment.html", data)
 }
 
@@ -396,6 +469,14 @@ async fn settings_view(
     let mut data = frame(ctx, app, "settings").await?;
     data["projects"] = serde_json::json!(super::projects::options(ctx, app.project_id).await?);
     data["fields"] = fields(form, errors);
+    data["component"] = component_data(
+        ctx,
+        form,
+        errors,
+        app.group_id.unwrap_or_default(),
+        Some(app.id),
+    )
+    .await?;
     data["git"] = serde_json::json!(app.is_git());
     data["compose"] = serde_json::json!(app.kind == "compose");
     data["compose_text"] = serde_json::json!(form.compose);
@@ -482,7 +563,7 @@ async fn update(
             if saved.is_git() {
                 git_credentials(&ctx, &saved, false).await?;
             }
-            if saved.domain != app.domain {
+            if saved.domain != app.domain || saved.role != app.role {
                 let proxy = ctx
                     .shared_store
                     .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
@@ -615,9 +696,16 @@ async fn remove_volume(
 
 /// Keys and update times only: the values never leave the server.
 fn env_rows(env: &[env_vars::Model]) -> Vec<serde_json::Value> {
-    env.iter()
-        .map(|e| serde_json::json!({"key": e.key, "updated_at": e.updated_at.format("%Y-%m-%d %H:%M").to_string()}))
-        .collect()
+    env.iter().map(|e| env_row(&e.key, &e.updated_at)).collect()
+}
+
+/// One env var as the list shows it: its key and when it changed.
+#[must_use]
+pub fn env_row(
+    key: &str,
+    updated_at: &sea_orm::prelude::DateTimeWithTimeZone,
+) -> serde_json::Value {
+    serde_json::json!({"key": key, "updated_at": updated_at.format("%Y-%m-%d %H:%M").to_string()})
 }
 
 #[derive(Deserialize)]
@@ -639,7 +727,7 @@ async fn env_list(
     let html = format::render().view(
         v,
         "apps/_env_list.html",
-        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key}),
+        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug)}),
     )?;
     Ok((status, html).into_response())
 }

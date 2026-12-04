@@ -1,0 +1,13 @@
+<fieldset class="component">
+  <legend>Component</legend>
+  <label class="field"><span>Role</span>
+    <select class="input" name="role"{% if component.role_error %} aria-invalid="true"{% endif %}>
+      {% for r in component.roles %}<option value="{{ r }}"{% if r == component.role %} selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select>
+    {% if component.role_error %}<span class="err">{{ component.role_error }}</span>{% else %}<span class="help">public gets a route. internal is reachable only inside its App. worker has no port. job runs once before the components that use its image switch.</span>{% endif %}
+  </label>
+  {% set f = fields.command %}{% include "apps/_field.html" %}
+  <label class="check"><input type="checkbox" name="one_at_a_time"{% if component.one_at_a_time %} checked{% endif %}> One at a time</label>
+  <p class="help">Stop the old container before starting the new one. Use it for anything that must never run twice at the same time.</p>
+  {% set f = fields.grace_secs %}{% include "apps/_field.html" %}
+</fieldset>

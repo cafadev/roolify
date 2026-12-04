@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block title %}{{ group.name }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}<aside class="appbar" aria-label="App">
+  {% if project %}<a class="back" href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}
+  <p class="name">{{ group.name }}</p>
+  <nav><a class="on" aria-current="page" href="/groups/{{ group.slug }}">Overview</a></nav>
+</aside>{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div>
+    <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}App</p>
+    <h1 class="page-title">{{ group.name }}</h1>
+  </div>
+  <div class="page-actions">
+    <a class="btn" href="/groups/{{ group.slug }}/components/new">Add component</a>
+    <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}<button class="btn btn-primary" type="submit">Deploy all</button></form>
+  </div>
+</header>
+<div class="grid">
+  <div class="panel mtile--full">
+    <div class="scroll"><table class="data">
+      <thead><tr><th>Component</th><th>Role</th><th>Image</th><th>State</th><th>Last deploy</th></tr></thead>
+      <tbody>
+        {% for c in components %}
+        <tr>
+          <td><a href="/apps/{{ c.app.slug }}">{{ c.name }}</a></td>
+          <td>{{ c.app.role }}{% if c.app.one_at_a_time %} · one at a time{% endif %}</td>
+          <td class="mono">{% if c.source %}image of {{ c.source }}{% elif c.app.git_url %}{{ c.app.git_url }} · {{ c.app.git_branch }}{% else %}{{ c.app.image }}{% endif %}</td>
+          <td>{% if c.deploying %}<span class="status status-deploying">Deploying</span>{% else %}<span class="status status-{{ c.state }}">{% if c.state == "up" %}Up{% elif c.state == "down" %}Down{% elif c.state == "not-deployed" %}{% if c.app.role == "job" %}Runs before its source switches{% else %}Not deployed{% endif %}{% else %}Unknown{% endif %}</span>{% endif %}{% if c.address %} · <a class="mono" href="{{ c.address }}">{{ c.address }}</a>{% endif %}</td>
+          <td>{% if c.latest %}<a href="/deployments/{{ c.latest.id }}">#{{ c.latest.id }}</a> · {{ c.latest.status }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+  {% include "apps/_env_list.html" %}
+  <section class="mtile mtile--full">
+    <span class="k">App deploys</span>
+    {% if history | length == 0 %}<p class="muted">No App deploy yet. Deploy all builds or pulls every image, runs the jobs, then switches internal components, workers and public ones, in that order.</p>{% else %}
+    <ul class="rows">
+      {% for h in history %}
+      <li><span class="status status-{% if h.status == "succeeded" %}up{% elif h.status == "failed" %}down{% else %}deploying{% endif %}">{{ h.status }}</span><span class="m">{{ h.created_at }}</span>{% if h.error %}<span class="faint">{{ h.error }}</span>{% endif %}
+        {% for d in h.deployments %}<a class="mono" href="/deployments/{{ d.id }}">{{ d.name }} #{{ d.id }}</a> {% endfor %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
+{% endblock body %}
