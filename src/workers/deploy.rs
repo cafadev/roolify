@@ -9,7 +9,11 @@ pub struct DeployWorker {
 
 #[derive(Deserialize, Debug, Serialize)]
 pub struct DeployArgs {
+    #[serde(default)]
     pub deployment_id: i64,
+    /// Set for an App deploy; then `deployment_id` is unused.
+    #[serde(default)]
+    pub group_deployment_id: Option<i64>,
 }
 
 #[async_trait]
@@ -22,7 +26,10 @@ impl BackgroundWorker<DeployArgs> for DeployWorker {
     /// retry it behind the admin's back.
     async fn perform(&self, args: DeployArgs) -> Result<()> {
         let res = match Deps::from_ctx(&self.ctx) {
-            Ok(deps) => deploy::run(&deps, args.deployment_id).await,
+            Ok(deps) => match args.group_deployment_id {
+                Some(g) => deploy::run_group(&deps, g).await,
+                None => deploy::run(&deps, args.deployment_id).await,
+            },
             Err(e) => Err(e),
         };
         if let Err(e) = res {

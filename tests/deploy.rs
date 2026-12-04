@@ -370,6 +370,112 @@ async fn a_component_sees_its_apps_env_with_its_own_on_top() {
     assert!(!env.contains(&("B".into(), "1".into())), "{env:?}");
 }
 
+/// A component of blog's App with its own image and port.
+async fn own(w: &World, name: &str, role: &str, image: &str) -> apps::Model {
+    let blog = app(&w.ctx, w.app_id).await;
+    apps::ActiveModel {
+        slug: Set(format!("blog-{name}")),
+        name: Set(Some(name.into())),
+        image: Set(image.into()),
+        port: Set(i64::from(w.port)),
+        role: Set(role.into()),
+        group_id: Set(blog.group_id),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap()
+}
+
+async fn deploy_all(w: &World) -> (i64, Vec<i64>) {
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let (gid, ids) = deploy::enqueue_group(&w.ctx, group).await.unwrap();
+    deploy::run_group(&Deps::from_ctx(&w.ctx).unwrap(), gid)
+        .await
+        .unwrap();
+    (gid, ids)
+}
+
+async fn group_deployment(
+    ctx: &AppContext,
+    id: i64,
+) -> roolify::models::_entities::group_deployments::Model {
+    roolify::models::_entities::group_deployments::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_all_swaps_internals_then_workers_then_publics() {
+    let w = world(healthy_port().await).await;
+    own(&w, "api", "internal", "img:api").await;
+    own(&w, "w", "worker", "img:w").await;
+    let (gid, ids) = deploy_all(&w).await;
+    assert_eq!(ids.len(), 3);
+    let g = group_deployment(&w.ctx, gid).await;
+    assert_eq!(g.status, "succeeded", "{:?}", g.error);
+    assert!(g.finished_at.is_some());
+    let calls = w.engine.calls();
+    let api = position(&calls, &format!("run roolify-blog-api-{}", ids[0]));
+    let worker = position(&calls, &format!("run roolify-blog-w-{}", ids[1]));
+    let blog = position(&calls, &format!("run roolify-blog-{}", ids[2]));
+    assert!(api < worker && worker < blog, "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_all_stops_at_the_first_failure() {
+    let w = world(healthy_port().await).await;
+    let api = own(&w, "api", "internal", "img:api").await;
+    own(&w, "w", "worker", "img:w").await;
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let (gid, ids) = deploy::enqueue_group(&w.ctx, group).await.unwrap();
+    w.engine
+        .set_restarts(&format!("roolify-blog-w-{}", ids[1]), 1);
+    deploy::run_group(&Deps::from_ctx(&w.ctx).unwrap(), gid)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        app(&w.ctx, api.id).await.current_deployment_id,
+        Some(ids[0])
+    );
+    assert_eq!(deployment(&w.ctx, ids[1]).await.status, "failed");
+    let blog = deployment(&w.ctx, ids[2]).await;
+    assert_eq!(blog.error.as_deref(), Some("skipped: w failed"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+    let g = group_deployment(&w.ctx, gid).await;
+    assert_eq!(g.status, "failed");
+    assert!(g.error.unwrap().contains("restarted"));
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_all_sends_one_notification() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    own(&w, "api", "internal", "img:api").await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, true)
+        .await
+        .unwrap();
+    deploy_all(&w).await;
+    assert_eq!(
+        fake.sent(),
+        vec![("webhook".into(), "deploy.succeeded".into())]
+    );
+}
+
 #[tokio::test]
 #[serial]
 async fn the_pull_logs_in_only_to_the_images_registry() {
@@ -515,6 +621,23 @@ async fn boot_requeues_queued_and_running_deployments() {
         .unwrap();
     }
     assert_eq!(deploy::recover(&w.ctx).await.unwrap(), vec![2, 3]);
+}
+
+#[tokio::test]
+#[serial]
+async fn an_interrupted_app_deploy_resumes_as_a_whole() {
+    let w = world(healthy_port().await).await;
+    own(&w, "api", "internal", "img:api").await;
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let (gid, ids) = deploy::enqueue_group(&w.ctx, group).await.unwrap();
+    // Its rows are not re-run one by one: the App deploy owns them.
+    assert!(deploy::recover(&w.ctx).await.unwrap().is_empty());
+    deploy::run_group(&Deps::from_ctx(&w.ctx).unwrap(), gid)
+        .await
+        .unwrap();
+    for id in ids {
+        assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    }
 }
 
 #[tokio::test]

@@ -4,6 +4,7 @@ mod deployments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]
 mod fakes;
+mod groups;
 mod ops;
 mod projects;
 mod registries;

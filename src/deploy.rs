@@ -11,8 +11,8 @@ use std::{
 
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker, Error, Result};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ActiveValue::Unchanged, ColumnTrait, DatabaseConnection,
-    EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ActiveValue::Unchanged, ColumnTrait, ConnectionTrait,
+    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
     localhttp::{self, Target},
     loghub::{LogEvent, LogHub},
     models::{
-        _entities::{apps, deployments, env_vars, group_env_vars},
+        _entities::{apps, deployments, env_vars, group_deployments, group_env_vars},
         apps::Role,
         deployment_logs,
         deployments::{Status, Step},
@@ -83,10 +83,23 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
-    let git = app.git_url.is_some();
     // Row and tag land together: a crash in between must not leave a git
     // deployment without its image tag.
     let txn = ctx.db.begin().await?;
+    let d = new_row(&txn, &app, commit, None).await?;
+    txn.commit().await?;
+    queue(ctx, d.id).await
+}
+
+/// A queued deployment of a component with a source of its own: its
+/// image, a build tag for a Git app, or a Compose project.
+async fn new_row<C: ConnectionTrait>(
+    db: &C,
+    app: &apps::Model,
+    commit: Option<String>,
+    group_deployment: Option<i64>,
+) -> Result<deployments::Model> {
+    let git = app.git_url.is_some();
     let mut d = deployments::ActiveModel {
         app_id: Set(app.id),
         status: Set(Status::Queued.as_str().into()),
@@ -98,18 +111,173 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         }
         .into()),
         commit_sha: Set(commit),
+        group_deployment_id: Set(group_deployment),
         ..Default::default()
     }
-    .insert(&txn)
+    .insert(db)
     .await?;
     if git {
         // The tag names the deployment, so each build is its own image.
         let mut row: deployments::ActiveModel = d.into();
         row.image = Set(format!("roolify/{}:{}", app.slug, row.id.as_ref()));
-        d = row.update(&txn).await?;
+        d = row.update(db).await?;
+    }
+    Ok(d)
+}
+
+/// The order a whole App swaps in: what others call first, what users
+/// reach last.
+fn swap_order(app: &apps::Model) -> (u8, String) {
+    let rank = match app.role() {
+        Role::Internal => 0,
+        Role::Worker => 1,
+        Role::Public => 2,
+        Role::Job => 3,
+    };
+    (rank, app.name.clone().unwrap_or_else(|| app.slug.clone()))
+}
+
+/// Record a deploy of every component of an App and queue it. Returns
+/// the App deploy's id and its component deployments, in swap order.
+///
+/// # Errors
+/// Database or queue failure.
+pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<i64>)> {
+    let mut members: Vec<apps::Model> = groups::components(&ctx.db, group_id)
+        .await?
+        .into_iter()
+        .filter(|a| a.role() != Role::Job)
+        .collect();
+    members.sort_by_key(swap_order);
+    let txn = ctx.db.begin().await?;
+    let gd = group_deployments::ActiveModel {
+        group_id: Set(group_id),
+        status: Set(Status::Queued.as_str().into()),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    let mut rows = std::collections::BTreeMap::new();
+    for a in members.iter().filter(|a| a.image_from.is_none()) {
+        rows.insert(a.id, new_row(&txn, a, None, Some(gd.id)).await?);
+    }
+    for a in members.iter().filter(|a| a.image_from.is_some()) {
+        let image = a
+            .image_from
+            .and_then(|src| rows.get(&src))
+            .map(|d| d.image.clone())
+            .ok_or_else(|| {
+                Error::string(&format!("{} runs the image of a missing component", a.slug))
+            })?;
+        let d = deployments::ActiveModel {
+            app_id: Set(a.id),
+            status: Set(Status::Queued.as_str().into()),
+            image: Set(image),
+            source: Set("dependent".into()),
+            group_deployment_id: Set(Some(gd.id)),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+        rows.insert(a.id, d);
     }
     txn.commit().await?;
-    queue(ctx, d.id).await
+    let ids = members
+        .iter()
+        .filter_map(|a| rows.get(&a.id).map(|d| d.id))
+        .collect();
+    DeployWorker::perform_later(
+        ctx,
+        DeployArgs {
+            deployment_id: 0,
+            group_deployment_id: Some(gd.id),
+        },
+    )
+    .await?;
+    Ok((gd.id, ids))
+}
+
+/// Run an App deploy: every image, then every job, then each component
+/// in swap order. One notification for the whole App.
+///
+/// # Errors
+/// Unknown App deploy or database failure. A failed deploy is recorded,
+/// not returned.
+pub async fn run_group(deps: &Deps, id: i64) -> Result<()> {
+    let gd = group_deployments::Entity::find_by_id(id)
+        .one(&deps.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if Status::parse(&gd.status).is_some_and(Status::is_finished) {
+        return Ok(());
+    }
+    set_group(deps, id, Status::Running, None).await?;
+    let rows = deployments::Entity::find()
+        .filter(deployments::Column::GroupDeploymentId.eq(id))
+        .find_also_related(apps::Entity)
+        .all(&deps.db)
+        .await?;
+    let mut legs: Vec<Leg> = rows
+        .into_iter()
+        .filter_map(|(d, a)| a.map(|a| Leg::new(d, a)))
+        .filter(|l| !Status::parse(&l.d.status).is_some_and(Status::is_finished))
+        .collect();
+    legs.sort_by_key(|l| swap_order(&l.app));
+    let sources: Vec<i64> = legs.iter().map(|l| l.app.id).collect();
+    let jobs = groups::components(&deps.db, gd.group_id)
+        .await?
+        .into_iter()
+        .filter(|a| a.role() == Role::Job && a.image_from.is_some_and(|s| sources.contains(&s)))
+        .collect();
+    let failure = execute(deps, Run { legs, jobs }, false).await?;
+    let status = if failure.is_some() {
+        Status::Failed
+    } else {
+        Status::Succeeded
+    };
+    set_group(deps, id, status, failure.clone()).await?;
+    announce_group(deps, gd.group_id, id, status, failure).await;
+    Ok(())
+}
+
+async fn set_group(deps: &Deps, id: i64, status: Status, error: Option<String>) -> Result<()> {
+    group_deployments::ActiveModel {
+        id: Unchanged(id),
+        status: Set(status.as_str().into()),
+        error: Set(error),
+        finished_at: Set(status.is_finished().then(|| chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .update(&deps.db)
+    .await?;
+    Ok(())
+}
+
+/// Tell the channels how an App deploy ended. Never fails the deploy.
+async fn announce_group(
+    deps: &Deps,
+    group_id: i64,
+    id: i64,
+    status: Status,
+    error: Option<String>,
+) {
+    let Ok(Some(g)) = groups::Entity::find_by_id(group_id).one(&deps.db).await else {
+        return;
+    };
+    let (event, word) = match status {
+        Status::Succeeded => (crate::notify::Event::DeploySucceeded, "succeeded"),
+        _ => (crate::notify::Event::DeployFailed, "failed"),
+    };
+    let m = crate::notify::Message {
+        event,
+        title: format!("Deploy of App {} {word}", g.slug),
+        text: error.unwrap_or_default().chars().take(500).collect(),
+        url: crate::notify::panel_url(&deps.settings)
+            .map(|u| format!("{u}/groups/{}?deploy={id}", g.slug)),
+    };
+    if let Err(e) = crate::notify::send(&deps.db, &deps.key, deps.notifier.as_ref(), &m).await {
+        tracing::warn!(error = %e, "could not record an App deploy notification");
+    }
 }
 
 /// Queue an already recorded deployment.
@@ -125,6 +293,7 @@ pub async fn queue(ctx: &AppContext, id: i64) -> Result<i64> {
         ctx,
         DeployArgs {
             deployment_id: d.id,
+            group_deployment_id: None,
         },
     )
     .await?;
@@ -136,10 +305,25 @@ pub async fn queue(ctx: &AppContext, id: i64) -> Result<i64> {
 /// # Errors
 /// Database or queue failure.
 pub async fn recover(ctx: &AppContext) -> Result<Vec<i64>> {
-    let ids: Vec<i64> = deployments::Entity::find()
-        .filter(
-            deployments::Column::Status.is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+    let open = [Status::Queued.as_str(), Status::Running.as_str()];
+    // An App deploy picks up its own unfinished component rows.
+    for gd in group_deployments::Entity::find()
+        .filter(group_deployments::Column::Status.is_in(open))
+        .all(&ctx.db)
+        .await?
+    {
+        DeployWorker::perform_later(
+            ctx,
+            DeployArgs {
+                deployment_id: 0,
+                group_deployment_id: Some(gd.id),
+            },
         )
+        .await?;
+    }
+    let ids: Vec<i64> = deployments::Entity::find()
+        .filter(deployments::Column::GroupDeploymentId.is_null())
+        .filter(deployments::Column::Status.is_in(open))
         .order_by_asc(deployments::Column::Id)
         .all(&ctx.db)
         .await?
@@ -147,7 +331,14 @@ pub async fn recover(ctx: &AppContext) -> Result<Vec<i64>> {
         .map(|d| d.id)
         .collect();
     for &id in &ids {
-        DeployWorker::perform_later(ctx, DeployArgs { deployment_id: id }).await?;
+        DeployWorker::perform_later(
+            ctx,
+            DeployArgs {
+                deployment_id: id,
+                group_deployment_id: None,
+            },
+        )
+        .await?;
     }
     Ok(ids)
 }
