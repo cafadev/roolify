@@ -805,7 +805,7 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
         let t = signed_in(&mut server, &ctx).await;
         let (_, proxy) = fakes(&ctx);
         let form = server.get("/projects/default/databases/new").await.text();
-        assert!(form.contains("PostgreSQL 17") && form.contains("Redis 7"));
+        assert!(form.contains("PostgreSQL") && form.contains("Redis"));
         let res = server
             .post("/databases")
             .form(&with_token(

@@ -387,10 +387,8 @@ impl AppForm {
             row.git_branch = Set(None);
         } else {
             let image = self.image.trim();
-            if image.is_empty() {
-                errors.insert("image", "Image is required.".into());
-            } else if image.chars().any(char::is_whitespace) {
-                errors.insert("image", "Image must not contain spaces.".into());
+            if let Err(e) = validate_image(image) {
+                errors.insert("image", e.into());
             }
             row.image = Set(image.to_string());
             row.git_url = Set(None);
@@ -597,6 +595,20 @@ static LABEL: LazyLock<regex::Regex> =
 /// # Errors
 /// The reason, shown next to the field. A database failure reads as an
 /// unknown component.
+/// An image reference as typed: present and free of spaces.
+///
+/// # Errors
+/// The reason, for the form.
+pub fn validate_image(image: &str) -> Result<(), &'static str> {
+    if image.is_empty() {
+        Err("Image is required.")
+    } else if image.chars().any(char::is_whitespace) {
+        Err("Image must not contain spaces.")
+    } else {
+        Ok(())
+    }
+}
+
 pub async fn validate_image_from(
     db: &DatabaseConnection,
     group_id: i64,

@@ -249,6 +249,50 @@ async fn the_project_page_lists_apps_with_a_dot_per_component() {
 
 #[tokio::test]
 #[serial]
+async fn a_database_takes_the_image_it_is_given() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let bad = server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "pg"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+                ("image", "postgres 16"),
+            ])
+            .await;
+        bad.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            bad.text().contains("Image must not contain spaces."),
+            "{}",
+            bad.text()
+        );
+        server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "pg"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+                ("image", "postgres:16-alpine"),
+            ])
+            .await
+            .assert_status_see_other();
+        let db = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("pg"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(db.image, "postgres:16-alpine");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_database_can_join_an_existing_app() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);

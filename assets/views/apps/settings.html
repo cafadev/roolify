@@ -12,7 +12,7 @@
     <div class="cols">
     {% if compose %}<div class="span-2">{% include "apps/_compose.html" %}</div>{% set f = fields.compose_service %}{% include "apps/_field.html" %}{% elif git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% elif component.reuse %}<label class="field"><span>Runs the image of</span>
       <select class="input" name="image_from">{% for c in component.sources %}<option value="{{ c.id }}"{% if c.selected %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
-      {% if component.image_from_error %}<span class="err">{{ component.image_from_error }}</span>{% endif %}</label>{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% endif %}
+      {% if component.image_from_error %}<span class="err">{{ component.image_from_error }}</span>{% endif %}</label>{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% if app.kind in ["postgres", "mysql", "redis", "mongodb"] %}<p class="help span-2">A new major version cannot read data written by an older one. If it fails its check, the previous version starts again.</p>{% endif %}{% endif %}
     {% set f = fields.port %}{% include "apps/_field.html" %}
     {% set f = fields.domain %}{% include "apps/_field.html" %}
     {% set f = fields.health_path %}{% include "apps/_field.html" %}

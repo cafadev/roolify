@@ -30,6 +30,9 @@ pub struct DatabaseForm {
     /// An App of the project to join; empty makes a new App.
     #[serde(default)]
     pub group: String,
+    /// The image to run; empty means the engine's default.
+    #[serde(default)]
+    pub image: String,
 }
 
 async fn form_view(
@@ -55,10 +58,20 @@ async fn form_view(
         .into_iter()
         .map(|g| serde_json::json!({"slug": g.slug, "name": g.name, "selected": g.slug == form.group}))
         .collect();
+    // A known engine gets a page of its own: its name, its image and the
+    // tags to switch to; otherwise the person picks the engine first.
+    let engine = databases::find(&form.kind).map(|k| {
+        let repo = k.image.split_once(':').map_or(k.image, |(r, _)| r);
+        serde_json::json!({"kind": k.kind, "label": k.label, "repo": repo, "tags": k.tags})
+    });
+    let image = match (form.image.trim(), databases::find(&form.kind)) {
+        ("", Some(k)) => k.image.to_string(),
+        (i, _) => i.to_string(),
+    };
     let html = format::render().view(
         v,
         "databases/new.html",
-        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups}),
+        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups, "engine": engine, "image": image}),
     )?;
     Ok((status, html).into_response())
 }
@@ -79,11 +92,7 @@ async fn new(
         .await?
         .ok_or(Error::NotFound)?;
     let form = DatabaseForm {
-        kind: if databases::find(q.kind.trim()).is_some() {
-            q.kind.trim().into()
-        } else {
-            "postgres".into()
-        },
+        kind: q.kind.trim().into(),
         project_id: p.id.to_string(),
         ..DatabaseForm::default()
     };
@@ -137,6 +146,13 @@ async fn create(
     if kind.is_none() {
         errors.insert("kind", "Pick a database.".into());
     }
+    let image = match (form.image.trim(), kind) {
+        ("", Some(k)) => k.image,
+        (i, _) => i,
+    };
+    if let Err(e) = apps::validate_image(image) {
+        errors.insert("image", e.into());
+    }
     let project = projects::Entity::find_by_id(form.project_id.parse().unwrap_or(DEFAULT_ID))
         .one(&ctx.db)
         .await?;
@@ -157,7 +173,7 @@ async fn create(
         name: Set(Some(name.to_string())),
         group_id: Set(group.as_ref().map(|g| g.id)),
         kind: Set(kind.kind.to_string()),
-        image: Set(kind.image.to_string()),
+        image: Set(image.to_string()),
         port: Set(i64::from(kind.port)),
         project_id: Set(project.id),
         ..Default::default()

@@ -46,22 +46,50 @@ async fn the_catalog_groups_by_category_with_databases_first() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
         let html = server.get("/projects/default/services/new").await.text();
-        // Roolify's own databases lead, and open their form in a drawer.
-        let dbs = html.find("id=\"cat-databases\"").expect("a Databases section");
+        // Roolify's own databases lead, and open their own page.
+        let dbs = html
+            .find("id=\"cat-databases\"")
+            .expect("a Databases section");
         let ai = html.find("id=\"cat-ai\"").expect("an AI section");
         assert!(dbs < ai);
-        assert!(html.contains("href=\"/projects/default/databases/new?kind=postgres\" data-drawer"));
+        assert!(
+            html.contains("href=\"/projects/default/databases/new?kind=postgres\">"),
+            "{}",
+            &html[html.find("kind=postgres").unwrap_or(0)..][..200]
+        );
+        assert!(!html.contains("kind=postgres\" data-drawer"));
         // Categories are filters; a filter keeps one section.
         assert!(html.contains("href=\"?category=ai\""));
-        let only_ai = server.get("/projects/default/services/new?category=ai").await.text();
+        let only_ai = server
+            .get("/projects/default/services/new?category=ai")
+            .await
+            .text();
         assert!(only_ai.contains("id=\"cat-ai\"") && !only_ai.contains("id=\"cat-databases\""));
         // A list view, as a table.
-        let list = server.get("/projects/default/services/new?view=list").await.text();
+        let list = server
+            .get("/projects/default/services/new?view=list")
+            .await
+            .text();
         assert!(list.contains("<table class=\"data catalog\""), "{list}");
         assert!(list.contains("href=\"/projects/default/services/new/uptime-kuma\""));
-        // The database form opens with the picked engine.
-        let form = server.get("/projects/default/databases/new?kind=redis").await.text();
-        assert!(form.contains("value=\"redis\" checked"), "{form}");
+        // A known engine gets its own page: no picker, the image to edit.
+        let form = server
+            .get("/projects/default/databases/new?kind=redis")
+            .await
+            .text();
+        assert!(
+            form.contains("<input type=\"hidden\" name=\"kind\" value=\"redis\">"),
+            "{form}"
+        );
+        assert!(!form.contains("type=\"radio\" name=\"kind\""));
+        assert!(form.contains("value=\"redis:7-alpine\""));
+        assert!(form.contains("data-tag=\"8-alpine\""));
+        // An unknown one still offers the picker.
+        let any = server
+            .get("/projects/default/databases/new?kind=nope")
+            .await
+            .text();
+        assert!(any.contains("type=\"radio\" name=\"kind\""), "{any}");
         // The project page no longer has its own New database button.
         let project = server.get("/projects/default").await.text();
         assert!(!project.contains("/databases/new"));
