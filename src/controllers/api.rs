@@ -61,15 +61,40 @@ async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<
     Ok(Json(json!({"apps": rows})).into_response())
 }
 
+#[derive(serde::Deserialize, Default)]
+struct DeployQuery {
+    #[serde(default)]
+    all: bool,
+}
+
 async fn deploy_app(
     State(ctx): State<AppContext>,
     headers: HeaderMap,
     Path(slug): Path<String>,
+    Query(q): Query<DeployQuery>,
 ) -> Result<Response> {
     if let Err(r) = authorized(&ctx, &headers).await {
         return Ok(r);
     }
-    let Some(app) = crate::models::apps::Model::find_by_slug(&ctx.db, &slug).await? else {
+    // A component slug wins, so CI calls made before Apps behave as
+    // before; `?all=true` deploys the whole App that component is in.
+    let component = crate::models::apps::Model::find_by_slug(&ctx.db, &slug).await?;
+    let group = match (&component, q.all) {
+        (Some(c), true) => c.group_id,
+        (None, _) => crate::models::groups::find_by_slug(&ctx.db, &slug)
+            .await?
+            .map(|g| g.id),
+        (Some(_), false) => None,
+    };
+    if let Some(g) = group {
+        let (id, rows) = deploy::enqueue_group(&ctx, g).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({"app_deployment": {"id": id, "deployments": rows}})),
+        )
+            .into_response());
+    }
+    let Some(app) = component else {
         return Ok(refuse(StatusCode::NOT_FOUND, "no such app"));
     };
     let id = deploy::enqueue(&ctx, app.id, None).await?;

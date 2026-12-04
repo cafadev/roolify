@@ -125,3 +125,83 @@ async fn a_token_drives_the_api_until_it_is_revoked() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn an_app_slug_deploys_every_component() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = apps::ActiveModel {
+            slug: Set("shop".into()),
+            image: Set("img:1".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        apps::ActiveModel {
+            slug: Set("shop-w".into()),
+            name: Set(Some("w".into())),
+            image: Set("img:w".into()),
+            port: Set(0),
+            role: Set("worker".into()),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // The component slug and the App slug are the same here; give the
+        // App a slug of its own to reach the App path.
+        let mut g: roolify::models::_entities::app_groups::ActiveModel =
+            roolify::models::_entities::app_groups::Entity::find_by_id(shop.group_id.unwrap())
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        g.slug = Set("store".into());
+        g.update(&ctx.db).await.unwrap();
+        let tok = token(&server, &t, "ci").await;
+
+        let res = server
+            .post("/api/apps/store/deploy")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(res.status_code(), 202);
+        let body: serde_json::Value = res.json();
+        assert!(body["app_deployment"]["id"].as_i64().is_some(), "{body}");
+        assert_eq!(
+            body["app_deployment"]["deployments"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let all = server
+            .post("/api/apps/shop-w/deploy?all=true")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(all.status_code(), 202);
+        assert_eq!(
+            all.json::<serde_json::Value>()["app_deployment"]["deployments"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // A component slug keeps today's answer.
+        let one = server
+            .post("/api/apps/shop-w/deploy")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(one.status_code(), 202);
+        assert!(one.json::<serde_json::Value>()["deployment"]["id"]
+            .as_i64()
+            .is_some());
+    })
+    .await;
+}
