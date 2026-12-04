@@ -4,6 +4,7 @@
 //! previous version keeps serving.
 
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -16,6 +17,7 @@ use sea_orm::{
 };
 
 use crate::{
+    advanced::Advanced,
     builder::{Builder, KEEP_IMAGES},
     engine::{ContainerSpec, Engine},
     localhttp::{self, Target},
@@ -157,16 +159,65 @@ async fn new_row<C: ConnectionTrait>(
     Ok(d)
 }
 
-/// The order a whole App swaps in: what others call first, what users
-/// reach last.
-fn swap_order(app: &apps::Model) -> (u8, String) {
-    let rank = match app.role() {
-        Role::Internal => 0,
+/// The order a whole App swaps in, as indexes into `items` of `(name,
+/// role, depends_on)`: a component after the ones it depends on; among
+/// the ready ones, what others call first and what users reach last. A
+/// name no item has is ignored; a cycle falls back to role order.
+#[must_use]
+pub fn deploy_order(items: &[(String, Role, Vec<String>)]) -> Vec<usize> {
+    let rank = |r: Role| match r {
+        Role::Internal => 0u8,
         Role::Worker => 1,
         Role::Public => 2,
         Role::Job => 3,
     };
-    (rank, app.name.clone().unwrap_or_else(|| app.slug.clone()))
+    let key = |i: usize| (rank(items[i].1), items[i].0.as_str());
+    let deps: Vec<Vec<usize>> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (_, _, d))| {
+            d.iter()
+                .filter_map(|n| items.iter().position(|(m, _, _)| m == n))
+                .filter(|j| *j != i)
+                .collect()
+        })
+        .collect();
+    let mut placed = vec![false; items.len()];
+    let mut out = Vec::with_capacity(items.len());
+    while out.len() < items.len() {
+        let pending = || (0..items.len()).filter(|i| !placed[*i]);
+        let next = pending()
+            .filter(|i| deps[*i].iter().all(|d| placed[*d]))
+            .min_by_key(|i| key(*i))
+            .or_else(|| pending().min_by_key(|i| key(*i)))
+            .expect("an unplaced item");
+        placed[next] = true;
+        out.push(next);
+    }
+    out
+}
+
+/// Sort `items` in deploy order by the component each one holds.
+fn in_deploy_order<T>(items: Vec<T>, app: impl Fn(&T) -> &apps::Model) -> Vec<T> {
+    let keys: Vec<(String, Role, Vec<String>)> = items
+        .iter()
+        .map(|t| {
+            let a = app(t);
+            let depends = crate::advanced::parse(a.advanced.as_deref().unwrap_or_default())
+                .map(|adv| adv.depends_on)
+                .unwrap_or_default();
+            (
+                a.name.clone().unwrap_or_else(|| a.slug.clone()),
+                a.role(),
+                depends,
+            )
+        })
+        .collect();
+    let mut slots: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    deploy_order(&keys)
+        .into_iter()
+        .filter_map(|i| slots[i].take())
+        .collect()
 }
 
 /// Record a deploy of every component of an App and queue it. Returns
@@ -175,12 +226,14 @@ fn swap_order(app: &apps::Model) -> (u8, String) {
 /// # Errors
 /// Database or queue failure.
 pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<i64>)> {
-    let mut members: Vec<apps::Model> = groups::components(&ctx.db, group_id)
-        .await?
-        .into_iter()
-        .filter(|a| a.role() != Role::Job)
-        .collect();
-    members.sort_by_key(swap_order);
+    let members = in_deploy_order(
+        groups::components(&ctx.db, group_id)
+            .await?
+            .into_iter()
+            .filter(|a| a.role() != Role::Job)
+            .collect(),
+        |a| a,
+    );
     let txn = ctx.db.begin().await?;
     let gd = group_deployments::ActiveModel {
         group_id: Set(group_id),
@@ -249,12 +302,13 @@ pub async fn run_group(deps: &Deps, id: i64) -> Result<()> {
         .find_also_related(apps::Entity)
         .all(&deps.db)
         .await?;
-    let mut legs: Vec<Leg> = rows
-        .into_iter()
-        .filter_map(|(d, a)| a.map(|a| Leg::new(d, a)))
-        .filter(|l| !Status::parse(&l.d.status).is_some_and(Status::is_finished))
-        .collect();
-    legs.sort_by_key(|l| swap_order(&l.app));
+    let legs: Vec<Leg> = in_deploy_order(
+        rows.into_iter()
+            .filter_map(|(d, a)| a.map(|a| Leg::new(d, a)))
+            .filter(|l| !Status::parse(&l.d.status).is_some_and(Status::is_finished))
+            .collect(),
+        |l| &l.app,
+    );
     let sources: Vec<i64> = legs.iter().map(|l| l.app.id).collect();
     let jobs = groups::components(&deps.db, gd.group_id)
         .await?
@@ -624,10 +678,12 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
     let app_net = groups::network(job.group_id.unwrap_or_default());
     deps.engine.ensure_network(NETWORK).await?;
     deps.engine.ensure_network(&app_net).await?;
+    let env = env(deps, job).await?;
+    let vars: BTreeMap<String, String> = env.iter().cloned().collect();
     let spec = ContainerSpec {
         name: format!("roolify-{}-job-{id}", job.slug),
         image: leg.d.image.clone(),
-        env: env(deps, job).await?,
+        env,
         labels: [
             ("roolify.app".to_string(), job.slug.clone()),
             ("roolify.deployment".to_string(), id.to_string()),
@@ -635,7 +691,7 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
         .into(),
         network: NETWORK.into(),
         extra_networks: vec![app_net],
-        cmd: command(job)?,
+        cmd: command(job, &vars)?,
         one_shot: true,
         ..ContainerSpec::default()
     };
@@ -828,8 +884,14 @@ async fn swap(
     let app_net = groups::network(app.group_id.unwrap_or_default());
     deps.engine.ensure_network(&app_net).await?;
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
+    let env = env(deps, app).await?;
+    let vars: BTreeMap<String, String> = env.iter().cloned().collect();
+    let advanced = resolved_advanced(app, &vars)?;
+    let files = write_files(deps, app, &vars).await?;
     let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
-    if app.stops_first(!volumes.is_empty()) {
+    // A published host port, like a volume, cannot be held by two
+    // containers at once.
+    if app.stops_first(!volumes.is_empty() || !advanced.ports.is_empty()) {
         // Two containers must never write the same volume: stop the old
         // version first, at the cost of a few seconds of downtime. It is
         // only stopped: a failed deploy starts it again, cleanup removes it.
@@ -844,7 +906,7 @@ async fn swap(
     let spec = ContainerSpec {
         name: name.to_string(),
         image: d.image.clone(),
-        env: env(deps, app).await?,
+        env,
         labels: [
             ("roolify.app".to_string(), app.slug.clone()),
             ("roolify.deployment".to_string(), id.to_string()),
@@ -860,9 +922,12 @@ async fn swap(
                     v.mount_path
                 )
             })
+            .chain(advanced.host_files.iter().cloned())
+            .chain(files)
             .collect(),
         aliases: vec![app.slug.clone()],
-        cmd: command(app)?,
+        cmd: command(app, &vars)?,
+        advanced: advanced.clone(),
         ..ContainerSpec::default()
     };
     deps.engine.run(&spec).await?;
@@ -870,13 +935,17 @@ async fn swap(
 
     *at = Step::Health;
     step(deps, id, Step::Health, "health").await?;
-    match app.role() {
-        Role::Worker | Role::Job => worker_check(deps, name).await?,
-        Role::Public | Role::Internal => health(deps, app, name).await?,
+    match (&advanced.healthcheck, app.role()) {
+        (Some(h), _) => docker_health(deps, name, h).await?,
+        (None, Role::Worker | Role::Job) => worker_check(deps, name).await?,
+        // Nothing to probe: staying up is the check.
+        (None, _) if app.port == 0 => worker_check(deps, name).await?,
+        (None, Role::Public | Role::Internal) => health(deps, app, name).await?,
     }
     // Siblings reach it by name only once it passed its check.
     let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
-    deps.engine.connect(name, &app_net, &[short]).await?;
+    let names: Vec<String> = std::iter::once(short).chain(advanced.aliases).collect();
+    deps.engine.connect(name, &app_net, &names).await?;
 
     *at = Step::Switch;
     step(deps, id, Step::Switch, "switch").await?;
@@ -1140,7 +1209,7 @@ async fn compose_steps(
     // The URL variables are set from the address at deploy time, so a new
     // domain reaches the next deploy.
     let url = proxy::app_url(app, &deps.settings);
-    let vars = crate::catalog::project_env(&text, url.as_deref(), env(deps, app).await?);
+    let vars = crate::catalog::project_env(&text, url.as_deref(), raw_env(deps, app).await?);
     write_private(&dir.join(ENV), &env_file(&vars)).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();
@@ -1167,7 +1236,19 @@ async fn compose_steps(
 }
 
 /// A component's environment: its App's vars, then its own on top.
+/// The component's variables with `${VAR}` references resolved against
+/// the App's and its own, as Compose would.
 async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
+    let raw = raw_env(deps, app).await?;
+    let map: BTreeMap<String, String> = raw.iter().cloned().collect();
+    Ok(raw
+        .into_iter()
+        .map(|(k, v)| (k, crate::vars::interpolate(&v, &map)))
+        .collect())
+}
+
+/// The App's variables, then the component's own on top, as stored.
+async fn raw_env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
     let open = |key: &str, sealed: &[u8]| {
         deps.key
             .open(sealed)
@@ -1195,8 +1276,9 @@ async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
 
 /// The container's command: the component's own, split like a shell
 /// would (no shell runs), or the Redis default.
-fn command(app: &apps::Model) -> Result<Option<Vec<String>>> {
+fn command(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Option<Vec<String>>> {
     if let Some(c) = app.command.as_deref().filter(|c| !c.trim().is_empty()) {
+        let c = &crate::vars::interpolate(c, vars);
         return shlex::split(c)
             .map(Some)
             .ok_or_else(|| Error::string(&format!("command has unbalanced quotes: {c}")));
@@ -1210,6 +1292,82 @@ fn command(app: &apps::Model) -> Result<Option<Vec<String>>> {
             "exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes".into(),
         ]
     }))
+}
+
+/// The component's advanced settings with variable references resolved
+/// in the entrypoint and the healthcheck.
+fn resolved_advanced(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Advanced> {
+    let mut a = crate::advanced::parse(app.advanced.as_deref().unwrap_or_default())
+        .map_err(|e| Error::string(&format!("advanced settings: {e}")))?;
+    let resolve = |v: &mut Vec<String>| {
+        for s in v.iter_mut() {
+            *s = crate::vars::interpolate(s, vars);
+        }
+    };
+    if let Some(e) = a.entrypoint.as_mut() {
+        resolve(e);
+    }
+    if let Some(h) = a.healthcheck.as_mut() {
+        resolve(&mut h.test);
+    }
+    Ok(a)
+}
+
+/// Where a component's config files are written.
+#[must_use]
+pub fn files_dir(settings: &Settings, slug: &str) -> std::path::PathBuf {
+    settings.data_dir.join("files").join(slug)
+}
+
+/// Write the component's config files, variables resolved, and return
+/// their `host:container` binds.
+async fn write_files(
+    deps: &Deps,
+    app: &apps::Model,
+    vars: &BTreeMap<String, String>,
+) -> Result<Vec<String>> {
+    let files = crate::models::component_files::for_app(&deps.db, app.id).await?;
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = std::path::absolute(files_dir(&deps.settings, &app.slug))?;
+    tokio::fs::create_dir_all(&dir).await?;
+    let mut binds = Vec::with_capacity(files.len());
+    for f in files {
+        let host = dir.join(f.id.to_string());
+        tokio::fs::write(&host, crate::vars::interpolate(&f.content, vars)).await?;
+        binds.push(format!("{}:{}", host.display(), f.path));
+    }
+    Ok(binds)
+}
+
+/// Wait for Docker to call the container healthy. The budget covers the
+/// healthcheck's own start period and retries, never less than the
+/// panel's health timeout.
+async fn docker_health(deps: &Deps, name: &str, h: &crate::advanced::Health) -> Result<()> {
+    let own = h.start_secs + (h.interval_secs + h.timeout_secs) * u64::from(h.retries.max(1));
+    let budget = own.max(deps.settings.health_timeout_secs);
+    let deadline = Instant::now() + Duration::from_secs(budget);
+    loop {
+        match deps.engine.health_status(name).await?.as_deref() {
+            Some("healthy") => return Ok(()),
+            Some("unhealthy") => {
+                return Err(Error::string("health check reported unhealthy"));
+            }
+            status => {
+                if !deps.engine.is_running(name).await? {
+                    return Err(Error::string("stopped before its health check passed"));
+                }
+                if Instant::now() >= deadline {
+                    return Err(Error::string(&format!(
+                        "health check did not pass after {budget}s ({})",
+                        status.unwrap_or("no status")
+                    )));
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// A worker passes when it is still up, never restarted, after the

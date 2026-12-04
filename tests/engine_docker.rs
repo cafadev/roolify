@@ -192,3 +192,30 @@ async fn a_crashing_container_counts_restarts() {
     assert!(e.restarts("roolify-t-crash").await.unwrap() >= 1);
     e.remove("roolify-t-crash").await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_healthcheck_and_options_reach_docker() {
+    let e = DockerEngine::connect().unwrap();
+    e.remove("roolify-t-health").await.unwrap();
+    e.ensure_network("roolify-test").await.unwrap();
+    e.pull("alpine:3.20", None, &|_| {}).await.unwrap();
+    let mut spec = spec("roolify-t-health", "t", vec![]);
+    spec.image = "alpine:3.20".into();
+    spec.cmd = Some(vec!["sleep".into(), "60".into()]);
+    spec.advanced = roolify::advanced::parse(
+        "healthcheck:\n  test: [CMD, 'true']\n  interval: 1s\ninit: true\nshm_size: 64m\nulimits:\n  nofile: 4096\n",
+    )
+    .unwrap();
+    e.run(&spec).await.unwrap();
+    let mut status = None;
+    for _ in 0..20 {
+        status = e.health_status("roolify-t-health").await.unwrap();
+        if status.as_deref() == Some("healthy") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    e.remove("roolify-t-health").await.unwrap();
+    assert_eq!(status.as_deref(), Some("healthy"));
+}

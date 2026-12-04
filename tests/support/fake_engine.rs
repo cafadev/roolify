@@ -28,6 +28,8 @@ struct State {
     job_exit: i64,
     job_hang: bool,
     restarts: BTreeMap<String, i64>,
+    /// Health statuses to report, in order; the last one sticks.
+    health: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -45,6 +47,14 @@ impl FakeEngine {
     /// Docker restarted `name` this many times.
     pub fn set_restarts(&self, name: &str, n: i64) {
         self.0.lock().unwrap().restarts.insert(name.into(), n);
+    }
+    /// Report these health statuses for `name`, one per call, the last
+    /// one from then on.
+    pub fn set_health(&self, name: &str, statuses: &[&str]) {
+        self.0.lock().unwrap().health.insert(
+            name.into(),
+            statuses.iter().map(|s| (*s).to_string()).collect(),
+        );
     }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
@@ -200,6 +210,22 @@ impl Engine for FakeEngine {
             .get(name)
             .copied()
             .unwrap_or(0))
+    }
+    async fn health_status(&self, name: &str) -> Result<Option<String>> {
+        self.record(format!("health_status {name}"));
+        let mut s = self.0.lock().unwrap();
+        if let Some(seq) = s.health.get_mut(name) {
+            let status = seq.first().cloned();
+            if seq.len() > 1 {
+                seq.remove(0);
+            }
+            return Ok(status);
+        }
+        // Without a script, a container with a healthcheck is healthy.
+        Ok(s.containers
+            .get(name)
+            .and_then(|c| c.advanced.healthcheck.as_ref())
+            .map(|_| "healthy".to_string()))
     }
     async fn run_job(
         &self,

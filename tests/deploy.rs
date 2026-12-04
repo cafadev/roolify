@@ -1109,3 +1109,223 @@ async fn a_compose_deploy_writes_env_and_url_vars() {
     let mode = std::fs::metadata(file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+/// Seal `v` as App variable `k` of blog's App.
+async fn app_var(w: &World, k: &str, v: &str) {
+    use roolify::models::_entities::group_env_vars;
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    group_env_vars::ActiveModel {
+        group_id: Set(app(&w.ctx, w.app_id).await.group_id.unwrap()),
+        key: Set(k.into()),
+        value_sealed: Set(key.seal(v)),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+}
+
+async fn own_var(w: &World, k: &str, v: &str) {
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    env_vars::ActiveModel {
+        app_id: Set(w.app_id),
+        key: Set(k.into()),
+        value_sealed: Set(key.seal(v)),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn env_resolves_app_variables() {
+    let w = world(healthy_port().await).await;
+    app_var(&w, "P", "x").await;
+    own_var(&w, "URL", "db://${P}@db/$P").await;
+    own_var(&w, "SHELL_VAR", "$$HOME and $HOME").await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.command = Set(Some("serve --key ${P}".into()))
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    assert!(
+        c.env.contains(&("URL".into(), "db://x@db/x".into())),
+        "{:?}",
+        c.env
+    );
+    assert!(
+        c.env
+            .contains(&("SHELL_VAR".into(), "$HOME and $HOME".into())),
+        "{:?}",
+        c.env
+    );
+    assert_eq!(
+        c.cmd,
+        Some(vec!["serve".into(), "--key".into(), "x".into()])
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn advanced_settings_reach_the_container() {
+    let w = world(healthy_port().await).await;
+    app_var(&w, "P", "x").await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some(
+            "entrypoint: [/init, '${P}']\nuser: '1000'\nworking_dir: /srv\ninit: true\nshm_size: 64m\ncontainer_name: www\nvolumes: [/etc/localtime:/etc/localtime]\n".into(),
+        ));
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    assert_eq!(
+        c.advanced.entrypoint,
+        Some(vec!["/init".into(), "x".into()])
+    );
+    assert_eq!(c.advanced.user.as_deref(), Some("1000"));
+    assert_eq!(c.advanced.init, Some(true));
+    assert_eq!(c.advanced.shm_size, Some(64 << 20));
+    assert!(
+        c.binds
+            .contains(&"/etc/localtime:/etc/localtime:ro".to_string()),
+        "{:?}",
+        c.binds
+    );
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    assert!(w.engine.calls().contains(&format!(
+        "connect roolify-blog-2 roolify-app-{group} blog,www"
+    )));
+}
+
+#[tokio::test]
+#[serial]
+async fn health_waits_for_healthy() {
+    let w = world(dead_port()).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("healthcheck:\n  test: [CMD, 'true']\n".into()));
+    })
+    .await;
+    w.engine
+        .set_health("roolify-blog-2", &["starting", "starting", "healthy"]);
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    assert_eq!(c.advanced.healthcheck.unwrap().test, vec!["CMD", "true"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn unhealthy_fails_the_deploy() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("healthcheck:\n  test: [CMD, 'false']\n".into()));
+    })
+    .await;
+    w.engine.set_health("roolify-blog-2", &["unhealthy"]);
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert!(d.error.unwrap().contains("unhealthy"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+}
+
+#[tokio::test]
+#[serial]
+async fn internal_without_port_or_health_uses_worker_check() {
+    let w = world(dead_port()).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.role = Set("internal".into());
+        a.port = Set(0);
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_order_follows_depends_on() {
+    let w = world(healthy_port().await).await;
+    own(&w, "api", "internal", "img:api").await;
+    let worker = own(&w, "w", "worker", "img:w").await;
+    // A worker that needs the public web first: role order would put it before.
+    set_component(&w.ctx, worker.id, |a| {
+        a.advanced = Set(Some("depends_on: [blog]".into()))
+    })
+    .await;
+    let (gid, ids) = deploy_all(&w).await;
+    let g = group_deployment(&w.ctx, gid).await;
+    assert_eq!(g.status, "succeeded", "{:?}", g.error);
+    let calls = w.engine.calls();
+    let api = position(&calls, &format!("run roolify-blog-api-{}", ids[0]));
+    let blog = position(&calls, &format!("run roolify-blog-{}", ids[1]));
+    let wk = position(&calls, &format!("run roolify-blog-w-{}", ids[2]));
+    assert!(api < blog && blog < wk, "{calls:?}");
+}
+
+#[test]
+fn deploy_order_survives_cycles() {
+    use roolify::models::apps::Role;
+    let items = vec![
+        ("a".to_string(), Role::Public, vec!["b".to_string()]),
+        ("b".to_string(), Role::Internal, vec!["a".to_string()]),
+        ("c".to_string(), Role::Internal, vec!["missing".to_string()]),
+    ];
+    let order = deploy::deploy_order(&items);
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, vec![0, 1, 2]);
+    assert_eq!(order[0], 2, "c has no real dependency and goes first");
+}
+
+#[tokio::test]
+#[serial]
+async fn published_port_stops_first() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("ports: ['8080:80/udp']".into()))
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let calls = w.engine.calls();
+    assert!(
+        position(&calls, "stop_graceful roolify-blog-1 30")
+            < position(&calls, "run roolify-blog-2"),
+        "{calls:?}"
+    );
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    assert_eq!(c.advanced.ports[0].host, 8080);
+}
+
+#[tokio::test]
+#[serial]
+async fn config_file_is_written_and_mounted() {
+    use roolify::models::_entities::component_files;
+    let w = world(healthy_port().await).await;
+    app_var(&w, "P", "x").await;
+    let file = component_files::ActiveModel {
+        app_id: Set(w.app_id),
+        path: Set("/etc/app.conf".into()),
+        content: Set("key = 1\n".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    let bind = c
+        .binds
+        .iter()
+        .find(|b| b.ends_with(":/etc/app.conf"))
+        .unwrap_or_else(|| panic!("no bind in {:?}", c.binds));
+    let host = bind.trim_end_matches(":/etc/app.conf");
+    assert!(host.ends_with(&format!("files/blog/{}", file.id)), "{host}");
+    assert_eq!(std::fs::read_to_string(host).unwrap(), "key = 1\n");
+}

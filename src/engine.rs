@@ -8,8 +8,9 @@ use bollard::{
     auth::DockerCredentials,
     errors::Error as DockerError,
     models::{
-        ContainerCreateBody, EndpointSettings, HostConfig, NetworkConnectRequest,
-        NetworkCreateRequest, NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum,
+        ContainerCreateBody, EndpointSettings, HealthConfig, HostConfig, NetworkConnectRequest,
+        NetworkCreateRequest, NetworkingConfig, PortBinding, ResourcesUlimits, RestartPolicy,
+        RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -40,6 +41,10 @@ pub struct ContainerSpec {
     pub one_shot: bool,
     /// Networks joined before start, with no alias.
     pub extra_networks: Vec<String>,
+    /// Entrypoint, user, healthcheck, published ports and container
+    /// options, already resolved. Aliases, host files and start order are
+    /// the deploy's business and are not read here.
+    pub advanced: crate::advanced::Advanced,
 }
 
 #[async_trait]
@@ -74,6 +79,9 @@ pub trait Engine: Send + Sync {
     async fn stop_graceful(&self, name: &str, grace: Duration) -> Result<()>;
     /// How many times Docker restarted the container.
     async fn restarts(&self, name: &str) -> Result<i64>;
+    /// Docker's health status (`starting`, `healthy`, `unhealthy`), or
+    /// `None` for a container without a healthcheck.
+    async fn health_status(&self, name: &str) -> Result<Option<String>>;
     /// Run a one-shot container to its end, hand over its output lines,
     /// remove it and return its exit code. Past `timeout` it is killed,
     /// removed, and the call fails.
@@ -254,6 +262,20 @@ impl Engine for DockerEngine {
         }
     }
 
+    async fn health_status(&self, name: &str) -> Result<Option<String>> {
+        let info = self
+            .0
+            .inspect_container(name, None)
+            .await
+            .map_err(message)?;
+        Ok(info
+            .state
+            .and_then(|s| s.health)
+            .and_then(|h| h.status)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty() && s != "none"))
+    }
+
     async fn image_of(&self, name: &str) -> Result<Option<String>> {
         match self.0.inspect_container(name, None).await {
             Ok(info) => Ok(info.config.and_then(|c| c.image)),
@@ -398,25 +420,47 @@ impl Engine for DockerEngine {
 fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
     // `hostname` = container name, so an app (and a log line) can tell
     // which deployment answered.
-    let port_bindings = spec
+    let a = &spec.advanced;
+    let mut port_bindings = spec
         .ports
         .iter()
-        .map(|p| {
-            let binding = PortBinding {
-                host_ip: None,
-                host_port: Some(p.to_string()),
-            };
-            (format!("{p}/tcp"), Some(vec![binding]))
-        })
-        .collect::<HashMap<_, _>>();
+        .map(|p| (format!("{p}/tcp"), *p))
+        .chain(a.ports.iter().map(|p| {
+            let proto = if p.udp { "udp" } else { "tcp" };
+            (format!("{}/{proto}", p.container), p.host)
+        }))
+        .fold(
+            HashMap::<String, Vec<PortBinding>>::new(),
+            |mut m, (k, host)| {
+                m.entry(k).or_default().push(PortBinding {
+                    host_ip: None,
+                    host_port: Some(host.to_string()),
+                });
+                m
+            },
+        );
+    let exposed: Vec<String> = port_bindings.keys().cloned().collect();
+    let secs = |s: u64| i64::try_from(s.saturating_mul(1_000_000_000)).unwrap_or(i64::MAX);
+    let some_vec = |v: &Vec<String>| (!v.is_empty()).then(|| v.clone());
     ContainerCreateBody {
         hostname: Some(spec.name.clone()),
         image: Some(spec.image.clone()),
         env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
         labels: Some(spec.labels.clone().into_iter().collect()),
         cmd: spec.cmd.clone(),
-        exposed_ports: (!spec.ports.is_empty())
-            .then(|| spec.ports.iter().map(|p| format!("{p}/tcp")).collect()),
+        entrypoint: a.entrypoint.clone(),
+        user: a.user.clone(),
+        working_dir: a.working_dir.clone(),
+        stop_signal: a.stop_signal.clone(),
+        healthcheck: a.healthcheck.as_ref().map(|h| HealthConfig {
+            test: Some(h.test.clone()),
+            interval: Some(secs(h.interval_secs)),
+            timeout: Some(secs(h.timeout_secs)),
+            retries: Some(i64::from(h.retries)),
+            start_period: Some(secs(h.start_secs)),
+            ..Default::default()
+        }),
+        exposed_ports: (!exposed.is_empty()).then_some(exposed),
         host_config: Some(HostConfig {
             restart_policy: Some(RestartPolicy {
                 name: Some(if spec.one_shot {
@@ -427,8 +471,38 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
                 maximum_retry_count: None,
             }),
             network_mode: Some(spec.network.clone()),
-            binds: (!spec.binds.is_empty()).then(|| spec.binds.clone()),
-            port_bindings: (!port_bindings.is_empty()).then_some(port_bindings),
+            binds: some_vec(&spec.binds),
+            port_bindings: (!port_bindings.is_empty())
+                .then(|| port_bindings.drain().map(|(k, v)| (k, Some(v))).collect()),
+            init: a.init,
+            readonly_rootfs: a.read_only,
+            shm_size: a.shm_size,
+            memory: a.mem_limit,
+            pids_limit: a.pids_limit,
+            cap_add: some_vec(&a.cap_add),
+            cap_drop: some_vec(&a.cap_drop),
+            security_opt: some_vec(&a.security_opt),
+            extra_hosts: some_vec(&a.extra_hosts),
+            tmpfs: (!a.tmpfs.is_empty()).then(|| {
+                a.tmpfs
+                    .iter()
+                    .map(|t| match t.split_once(':') {
+                        Some((path, opts)) => (path.to_string(), opts.to_string()),
+                        None => (t.clone(), String::new()),
+                    })
+                    .collect()
+            }),
+            sysctls: (!a.sysctls.is_empty()).then(|| a.sysctls.iter().cloned().collect()),
+            ulimits: (!a.ulimits.is_empty()).then(|| {
+                a.ulimits
+                    .iter()
+                    .map(|(name, soft, hard)| ResourcesUlimits {
+                        name: Some(name.clone()),
+                        soft: Some(*soft),
+                        hard: Some(*hard),
+                    })
+                    .collect()
+            }),
             ..Default::default()
         }),
         networking_config: Some(NetworkingConfig {
