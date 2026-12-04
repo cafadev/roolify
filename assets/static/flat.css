@@ -405,5 +405,11 @@ td .bar { min-width: 110px; }
   .stats--plain .stat { border-top: 0; padding-top: 0; }
 }
 
-/* The theme switch shows the mode it moves to. */
-:root[data-theme="dark"] .theme .moon, :root[data-theme="light"] .theme .sun { display: none; }
+/* The theme switch shows the mode it moves to; the icons turn and swap. */
+.rail .theme { overflow: hidden; }
+.rail .theme .ic { position: absolute; transition: transform 420ms cubic-bezier(.2,.8,.2,1), opacity 260ms; }
+:root[data-theme="dark"] .theme .moon, :root[data-theme="light"] .theme .sun { opacity: 0; transform: rotate(-90deg) scale(.4); }
+/* The page swaps as one picture; theme.js grows the new one as a circle. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { z-index: 2; }
+@media (prefers-reduced-motion: reduce) { .rail .theme .ic { transition: none; } }
