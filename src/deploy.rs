@@ -21,7 +21,7 @@ use crate::{
     localhttp::{self, Target},
     loghub::{LogEvent, LogHub},
     models::{
-        _entities::{apps, deployments, env_vars},
+        _entities::{apps, deployments, env_vars, group_env_vars},
         apps::Role,
         deployment_logs,
         deployments::{Status, Step},
@@ -192,17 +192,262 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
         .one(&deps.db)
         .await?
         .ok_or(Error::NotFound)?;
-    set(deps, id, |r| {
-        r.status = Set(Status::Running.as_str().into())
+    let run = plan_component(deps, d, app).await?;
+    execute(deps, run, true).await.map(|_| ())
+}
+
+/// How long a job may run before it is killed and the deploy fails.
+pub const JOB_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// One deployment on its way through a run.
+struct Leg {
+    d: deployments::Model,
+    app: apps::Model,
+    name: String,
+    at: Step,
+    stopped: Vec<String>,
+    begun: bool,
+}
+
+impl Leg {
+    fn new(d: deployments::Model, app: apps::Model) -> Self {
+        Self {
+            name: format!("roolify-{}-{}", app.slug, d.id),
+            at: Step::for_source(&d.source)[0],
+            stopped: Vec::new(),
+            begun: false,
+            d,
+            app,
+        }
+    }
+
+    fn short(&self) -> String {
+        self.app
+            .name
+            .clone()
+            .unwrap_or_else(|| self.app.slug.clone())
+    }
+}
+
+/// The deployments one run swaps, in order, and the jobs that run after
+/// every image is ready and before the first swap.
+struct Run {
+    legs: Vec<Leg>,
+    jobs: Vec<apps::Model>,
+}
+
+/// A component's run: it, then the components that run its image. The
+/// jobs that use its image run before it swaps. A rollback, a Compose
+/// app or a dependent runs alone.
+async fn plan_component(deps: &Deps, d: deployments::Model, app: apps::Model) -> Result<Run> {
+    let alone = matches!(d.source.as_str(), "rollback" | "compose" | "dependent");
+    let users = if alone {
+        Vec::new()
+    } else {
+        apps::Entity::find()
+            .filter(apps::Column::ImageFrom.eq(app.id))
+            .order_by_asc(apps::Column::Name)
+            .all(&deps.db)
+            .await?
+    };
+    let (jobs, dependents): (Vec<_>, Vec<_>) =
+        users.into_iter().partition(|a| a.role() == Role::Job);
+    let mut legs = vec![Leg::new(d.clone(), app)];
+    for dep in dependents {
+        legs.push(Leg::new(
+            dependent_row(deps, &dep, &d.image, None).await?,
+            dep,
+        ));
+    }
+    Ok(Run { legs, jobs })
+}
+
+/// The queued deployment of `dep` with `image`, made once: a run that
+/// restarts after a crash finds the row it made before.
+async fn dependent_row(
+    deps: &Deps,
+    dep: &apps::Model,
+    image: &str,
+    group_deployment: Option<i64>,
+) -> Result<deployments::Model> {
+    let open = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(dep.id))
+        .filter(deployments::Column::Image.eq(image))
+        .filter(deployments::Column::Source.eq("dependent"))
+        .filter(deployments::Column::GroupDeploymentId.eq(group_deployment))
+        .filter(
+            deployments::Column::Status.is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+        )
+        .one(&deps.db)
+        .await?;
+    if let Some(row) = open {
+        return Ok(row);
+    }
+    Ok(deployments::ActiveModel {
+        app_id: Set(dep.id),
+        status: Set(Status::Queued.as_str().into()),
+        image: Set(image.into()),
+        source: Set("dependent".into()),
+        group_deployment_id: Set(group_deployment),
+        ..Default::default()
+    }
+    .insert(&deps.db)
+    .await?)
+}
+
+/// Walk a run: get every image, run the jobs, then swap each deployment
+/// in order. The first failure fails its deployment and skips the rest,
+/// so nothing after it switches.
+async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<String>> {
+    let Run { mut legs, jobs } = run;
+    let mut failed: Option<(usize, String)> = None;
+
+    for (i, leg) in legs.iter_mut().enumerate() {
+        if leg.d.source == "dependent" {
+            continue;
+        }
+        begin(deps, leg).await?;
+        if leg.d.source == "compose" {
+            continue;
+        }
+        if let Err(e) = prepare(deps, &leg.app, &leg.d, &mut leg.at).await {
+            failed = Some((i, e.to_string()));
+            break;
+        }
+    }
+    if failed.is_none() {
+        if let Err((i, e)) = run_jobs(deps, &mut legs, &jobs).await {
+            failed = Some((i, e));
+        }
+    }
+    if failed.is_none() {
+        for (i, leg) in legs.iter_mut().enumerate() {
+            if !leg.begun {
+                begin(deps, leg).await?;
+            }
+            let swapped = if leg.d.source == "compose" {
+                compose_steps(deps, &leg.app, &leg.d, &mut leg.at).await
+            } else {
+                swap(
+                    deps,
+                    &leg.app,
+                    &leg.d,
+                    &leg.name,
+                    &mut leg.at,
+                    &mut leg.stopped,
+                )
+                .await
+            };
+            match swapped {
+                Ok(()) => finish(deps, leg, Ok(()), announce_each).await?,
+                Err(e) => {
+                    failed = Some((i, e.to_string()));
+                    break;
+                }
+            }
+        }
+    }
+    for leg in &legs {
+        let _ = tokio::fs::remove_dir_all(work_dir(deps, leg.d.id)).await;
+    }
+    let Some((i, msg)) = failed else {
+        return Ok(None);
+    };
+    finish(deps, &mut legs[i], Err(msg.clone()), announce_each).await?;
+    let why = format!("skipped: {} failed", legs[i].short());
+    for leg in legs.iter().skip(i + 1) {
+        mark_failed(&deps.db, leg.d.id, &why).await?;
+        deps.hub.publish(leg.d.id, LogEvent::Status(Status::Failed));
+    }
+    Ok(Some(msg))
+}
+
+/// Run every job with its source's new image. A failure belongs to the
+/// source's deployment, by index.
+async fn run_jobs(
+    deps: &Deps,
+    legs: &mut [Leg],
+    jobs: &[apps::Model],
+) -> std::result::Result<(), (usize, String)> {
+    for job in jobs {
+        let Some(i) = legs.iter().position(|l| Some(l.app.id) == job.image_from) else {
+            continue;
+        };
+        let short = job.name.clone().unwrap_or_else(|| job.slug.clone());
+        let ran = run_job(deps, &mut legs[i], job, &short).await;
+        match ran {
+            Ok(0) => {}
+            Ok(code) => return Err((i, format!("job {short} exited {code}"))),
+            Err(e) => return Err((i, format!("job {short}: {e}"))),
+        }
+    }
+    Ok(())
+}
+
+async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> Result<i64> {
+    let id = leg.d.id;
+    leg.at = Step::Job;
+    step(deps, id, Step::Job, &format!("job {short}")).await?;
+    let app_net = groups::network(job.group_id.unwrap_or_default());
+    deps.engine.ensure_network(NETWORK).await?;
+    deps.engine.ensure_network(&app_net).await?;
+    let spec = ContainerSpec {
+        name: format!("roolify-{}-job-{id}", job.slug),
+        image: leg.d.image.clone(),
+        env: env(deps, job).await?,
+        labels: [
+            ("roolify.app".to_string(), job.slug.clone()),
+            ("roolify.deployment".to_string(), id.to_string()),
+        ]
+        .into(),
+        network: NETWORK.into(),
+        extra_networks: vec![app_net],
+        cmd: command(job)?,
+        one_shot: true,
+        ..ContainerSpec::default()
+    };
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = lines.clone();
+    let code = deps
+        .engine
+        .run_job(&spec, JOB_TIMEOUT, &move |l| {
+            sink.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(l);
+        })
+        .await;
+    let lines = std::mem::take(
+        &mut *lines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for l in lines {
+        log(deps, id, &l).await?;
+    }
+    code
+}
+
+/// Mark a deployment running.
+async fn begin(deps: &Deps, leg: &mut Leg) -> Result<()> {
+    set(deps, leg.d.id, |r| {
+        r.status = Set(Status::Running.as_str().into());
     })
     .await?;
-    deps.hub.publish(id, LogEvent::Status(Status::Running));
+    deps.hub
+        .publish(leg.d.id, LogEvent::Status(Status::Running));
+    leg.begun = true;
+    Ok(())
+}
 
-    let name = format!("roolify-{}-{id}", app.slug);
-    let mut at = Step::for_source(&d.source)[0];
-    let mut stopped = Vec::new();
-    let outcome = steps(deps, &app, &d, &name, &mut at, &mut stopped).await;
-    let _ = tokio::fs::remove_dir_all(work_dir(deps, id)).await;
+/// Record how a deployment ended. A failure starts again what it stopped
+/// and removes what it started.
+async fn finish(
+    deps: &Deps,
+    leg: &mut Leg,
+    outcome: std::result::Result<(), String>,
+    announce_it: bool,
+) -> Result<()> {
+    let id = leg.d.id;
     let status = match outcome {
         Ok(()) => {
             set(deps, id, |r| {
@@ -214,18 +459,20 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
         }
         Err(e) => {
             // The old version was only stopped: bring it back first.
-            for old in &stopped {
+            for old in &leg.stopped {
                 match deps.engine.start(old).await {
                     Ok(()) => log(deps, id, &format!("started {old} again")).await?,
                     Err(e) => log(deps, id, &format!("could not start {old}: {e}")).await?,
                 }
             }
-            fail(deps, id, &app, &name, at, &e.to_string()).await?;
+            fail(deps, id, &leg.app, &leg.name, leg.at, &e).await?;
             Status::Failed
         }
     };
     deps.hub.publish(id, LogEvent::Status(status));
-    announce(deps, &app, id, status).await;
+    if announce_it {
+        announce(deps, &leg.app, id, status).await;
+    }
     Ok(())
 }
 
@@ -317,22 +564,6 @@ async fn step(deps: &Deps, id: i64, step: Step, line: &str) -> Result<()> {
     log(deps, id, &format!("==> {line}")).await
 }
 
-async fn steps(
-    deps: &Deps,
-    app: &apps::Model,
-    d: &deployments::Model,
-    name: &str,
-    at: &mut Step,
-    stopped: &mut Vec<String>,
-) -> Result<()> {
-    if d.source == "compose" {
-        return compose_steps(deps, app, d, at).await;
-    }
-
-    prepare(deps, app, d, at).await?;
-    swap(deps, app, d, name, at, stopped).await
-}
-
 /// Get the deployment's image: build it, pull it, or (rollback) reuse it.
 async fn prepare(
     deps: &Deps,
@@ -379,7 +610,7 @@ async fn swap(
     let spec = ContainerSpec {
         name: name.to_string(),
         image: d.image.clone(),
-        env: env(deps, app.id).await?,
+        env: env(deps, app).await?,
         labels: [
             ("roolify.app".to_string(), app.slug.clone()),
             ("roolify.deployment".to_string(), id.to_string()),
@@ -441,7 +672,7 @@ async fn swap(
             Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
         }
     }
-    if d.source != "image" {
+    if matches!(d.source.as_str(), "git" | "rollback") {
         prune(deps, app, d).await?;
     }
     Ok(())
@@ -597,6 +828,19 @@ async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result
             keep.push(d.image);
         }
     }
+    // Components that run this image keep theirs, even when they lag.
+    for user in apps::Entity::find()
+        .filter(apps::Column::ImageFrom.eq(app.id))
+        .find_also_related(deployments::Entity)
+        .all(&deps.db)
+        .await?
+    {
+        if let (u, Some(dep)) = user {
+            if Some(dep.id) == u.current_deployment_id && !keep.contains(&dep.image) {
+                keep.push(dep.image);
+            }
+        }
+    }
     match deps.builder.prune(&app.slug, &keep).await {
         Ok(removed) => {
             for r in removed {
@@ -659,7 +903,7 @@ async fn compose_steps(
     // The URL variables are set from the address at deploy time, so a new
     // domain reaches the next deploy.
     let url = proxy::app_url(app, &deps.settings);
-    let vars = crate::catalog::project_env(&text, url.as_deref(), env(deps, app.id).await?);
+    let vars = crate::catalog::project_env(&text, url.as_deref(), env(deps, app).await?);
     write_private(&dir.join(ENV), &env_file(&vars)).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();
@@ -685,21 +929,31 @@ async fn compose_steps(
     switch(deps, app, id).await
 }
 
-async fn env(deps: &Deps, app_id: i64) -> Result<Vec<(String, String)>> {
-    env_vars::Entity::find()
-        .filter(env_vars::Column::AppId.eq(app_id))
-        .order_by_asc(env_vars::Column::Key)
+/// A component's environment: its App's vars, then its own on top.
+async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
+    let open = |key: &str, sealed: &[u8]| {
+        deps.key
+            .open(sealed)
+            .map_err(|_| Error::string(&format!("env var {key} could not be decrypted")))
+    };
+    let mut vars = std::collections::BTreeMap::new();
+    if let Some(g) = app.group_id {
+        for v in group_env_vars::Entity::find()
+            .filter(group_env_vars::Column::GroupId.eq(g))
+            .all(&deps.db)
+            .await?
+        {
+            vars.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
+        }
+    }
+    for v in env_vars::Entity::find()
+        .filter(env_vars::Column::AppId.eq(app.id))
         .all(&deps.db)
         .await?
-        .into_iter()
-        .map(|v| {
-            let value = deps
-                .key
-                .open(&v.value_sealed)
-                .map_err(|_| Error::string(&format!("env var {} could not be decrypted", v.key)))?;
-            Ok((v.key, value))
-        })
-        .collect()
+    {
+        vars.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
+    }
+    Ok(vars.into_iter().collect())
 }
 
 /// The container's command: the component's own, split like a shell

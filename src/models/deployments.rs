@@ -44,6 +44,8 @@ pub enum Step {
     Clone,
     Build,
     Pull,
+    /// Jobs that use this deployment's image run to completion.
+    Job,
     Start,
     Health,
     Switch,
@@ -76,10 +78,11 @@ impl Status {
 
 impl Step {
     /// Every step any deploy can take.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Clone,
         Self::Build,
         Self::Pull,
+        Self::Job,
         Self::Start,
         Self::Health,
         Self::Switch,
@@ -98,7 +101,7 @@ impl Step {
                 Self::Switch,
                 Self::Cleanup,
             ],
-            "rollback" => &[Self::Start, Self::Health, Self::Switch, Self::Cleanup],
+            "rollback" | "dependent" => &[Self::Start, Self::Health, Self::Switch, Self::Cleanup],
             "compose" => &[Self::Start, Self::Health, Self::Switch],
             _ => &[
                 Self::Pull,
@@ -121,6 +124,7 @@ impl Step {
             Self::Clone => "Clone",
             Self::Build => "Build",
             Self::Pull => "Pull",
+            Self::Job => "Job",
             Self::Start => "Start",
             Self::Health => "Health",
             Self::Switch => "Switch",
@@ -134,6 +138,7 @@ impl Step {
             Self::Clone => "clone",
             Self::Build => "build",
             Self::Pull => "pull",
+            Self::Job => "job",
             Self::Start => "start",
             Self::Health => "health",
             Self::Switch => "switch",

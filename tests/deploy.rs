@@ -248,6 +248,128 @@ async fn a_command_reaches_the_container_as_argv() {
     );
 }
 
+/// A component in blog's App.
+async fn sibling(w: &World, name: &str, role: &str, image_from: Option<i64>) -> apps::Model {
+    let blog = app(&w.ctx, w.app_id).await;
+    apps::ActiveModel {
+        slug: Set(format!("blog-{name}")),
+        name: Set(Some(name.into())),
+        image: Set(String::new()),
+        port: Set(0),
+        role: Set(role.into()),
+        image_from: Set(image_from),
+        group_id: Set(blog.group_id),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap()
+}
+
+async fn deployments_of(ctx: &AppContext, app_id: i64) -> Vec<deployments::Model> {
+    use sea_orm::{ColumnTrait, QueryFilter};
+    deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(app_id))
+        .all(&ctx.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_source_runs_its_jobs_before_its_swap_then_redeploys_its_dependents() {
+    let w = world(healthy_port().await).await;
+    let worker = sibling(&w, "w", "worker", Some(w.app_id)).await;
+    sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+
+    let calls = w.engine.calls();
+    let job = calls
+        .iter()
+        .position(|c| c.starts_with("run_job roolify-blog-migrate-job-") && c.ends_with(" img:1"))
+        .unwrap_or_else(|| panic!("no job in {calls:?}"));
+    let swap = position(&calls, "run roolify-blog-2");
+    let dep = deployments_of(&w.ctx, worker.id).await;
+    assert_eq!(dep.len(), 1);
+    assert_eq!(
+        (
+            dep[0].status.as_str(),
+            dep[0].image.as_str(),
+            dep[0].source.as_str()
+        ),
+        ("succeeded", "img:1", "dependent"),
+        "{:?}",
+        dep[0].error
+    );
+    let dependent = position(&calls, &format!("run roolify-blog-w-{}", dep[0].id));
+    assert!(job < swap && swap < dependent, "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failing_job_keeps_the_old_version_and_skips_the_dependents() {
+    let w = world(healthy_port().await).await;
+    let worker = sibling(&w, "w", "worker", Some(w.app_id)).await;
+    sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    w.engine.job_exit(1);
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.step.as_deref(), Some("job"));
+    assert!(d.error.unwrap().contains("job migrate exited 1"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+    assert!(!w.engine.calls().iter().any(|c| c == "run roolify-blog-2"));
+    let dep = deployments_of(&w.ctx, worker.id).await;
+    assert_eq!(dep[0].status, "failed");
+    assert_eq!(dep[0].error.as_deref(), Some("skipped: blog failed"));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_that_never_ends_fails_the_deploy() {
+    let w = world(healthy_port().await).await;
+    sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    w.engine.job_hang();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert!(d.error.unwrap().contains("timed out"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_sees_its_apps_env_with_its_own_on_top() {
+    use roolify::models::_entities::group_env_vars;
+    let w = world(healthy_port().await).await;
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    for (k, v) in [("A", "1"), ("B", "1")] {
+        group_env_vars::ActiveModel {
+            group_id: Set(group),
+            key: Set(k.into()),
+            value_sealed: Set(key.seal(v)),
+            ..Default::default()
+        }
+        .insert(&w.ctx.db)
+        .await
+        .unwrap();
+    }
+    env_vars::ActiveModel {
+        app_id: Set(w.app_id),
+        key: Set("B".into()),
+        value_sealed: Set(key.seal("2")),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    deploy_once(&w).await;
+    let env = w.engine.container("roolify-blog-2").unwrap().env;
+    assert!(env.contains(&("A".into(), "1".into())), "{env:?}");
+    assert!(env.contains(&("B".into(), "2".into())), "{env:?}");
+    assert!(!env.contains(&("B".into(), "1".into())), "{env:?}");
+}
+
 #[tokio::test]
 #[serial]
 async fn the_pull_logs_in_only_to_the_images_registry() {
@@ -535,6 +657,34 @@ async fn cleanup_keeps_only_the_last_three_built_images() {
         .collect();
     assert_eq!(keep.len(), 3, "{last}");
     assert!(!keep.contains(&format!("roolify/blog:{}", ids[0]).as_str()));
+}
+
+#[tokio::test]
+#[serial]
+async fn cleanup_keeps_the_image_a_lagging_dependent_still_runs() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let worker = sibling(&w, "w", "worker", Some(w.app_id)).await;
+    let old = deployments::ActiveModel {
+        app_id: Set(worker.id),
+        status: Set("succeeded".into()),
+        image: Set("roolify/blog:7".into()),
+        source: Set("dependent".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    set_component(&w.ctx, worker.id, |a| {
+        a.current_deployment_id = Set(Some(old.id))
+    })
+    .await;
+    deploy_once(&w).await;
+    let prune = builder
+        .calls()
+        .into_iter()
+        .find(|c| c.starts_with("prune blog keep="))
+        .unwrap();
+    assert!(prune.contains("roolify/blog:7"), "{prune}");
 }
 
 #[tokio::test]

@@ -397,6 +397,32 @@ static LABEL: LazyLock<regex::Regex> =
 /// # Errors
 /// When `slug` is not 2 to 32 lowercase letters, digits or dashes, starting
 /// with a letter and not ending with a dash.
+/// A component may run the image of another component of its App that
+/// has a source of its own: not itself, not a job, not a dependent.
+///
+/// # Errors
+/// The reason, shown next to the field. A database failure reads as an
+/// unknown component.
+pub async fn validate_image_from(
+    db: &DatabaseConnection,
+    group_id: i64,
+    self_id: Option<i64>,
+    source_id: i64,
+) -> Result<(), FieldError> {
+    let source = Entity::find_by_id(source_id).one(db).await.ok().flatten();
+    match source {
+        None => Err(FieldError("Pick a component of this App.")),
+        Some(s) if Some(s.id) == self_id => {
+            Err(FieldError("A component cannot run its own image."))
+        }
+        Some(s) if s.group_id != Some(group_id) => Err(FieldError("Pick a component of this App.")),
+        Some(s) if s.image_from.is_some() || s.role() == Role::Job => Err(FieldError(
+            "Pick a component that builds or pulls its own image.",
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 pub fn validate_slug(slug: &str) -> Result<(), FieldError> {
     if SLUG.is_match(slug) {
         Ok(())

@@ -57,3 +57,48 @@ async fn databases_are_internal_and_stop_first() {
     once.one_at_a_time = Set(true);
     assert!(once.update(db).await.unwrap().stops_first(false));
 }
+
+#[tokio::test]
+#[serial]
+async fn image_from_stays_inside_the_app_and_one_level_deep() {
+    use roolify::models::apps::validate_image_from;
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let web = insert(db, "web", "app").await;
+    let other = insert(db, "other", "app").await;
+    let g = web.group_id.unwrap();
+    let mk = |slug: &str, role: &str, from: Option<i64>| apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set(String::new()),
+        port: Set(0),
+        role: Set(role.into()),
+        image_from: Set(from),
+        group_id: Set(Some(g)),
+        ..Default::default()
+    };
+    let w = mk("web-w", "worker", Some(web.id))
+        .insert(db)
+        .await
+        .unwrap();
+    let job = mk("web-job", "job", Some(web.id)).insert(db).await.unwrap();
+
+    assert!(validate_image_from(db, g, None, web.id).await.is_ok());
+    assert!(
+        validate_image_from(db, g, None, other.id).await.is_err(),
+        "another App"
+    );
+    assert!(
+        validate_image_from(db, g, None, w.id).await.is_err(),
+        "a dependent"
+    );
+    assert!(
+        validate_image_from(db, g, None, job.id).await.is_err(),
+        "a job"
+    );
+    assert!(
+        validate_image_from(db, g, Some(web.id), web.id)
+            .await
+            .is_err(),
+        "itself"
+    );
+}

@@ -38,6 +38,8 @@ pub struct ContainerSpec {
     pub aliases: Vec<String>,
     /// Runs once: no restart policy (a job).
     pub one_shot: bool,
+    /// Networks joined before start, with no alias.
+    pub extra_networks: Vec<String>,
 }
 
 #[async_trait]
@@ -190,6 +192,9 @@ impl Engine for DockerEngine {
                     .create_container(Some(opts), create_body(spec))
                     .await
                     .map_err(message)?;
+                for n in &spec.extra_networks {
+                    self.connect(&spec.name, n, &[]).await?;
+                }
             }
             Err(e) => return Err(message(e)),
         }
