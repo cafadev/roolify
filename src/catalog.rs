@@ -107,6 +107,24 @@ pub struct Entry {
     pub category: String,
     pub tested: bool,
     pub logo: Option<String>,
+    /// Why Roolify does not install it, if it does not.
+    pub blocked: Option<String>,
+}
+
+/// Why each blocked template is blocked, by name. The bundle never
+/// changes while the panel runs, so this is worked out once.
+fn blocked_reasons() -> &'static BTreeMap<String, String> {
+    static REASONS: std::sync::OnceLock<BTreeMap<String, String>> = std::sync::OnceLock::new();
+    REASONS.get_or_init(|| {
+        raw()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(name, r)| {
+                let t = template(name.clone(), r)?;
+                Some((name, crate::convert::blocked(&t)?))
+            })
+            .collect()
+    })
 }
 
 /// The catalog section a template's free-form category belongs to, as
@@ -156,6 +174,7 @@ pub fn list() -> Result<Vec<Entry>> {
         .map(|(name, r)| Entry {
             logo: logo_name(r.logo.as_deref()),
             tested: TESTED.contains(&name.as_str()),
+            blocked: blocked_reasons().get(&name).cloned(),
             name,
             slogan: r.slogan.unwrap_or_default(),
             category: r.category.unwrap_or_default(),

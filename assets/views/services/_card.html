@@ -1,5 +1,5 @@
 <a class="mtile" href="{{ t.href }}">
   <span class="name">{% include "services/_logo.html" %}{{ t.name }}</span>
-  <span class="muted clamp">{{ t.slogan }}</span>
-  <span class="cap">{% if t.builtin %}Built in{% elif t.tested %}Tested{% else %}Untested{% endif %}</span>
+  <span class="muted clamp">{% if t.blocked %}{{ t.blocked }}{% else %}{{ t.slogan }}{% endif %}</span>
+  <span class="cap">{% if t.builtin %}Built in{% elif t.blocked %}Blocked{% elif t.tested %}Tested{% else %}Untested{% endif %}</span>
 </a>

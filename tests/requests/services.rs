@@ -289,6 +289,34 @@ async fn blocked_template_has_no_install_button() {
 
 #[tokio::test]
 #[serial]
+async fn catalog_shows_blocked_reason() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let grid = server
+            .get("/projects/default/services/new?q=portainer")
+            .await
+            .text();
+        assert!(
+            grid.contains("Needs full control of the server (Docker socket)."),
+            "{grid}"
+        );
+        assert!(grid.contains(">Blocked<"));
+        let list = server
+            .get("/projects/default/services/new?q=portainer&view=list")
+            .await
+            .text();
+        assert!(list.contains(">Blocked<"), "{list}");
+        let ok = server
+            .get("/projects/default/services/new?q=umami")
+            .await
+            .text();
+        assert!(!ok.contains(">Blocked<"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn catalog_cards_show_the_vendored_logo_or_a_letter() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;

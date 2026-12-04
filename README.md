@@ -73,10 +73,13 @@ Set these variables to skip the questions or change the source:
   See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
   `roolify` network as `<app>-<service>`.
-- **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume
-  and generated credentials.
-- **Service catalog.** Coolify's 359 compose templates, installed as Compose
-  apps with generated secrets.
+- **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
+  generated credentials and the image version you pick.
+- **Service catalog.** Coolify's 359 compose templates. 324 install as an App
+  with one component per service, every image editable; Compose never runs,
+  so a deploy has no downtime unless a component writes a volume. The other
+  35 need access to the server itself (privileged, the host network, the
+  Docker socket) and show why.
 - **Domains and HTTPS.** Caddy routes each app and gets certificates from
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
@@ -121,10 +124,26 @@ SIGTERM and a grace period to finish its work.
   Databases and components with volumes always work this way.
 - **Grace period.** Seconds the old container gets after SIGTERM, 30 by
   default.
-- **App env vars.** Every component gets them; its own vars win.
-- **Deploy all.** Gets every image, runs the jobs, then switches internal
-  components, workers and public ones, in that order. The first failure
-  stops it, and the rest keep their old version.
+- **App env vars.** Every component gets them; its own vars win. A value may
+  reference another variable as `${NAME}`, `$NAME` or `${NAME:-default}`,
+  resolved at deploy; `$$` is a literal `$`, and a name nobody defines stays
+  as written. Commands, entrypoints, healthchecks and config files resolve
+  them too.
+- **Advanced settings.** A block in Compose syntax under Settings:
+  `entrypoint`, `user`, `working_dir`, `healthcheck`, `depends_on`, `ports`,
+  `container_name`, and the options a shared server can afford (`ulimits`,
+  `shm_size`, `init`, `read_only`, `tmpfs`, `net.*` sysctls, `mem_limit`,
+  `pids_limit`, `cap_drop`, and `cap_add` for capabilities that do not reach
+  the server). Privileged mode, the host network, devices, the Docker socket
+  and system paths are refused with the reason. A `healthcheck` makes
+  Docker's healthy status the check; published `ports` stop the old
+  container first, like volumes.
+- **Config files.** A component can mount files the panel writes at each
+  deploy, edited in Settings. Templates that ship config files use them.
+- **Deploy all.** Gets every image, runs the jobs, then switches components
+  in `depends_on` order, and internal components, workers and public ones,
+  in that order, among those ready. The first failure stops it, and the
+  rest keep their old version.
 
 A typical App: `web` (public, from Git), `worker` (worker, image of web,
 command `bin/worker`), `scheduler` (worker, image of web, one at a time),

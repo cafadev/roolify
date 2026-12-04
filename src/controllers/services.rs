@@ -124,12 +124,18 @@ async fn index(
         .iter()
         .filter(|t| hit(&[&t.name, &t.slogan, &t.category]))
         .collect();
-    // Tested first, then by name, inside each section.
-    entries.sort_by(|a, b| b.tested.cmp(&a.tested).then_with(|| a.name.cmp(&b.name)));
+    // Tested first, blocked last, then by name, inside each section.
+    entries.sort_by(|a, b| {
+        b.tested
+            .cmp(&a.tested)
+            .then_with(|| a.blocked.is_some().cmp(&b.blocked.is_some()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     for t in entries {
         let (slug, label) = catalog::category(&t.category);
         let item = serde_json::json!({
             "name": t.name, "slogan": t.slogan, "tested": t.tested, "logo": t.logo,
+            "blocked": t.blocked,
             "href": format!("/projects/{}/services/new/{}", p.slug, t.name),
         });
         match sections.iter_mut().find(|s| s.0 == slug) {

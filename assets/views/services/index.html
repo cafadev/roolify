@@ -26,7 +26,7 @@
     <thead><tr><th>Name</th><th>What it is</th><th>Status</th></tr></thead>
     <tbody>
       {% for t in sec.items %}
-      <tr><td><a class="cat-name" href="{{ t.href }}">{% include "services/_logo.html" %}{{ t.name }}</a></td><td class="muted"><span class="clamp">{{ t.slogan }}</span></td><td>{% if t.builtin %}<span class="pill pill--pub">Built in</span>{% elif t.tested %}<span class="pill">Tested</span>{% else %}<span class="faint">Untested</span>{% endif %}</td></tr>
+      <tr><td><a class="cat-name" href="{{ t.href }}">{% include "services/_logo.html" %}{{ t.name }}</a></td><td class="muted"><span class="clamp">{% if t.blocked %}{{ t.blocked }}{% else %}{{ t.slogan }}{% endif %}</span></td><td>{% if t.builtin %}<span class="pill pill--pub">Built in</span>{% elif t.blocked %}<span class="faint">Blocked</span>{% elif t.tested %}<span class="pill">Tested</span>{% else %}<span class="faint">Untested</span>{% endif %}</td></tr>
       {% endfor %}
     </tbody>
   </table></div></div>
