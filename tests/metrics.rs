@@ -218,3 +218,41 @@ fn memory_reads_in_mib_until_a_gib_then_in_gb() {
     assert_eq!(metrics::memory(1024 * MIB), "1.0 GB");
     assert_eq!(metrics::memory(6737 * MIB), "6.6 GB");
 }
+
+#[test]
+fn host_memory_honors_a_cgroup_limit_below_the_machine() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let meminfo = "MemTotal:       12303608 kB\nMemFree: 1 kB\nMemAvailable:    5404000 kB\n";
+    let machine = (12_303_608 * 1024, (12_303_608 - 5_404_000) * 1024);
+    // A VM's root has no limit: the machine's numbers.
+    assert_eq!(
+        metrics::host_memory(meminfo, None, None, None),
+        Some(machine)
+    );
+    assert_eq!(
+        metrics::host_memory(meminfo, Some("max\n"), Some("1\n"), Some("")),
+        Some(machine)
+    );
+    // A 1 GiB container: its limit and what it uses, page cache aside.
+    let used = 600 * 1024 * 1024;
+    let current = (used + 100 * 1024 * 1024).to_string();
+    assert_eq!(
+        metrics::host_memory(
+            meminfo,
+            Some("1073741824\n"),
+            Some(&current),
+            Some("inactive_file 104857600\n")
+        ),
+        Some((GIB, used))
+    );
+    // Never above the total.
+    assert_eq!(
+        metrics::host_memory(
+            meminfo,
+            Some("1073741824\n"),
+            Some("2147483648\n"),
+            Some("")
+        ),
+        Some((GIB, GIB))
+    );
+}

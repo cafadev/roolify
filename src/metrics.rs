@@ -88,6 +88,28 @@ pub fn meminfo(text: &str) -> Option<(u64, u64)> {
     Some((kb("MemTotal")? * 1024, kb("MemAvailable")? * 1024))
 }
 
+/// `(total, used)` bytes of the server. Inside a container with a memory
+/// limit below the machine's (the dev stack's 1 GB droplet, an LXC), the
+/// limit is the server: its total is `memory.max`, its use the cgroup's,
+/// page cache aside. A VM's root cgroup has no limit file.
+#[must_use]
+pub fn host_memory(
+    meminfo_text: &str,
+    cgroup_max: Option<&str>,
+    cgroup_current: Option<&str>,
+    cgroup_stat: Option<&str>,
+) -> Option<(u64, u64)> {
+    let (total, avail) = meminfo(meminfo_text)?;
+    let limit = cgroup_max
+        .and_then(|m| m.trim().parse::<u64>().ok())
+        .filter(|m| *m < total);
+    if let (Some(limit), Some(current)) = (limit, cgroup_current) {
+        let used = mem_bytes(current, cgroup_stat.unwrap_or(""))?;
+        return Some((limit, used.min(limit)));
+    }
+    Some((total, total.saturating_sub(avail)))
+}
+
 /// A container's cgroup under the systemd driver, else the cgroupfs one.
 #[must_use]
 pub fn cgroup_dir(root: &Path, id: &str) -> Option<PathBuf> {
@@ -112,7 +134,14 @@ pub fn fits_builds(mem: u64, disk: u64) -> bool {
 /// `(memory, disk)` totals in bytes for the host the panel runs on.
 #[must_use]
 pub fn host_capacity(settings: &Settings) -> Option<(u64, u64)> {
-    let mem = meminfo(&std::fs::read_to_string(settings.proc_root.join("meminfo")).ok()?)?.0;
+    let cg = |f: &str| std::fs::read_to_string(settings.cgroup_root.join(f)).ok();
+    let mem = host_memory(
+        &std::fs::read_to_string(settings.proc_root.join("meminfo")).ok()?,
+        cg("memory.max").as_deref(),
+        cg("memory.current").as_deref(),
+        cg("memory.stat").as_deref(),
+    )?
+    .0;
     let s = rustix::fs::statvfs(&settings.data_dir)
         .or_else(|_| rustix::fs::statvfs("/"))
         .ok()?;
@@ -179,12 +208,18 @@ impl Sampler {
         let stat = read(settings.proc_root.join("stat")).await?;
         let (busy, total, cpus) =
             host_cpu(&stat).ok_or_else(|| Error::string("unreadable /proc/stat"))?;
-        let (mem_total, mem_avail) = meminfo(&read(settings.proc_root.join("meminfo")).await?)
-            .ok_or_else(|| Error::string("unreadable /proc/meminfo"))?;
+        let cg = |f: &str| std::fs::read_to_string(settings.cgroup_root.join(f)).ok();
+        let (mem_total, mem_used) = host_memory(
+            &read(settings.proc_root.join("meminfo")).await?,
+            cg("memory.max").as_deref(),
+            cg("memory.current").as_deref(),
+            cg("memory.stat").as_deref(),
+        )
+        .ok_or_else(|| Error::string("unreadable /proc/meminfo"))?;
         let mut out = Vec::new();
         if let Some((pb, pt)) = self.host.replace((busy, total)) {
             if total > pt {
-                let used = mem_total.saturating_sub(mem_avail);
+                let used = mem_used;
                 out.push(Reading {
                     app_id: None,
                     cpu: ratio(busy.saturating_sub(pb), total - pt),
