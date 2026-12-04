@@ -47,6 +47,9 @@ pub struct Model {
     pub one_at_a_time: bool,
     /// Seconds an old container gets between SIGTERM and SIGKILL.
     pub grace_secs: i64,
+    /// Compose-syntax settings, checked by `advanced::parse` on save.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub advanced: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

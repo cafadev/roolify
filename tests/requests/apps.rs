@@ -371,3 +371,115 @@ async fn the_git_source_warns_on_a_server_too_small_to_build() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn settings_saves_advanced() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let mut fields = BLOG.to_vec();
+        fields.push(("advanced", "init: true\r\nshm_size: 256m"));
+        server
+            .post("/apps/blog/settings")
+            .form(&form(&t, &fields))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(app.advanced.as_deref(), Some("init: true\nshm_size: 256m"));
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(page.contains("name=\"advanced\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn settings_refuses_privileged() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let mut fields = BLOG.to_vec();
+        fields.push(("advanced", "privileged: true"));
+        let res = server
+            .post("/apps/blog/settings")
+            .form(&form(&t, &fields))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Runs privileged."));
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(app.advanced, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_internal_component_with_a_healthcheck_needs_no_port() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let no_health = [
+            ("slug", "db"),
+            ("image", "postgres:17-alpine"),
+            ("role", "internal"),
+            ("port", ""),
+        ];
+        let res = server.post("/apps").form(&form(&t, &no_health)).await;
+        assert_eq!(res.status_code(), 422);
+        let mut fields = no_health.to_vec();
+        fields.push(("advanced", "healthcheck:\n  test: pg_isready"));
+        server
+            .post("/apps")
+            .form(&form(&t, &fields))
+            .await
+            .assert_status_see_other();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn settings_edits_a_component_file() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        use roolify::models::_entities::component_files;
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        let file = component_files::ActiveModel {
+            app_id: Set(app.id),
+            path: Set("/etc/app.conf".into()),
+            content: Set("a = 1\n".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(page.contains("/etc/app.conf") && page.contains("a = 1"));
+        server
+            .post(&format!("/apps/blog/files/{}", file.id))
+            .form(&form(&t, &[("content", "a = 2\r\n")]))
+            .await
+            .assert_status_see_other();
+        let saved = component_files::Entity::find_by_id(file.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.content, "a = 2\n");
+    })
+    .await;
+}

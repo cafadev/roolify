@@ -184,6 +184,9 @@ pub struct AppForm {
     pub one_at_a_time: Option<String>,
     #[serde(default)]
     pub grace_secs: String,
+    /// Compose-syntax settings; see `crate::advanced`.
+    #[serde(default)]
+    pub advanced: String,
 }
 
 /// Field name to message, shown next to each field.
@@ -229,6 +232,7 @@ impl Model {
             image_from: self.image_from.map(|i| i.to_string()).unwrap_or_default(),
             one_at_a_time: self.one_at_a_time.then(|| "on".into()),
             grace_secs: self.grace_secs.to_string(),
+            advanced: self.advanced.clone().unwrap_or_default(),
         }
     }
 }
@@ -394,12 +398,22 @@ impl AppForm {
             row.git_url = Set(None);
             row.git_branch = Set(None);
         }
-        if opt(&self.role)
-            .and_then(|r| Role::parse(&r))
-            .is_some_and(|r| !r.has_port())
-        {
+        let role = opt(&self.role).and_then(|r| Role::parse(&r));
+        if role.is_some_and(|r| !r.has_port()) {
             port_needed = false;
         }
+        let advanced = opt(&self.advanced.replace("\r\n", "\n"));
+        match advanced.as_deref().map(crate::advanced::parse) {
+            Some(Err(e)) => {
+                errors.insert("advanced", e);
+            }
+            // Docker's health status is the check; no port to probe.
+            Some(Ok(a)) if a.healthcheck.is_some() && role == Some(Role::Internal) => {
+                port_needed = false;
+            }
+            _ => {}
+        }
+        row.advanced = Set(advanced);
         let port = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0);
         if port.is_none() && (port_needed || !self.port.trim().is_empty()) {
             errors.insert("port", "Port must be between 1 and 65535.".into());
@@ -523,10 +537,7 @@ impl AppForm {
     ) -> Result<String, DbErr> {
         let name = self.name.trim();
         if !NAME.is_match(name) {
-            errors.insert(
-                "name",
-                "Use lowercase letters, digits, - or _, starting with a letter.".into(),
-            );
+            errors.insert("name", "Use lowercase letters, digits, - or _.".into());
             return Ok(String::new());
         }
         let taken_here = super::groups::components(db, g.id)
@@ -585,7 +596,7 @@ static SLUG: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$").unwrap());
 /// A component's short name: what siblings type in a URL.
 static NAME: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9_-]{0,30}$").unwrap());
+    LazyLock::new(|| regex::Regex::new(r"^[a-z0-9][a-z0-9_-]{0,30}$").unwrap());
 static LABEL: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").unwrap());
 

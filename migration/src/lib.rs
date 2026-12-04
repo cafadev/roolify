@@ -15,6 +15,7 @@ mod m20261204_000001_ops;
 mod m20261205_000001_api_tokens;
 mod m20261206_000001_registries;
 mod m20261207_000001_app_groups;
+mod m20261208_000001_component_advanced;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -34,6 +35,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261205_000001_api_tokens::Migration),
             Box::new(m20261206_000001_registries::Migration),
             Box::new(m20261207_000001_app_groups::Migration),
+            Box::new(m20261208_000001_component_advanced::Migration),
             // inject-above (do not remove this comment)
         ]
     }

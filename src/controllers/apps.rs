@@ -116,6 +116,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "How long the old container gets to finish its work after SIGTERM.",
             &form.grace_secs,
         ),
+        (
+            "advanced",
+            "Advanced (Compose syntax, optional)",
+            "textarea",
+            "entrypoint, user, working_dir, healthcheck, depends_on, ports and safe container options such as ulimits or shm_size. Applies on the next deploy.",
+            &form.advanced,
+        ),
     ];
     let map: serde_json::Map<String, serde_json::Value> = rows
         .iter()
@@ -491,6 +498,8 @@ async fn settings_view(
             "docker": crate::models::app_volumes::docker_name(&app.slug, &v.name),
         }))
         .collect::<Vec<_>>());
+    data["files"] =
+        serde_json::json!(crate::models::component_files::for_app(&ctx.db, app.id).await?);
     // A Compose file declares its own volumes; Roolify does not see them.
     if app.kind != "compose" && (app.kind != "app" || !volumes.is_empty()) {
         data["backups"] = super::backups::section(ctx, Some(app.id)).await?;
@@ -628,6 +637,33 @@ pub struct VolumeForm {
 }
 
 /// Add a volume. It mounts on the next deploy.
+#[derive(Debug, Deserialize)]
+struct FileForm {
+    #[serde(default)]
+    content: String,
+}
+
+/// Replace a config file's content; it is written on the next deploy.
+async fn save_file(
+    State(ctx): State<AppContext>,
+    Path((slug, id)): Path<(String, i64)>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<FileForm>,
+) -> Result<Response> {
+    use crate::models::component_files;
+    let app = app_or_404(&ctx, &slug).await?;
+    let file = component_files::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .filter(|f| f.app_id == app.id)
+        .ok_or(Error::NotFound)?;
+    let mut row: component_files::ActiveModel = file.into();
+    row.content = sea_orm::ActiveValue::Set(form.content.replace("\r\n", "\n"));
+    row.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
+    row.update(&ctx.db).await?;
+    super::navigate(&headers, &format!("/apps/{}/settings#files", app.slug))
+}
+
 async fn add_volume(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -812,6 +848,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
+        .add("/apps/{slug}/files/{id}", post(save_file))
         .add("/apps/{slug}/volumes/{name}/delete", post(remove_volume))
         .add("/apps/{slug}/env", post(env_upsert))
         .add("/apps/{slug}/env/{key}", delete(env_delete))

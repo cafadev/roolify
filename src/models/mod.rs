@@ -6,6 +6,7 @@ pub mod _entities;
 pub mod api_tokens;
 pub mod app_volumes;
 pub mod apps;
+pub mod component_files;
 pub mod databases;
 pub mod deployment_logs;
 pub mod deployments;

@@ -17,7 +17,11 @@
     {% set f = fields.domain %}{% include "apps/_field.html" %}
     {% set f = fields.health_path %}{% include "apps/_field.html" %}
     </div>
-    {% if app.kind != "compose" %}{% include "apps/_component.html" %}{% endif %}
+    {% if app.kind != "compose" %}{% include "apps/_component.html" %}
+    {% set f = fields.advanced %}<label class="field"><span>{{ f.label }}</span>
+      <textarea class="input mono" name="advanced" rows="{% if f.value %}8{% else %}3{% endif %}" spellcheck="false"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
+    </label>{% endif %}
     <button class="btn btn-primary" type="submit">Save</button>
   </form>
   {% if app.kind != "compose" %}
@@ -39,6 +43,20 @@
         {% if volume_error %}<span class="err">{{ volume_error }}</span>{% endif %}</label>
       <button class="btn" type="submit">Add volume</button>
     </form>
+  </section>
+  {% endif %}
+  {% if files | length > 0 %}
+  <section class="mtile mtile--full" id="files">
+    <span class="k">Config files</span>
+    <p class="help">Written next to the panel and mounted into the container. Changes apply on the next deploy.</p>
+    {% for file in files %}
+    <form class="form" method="post" action="/apps/{{ app.slug }}/files/{{ file.id }}">
+      {{ csrf_field() | safe }}
+      <label class="field"><span class="mono">{{ file.path }}</span>
+        <textarea class="input mono" name="content" rows="8" spellcheck="false">{{ file.content }}</textarea></label>
+      <button class="btn" type="submit">Save file</button>
+    </form>
+    {% endfor %}
   </section>
   {% endif %}
   {% if backups %}{% set owner = app.slug %}{% include "backups/_section.html" %}{% endif %}
