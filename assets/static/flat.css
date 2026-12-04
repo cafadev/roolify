@@ -404,3 +404,6 @@ td .bar { min-width: 110px; }
   .stats--plain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats--plain .stat { border-top: 0; padding-top: 0; }
 }
+
+/* The theme switch shows the mode it moves to. */
+:root[data-theme="dark"] .theme .moon, :root[data-theme="light"] .theme .sun { display: none; }

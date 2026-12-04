@@ -429,3 +429,18 @@ async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn every_page_offers_a_light_and_dark_switch() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        let home = server.get("/projects").await.text();
+        assert!(home.contains("data-theme-toggle"), "{home}");
+        // The saved choice applies before the stylesheet paints.
+        assert!(home.contains("localStorage.getItem('theme')"));
+        assert!(home.contains("/static/theme.js"));
+    })
+    .await;
+}
