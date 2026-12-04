@@ -1473,5 +1473,8 @@ async fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
     f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
         .await?;
     f.write_all(text.as_bytes()).await?;
+    // tokio hands the write to a background thread; without a flush the
+    // file can still be empty when Compose reads it a moment later.
+    f.flush().await?;
     Ok(())
 }
