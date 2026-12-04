@@ -423,24 +423,43 @@ async fn settings_refuses_privileged() {
 
 #[tokio::test]
 #[serial]
-async fn an_internal_component_with_a_healthcheck_needs_no_port() {
+async fn an_internal_component_needs_no_port() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
-        let no_health = [
+        let fields = [
             ("slug", "db"),
             ("image", "postgres:17-alpine"),
             ("role", "internal"),
             ("port", ""),
         ];
-        let res = server.post("/apps").form(&form(&t, &no_health)).await;
-        assert_eq!(res.status_code(), 422);
-        let mut fields = no_health.to_vec();
-        fields.push(("advanced", "healthcheck:\n  test: pg_isready"));
         server
             .post("/apps")
             .form(&form(&t, &fields))
             .await
             .assert_status_see_other();
+        // Its Settings show no port, and save as they are.
+        let page = server.get("/apps/db/settings").await.text();
+        assert!(page.contains("name=\"port\" value=\"\""), "{page}");
+        server
+            .post("/apps/db/settings")
+            .form(&form(
+                &t,
+                &[
+                    ("image", "postgres:16-alpine"),
+                    ("role", "internal"),
+                    ("port", ""),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let web = [
+            ("slug", "web"),
+            ("image", "nginx:1"),
+            ("role", "public"),
+            ("port", ""),
+        ];
+        let res = server.post("/apps").form(&form(&t, &web)).await;
+        assert_eq!(res.status_code(), 422);
     })
     .await;
 }

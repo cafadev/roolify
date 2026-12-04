@@ -102,3 +102,24 @@ fn config_files_and_folders_are_kept() {
     }
     assert_eq!(files, 58);
 }
+
+#[test]
+fn no_component_repeats_a_variable_or_a_file() {
+    for e in catalog::list().unwrap() {
+        let Ok(plan) = convert::convert(&template(&e.name), None) else {
+            continue;
+        };
+        for c in &plan.components {
+            let mut keys: Vec<&str> = c.env.iter().map(|(k, _)| k.as_str()).collect();
+            let n = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), n, "{} {}: a repeated variable", e.name, c.name);
+            let mut paths: Vec<&str> = c.files.iter().map(|(p, _)| p.as_str()).collect();
+            let n = paths.len();
+            paths.sort_unstable();
+            paths.dedup();
+            assert_eq!(paths.len(), n, "{} {}: a repeated file", e.name, c.name);
+        }
+    }
+}

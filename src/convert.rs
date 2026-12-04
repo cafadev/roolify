@@ -131,7 +131,7 @@ fn env(v: Option<&Value>) -> Vec<(String, String)> {
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
     };
-    match v {
+    let pairs: Vec<Pair> = match v {
         Some(Value::Sequence(items)) => items
             .iter()
             .filter_map(Value::as_str)
@@ -149,7 +149,21 @@ fn env(v: Option<&Value>) -> Vec<(String, String)> {
             })
             .collect(),
         _ => Vec::new(),
+    };
+    last_wins(pairs)
+}
+
+/// One entry per key, at its first position with its last value, as
+/// Compose reads a key written twice.
+fn last_wins(pairs: Vec<Pair>) -> Vec<Pair> {
+    let mut out: Vec<Pair> = Vec::with_capacity(pairs.len());
+    for (k, v) in pairs {
+        match out.iter_mut().find(|(n, _)| *n == k) {
+            Some(slot) => slot.1 = v,
+            None => out.push((k, v)),
+        }
     }
+    out
 }
 
 /// Named volumes and config files. Host files and system paths are the
@@ -199,7 +213,7 @@ fn storage(v: Option<&Value>) -> (Vec<Pair>, Vec<Pair>) {
         }
         volumes.push((name, target));
     }
-    (volumes, files)
+    (volumes, last_wins(files))
 }
 
 /// An absolute host path that belongs to the app, not to the server.

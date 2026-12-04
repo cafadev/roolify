@@ -219,7 +219,12 @@ impl Model {
             image: self.image.clone(),
             git_url: self.git_url.clone().unwrap_or_default(),
             git_branch: self.git_branch.clone().unwrap_or_default(),
-            port: self.port.to_string(),
+            // 0 means none: an internal component that only its App calls.
+            port: if self.port == 0 {
+                String::new()
+            } else {
+                self.port.to_string()
+            },
             domain: self.domain.clone().unwrap_or_default(),
             health_path: self.health_path.clone().unwrap_or_default(),
             compose: self.compose.clone().unwrap_or_default(),
@@ -398,20 +403,15 @@ impl AppForm {
             row.git_url = Set(None);
             row.git_branch = Set(None);
         }
+        // Only a public component must have a port: an internal one without
+        // one passes its check by staying up, or by its healthcheck.
         let role = opt(&self.role).and_then(|r| Role::parse(&r));
-        if role.is_some_and(|r| !r.has_port()) {
+        if role.is_some_and(|r| !r.has_port() || r == Role::Internal) {
             port_needed = false;
         }
         let advanced = opt(&self.advanced.replace("\r\n", "\n"));
-        match advanced.as_deref().map(crate::advanced::parse) {
-            Some(Err(e)) => {
-                errors.insert("advanced", e);
-            }
-            // Docker's health status is the check; no port to probe.
-            Some(Ok(a)) if a.healthcheck.is_some() && role == Some(Role::Internal) => {
-                port_needed = false;
-            }
-            _ => {}
+        if let Some(Err(e)) = advanced.as_deref().map(crate::advanced::parse) {
+            errors.insert("advanced", e);
         }
         row.advanced = Set(advanced);
         let port = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0);

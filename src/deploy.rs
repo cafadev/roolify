@@ -1240,52 +1240,75 @@ async fn compose_steps(
     switch(deps, app, id).await
 }
 
-/// A component's environment: its App's vars, then its own on top.
-/// The component's variables with `${VAR}` references resolved against
-/// the App's and its own, as Compose would.
+/// A component's environment: its App's vars, then its own on top. As
+/// Compose resolves from `.env`, every reference reads the App's
+/// variables, so a component's `X=${X}` takes the App's X.
 async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
-    let raw = raw_env(deps, app).await?;
-    let map: BTreeMap<String, String> = raw.iter().cloned().collect();
-    Ok(raw
-        .into_iter()
-        .map(|(k, v)| (k, crate::vars::interpolate(&v, &map)))
-        .collect())
+    let (group, own) = sealed_vars(deps, app).await?;
+    let resolved: BTreeMap<String, String> = group
+        .iter()
+        .map(|(k, v)| (k.clone(), crate::vars::interpolate(v, &group)))
+        .collect();
+    let mut out = resolved.clone();
+    for (k, v) in own {
+        out.insert(k, crate::vars::interpolate(&v, &resolved));
+    }
+    Ok(out.into_iter().collect())
 }
 
 /// The App's variables, then the component's own on top, as stored.
 async fn raw_env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
+    let (mut vars, own) = sealed_vars(deps, app).await?;
+    vars.extend(own);
+    Ok(vars.into_iter().collect())
+}
+
+/// The App's variables and the component's own, opened.
+async fn sealed_vars(
+    deps: &Deps,
+    app: &apps::Model,
+) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>)> {
     let open = |key: &str, sealed: &[u8]| {
         deps.key
             .open(sealed)
             .map_err(|_| Error::string(&format!("env var {key} could not be decrypted")))
     };
-    let mut vars = std::collections::BTreeMap::new();
+    let mut group = BTreeMap::new();
     if let Some(g) = app.group_id {
         for v in group_env_vars::Entity::find()
             .filter(group_env_vars::Column::GroupId.eq(g))
             .all(&deps.db)
             .await?
         {
-            vars.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
+            group.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
         }
     }
+    let mut own = BTreeMap::new();
     for v in env_vars::Entity::find()
         .filter(env_vars::Column::AppId.eq(app.id))
         .all(&deps.db)
         .await?
     {
-        vars.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
+        own.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
     }
-    Ok(vars.into_iter().collect())
+    Ok((group, own))
 }
 
 /// The container's command: the component's own, split like a shell
 /// would (no shell runs), or the Redis default.
 fn command(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Option<Vec<String>>> {
     if let Some(c) = app.command.as_deref().filter(|c| !c.trim().is_empty()) {
-        let c = &crate::vars::interpolate(c, vars);
+        // Split as typed, then resolve each word: a value with a quote in
+        // it stays one word, and an error never shows a resolved secret.
         return shlex::split(c)
-            .map(Some)
+            .map(|words| {
+                Some(
+                    words
+                        .iter()
+                        .map(|w| crate::vars::interpolate(w, vars))
+                        .collect(),
+                )
+            })
             .ok_or_else(|| Error::string(&format!("command has unbalanced quotes: {c}")));
     }
     // The official Redis image takes no password variable: the server

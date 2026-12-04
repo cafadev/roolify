@@ -1344,3 +1344,46 @@ async fn a_component_joins_its_app_before_it_starts() {
         vec![(format!("roolify-app-{group}"), vec!["blog".to_string()])]
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_bare_key_reads_the_app_variable() {
+    // A template's `- SERVICE_FQDN_X` is stored as X=${X}; it must not hide
+    // the App variable X from the component's other values.
+    let w = world(healthy_port().await).await;
+    app_var(&w, "URL_X", "http://x.example").await;
+    own_var(&w, "URL_X", "${URL_X}").await;
+    own_var(&w, "DOMAIN", "${URL_X}").await;
+    deploy_once(&w).await;
+    let env = w.engine.container("roolify-blog-2").unwrap().env;
+    assert!(
+        env.contains(&("URL_X".into(), "http://x.example".into())),
+        "{env:?}"
+    );
+    assert!(
+        env.contains(&("DOMAIN".into(), "http://x.example".into())),
+        "{env:?}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_value_with_quotes_keeps_the_command_whole() {
+    let w = world(healthy_port().await).await;
+    app_var(&w, "P", "it's").await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.command = Set(Some(r#"run --pw ${P} "a b""#.into()));
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(
+        w.engine.container("roolify-blog-2").unwrap().cmd,
+        Some(vec![
+            "run".into(),
+            "--pw".into(),
+            "it's".into(),
+            "a b".into()
+        ])
+    );
+}
