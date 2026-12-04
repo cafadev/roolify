@@ -690,7 +690,7 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
         ]
         .into(),
         network: NETWORK.into(),
-        extra_networks: vec![app_net],
+        extra_networks: vec![(app_net, Vec::new())],
         cmd: command(job, &vars)?,
         one_shot: true,
         ..ContainerSpec::default()
@@ -888,6 +888,10 @@ async fn swap(
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
     let advanced = resolved_advanced(app, &vars)?;
     let files = write_files(deps, app, &vars).await?;
+    let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
+    let names: Vec<String> = std::iter::once(short)
+        .chain(advanced.aliases.iter().cloned())
+        .collect();
     let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
     // A published host port, like a volume, cannot be held by two
     // containers at once.
@@ -926,6 +930,11 @@ async fn swap(
             .chain(files)
             .collect(),
         aliases: vec![app.slug.clone()],
+        // It joins its App under its name before it starts, so it can
+        // reach its siblings while it boots. Docker cannot add a name to a
+        // container already on a network, so the name comes now: during
+        // the check, siblings may reach the old or the new container.
+        extra_networks: vec![(app_net.clone(), names.clone())],
         cmd: command(app, &vars)?,
         advanced: advanced.clone(),
         ..ContainerSpec::default()
@@ -942,10 +951,6 @@ async fn swap(
         (None, _) if app.port == 0 => worker_check(deps, name).await?,
         (None, Role::Public | Role::Internal) => health(deps, app, name).await?,
     }
-    // Siblings reach it by name only once it passed its check.
-    let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
-    let names: Vec<String> = std::iter::once(short).chain(advanced.aliases).collect();
-    deps.engine.connect(name, &app_net, &names).await?;
 
     *at = Step::Switch;
     step(deps, id, Step::Switch, "switch").await?;

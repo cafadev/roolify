@@ -190,7 +190,7 @@ fn position(calls: &[String], call: &str) -> usize {
 
 #[tokio::test]
 #[serial]
-async fn the_new_container_gets_its_name_after_its_check_and_the_old_one_stops_gracefully() {
+async fn the_new_container_joins_its_app_by_name_and_the_old_one_stops_gracefully() {
     let w = world(healthy_port().await).await;
     let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
     let d = deploy_once(&w).await;
@@ -1328,4 +1328,19 @@ async fn config_file_is_written_and_mounted() {
     let host = bind.trim_end_matches(":/etc/app.conf");
     assert!(host.ends_with(&format!("files/blog/{}", file.id)), "{host}");
     assert_eq!(std::fs::read_to_string(host).unwrap(), "key = 1\n");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_joins_its_app_before_it_starts() {
+    // Its siblings must be reachable while it boots: a web app that needs
+    // its database at startup would never pass its check otherwise.
+    let w = world(healthy_port().await).await;
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    deploy_once(&w).await;
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    assert_eq!(
+        c.extra_networks,
+        vec![(format!("roolify-app-{group}"), vec!["blog".to_string()])]
+    );
 }

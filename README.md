@@ -102,9 +102,11 @@ Set these variables to skip the questions or change the source:
 
 An App groups containers, called components. Components of one App reach
 each other by name on the App's network, as in `http://api:8000`. Each
-component deploys on its own: the new container must pass its check before
-it gets its name and before Caddy routes to it, and the old one gets
-SIGTERM and a grace period to finish its work.
+component deploys on its own: the new container joins the App's network
+under its name when it starts, so it can reach its siblings while it boots;
+Caddy routes to it only after it passes its check, and the old one then gets
+SIGTERM and a grace period to finish its work. During that check, siblings
+calling it by name may reach either the old or the new container.
 
 | Role | Port | Passes its check when | Route |
 | --- | --- | --- | --- |

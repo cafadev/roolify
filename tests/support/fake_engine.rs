@@ -128,6 +128,10 @@ impl Engine for FakeEngine {
         s.containers
             .entry(spec.name.clone())
             .or_insert_with(|| spec.clone());
+        drop(s);
+        for (n, aliases) in &spec.extra_networks {
+            self.record(format!("connect {} {n} {}", spec.name, aliases.join(",")));
+        }
         Ok(())
     }
     async fn ip(&self, _name: &str, _network: &str) -> Result<Ipv4Addr> {
