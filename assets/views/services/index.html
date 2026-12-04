@@ -5,17 +5,37 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /</p><h1 class="page-title">New service</h1>
-  <p class="page-sub">Ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
+  <p class="page-sub">Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
+  <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
 </header>
 <form class="search" method="get" action="/projects/{{ project.slug }}/services/new" role="search">
-  <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates"></label>
+  <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates and 4 databases"></label>
+  {% if list %}<input type="hidden" name="view" value="list">{% endif %}
+  {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
   <button class="btn" type="submit">Search</button>
 </form>
-<div class="grid">
-  <p class="label mtile--full">Tested · {{ tested | length }}</p>
-  {% for t in tested %}{% include "services/_card.html" %}{% else %}<p class="muted mtile--full">No tested template matches "{{ q }}".</p>{% endfor %}
-  <p class="label mtile--full">Untested · {{ untested | length }}</p>
-  <p class="muted mtile--full">Not checked on Roolify yet: they may need more memory than a small server has, or settings Roolify does not fill in.</p>
-  {% for t in untested %}{% include "services/_card.html" %}{% else %}<p class="muted mtile--full">No untested template matches "{{ q }}".</p>{% endfor %}
-</div>
+<nav class="chiprow" aria-label="Categories">
+  <a {% if not category %}class="on" aria-current="true" {% endif %}href="{{ all_href }}">All</a>
+  {% for c in chips %}<a {% if c.on %}class="on" aria-current="true" {% endif %}href="{{ c.href }}">{{ c.label }} <span>{{ c.count }}</span></a>{% endfor %}
+</nav>
+{% for sec in sections %}
+<section class="catsec" id="cat-{{ sec.slug }}">
+  <p class="label">{{ sec.label }} · {{ sec.items | length }}</p>
+  {% if list %}
+  <div class="panel"><div class="scroll"><table class="data catalog">
+    <thead><tr><th>Name</th><th>What it is</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for t in sec.items %}
+      <tr><td><a class="cat-name" href="{{ t.href }}"{% if t.builtin %} data-drawer{% endif %}>{% include "services/_logo.html" %}{{ t.name }}</a></td><td class="muted"><span class="clamp">{{ t.slogan }}</span></td><td>{% if t.builtin %}<span class="pill pill--pub">Built in</span>{% elif t.tested %}<span class="pill">Tested</span>{% else %}<span class="faint">Untested</span>{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div></div>
+  {% else %}
+  <div class="grid">{% for t in sec.items %}{% include "services/_card.html" %}{% endfor %}</div>
+  {% endif %}
+</section>
+{% else %}
+<p class="muted">Nothing matches "{{ q }}".</p>
+{% endfor %}
+<p class="help">Untested templates are not checked on Roolify yet: they may need more memory than a small server has, or settings Roolify does not fill in.</p>
 {% endblock body %}

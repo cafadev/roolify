@@ -40,6 +40,53 @@ async fn the_catalog_lists_every_template_and_filters_by_search() {
     .await;
 }
 
+#[tokio::test]
+#[serial]
+async fn the_catalog_groups_by_category_with_databases_first() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let html = server.get("/projects/default/services/new").await.text();
+        // Roolify's own databases lead, and open their form in a drawer.
+        let dbs = html.find("id=\"cat-databases\"").expect("a Databases section");
+        let ai = html.find("id=\"cat-ai\"").expect("an AI section");
+        assert!(dbs < ai);
+        assert!(html.contains("href=\"/projects/default/databases/new?kind=postgres\" data-drawer"));
+        // Categories are filters; a filter keeps one section.
+        assert!(html.contains("href=\"?category=ai\""));
+        let only_ai = server.get("/projects/default/services/new?category=ai").await.text();
+        assert!(only_ai.contains("id=\"cat-ai\"") && !only_ai.contains("id=\"cat-databases\""));
+        // A list view, as a table.
+        let list = server.get("/projects/default/services/new?view=list").await.text();
+        assert!(list.contains("<table class=\"data catalog\""), "{list}");
+        assert!(list.contains("href=\"/projects/default/services/new/uptime-kuma\""));
+        // The database form opens with the picked engine.
+        let form = server.get("/projects/default/databases/new?kind=redis").await.text();
+        assert!(form.contains("value=\"redis\" checked"), "{form}");
+        // The project page no longer has its own New database button.
+        let project = server.get("/projects/default").await.text();
+        assert!(!project.contains("/databases/new"));
+    })
+    .await;
+}
+
+#[test]
+fn categories_are_normalized() {
+    use roolify::catalog::category;
+    assert_eq!(category("database"), ("databases", "Databases"));
+    assert_eq!(category("databases"), ("databases", "Databases"));
+    assert_eq!(
+        category("database,observability,developer-tools"),
+        ("databases", "Databases")
+    );
+    assert_eq!(category("Mail"), ("email", "Email"));
+    assert_eq!(category("devtools"), ("developer-tools", "Developer tools"));
+    assert_eq!(category("Networking"), ("networking", "Networking"));
+    assert_eq!(category("proxy"), ("networking", "Networking"));
+    assert_eq!(category(""), ("other", "Other"));
+    assert_eq!(category("ai"), ("ai", "AI"));
+    assert_eq!(category("RSS"), ("rss", "RSS"));
+}
+
 async fn install(server: &axum_test::TestServer, t: &str, slug: &str) -> axum_test::TestResponse {
     server
         .post("/services")

@@ -410,10 +410,7 @@ async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
         signed_in(&mut server, &ctx).await;
         shop(&ctx).await;
         let project = server.get("/projects/default").await.text();
-        for href in [
-            "/projects/default/apps/new",
-            "/projects/default/databases/new",
-        ] {
+        for href in ["/projects/default/apps/new"] {
             assert!(
                 project.contains(&format!("href=\"{href}\" data-drawer")),
                 "{href}"

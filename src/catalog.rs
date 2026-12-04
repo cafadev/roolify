@@ -109,6 +109,43 @@ pub struct Entry {
     pub logo: Option<String>,
 }
 
+/// The catalog section a template's free-form category belongs to, as
+/// `(slug, label)`. Coolify's categories vary in case and spelling; a list
+/// takes its first item.
+#[must_use]
+pub fn category(raw: &str) -> (&'static str, &'static str) {
+    let first = raw
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match first.as_str() {
+        "database" | "databases" => ("databases", "Databases"),
+        "ai" | "mcp" => ("ai", "AI"),
+        "analytics" => ("analytics", "Analytics"),
+        "auth" | "security" => ("security", "Security and auth"),
+        "automation" => ("automation", "Automation"),
+        "backend" | "api" => ("backend", "Backends and APIs"),
+        "cms" | "documentation" => ("cms", "CMS and docs"),
+        "devtools" | "development" | "developer-tools" | "ci" | "git" => {
+            ("developer-tools", "Developer tools")
+        }
+        "email" | "mail" => ("email", "Email"),
+        "finance" => ("finance", "Finance"),
+        "games" => ("games", "Games"),
+        "helpdesk" | "messaging" | "communication" => ("messaging", "Messaging and support"),
+        "media" => ("media", "Media"),
+        "monitoring" | "observability" | "health" => ("monitoring", "Monitoring"),
+        "networking" | "proxy" | "vpn" => ("networking", "Networking"),
+        "productivity" | "family" => ("productivity", "Productivity"),
+        "rss" => ("rss", "RSS"),
+        "search" => ("search", "Search"),
+        "storage" => ("storage", "Storage"),
+        _ => ("other", "Other"),
+    }
+}
+
 /// Every template, by name, for listing.
 ///
 /// # Errors

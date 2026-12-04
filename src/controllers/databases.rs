@@ -63,16 +63,27 @@ async fn form_view(
     Ok((status, html).into_response())
 }
 
+#[derive(Deserialize, Default)]
+struct KindQuery {
+    #[serde(default)]
+    kind: String,
+}
+
 async fn new(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Query(q): Query<KindQuery>,
 ) -> Result<Response> {
     let p = projects::Model::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
     let form = DatabaseForm {
-        kind: "postgres".into(),
+        kind: if databases::find(q.kind.trim()).is_some() {
+            q.kind.trim().into()
+        } else {
+            "postgres".into()
+        },
         project_id: p.id.to_string(),
         ..DatabaseForm::default()
     };

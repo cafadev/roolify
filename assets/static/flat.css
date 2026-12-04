@@ -413,3 +413,16 @@ td .bar { min-width: 110px; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 ::view-transition-new(root) { z-index: 2; }
 @media (prefers-reduced-motion: reduce) { .rail .theme .ic { transition: none; } }
+
+/* The service catalog: category chips, one section per category. */
+.chiprow { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 8px; }
+.chiprow a { font-size: 12.5px; padding: 6px 11px; border-radius: 999px; background: var(--tile); color: var(--ink-2); }
+.chiprow a span { color: var(--ink-3); margin-left: 3px; font-variant-numeric: tabular-nums; }
+.chiprow a:hover { color: var(--ink); }
+.chiprow a.on { background: color-mix(in srgb, var(--brand) 18%, var(--tile)); color: var(--ink); }
+.catsec { display: grid; gap: 10px; margin-top: 18px; }
+.catalog .cat-name { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 500; }
+.catalog .logo { width: 26px; height: 26px; }
+.mtile .cap { color: var(--ink-3); }
+.catalog td { vertical-align: middle; height: 56px; }
+.catalog .cat-name, .catalog .pill, .catalog td:last-child { white-space: nowrap; }

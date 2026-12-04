@@ -22,6 +22,34 @@ use crate::{
 struct Search {
     #[serde(default)]
     q: String,
+    /// A category slug; empty shows them all.
+    #[serde(default)]
+    category: String,
+    /// "list" for a table; cards otherwise.
+    #[serde(default)]
+    view: String,
+}
+
+/// A catalog link that keeps the search: `?view=list&category=ai&q=...`.
+fn catalog_href(list: bool, category: &str, q: &str) -> String {
+    let enc: String = q
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let parts: Vec<String> = [
+        list.then(|| "view=list".to_string()),
+        (!category.is_empty()).then(|| format!("category={category}")),
+        (!q.is_empty()).then(|| format!("q={enc}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!("?{}", parts.join("&"))
 }
 
 fn card(t: &Template) -> serde_json::Value {
@@ -70,20 +98,69 @@ async fn index(
     let p = project(&ctx, &slug).await?;
     let all = catalog::list()?;
     let q = s.q.trim().to_lowercase();
-    let matches = |t: &&Entry| {
-        q.is_empty()
-            || [&t.name, &t.slogan, &t.category]
-                .iter()
-                .any(|f| f.to_lowercase().contains(&q))
-    };
-    let (tested, untested): (Vec<&Entry>, Vec<&Entry>) =
-        all.iter().filter(matches).partition(|t| t.tested);
+    let hit =
+        |fields: &[&str]| q.is_empty() || fields.iter().any(|f| f.to_lowercase().contains(&q));
+    // Roolify's own databases lead the Databases section: one click, a
+    // volume, a generated password and backups.
+    let builtin: Vec<serde_json::Value> = crate::models::databases::KINDS
+        .iter()
+        .filter(|k| hit(&[k.label, k.kind, "database"]))
+        .map(|k| {
+            serde_json::json!({
+                "name": k.label, "builtin": true, "tested": true,
+                "slogan": "Built in: a data volume, a generated password and backups.",
+                "href": format!("/projects/{}/databases/new?kind={}", p.slug, k.kind),
+                "logo": (k.kind == "postgres").then_some("postgresql.svg"),
+            })
+        })
+        .collect();
+    let mut sections: Vec<(&str, &str, Vec<serde_json::Value>)> = Vec::new();
+    if !builtin.is_empty() {
+        sections.push(("databases", "Databases", builtin));
+    }
+    let mut entries: Vec<&Entry> = all
+        .iter()
+        .filter(|t| hit(&[&t.name, &t.slogan, &t.category]))
+        .collect();
+    // Tested first, then by name, inside each section.
+    entries.sort_by(|a, b| b.tested.cmp(&a.tested).then_with(|| a.name.cmp(&b.name)));
+    for t in entries {
+        let (slug, label) = catalog::category(&t.category);
+        let item = serde_json::json!({
+            "name": t.name, "slogan": t.slogan, "tested": t.tested, "logo": t.logo,
+            "href": format!("/projects/{}/services/new/{}", p.slug, t.name),
+        });
+        match sections.iter_mut().find(|s| s.0 == slug) {
+            Some(sec) => sec.2.push(item),
+            None => sections.push((slug, label, vec![item])),
+        }
+    }
+    // Databases first, Other last, the rest by name.
+    sections.sort_by_key(|s| (s.0 != "databases", s.0 == "other", s.1));
+    let picked = s.category.trim();
+    let chips: Vec<_> = sections
+        .iter()
+        .map(|sec| {
+            serde_json::json!({
+                "slug": sec.0, "label": sec.1, "count": sec.2.len(), "on": sec.0 == picked,
+                "href": catalog_href(s.view == "list", sec.0, s.q.trim()),
+            })
+        })
+        .collect();
+    let shown: Vec<_> = sections
+        .iter()
+        .filter(|sec| picked.is_empty() || sec.0 == picked)
+        .map(|sec| serde_json::json!({"slug": sec.0, "label": sec.1, "items": sec.2}))
+        .collect();
     format::render().view(
         &v,
         "services/index.html",
         data!({
-            "project": p, "section": "apps", "q": s.q.trim(), "tested": tested,
-            "untested": untested, "total": all.len(),
+            "project": p, "section": "apps", "q": s.q.trim(), "category": picked,
+            "list": s.view == "list", "chips": chips, "sections": shown, "total": all.len(),
+            "grid_href": catalog_href(false, picked, s.q.trim()),
+            "list_href": catalog_href(true, picked, s.q.trim()),
+            "all_href": catalog_href(s.view == "list", "", s.q.trim()),
         }),
     )
 }

@@ -1,6 +1,5 @@
-<a class="mtile" href="/projects/{{ project.slug }}/services/new/{{ t.name }}">
-  <span class="k">{{ t.category | default(value="service") }}</span>
+<a class="mtile" href="{{ t.href }}"{% if t.builtin %} data-drawer{% endif %}>
   <span class="name">{% include "services/_logo.html" %}{{ t.name }}</span>
   <span class="muted clamp">{{ t.slogan }}</span>
-  <span class="cap">{% if t.tested %}Tested{% else %}Untested{% endif %}</span>
+  <span class="cap">{% if t.builtin %}Built in{% elif t.tested %}Tested{% else %}Untested{% endif %}</span>
 </a>
