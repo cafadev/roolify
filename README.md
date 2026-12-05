@@ -331,6 +331,7 @@ The `roolify` binary is also a client for that API, from any machine:
 roolify login https://panel.example.com   # asks for the token; saves both
 roolify apps                              # slug, kind, domain, current deployment
 roolify deploy blog --wait                # prints the logs until the deploy ends
+roolify deploy blog --all                 # deploys every component of the App blog is in
 roolify logs 42                           # status and logs of deployment 42
 ```
 
