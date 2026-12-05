@@ -1,7 +1,8 @@
 //! The JSON API, for CI, scripts and the MCP endpoint: list apps and
 //! components, trigger a deploy, read its status and logs, set variables and
 //! domains. Every call needs `Authorization: Bearer <token>`; tokens are made
-//! and revoked on Settings > API. A viewer token only reads.
+//! and revoked on Settings > API. A token acts with its own role capped by
+//! its owner's: a viewer token, or any token of a Viewer, only reads.
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -16,6 +17,7 @@ use crate::{
     models::{
         _entities::{app_groups, apps, deployments},
         api_tokens, deployment_logs, env_vars,
+        users::{self, Role},
     },
     secrets::SecretKey,
     settings::Settings,
@@ -37,13 +39,13 @@ fn send((status, body): Reply) -> Response {
     (status, Json(body)).into_response()
 }
 
-/// The caller's token, or the 401 (no token) or 403 (a write with a viewer
-/// token) to send back.
+/// The role the caller's token acts with, or the 401 (no token, or its
+/// owner is gone) or 403 (a write by a viewer) to send back.
 pub(crate) async fn authorized(
     ctx: &AppContext,
     headers: &HeaderMap,
     write: bool,
-) -> std::result::Result<api_tokens::Model, Response> {
+) -> std::result::Result<Role, Response> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -55,15 +57,23 @@ pub(crate) async fn authorized(
             "send Authorization: Bearer <token>",
         )));
     };
-    match api_tokens::authenticate(&ctx.db, token).await {
-        Ok(Some(t)) if write && !t.can_write() => Err(send(fail(StatusCode::FORBIDDEN, READ_ONLY))),
-        Ok(Some(t)) => Ok(t),
-        // A token revoked mid-call fails the update; either way, no DB text.
-        Ok(None) | Err(_) => Err(send(fail(
-            StatusCode::UNAUTHORIZED,
-            "unknown or revoked token",
-        ))),
+    let unknown = || send(fail(StatusCode::UNAUTHORIZED, "unknown or revoked token"));
+    // A token revoked mid-call fails the update; either way, no DB text.
+    let Ok(Some(t)) = api_tokens::authenticate(&ctx.db, token).await else {
+        return Err(unknown());
+    };
+    // A token whose owner is gone does nothing.
+    let Ok(Some(owner)) = users::Entity::find_by_id(t.user_id.unwrap_or_default())
+        .one(&ctx.db)
+        .await
+    else {
+        return Err(unknown());
+    };
+    let role = t.effective_role(owner.role());
+    if write && role < Role::Developer {
+        return Err(send(fail(StatusCode::FORBIDDEN, READ_ONLY)));
     }
+    Ok(role)
 }
 
 pub(crate) async fn apps_list(ctx: &AppContext) -> Result<Reply> {
@@ -182,6 +192,23 @@ async fn owner(ctx: &AppContext, slug: &str, app: bool) -> Result<Option<Owner>>
     )
 }
 
+/// Whether an admin's Compose file reaches these variables, so only an
+/// admin may change them, as in the panel.
+async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<bool> {
+    Ok(match owner {
+        Owner::Component(id) => crate::models::apps::Entity::find_by_id(*id)
+            .one(&ctx.db)
+            .await?
+            .is_some_and(|c| c.admin_only()),
+        Owner::App(id) => crate::models::groups::components(&ctx.db, *id)
+            .await?
+            .iter()
+            .any(crate::models::apps::Model::admin_only),
+    })
+}
+
+const ADMIN_COMPOSE: &str = "only an admin changes the variables of an admin's Compose file";
+
 /// Variable names only: values stay sealed, as in the panel.
 pub(crate) async fn variables(ctx: &AppContext, slug: &str, app: bool) -> Result<Reply> {
     let keys: Vec<String> = match owner(ctx, slug, app).await? {
@@ -203,6 +230,7 @@ pub(crate) async fn variables(ctx: &AppContext, slug: &str, app: bool) -> Result
 /// Set one variable; it reaches the containers on the next deploy.
 pub(crate) async fn set_variable(
     ctx: &AppContext,
+    role: Role,
     slug: &str,
     app: bool,
     key: &str,
@@ -211,6 +239,9 @@ pub(crate) async fn set_variable(
     let Some(owner) = owner(ctx, slug, app).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
     };
+    if role < Role::Admin && admin_only(ctx, &owner).await? {
+        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    }
     let key = key.trim();
     if let Err(e) = env_vars::validate_key(key) {
         return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()));
@@ -229,14 +260,20 @@ pub(crate) async fn set_variable(
 
 pub(crate) async fn delete_variable(
     ctx: &AppContext,
+    role: Role,
     slug: &str,
     app: bool,
     key: &str,
 ) -> Result<Reply> {
-    match owner(ctx, slug, app).await? {
-        None => return Ok(fail(StatusCode::NOT_FOUND, "no such app")),
-        Some(Owner::Component(id)) => env_vars::remove(&ctx.db, id, key).await?,
-        Some(Owner::App(id)) => crate::models::groups::env_remove(&ctx.db, id, key).await?,
+    let Some(owner) = owner(ctx, slug, app).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+    };
+    if role < Role::Admin && admin_only(ctx, &owner).await? {
+        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    }
+    match owner {
+        Owner::Component(id) => env_vars::remove(&ctx.db, id, key).await?,
+        Owner::App(id) => crate::models::groups::env_remove(&ctx.db, id, key).await?,
     }
     variables(ctx, slug, app).await
 }
@@ -396,11 +433,12 @@ async fn put_variable(
     Query(q): Query<ScopeQuery>,
     Body(v): Body<NewVariable>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, true).await {
-        return Ok(r);
-    }
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
     Ok(send(
-        set_variable(&ctx, &slug, q.app, &v.key, &v.value).await?,
+        set_variable(&ctx, role, &slug, q.app, &v.key, &v.value).await?,
     ))
 }
 
@@ -410,10 +448,11 @@ async fn remove_variable(
     Path((slug, key)): Path<(String, String)>,
     Query(q): Query<ScopeQuery>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, true).await {
-        return Ok(r);
-    }
-    Ok(send(delete_variable(&ctx, &slug, q.app, &key).await?))
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(delete_variable(&ctx, role, &slug, q.app, &key).await?))
 }
 
 /// `domain` is required: a typo in the field name must not take a site
@@ -488,8 +527,8 @@ async fn create(
     // rather than widened.
     let role = match f.role.as_str() {
         "" => "admin",
-        r => match api_tokens::ROLES.into_iter().find(|known| *known == r) {
-            Some(known) => known,
+        r => match Role::parse(r) {
+            Some(known) => known.as_str(),
             None => {
                 return Ok((
                     StatusCode::UNPROCESSABLE_ENTITY,

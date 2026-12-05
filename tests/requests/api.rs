@@ -819,10 +819,9 @@ async fn a_token_acts_with_at_most_its_owners_role() {
         )
         .await
         .unwrap();
-        let (_, tok) =
-            roolify::models::api_tokens::issue(&ctx.db, "ci", "developer", viewer.id)
-                .await
-                .unwrap();
+        let (_, tok) = roolify::models::api_tokens::issue(&ctx.db, "ci", "developer", viewer.id)
+            .await
+            .unwrap();
 
         server
             .get("/api/apps")

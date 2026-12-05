@@ -6,6 +6,8 @@ use sea_orm::{
 };
 use sha2::{Digest, Sha256};
 
+use super::users::Role;
+
 pub use super::_entities::api_tokens::{ActiveModel, Column, Entity, Model};
 
 /// The SHA-256 of a token, in hex: what the database keeps.
@@ -17,31 +19,18 @@ pub fn hash(token: &str) -> String {
         .collect()
 }
 
-/// What a token may be allowed, weakest first. The same names as members'
-/// roles.
-pub const ROLES: [&str; 3] = ["viewer", "developer", "admin"];
-
 impl Model {
-    /// The role the token acts with. Unknown values read as viewer, so a
-    /// bad row never grants writes.
+    /// The role the token acts with: its own, capped by its owner's, so a
+    /// token never does more than the member who holds it. An unknown value
+    /// reads as viewer, so a bad row never grants writes.
     #[must_use]
-    pub fn effective_role(&self) -> &'static str {
-        ROLES
-            .into_iter()
-            .find(|r| *r == self.role)
-            .unwrap_or("viewer")
-    }
-
-    /// Whether the token may change anything: deploy, set variables or a
-    /// domain. Viewer tokens only read.
-    #[must_use]
-    pub fn can_write(&self) -> bool {
-        self.effective_role() != "viewer"
+    pub fn effective_role(&self, owner: Role) -> Role {
+        Role::parse(&self.role).unwrap_or(Role::Viewer).min(owner)
     }
 }
 
 /// A new token named `name`, owned by user `owner` and acting as `role`
-/// (one of [`ROLES`]); the clear token is returned this once.
+/// (a [`Role`] name); the clear token is returned this once.
 ///
 /// # Errors
 /// Database failure.

@@ -11,6 +11,7 @@ use loco_rs::prelude::*;
 use serde_json::{json, Value};
 
 use super::api::{self, Reply, READ_ONLY};
+use crate::models::users::Role;
 
 /// Protocol versions this server speaks; the first is offered when the
 /// client asks for one it does not know.
@@ -122,7 +123,7 @@ fn listing(t: &Tool) -> Value {
 }
 
 /// Run tool `t` through its API endpoint.
-async fn run(ctx: &AppContext, t: &Tool, a: &Value) -> Result<Reply> {
+async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply> {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
     let b = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or_default();
     match t.name {
@@ -134,8 +135,10 @@ async fn run(ctx: &AppContext, t: &Tool, a: &Value) -> Result<Reply> {
             api::deployment(ctx, id).await
         }
         "list_variables" => api::variables(ctx, s("app"), b("shared")).await,
-        "set_variable" => api::set_variable(ctx, s("app"), b("shared"), s("key"), s("value")).await,
-        "delete_variable" => api::delete_variable(ctx, s("app"), b("shared"), s("key")).await,
+        "set_variable" => {
+            api::set_variable(ctx, role, s("app"), b("shared"), s("key"), s("value")).await
+        }
+        "delete_variable" => api::delete_variable(ctx, role, s("app"), b("shared"), s("key")).await,
         "set_domain" => api::set_domain(ctx, s("app"), s("domain")).await,
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
@@ -146,11 +149,7 @@ fn text(text: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-async fn call(
-    ctx: &AppContext,
-    can_write: bool,
-    params: &Value,
-) -> std::result::Result<Value, Value> {
+async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Result<Value, Value> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -158,7 +157,7 @@ async fn call(
     let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
         return Err(json!({"code": -32602, "message": format!("unknown tool: {name}")}));
     };
-    if tool.write && !can_write {
+    if tool.write && role < Role::Developer {
         return Ok(text(READ_ONLY.into(), true));
     }
     let args = params
@@ -182,7 +181,7 @@ async fn call(
     }
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.
-    let (status, body) = match run(ctx, tool, &args).await {
+    let (status, body) = match run(ctx, role, tool, &args).await {
         Ok(reply) => reply,
         Err(Error::BadRequest(msg)) => return Ok(text(msg, true)),
         Err(e) => return Ok(text(e.to_string(), true)),
@@ -224,10 +223,11 @@ pub async fn rpc(
     if foreign_origin(&headers) {
         return Ok((StatusCode::FORBIDDEN, "origin not allowed").into_response());
     }
-    let token = match api::authorized(&ctx, &headers, false).await {
-        Ok(t) => t,
+    let role = match api::authorized(&ctx, &headers, false).await {
+        Ok(role) => role,
         Err(r) => return Ok(r),
     };
+    let can_write = role >= Role::Developer;
     let Ok(msg) = serde_json::from_str::<Value>(&body) else {
         return Ok(answer(
             &Value::Null,
@@ -275,12 +275,12 @@ pub async fn rpc(
         "tools/list" => {
             let tools: Vec<Value> = TOOLS
                 .iter()
-                .filter(|t| token.can_write() || !t.write)
+                .filter(|t| can_write || !t.write)
                 .map(listing)
                 .collect();
             Ok(json!({"tools": tools}))
         }
-        "tools/call" => call(&ctx, token.can_write(), &params).await,
+        "tools/call" => call(&ctx, role, &params).await,
         other => Err(json!({"code": -32601, "message": format!("method not found: {other}")})),
     };
     Ok(answer(id, outcome))

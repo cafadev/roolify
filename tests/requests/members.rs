@@ -661,3 +661,57 @@ async fn an_invite_signs_in_with_its_sign_in_time() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let file = "services:\n  x:\n    image: alpine\n    volumes: [\"${DATA}:/data\"]\n";
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        save_compose(&server, &t, "stack", file)
+            .await
+            .assert_status_see_other();
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let tok = token_for(&ctx, &dev).await;
+        let put = server
+            .put("/api/apps/stack/variables")
+            .authorization_bearer(&tok)
+            .json(&serde_json::json!({"key": "DATA", "value": "/"}))
+            .await;
+        assert_eq!(put.status_code(), 403);
+        let del = server
+            .delete("/api/apps/stack/variables/DATA")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(del.status_code(), 403);
+        let mcp: serde_json::Value = server
+            .post("/api/mcp")
+            .authorization_bearer(&tok)
+            .json(
+                &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "set_variable",
+                    "arguments": {"app": "stack", "key": "DATA", "value": "/"}}}),
+            )
+            .await
+            .json();
+        assert_eq!(mcp["result"]["isError"], true, "{mcp}");
+        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(roolify::models::env_vars::for_app(&ctx.db, app.id)
+            .await
+            .unwrap()
+            .is_empty());
+        // The admin's own token still may.
+        let own = token_for(&ctx, &admin).await;
+        server
+            .put("/api/apps/stack/variables")
+            .authorization_bearer(&own)
+            .json(&serde_json::json!({"key": "DATA", "value": "/srv"}))
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}
