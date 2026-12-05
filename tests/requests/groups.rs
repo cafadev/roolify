@@ -711,7 +711,10 @@ async fn a_job_that_ran_reads_as_idle_and_names_the_image_it_runs() {
         assert!(page.contains("last run succeeded"), "{page}");
         assert!(!page.contains("status status-up\">Up<"), "{page}");
         // It runs shop's image, so it names shop instead of an empty image.
-        let image_of = format!("Image of <a href=\"/apps/shop\">shop</a> · <code>{}</code>", shop.image);
+        let image_of = format!(
+            "Image of <a href=\"/apps/shop\">shop</a> · <code>{}</code>",
+            shop.image
+        );
         assert!(page.contains(&image_of), "{page}");
         let group = server.get("/groups/shop").await.text();
         assert!(group.contains("last run succeeded"), "{group}");

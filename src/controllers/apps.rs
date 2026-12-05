@@ -468,8 +468,9 @@ pub async fn overview(
     // A component that runs another's image has none of its own to show.
     if let Some(id) = app.image_from {
         let source = apps::Entity::find_by_id(id).one(&ctx.db).await?;
-        data["image_source"] =
-            serde_json::json!(source.map(|s| serde_json::json!({"slug": s.slug, "image": s.image})));
+        data["image_source"] = serde_json::json!(
+            source.map(|s| serde_json::json!({"slug": s.slug, "image": s.image}))
+        );
     }
     format::render().view(v, "apps/show.html", data)
 }
