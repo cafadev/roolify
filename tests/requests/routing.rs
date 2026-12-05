@@ -402,3 +402,62 @@ async fn a_key_pasted_into_the_certificate_field_is_never_stored() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_api_runs_the_same_redirect_checks_as_the_form() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        live_shop(&ctx).await;
+        let mut a: apps::ActiveModel = shop(&ctx).await.into();
+        a.domain_redirect = Set(Some("www_to_apex".into()));
+        a.update(&ctx.db).await.unwrap();
+        for (slug, domain) in [("blog", Some("www.blog.example.com")), ("news", None)] {
+            apps::ActiveModel {
+                slug: Set(slug.into()),
+                image: Set("img".into()),
+                port: Set(80),
+                domain: Set(domain.map(String::from)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        let owner = roolify::models::users::Model::create_admin_with_password(
+            &ctx.db,
+            &roolify::models::users::RegisterParams {
+                email: "ops@example.com".into(),
+                password: "correct-horse-battery".into(),
+                name: "admin".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let (_, tok) = roolify::models::api_tokens::issue(&ctx.db, "ci", "admin", owner.id)
+            .await
+            .unwrap();
+        let put = |slug: &'static str, domain: &'static str| {
+            server
+                .put(&format!("/api/apps/{slug}/domain"))
+                .authorization_bearer(&tok)
+                .json(&json!({ "domain": domain }))
+        };
+
+        // shop's www name redirects to shop: no one else takes it.
+        let res = put("news", "www.shop.example.com").await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        // shop's www name would become blog's domain.
+        let res = put("shop", "blog.example.com").await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        assert!(res
+            .text()
+            .contains("Its redirect needs www.blog.example.com, already used by blog."));
+        assert_eq!(shop(&ctx).await.domain.as_deref(), Some("shop.example.com"));
+
+        // The mirrored mode fits: the redirect follows the domain.
+        put("shop", "www.shop.example.com").await.assert_status_ok();
+        let row = shop(&ctx).await;
+        assert_eq!(row.domain_redirect.as_deref(), Some("apex_to_www"));
+    })
+    .await;
+}

@@ -821,7 +821,8 @@ pub fn validate_slug(slug: &str) -> Result<(), FieldError> {
 }
 
 /// Why component `editing` cannot take `domain`: not a domain, the panel's
-/// own, or another component's. `None` when it can.
+/// own, another component's, or the name another component's redirect
+/// answers on. `None` when it can.
 ///
 /// # Errors
 /// Database failure.
@@ -837,12 +838,17 @@ pub async fn domain_refused(
     if panel_domain == Some(domain) {
         return Ok(Some(format!("{domain} is the panel's domain.")));
     }
-    Ok(Entity::find()
+    if let Some(other) = Entity::find()
         .filter(Column::Domain.eq(domain))
         .one(db)
         .await?
         .filter(|o| Some(o.id) != editing)
-        .map(|other| format!("{domain} is already used by {}.", other.slug)))
+    {
+        return Ok(Some(format!("{domain} is already used by {}.", other.slug)));
+    }
+    Ok(crate::routing::alias_owner(db, domain, editing)
+        .await?
+        .map(|slug| format!("{domain} redirects to {slug}.")))
 }
 
 /// # Errors
