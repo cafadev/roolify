@@ -84,6 +84,10 @@ Set these variables to skip the questions or change the source:
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
+- **Two-factor login.** Any member turns it on in Settings > Security with
+  an authenticator app (TOTP) and gets 10 one-time recovery codes. Login
+  then asks for a code after the password. An admin can reset a member's
+  2FA; they set it up again at their next sign-in.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
