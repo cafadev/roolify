@@ -44,6 +44,8 @@ struct State {
     tty_first_line: Option<String>,
     /// What each container printed, oldest first.
     logs: BTreeMap<String, Vec<LogLine>>,
+    /// Containers whose log read never ends after handing over its lines.
+    hang_logs: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -99,6 +101,10 @@ impl FakeEngine {
                 stderr: false,
                 text: line.into(),
             });
+    }
+    /// Reading `name`'s logs hands over its lines, then never ends.
+    pub fn hang_logs(&self, name: &str) {
+        self.0.lock().unwrap().hang_logs.push(name.into());
     }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
@@ -272,16 +278,16 @@ impl Engine for FakeEngine {
     }
     async fn start(&self, name: &str) -> Result<()> {
         self.record(format!("start {name}"));
+        self.0.lock().unwrap().exited.retain(|e| e != name);
         Ok(())
     }
-    /// Every container with a `roolify.app` label, its name standing in for the id.
+    /// Every running container with a `roolify.app` label, its name
+    /// standing in for the id.
     async fn running_apps(&self) -> Result<Vec<(String, String)>> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .containers
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
             .iter()
+            .filter(|(n, _)| !s.exited.contains(n))
             .filter_map(|(n, c)| Some((n.clone(), c.labels.get("roolify.app")?.clone())))
             .collect())
     }
@@ -396,20 +402,22 @@ impl Engine for FakeEngine {
         id: &str,
         since: chrono::DateTime<chrono::Utc>,
         max_bytes: usize,
-    ) -> Result<Logs> {
+        into: &mut Logs,
+    ) -> Result<()> {
         self.record(format!("logs {id}"));
-        let lines = self
-            .0
-            .lock()
-            .unwrap()
-            .logs
-            .get(id)
-            .cloned()
-            .unwrap_or_default();
-        let mut logs = Logs::default();
+        let (lines, hang) = {
+            let s = self.0.lock().unwrap();
+            (
+                s.logs.get(id).cloned().unwrap_or_default(),
+                s.hang_logs.iter().any(|h| h == id),
+            )
+        };
         for l in lines {
-            logs.push(l, since, max_bytes);
+            into.push(l, since, max_bytes);
         }
-        Ok(logs)
+        if hang {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
     }
 }

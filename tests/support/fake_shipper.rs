@@ -11,6 +11,7 @@ use roolify::drains::{DrainConfig, Entry, Shipper};
 struct State {
     batches: Vec<(String, Vec<String>)>,
     fail_kind: Option<String>,
+    slow: Option<(String, std::time::Duration)>,
 }
 
 #[derive(Clone, Default)]
@@ -29,6 +30,10 @@ impl FakeShipper {
             .flat_map(|(_, l)| l)
             .collect()
     }
+    /// Drains of `kind` take `d` to answer each post.
+    pub fn slow_kind(&self, kind: &str, d: std::time::Duration) {
+        self.0.lock().unwrap().slow = Some((kind.into(), d));
+    }
     /// Drains of `kind` refuse every post.
     pub fn fail_kind(&self, kind: &str) {
         self.0.lock().unwrap().fail_kind = Some(kind.into());
@@ -38,6 +43,12 @@ impl FakeShipper {
 #[async_trait]
 impl Shipper for FakeShipper {
     async fn ship(&self, c: &DrainConfig, entries: &[Entry]) -> Result<()> {
+        let slow = self.0.lock().unwrap().slow.clone();
+        if let Some((kind, d)) = slow {
+            if kind == c.kind() {
+                tokio::time::sleep(d).await;
+            }
+        }
         let mut s = self.0.lock().unwrap();
         if s.fail_kind.as_deref() == Some(c.kind()) {
             return Err(Error::string("HTTP 403"));

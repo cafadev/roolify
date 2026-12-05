@@ -87,7 +87,15 @@ async fn test(
             text: format!("Test from Roolify: the drain {} works.", d.name),
         },
     };
-    let err = crate::drains::send_one(&ctx.db, &key(&ctx)?, shipper.as_ref(), &d, &[line]).await?;
+    let err = crate::drains::send_one(
+        &ctx.db,
+        &key(&ctx)?,
+        shipper.as_ref(),
+        &d,
+        &[line],
+        crate::drains::TIMEOUT,
+    )
+    .await?;
     let notice = err.map_or_else(
         || format!("Sent a test line to {}.", d.name),
         |e| format!("{} did not take the test line: {e}", d.name),

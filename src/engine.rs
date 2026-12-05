@@ -117,10 +117,23 @@ pub trait Engine: Send + Sync {
     async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty>;
     /// Resize the TTY of a process from `exec_tty`.
     async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()>;
-    /// What container `id` printed after `since`, oldest first, keeping
-    /// at most `max_bytes` of text; lines past that are only counted.
-    async fn logs_since(&self, id: &str, since: DateTime<Utc>, max_bytes: usize) -> Result<Logs>;
+    /// Add what container `id` printed after `since` to `into`, oldest
+    /// first, through [`Logs::push`]. Lines land as they are read, so a
+    /// caller that gives up on a slow read keeps what came so far.
+    async fn logs_since(
+        &self,
+        id: &str,
+        since: DateTime<Utc>,
+        max_bytes: usize,
+        into: &mut Logs,
+    ) -> Result<()>;
 }
+
+/// What one kept line costs beyond its text (the line, its tags, the
+/// vectors holding it), so empty lines count too.
+pub const LINE_COST: usize = 128;
+/// At most this many lines are kept from one read, whatever their size.
+pub const MAX_READ_LINES: usize = 5000;
 
 /// One line a container printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,9 +147,9 @@ pub struct LogLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Logs {
     pub lines: Vec<LogLine>,
-    /// Bytes of text in `lines`.
+    /// What `lines` cost: their text plus [`LINE_COST`] each.
     pub kept_bytes: usize,
-    /// Lines past the size limit, not kept.
+    /// Lines past the limits, not kept.
     pub skipped: usize,
     pub skipped_bytes: usize,
     /// The newest time read, kept or not: where the next read starts.
@@ -144,15 +157,19 @@ pub struct Logs {
 }
 
 impl Logs {
-    /// Keep `line` if it is newer than `since` and fits in `max_bytes`;
-    /// count it otherwise.
+    /// Keep `line` if it is newer than `since` and fits in `max_bytes`
+    /// and [`MAX_READ_LINES`]; once one line does not fit, count the rest.
     pub fn push(&mut self, line: LogLine, since: DateTime<Utc>, max_bytes: usize) {
         if line.at <= since {
             return;
         }
         self.last = Some(self.last.map_or(line.at, |l| l.max(line.at)));
-        if self.skipped == 0 && self.kept_bytes + line.text.len() <= max_bytes {
-            self.kept_bytes += line.text.len();
+        let cost = line.text.len() + LINE_COST;
+        if self.skipped == 0
+            && self.lines.len() < MAX_READ_LINES
+            && self.kept_bytes + cost <= max_bytes
+        {
+            self.kept_bytes += cost;
             self.lines.push(line);
         } else {
             self.skipped += 1;
@@ -613,7 +630,13 @@ impl Engine for DockerEngine {
         self.0.resize_exec(id, opts).await.map_err(message)
     }
 
-    async fn logs_since(&self, id: &str, since: DateTime<Utc>, max_bytes: usize) -> Result<Logs> {
+    async fn logs_since(
+        &self,
+        id: &str,
+        since: DateTime<Utc>,
+        max_bytes: usize,
+        into: &mut Logs,
+    ) -> Result<()> {
         use bollard::container::LogOutput;
         // Docker's `since` is whole seconds; `push` drops what came before.
         let opts = LogsOptionsBuilder::new()
@@ -623,7 +646,6 @@ impl Engine for DockerEngine {
             .since(i32::try_from(since.timestamp()).unwrap_or(i32::MAX))
             .build();
         let mut stream = self.0.logs(id, Some(opts));
-        let mut logs = Logs::default();
         while let Some(chunk) = stream.next().await {
             let (stderr, bytes) = match chunk.map_err(message)? {
                 LogOutput::StdErr { message } => (true, message),
@@ -632,11 +654,11 @@ impl Engine for DockerEngine {
             };
             for raw in String::from_utf8_lossy(&bytes).lines() {
                 if let Some(line) = parse_log_line(raw, stderr) {
-                    logs.push(line, since, max_bytes);
+                    into.push(line, since, max_bytes);
                 }
             }
         }
-        Ok(logs)
+        Ok(())
     }
 }
 

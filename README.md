@@ -154,12 +154,14 @@ Set these variables to skip the questions or change the source:
   HTTP endpoint (URL and an optional `Authorization` header). While one
   exists, every line an App container prints goes to every drain within
   about 10 seconds, as JSON with the time, message, App slug, container and
-  stream (stdout or stderr). The panel reads Docker's logs itself every 5 s;
-  nothing extra runs on the server. Logs are best effort, Docker keeps the
-  originals: a batch a drain refuses is not retried (the drain shows the
-  error), one read keeps at most 1 MiB per container and says how much it
-  skipped past that, and after a panel restart sending starts from then,
-  without replaying. Without a drain, no log line leaves the server. Only
+  stream (stdout or stderr). The panel reads Docker's logs itself every 5 s,
+  four containers at a time; nothing extra runs on the server. Each drain
+  posts from its own queue, so a slow drain only holds up itself. Logs are
+  best effort, Docker keeps the originals: a post a drain refuses is not
+  retried (the drain shows the error), one read keeps at most 1 MiB or 5000
+  lines per container and says how much it skipped past that, a drain that
+  falls behind drops its oldest lines and says how many, and after a panel
+  restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
   containers on the panel host are drained for now, not remote servers.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
   dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
