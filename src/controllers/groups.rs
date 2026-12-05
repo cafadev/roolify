@@ -831,6 +831,7 @@ struct PreviewsForm {
 async fn set_previews(
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
+    member: Member,
     headers: HeaderMap,
     Form(form): Form<PreviewsForm>,
 ) -> Result<Response> {
@@ -843,9 +844,17 @@ async fn set_previews(
             .into_response());
     }
     let on = matches!(form.previews.as_deref(), Some("on" | "true" | "1"));
+    // A preview runs an admin's Compose file a second time, host binds and
+    // all: only an admin turns that on.
+    if on && groups::admin_only(&ctx.db, g.id).await? {
+        if let Err(r) = member.require(crate::models::users::Role::Admin) {
+            return Ok(r);
+        }
+    }
     // Saved first: a pull request event meanwhile finds previews off.
     let mut row: groups::ActiveModel = g.clone().into();
     row.previews = Set(on);
+    row.previews_admin = Set(on && member.0.role() >= crate::models::users::Role::Admin);
     row.update(&ctx.db).await?;
     if !on {
         for p in preview::of(&ctx.db, g.id).await? {
