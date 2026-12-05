@@ -252,6 +252,12 @@ pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Re
         .get::<Settings>()
         .ok_or_else(|| Error::string("settings missing"))?;
     let domain = Some(domain.trim()).filter(|d| !d.is_empty());
+    if domain.is_some() && before.role() != crate::models::apps::Role::Public {
+        return Ok(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "only a public component takes a domain",
+        ));
+    }
     if let Some(d) = domain {
         let refused = crate::models::apps::domain_refused(
             &ctx.db,
@@ -282,6 +288,28 @@ pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Re
             "url": crate::proxy::app_url(&after, &settings),
         }}),
     ))
+}
+
+/// A JSON body whose rejection answers `{"error": ...}` like every other
+/// API error, not axum's plain text.
+struct Body<T>(T);
+
+impl<T, S> axum::extract::FromRequest<S> for Body<T>
+where
+    Json<T>: axum::extract::FromRequest<S, Rejection = axum::extract::rejection::JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request(
+        req: axum::extract::Request,
+        state: &S,
+    ) -> std::result::Result<Self, Response> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(Self(v)),
+            Err(r) => Err(send(fail(r.status(), r.body_text()))),
+        }
+    }
 }
 
 async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
@@ -366,7 +394,7 @@ async fn put_variable(
     headers: HeaderMap,
     Path(slug): Path<String>,
     Query(q): Query<ScopeQuery>,
-    Json(v): Json<NewVariable>,
+    Body(v): Body<NewVariable>,
 ) -> Result<Response> {
     if let Err(r) = authorized(&ctx, &headers, true).await {
         return Ok(r);
@@ -399,7 +427,7 @@ async fn put_domain(
     State(ctx): State<AppContext>,
     headers: HeaderMap,
     Path(slug): Path<String>,
-    Json(d): Json<NewDomain>,
+    Body(d): Body<NewDomain>,
 ) -> Result<Response> {
     if let Err(r) = authorized(&ctx, &headers, true).await {
         return Ok(r);

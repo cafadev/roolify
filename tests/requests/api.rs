@@ -407,6 +407,15 @@ async fn a_script_sets_variables_and_a_domain_and_lists_components() {
             .json(&json!({"domian": "x.example.com"}))
             .await;
         assert_eq!(typo.status_code(), 422, "{}", typo.text());
+        assert!(typo.json::<Value>()["error"].is_string(), "{}", typo.text());
+        let garbled = server
+            .put("/api/apps/blog/variables")
+            .authorization_bearer(&tok)
+            .text("{not json")
+            .content_type("application/json")
+            .await;
+        assert_eq!(garbled.status_code(), 400, "{}", garbled.text());
+        assert!(garbled.json::<Value>()["error"].is_string());
         let domain_now = || async {
             apps::Entity::find_by_id(app.id)
                 .one(&ctx.db)
@@ -423,6 +432,30 @@ async fn a_script_sets_variables_and_a_domain_and_lists_components() {
             .await
             .assert_status_ok();
         assert_eq!(domain_now().await, None);
+
+        // Only a public component takes a domain: nothing routes the others.
+        apps::ActiveModel {
+            slug: Set("blog-db".into()),
+            name: Set(Some("db".into())),
+            image: Set("postgres:16".into()),
+            port: Set(5432),
+            role: Set("internal".into()),
+            group_id: Set(app.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let internal = server
+            .put("/api/apps/blog-db/domain")
+            .authorization_bearer(&tok)
+            .json(&json!({"domain": "db.example.com"}))
+            .await;
+        assert_eq!(internal.status_code(), 422);
+        assert_eq!(
+            internal.json::<Value>()["error"],
+            "only a public component takes a domain"
+        );
 
         // Components, all or one App's.
         let c = server
