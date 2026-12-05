@@ -605,7 +605,7 @@ impl AppForm {
 }
 
 /// The routing options follow a domain change. The uploaded certificate
-/// was for the old name, so it goes. The redirect's other name moves with
+/// stays only if it names the new domain (and its other name). The redirect's other name moves with
 /// the domain and must still be free; a mode the new domain does not fit
 /// flips to the mirrored one when that name is free, else turns off.
 /// Whoever changes a domain (the app form, the API) must call this.
@@ -620,36 +620,50 @@ pub async fn follow_domain(
     row: &mut ActiveModel,
     errors: &mut FormErrors,
 ) -> Result<(), DbErr> {
-    use crate::routing::{alias, alias_refused, APEX_TO_WWW, WWW_TO_APEX};
+    use crate::routing::{alias, alias_refused, uncovered, APEX_TO_WWW, WWW_TO_APEX};
     use sea_orm::ActiveValue::Set;
     if domain == app.domain.as_deref() {
         return Ok(());
     }
-    row.tls_cert = Set(None);
-    row.tls_key = Set(None);
-    row.tls_not_after = Set(None);
-    let (Some(domain), Some(mode)) = (domain, app.domain_redirect.as_deref()) else {
-        row.domain_redirect = Set(None);
-        return Ok(());
-    };
-    if let Some(other) = alias(domain, Some(mode)) {
-        if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id)).await? {
-            errors.insert("domain", format!("Its redirect needs {other}, {why}."));
+    let mode = match (domain, app.domain_redirect.as_deref()) {
+        (Some(d), Some(mode)) => {
+            if let Some(other) = alias(d, Some(mode)) {
+                if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id)).await? {
+                    errors.insert("domain", format!("Its redirect needs {other}, {why}."));
+                }
+                Some(mode)
+            } else {
+                let mirrored = if mode == WWW_TO_APEX {
+                    APEX_TO_WWW
+                } else {
+                    WWW_TO_APEX
+                };
+                let free = match alias(d, Some(mirrored)) {
+                    Some(other) => alias_refused(db, &other, panel_domain, Some(app.id))
+                        .await?
+                        .is_none(),
+                    None => false,
+                };
+                free.then_some(mirrored)
+            }
         }
-        return Ok(());
+        _ => None,
+    };
+    row.domain_redirect = Set(mode.map(String::from));
+    // The certificate stays only if it names the new domain and its other name.
+    let keep = match (domain, &app.tls_cert) {
+        (Some(d), Some(cert)) => {
+            let other = alias(d, mode);
+            let hosts: Vec<&str> = std::iter::once(d).chain(other.as_deref()).collect();
+            uncovered(cert, &hosts).is_none()
+        }
+        _ => false,
+    };
+    if !keep {
+        row.tls_cert = Set(None);
+        row.tls_key = Set(None);
+        row.tls_not_after = Set(None);
     }
-    let mirrored = if mode == WWW_TO_APEX {
-        APEX_TO_WWW
-    } else {
-        WWW_TO_APEX
-    };
-    let free = match alias(domain, Some(mirrored)) {
-        Some(other) => alias_refused(db, &other, panel_domain, Some(app.id))
-            .await?
-            .is_none(),
-        None => false,
-    };
-    row.domain_redirect = Set(free.then(|| mirrored.to_string()));
     Ok(())
 }
 

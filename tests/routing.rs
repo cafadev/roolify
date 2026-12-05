@@ -68,3 +68,35 @@ fn garbage_is_refused() {
     let cut = CERT.replace("-----END CERTIFICATE-----", "");
     assert!(check_certificate(&cut[..cut.len() / 2], KEY, 0).is_err());
 }
+
+#[test]
+fn a_certificate_names_its_hosts() {
+    use roolify::routing::{cert_names, uncovered};
+    assert_eq!(
+        cert_names(CERT),
+        ["shop.example.com", "www.shop.example.com"]
+    );
+    // No SAN: the CN names it.
+    let cn_only = include_str!("support/tls/cn-only-cert.pem");
+    assert_eq!(cert_names(cn_only), ["shop.example.com"]);
+    assert_eq!(
+        uncovered(cn_only, &["shop.example.com", "www.shop.example.com"]).as_deref(),
+        Some("www.shop.example.com")
+    );
+    let other = include_str!("support/tls/other-cert.pem");
+    assert_eq!(
+        uncovered(other, &["shop.example.com"]).as_deref(),
+        Some("shop.example.com")
+    );
+    assert_eq!(
+        uncovered(CERT, &["SHOP.example.com", "www.shop.example.com"]),
+        None
+    );
+    // A wildcard covers one label, no more and no less.
+    let wild = include_str!("support/tls/wildcard-cert.pem");
+    assert_eq!(uncovered(wild, &["a.example.com"]), None);
+    assert!(uncovered(wild, &["example.com"]).is_some());
+    assert!(uncovered(wild, &["a.b.example.com"]).is_some());
+    // Garbage names nothing and never panics.
+    assert!(cert_names("nope").is_empty());
+}

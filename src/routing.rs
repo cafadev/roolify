@@ -161,19 +161,29 @@ fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     Some((tag, b.get(start..end)?, b.get(end..)?))
 }
 
-/// A certificate's notAfter, in Unix seconds (RFC 5280, 4.1).
-fn not_after(der: &[u8]) -> Option<i64> {
+/// A DER element's tag and content.
+type Element<'a> = (u8, &'a [u8]);
+
+/// The elements of a certificate's tbsCertificate, in order (RFC 5280,
+/// 4.1), and how many come before serialNumber (the optional version).
+fn tbs(der: &[u8]) -> Option<(Vec<Element<'_>>, usize)> {
     let (_, cert, _) = tlv(der)?;
-    let (_, mut tbs, _) = tlv(cert)?;
-    // version [0], explicit and optional
-    if tbs.first() == Some(&0xa0) {
-        tbs = tlv(tbs)?.2;
+    let (_, mut rest, _) = tlv(cert)?;
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let (tag, content, next) = tlv(rest)?;
+        out.push((tag, content));
+        rest = next;
     }
-    // serialNumber, signature, issuer
-    for _ in 0..3 {
-        tbs = tlv(tbs)?.2;
-    }
-    let (_, validity, _) = tlv(tbs)?;
+    let skip = usize::from(out.first()?.0 == 0xa0);
+    Some((out, skip))
+}
+
+/// A certificate's notAfter, in Unix seconds.
+fn not_after(der: &[u8]) -> Option<i64> {
+    let (fields, skip) = tbs(der)?;
+    // serialNumber, signature, issuer, validity
+    let validity = fields.get(skip + 3)?.1;
     let (_, _, rest) = tlv(validity)?;
     let (tag, time, _) = tlv(rest)?;
     let format = match tag {
@@ -185,6 +195,89 @@ fn not_after(der: &[u8]) -> Option<i64> {
     chrono::NaiveDateTime::parse_from_str(time, format)
         .ok()
         .map(|t| t.and_utc().timestamp())
+}
+
+/// The DNS names a certificate is for: its SAN dNSNames, or its subject's
+/// CN when it has none. Lowercase.
+fn names(der: &[u8]) -> Option<Vec<String>> {
+    const SAN: [u8; 3] = [0x55, 0x1d, 0x11];
+    const CN: [u8; 3] = [0x55, 0x04, 0x03];
+    let (fields, skip) = tbs(der)?;
+    let text = |v: &[u8]| String::from_utf8_lossy(v).to_ascii_lowercase();
+    let mut out = Vec::new();
+    // extensions [3], after subjectPublicKeyInfo
+    if let Some((_, ext)) = fields.iter().skip(skip + 6).find(|(t, _)| *t == 0xa3) {
+        let (_, mut exts, _) = tlv(ext)?;
+        while !exts.is_empty() {
+            let (_, e, next) = tlv(exts)?;
+            exts = next;
+            let (_, oid, mut rest) = tlv(e)?;
+            if oid != SAN {
+                continue;
+            }
+            let (mut tag, mut value, after) = tlv(rest)?;
+            // critical BOOLEAN, optional
+            if tag == 0x01 {
+                rest = after;
+                (tag, value, _) = tlv(rest)?;
+            }
+            if tag != 0x04 {
+                return None;
+            }
+            let (_, mut general, _) = tlv(value)?;
+            while !general.is_empty() {
+                let (t, v, next) = tlv(general)?;
+                general = next;
+                // dNSName [2], implicit IA5String
+                if t == 0x82 {
+                    out.push(text(v));
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        let mut rdns = fields.get(skip + 4)?.1;
+        while !rdns.is_empty() {
+            let (_, set, next) = tlv(rdns)?;
+            rdns = next;
+            let (_, atv, _) = tlv(set)?;
+            let (_, oid, rest) = tlv(atv)?;
+            if oid == CN {
+                out.push(text(tlv(rest)?.1));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The names the first certificate of a PEM chain is for; none if it does
+/// not parse.
+#[must_use]
+pub fn cert_names(cert_pem: &str) -> Vec<String> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+        .next()
+        .and_then(Result::ok)
+        .and_then(|c| names(&c))
+        .unwrap_or_default()
+}
+
+/// The first of `hosts` the certificate does not name. A wildcard names
+/// exactly one label: `*.example.com` names `a.example.com` only.
+#[must_use]
+pub fn uncovered(cert_pem: &str, hosts: &[&str]) -> Option<String> {
+    let names = cert_names(cert_pem);
+    let covers = |name: &str, host: &str| {
+        name == host
+            || name.strip_prefix("*.").is_some_and(|base| {
+                host.split_once('.')
+                    .is_some_and(|(label, rest)| !label.is_empty() && rest == base)
+            })
+    };
+    hosts
+        .iter()
+        .map(|h| h.to_ascii_lowercase())
+        .find(|h| !names.iter().any(|n| covers(n, h)))
 }
 
 /// The routing card as typed. Empty fields keep or turn off, see `check`.
@@ -305,6 +398,12 @@ impl RoutingForm {
                 }
                 Some(pem) => match check_certificate(&cert, &pem, now) {
                     Ok((not_after, chain)) => {
+                        let other = domain.and_then(|d| alias(d, redirect));
+                        let hosts: Vec<&str> = domain.into_iter().chain(other.as_deref()).collect();
+                        if let Some(h) = uncovered(&chain, &hosts) {
+                            errors
+                                .insert("tls_cert", format!("The certificate does not name {h}."));
+                        }
                         row.tls_key = Set(Some(key.seal(&pem)));
                         row.tls_cert = Set(Some(chain));
                         row.tls_not_after = Set(Some(not_after));

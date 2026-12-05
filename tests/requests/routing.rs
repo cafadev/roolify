@@ -212,6 +212,38 @@ async fn an_uploaded_certificate_is_checked_sealed_and_loaded() {
             .contains("The private key does not match the certificate."));
         assert_eq!(shop(&ctx).await.tls_cert, None);
 
+        // A certificate for another name is refused.
+        let res = server
+            .post("/apps/shop/routing")
+            .form(&form(
+                &t,
+                &[
+                    ("tls_cert", include_str!("../support/tls/other-cert.pem")),
+                    ("tls_key", OTHER_KEY),
+                ],
+            ))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("The certificate does not name shop.example.com."));
+        // It must name the redirect's other name too.
+        let res = server
+            .post("/apps/shop/routing")
+            .form(&form(
+                &t,
+                &[
+                    ("redirect", "www_to_apex"),
+                    ("tls_cert", include_str!("../support/tls/cn-only-cert.pem")),
+                    ("tls_key", OTHER_KEY),
+                ],
+            ))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("The certificate does not name www.shop.example.com."));
+
         server
             .post("/apps/shop/routing")
             .form(&form(&t, &[("tls_cert", CERT), ("tls_key", KEY)]))
@@ -299,7 +331,6 @@ async fn a_domain_change_keeps_the_redirect_off_other_apps() {
         assert_eq!(shop(&ctx).await.domain.as_deref(), Some("shop.example.com"));
 
         // The mirrored mode fits the new domain: the redirect flips and says so.
-        // The certificate was for the old name: it goes, and its alert with it.
         let res = server
             .post("/apps/shop/settings")
             .form(&form(&t, &edit("www.shop.example.com")))
@@ -310,13 +341,11 @@ async fn a_domain_change_keeps_the_redirect_off_other_apps() {
             page.contains("The redirect now sends shop.example.com to www.shop.example.com."),
             "{page}"
         );
-        assert!(page.contains("The uploaded certificate was removed with the old domain."));
+        // The certificate names both: it stays.
+        assert!(!page.contains("The uploaded certificate was removed"));
         let row = shop(&ctx).await;
         assert_eq!(row.domain_redirect.as_deref(), Some("apex_to_www"));
-        assert_eq!(
-            (row.tls_cert, row.tls_key, row.tls_not_after),
-            (None, None, None)
-        );
+        assert!(row.tls_cert.is_some() && row.tls_key.is_some());
         assert_eq!(
             route(&proxy, "shop.example.com")["handle"][0]["headers"]["Location"],
             json!(["https://www.shop.example.com{http.request.uri}"])
@@ -328,10 +357,16 @@ async fn a_domain_change_keeps_the_redirect_off_other_apps() {
             .form(&form(&t, &edit("blog.example.com")))
             .await;
         res.assert_status_ok();
-        assert!(res
-            .text()
-            .contains("The redirect is off: it no longer fits blog.example.com."));
-        assert_eq!(shop(&ctx).await.domain_redirect, None);
+        let page = res.text();
+        assert!(page.contains("The redirect is off: it no longer fits blog.example.com."));
+        // A name the certificate does not cover: it goes, and its alert with it.
+        assert!(page.contains("The uploaded certificate was removed with the old domain."));
+        let row = shop(&ctx).await;
+        assert_eq!(row.domain_redirect, None);
+        assert_eq!(
+            (row.tls_cert, row.tls_key, row.tls_not_after),
+            (None, None, None)
+        );
         assert_eq!(
             route(&proxy, "www.blog.example.com")["handle"][0]["handler"],
             Value::Null
