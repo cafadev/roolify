@@ -704,6 +704,51 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
             .await
             .unwrap()
             .is_empty());
+
+        // App variables reach the file too: ?app=true, MCP "shared" and a
+        // bare App slug all go through the same rule.
+        let mut g: roolify::models::_entities::app_groups::ActiveModel =
+            roolify::models::_entities::app_groups::Entity::find_by_id(app.group_id.unwrap())
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        g.slug = Set("stackapp".into());
+        g.update(&ctx.db).await.unwrap();
+        for path in [
+            "/api/apps/stack/variables?app=true",
+            "/api/apps/stackapp/variables",
+        ] {
+            let put = server
+                .put(path)
+                .authorization_bearer(&tok)
+                .json(&serde_json::json!({"key": "DATA", "value": "/"}))
+                .await;
+            assert_eq!(put.status_code(), 403, "{path}");
+        }
+        for path in [
+            "/api/apps/stack/variables/DATA?app=true",
+            "/api/apps/stackapp/variables/DATA",
+        ] {
+            let del = server.delete(path).authorization_bearer(&tok).await;
+            assert_eq!(del.status_code(), 403, "{path}");
+        }
+        let shared: serde_json::Value = server
+            .post("/api/mcp")
+            .authorization_bearer(&tok)
+            .json(
+                &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "set_variable", "arguments":
+                    {"app": "stack", "shared": true, "key": "DATA", "value": "/"}}}),
+            )
+            .await
+            .json();
+        assert_eq!(shared["result"]["isError"], true, "{shared}");
+        assert!(roolify::models::groups::env(&ctx.db, app.group_id.unwrap())
+            .await
+            .unwrap()
+            .is_empty());
         // The admin's own token still may.
         let own = token_for(&ctx, &admin).await;
         server
