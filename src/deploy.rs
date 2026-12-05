@@ -274,7 +274,7 @@ async fn new_row<C: ConnectionTrait>(
     if git {
         // The tag names the deployment, so each build is its own image.
         let mut row: deployments::ActiveModel = d.into();
-        row.image = Set(format!("roolify/{}:{}", app.slug, row.id.as_ref()));
+        row.image = Set(app.build_tag(*row.id.as_ref()));
         d = row.update(db).await?;
     }
     Ok(d)
@@ -1591,12 +1591,56 @@ async fn build(
         &format!("build {} from {sha}", d.image),
     )
     .await?;
-    let builder = deps.builder.clone();
+    let Some(server_id) = app.build_server_id else {
+        let builder = deps.builder.clone();
+        return streamed(deps, id, |on| {
+            let (image, slug) = (d.image.clone(), app.slug.clone());
+            async move { builder.build(&work, &image, &slug, &*on).await }
+        })
+        .await;
+    };
+    // On a build server: build there, push to the registry, and the
+    // server the component runs on pulls it like any image.
+    let server = crate::models::servers::Entity::find_by_id(server_id)
+        .one(&deps.db)
+        .await?
+        .ok_or_else(|| Error::string("the build server is gone"))?;
+    let login = crate::registry::login_for(&deps.db, &deps.key, &d.image)
+        .await?
+        .ok_or_else(|| {
+            Error::string(&format!(
+                "no login for {}: save one in Settings > Registries",
+                crate::registry::host_of(&d.image)
+            ))
+        })?;
+    log(deps, id, &format!("on build server {}", server.name)).await?;
+    let builder = crate::servers::remote(deps, &server)
+        .await
+        .map_err(|e| {
+            Error::string(&format!(
+                "could not reach build server {}: {e}",
+                server.name
+            ))
+        })?
+        .builder;
+    let remote = builder.clone();
     streamed(deps, id, |on| {
         let (image, slug) = (d.image.clone(), app.slug.clone());
-        async move { builder.build(&work, &image, &slug, &*on).await }
+        async move { remote.build(&work, &image, &slug, &*on).await }
     })
-    .await
+    .await?;
+    log(
+        deps,
+        id,
+        &format!("==> push {} as {}", d.image, login.username),
+    )
+    .await?;
+    streamed(deps, id, |on| {
+        let image = d.image.clone();
+        async move { builder.push(&image, &login, &*on).await }
+    })
+    .await?;
+    pull(deps, d, at).await
 }
 
 /// Keep the newest built images, so a rollback needs no rebuild; drop the
@@ -1630,7 +1674,7 @@ async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result
             }
         }
     }
-    match deps.builder.prune(&app.slug, &keep).await {
+    match deps.builder.prune(&app.image_prefix(), &keep).await {
         Ok(removed) => {
             for r in removed {
                 log(deps, id, &format!("removed image {r}")).await?;

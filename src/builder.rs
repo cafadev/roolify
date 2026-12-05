@@ -10,6 +10,8 @@ use tokio::{
     process::Command,
 };
 
+use crate::registry::Login;
+
 /// Railpack's `BuildKit` frontend, pinned with the railpack binary.
 pub const RAILPACK_FRONTEND: &str = "ghcr.io/railwayapp/railpack-frontend:v0.43.0";
 
@@ -55,7 +57,14 @@ async fn trim_cache(cli: &CliBuilder, builder: Option<&str>) {
         Some(b) => cmd.args(["buildx", "prune", "--builder", b, "-f"]),
         None => cmd.args(["builder", "prune", "-f"]),
     };
-    cmd.args(cache_trim_args(docker_free()));
+    // ponytail: another server's free disk is unknown here, so it keeps the
+    // 2 GB cap; read it over SSH if a small build server fills up.
+    let free = if cli.docker_host.is_some() {
+        u64::MAX
+    } else {
+        docker_free()
+    };
+    cmd.args(cache_trim_args(free));
     let _ = run(&mut cmd, &quiet).await;
 }
 
@@ -80,8 +89,12 @@ pub trait Builder: Send + Sync {
     ) -> Result<String>;
     /// Build `work/src` into the image `tag`, labelled with the app.
     async fn build(&self, work: &Path, tag: &str, slug: &str, on_line: OnLine<'_>) -> Result<()>;
-    /// Remove the app's built images except `keep`. Builds trim their cache.
-    async fn prune(&self, slug: &str, keep: &[String]) -> Result<Vec<String>>;
+    /// Push `tag` to its registry with `login`, then remove it from this
+    /// Docker: the server that runs it pulls it from the registry.
+    async fn push(&self, tag: &str, login: &Login, on_line: OnLine<'_>) -> Result<()>;
+    /// Remove the images whose `repository:tag` starts with `prefix`, except
+    /// `keep`. Builds trim their cache.
+    async fn prune(&self, prefix: &str, keep: &[String]) -> Result<Vec<String>>;
 }
 
 /// Run `cmd`, sending each output line to `on_line`. Fails with the last
@@ -96,14 +109,30 @@ pub async fn run_cmd(cmd: &mut Command, on_line: OnLine<'_>) -> Result<Vec<Strin
 }
 
 async fn run(cmd: &mut Command, on_line: OnLine<'_>) -> Result<Vec<String>> {
+    run_with(cmd, None, on_line).await
+}
+
+/// `run`, writing `input` to the command's standard input first.
+async fn run_with(
+    cmd: &mut Command,
+    input: Option<&str>,
+    on_line: OnLine<'_>,
+) -> Result<Vec<String>> {
     let shown = format!("{:?}", cmd.as_std().get_program());
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| Error::string(&format!("could not run {shown}: {e}")))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        tokio::io::AsyncWriteExt::write_all(&mut stdin, input.as_bytes()).await?;
+    }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let a = tokio::spawn(pump(child.stdout.take(), tx.clone()));
     let b = tokio::spawn(pump(child.stderr.take(), tx));
@@ -365,13 +394,49 @@ impl Builder for CliBuilder {
         built.map(|_| ())
     }
 
-    async fn prune(&self, slug: &str, keep: &[String]) -> Result<Vec<String>> {
+    async fn push(&self, tag: &str, login: &Login, on_line: OnLine<'_>) -> Result<()> {
+        // The login lives in a throwaway config on the panel: the Docker
+        // that built the image never stores the password.
+        let config = std::env::temp_dir().join(format!("roolify-push-{}", uuid::Uuid::new_v4()));
+        tokio::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&config)
+            .await?;
+        let pushed = async {
+            run_with(
+                self.docker()
+                    .arg("--config")
+                    .arg(&config)
+                    .args(["login", "--username", &login.username, "--password-stdin"])
+                    .arg(login.server_address()),
+                Some(&login.password),
+                on_line,
+            )
+            .await?;
+            run(
+                self.docker()
+                    .arg("--config")
+                    .arg(&config)
+                    .args(["push", tag]),
+                on_line,
+            )
+            .await
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&config).await;
+        let _ = run(self.docker().args(["image", "rm", tag]), &quiet).await;
+        pushed.map(|_| ())
+    }
+
+    async fn prune(&self, prefix: &str, keep: &[String]) -> Result<Vec<String>> {
+        // `repository:tag-prefix`; the repository may hold a registry port.
+        let repo = prefix.rsplit_once(':').map_or(prefix, |(r, _)| r);
         let images = run(
             self.docker().args([
                 "image",
                 "ls",
                 // By name, not label: Railpack's frontend drops --label.
-                &format!("roolify/{slug}"),
+                repo,
                 "--format",
                 "{{.Repository}}:{{.Tag}}",
             ]),
@@ -379,7 +444,10 @@ impl Builder for CliBuilder {
         )
         .await?;
         let mut removed = Vec::new();
-        for image in images.into_iter().filter(|i| !keep.contains(i)) {
+        for image in images
+            .into_iter()
+            .filter(|i| i.starts_with(prefix) && !keep.contains(i))
+        {
             if run(self.docker().args(["image", "rm", &image]), &quiet)
                 .await
                 .is_ok()
