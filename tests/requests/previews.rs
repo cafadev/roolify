@@ -552,3 +552,63 @@ async fn turning_previews_off_holds_even_when_removal_fails() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_preview_copies_its_apps_environment_compose_file_and_routing_guards() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        let app = web(&ctx, true).await;
+        let staging = roolify::models::environments::create(&ctx.db, app.project_id, "staging")
+            .await
+            .unwrap();
+        let mut g = app_groups::Entity::find_by_id(app.group_id.unwrap())
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        g.environment_id = Set(Some(staging.id));
+        g.update(&ctx.db).await.unwrap();
+        let mut web_row = app.clone().into_active_model();
+        web_row.basic_auth_user = Set(Some("team".into()));
+        web_row.basic_auth_hash = Set(Some("$2b$10$hash".into()));
+        web_row.cpu_limit = Set(Some("0.5".into()));
+        web_row.mem_limit = Set(Some("256m".into()));
+        web_row.update(&ctx.db).await.unwrap();
+        // Saved by an admin, as written: a copy must keep it byte for byte.
+        let compose = "services:\n  cache:\n    image: redis\n    volumes: [\"/srv/cache:/data\"]  # host\n";
+        apps::ActiveModel {
+            slug: Set("web-cache".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            compose: Set(Some(compose.into())),
+            compose_service: Set(Some("cache".into())),
+            group_id: Set(app.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+
+        assert_eq!(hook(&server, pr("opened", 5), "s3cret").await.0, 202);
+        let p = group(&ctx, "web-pr-5").await.expect("the preview App");
+        assert_eq!(p.environment_id, Some(staging.id));
+        let copies = apps::Entity::find()
+            .filter(apps::Column::GroupId.eq(p.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        let cache = copies.iter().find(|c| c.kind == "compose").unwrap();
+        assert_eq!(cache.compose.as_deref(), Some(compose));
+        let web = copies.iter().find(|c| c.kind != "compose").unwrap();
+        assert_eq!(web.basic_auth_user.as_deref(), Some("team"));
+        assert_eq!(web.basic_auth_hash.as_deref(), Some("$2b$10$hash"));
+        assert_eq!(
+            (web.cpu_limit.as_deref(), web.mem_limit.as_deref()),
+            (Some("0.5"), Some("256m"))
+        );
+    })
+    .await;
+}

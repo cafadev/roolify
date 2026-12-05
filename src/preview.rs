@@ -259,6 +259,8 @@ async fn copy(
     let txn = ctx.db.begin().await?;
     let preview = groups::ActiveModel {
         project_id: Set(app.project_id),
+        // Beside its App, sharing that environment's variables.
+        environment_id: Set(app.environment_id),
         name: Set(slug.to_string()),
         slug: Set(slug.to_string()),
         preview_of: Set(Some(app.id)),
@@ -310,6 +312,12 @@ async fn copy(
             one_at_a_time: Set(c.one_at_a_time),
             grace_secs: Set(c.grace_secs),
             advanced: Set(c.advanced.clone()),
+            cpu_limit: Set(c.cpu_limit.clone()),
+            mem_limit: Set(c.mem_limit.clone()),
+            // A protected App's preview stays behind the same login. No
+            // schedule: a preview's jobs run with its deploys only.
+            basic_auth_user: Set(c.basic_auth_user.clone()),
+            basic_auth_hash: Set(c.basic_auth_hash.clone()),
             ..Default::default()
         }
         .insert(&txn)
