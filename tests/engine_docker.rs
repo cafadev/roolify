@@ -236,10 +236,11 @@ async fn a_shell_runs_in_a_container_and_answers_on_its_tty() {
         .exec_ok("roolify-t-shell", &["bash", "-c", "exit 0"])
         .await
         .unwrap());
-    let mut tty = roolify::terminal::open_shell(&e, "roolify-t-shell", 80, 24)
+    let mut shell = roolify::terminal::open_shell(&e, "roolify-t-shell", 80, 24)
         .await
         .unwrap()
         .expect("sh");
+    let tty = &mut shell.tty;
     e.resize_tty(&tty.id, 100, 30).await.unwrap();
     tty.input
         .write_all(b"stty size; echo done-$((40+2))\n")
@@ -255,5 +256,15 @@ async fn a_shell_runs_in_a_container_and_answers_on_its_tty() {
         seen.push_str(&String::from_utf8_lossy(&chunk));
     }
     assert!(seen.contains("30 100"), "{seen}");
+    // Hung up, the shell is gone from the container.
+    shell.hang_up(&e).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!e
+        .exec_ok(
+            "roolify-t-shell",
+            &["sh", "-c", "ps -o args | grep -q '^sh$'"]
+        )
+        .await
+        .unwrap());
     e.remove("roolify-t-shell").await.unwrap();
 }

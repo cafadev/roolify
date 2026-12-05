@@ -32,6 +32,8 @@ struct State {
     health: BTreeMap<String, Vec<String>>,
     /// Commands an exec finds; `None` means every command exists.
     commands: Option<Vec<String>>,
+    /// A TTY's process exits right after it starts.
+    tty_exits: bool,
 }
 
 #[derive(Clone, Default)]
@@ -61,6 +63,10 @@ impl FakeEngine {
     /// Only these commands exist inside containers.
     pub fn set_commands(&self, commands: &[&str]) {
         self.0.lock().unwrap().commands = Some(commands.iter().map(|c| (*c).to_string()).collect());
+    }
+    /// Every TTY process exits right after printing its PID.
+    pub fn tty_exits(&self) {
+        self.0.lock().unwrap().tty_exits = true;
     }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
@@ -264,13 +270,22 @@ impl Engine for FakeEngine {
             .as_ref()
             .is_none_or(|c| c.iter().any(|c| c == cmd[0])))
     }
-    /// A TTY that echoes what is typed, like a terminal in cooked mode.
+    /// A TTY that prints PID 42, as the shell wrapper does, then echoes
+    /// what is typed, like a terminal in cooked mode. It holds 4 KB.
     async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty> {
         use futures_util::StreamExt;
         use tokio::io::AsyncReadExt;
         self.record(format!("exec_tty {name} {} {cols}x{rows}", cmd.join(" ")));
         let (typed, echo) = tokio::io::duplex(4096);
-        let output = futures_util::stream::unfold(echo, |mut echo| async move {
+        let pid = futures_util::stream::once(async { Ok(b"42\r\n".to_vec()) });
+        if self.0.lock().unwrap().tty_exits {
+            return Ok(Tty {
+                id: format!("exec-{name}"),
+                output: pid.boxed(),
+                input: Box::pin(typed),
+            });
+        }
+        let echoed = futures_util::stream::unfold(echo, |mut echo| async move {
             let mut buf = vec![0; 1024];
             match echo.read(&mut buf).await {
                 Ok(0) | Err(_) => None,
@@ -279,8 +294,8 @@ impl Engine for FakeEngine {
                     Some((Ok(buf), echo))
                 }
             }
-        })
-        .boxed();
+        });
+        let output = pid.chain(echoed).boxed();
         Ok(Tty {
             id: format!("exec-{name}"),
             output,

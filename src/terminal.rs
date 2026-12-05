@@ -6,7 +6,11 @@ use std::{sync::Arc, time::Duration};
 
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use loco_rs::Result;
-use tokio::{io::AsyncWriteExt, sync::Semaphore, time::Instant};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{mpsc, Semaphore},
+    time::Instant,
+};
 
 use crate::engine::{Engine, Tty};
 
@@ -15,6 +19,13 @@ use crate::engine::{Engine, Tty};
 pub const MAX_SESSIONS: usize = 5;
 /// A terminal nobody typed in for this long is closed.
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
+/// Largest browser message, in bytes: a paste comes as one.
+pub const MAX_MESSAGE: usize = 1 << 20;
+/// Browser messages waiting for the shell to read them; with
+/// [`MAX_MESSAGE`], at most 8 MiB per session.
+const QUEUED: usize = 8;
+/// How long the browser gets to take the closing notice.
+const NOTICE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The shells tried, in order.
 const SHELLS: [&str; 2] = ["bash", "sh"];
 /// How long finding a shell may take before the terminal gives up.
@@ -57,36 +68,127 @@ pub enum End {
     Idle,
 }
 
+/// A shell running in a container on a TTY.
+pub struct Shell {
+    pub tty: Tty,
+    container: String,
+    program: &'static str,
+    /// Its PID inside the container, as the wrapper printed it.
+    pid: Option<u32>,
+}
+
+impl Shell {
+    /// End the shell. With a TTY, Docker does not pass a closed input on to
+    /// the process (moby#9098), so a second exec sends it SIGHUP. The shell
+    /// leads the TTY's session, so the kernel then hangs up the program in
+    /// front too (a running `top`).
+    ///
+    /// ponytail: a job sent to the background with `&` from sh (not bash)
+    /// can outlive the session; kill the TTY's whole session if that shows up.
+    pub async fn hang_up(self, engine: &dyn Engine) {
+        hang_up(engine, &self.container, self.program, self.pid).await;
+    }
+}
+
+async fn hang_up(engine: &dyn Engine, container: &str, program: &str, pid: Option<u32>) {
+    let Some(pid) = pid else {
+        tracing::warn!(
+            container,
+            "terminal shell has no known PID; it may outlive its session"
+        );
+        return;
+    };
+    // `kill` is a builtin of both shells, so the image needs no kill binary.
+    let kill = format!("kill -HUP {pid}");
+    match tokio::time::timeout(
+        PROBE_TIMEOUT,
+        engine.exec_ok(container, &[program, "-c", &kill]),
+    )
+    .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => tracing::warn!(error = %e, container, "terminal shell hang-up failed"),
+        Err(_) => tracing::warn!(container, "terminal shell hang-up timed out"),
+    }
+}
+
+/// The PID the wrapper prints on its first line, and whatever came after it.
+async fn first_line(tty: &mut Tty) -> (Option<u32>, Vec<u8>) {
+    let mut seen = Vec::new();
+    while !seen.contains(&b'\n') {
+        match tty.output.next().await {
+            Some(Ok(chunk)) => seen.extend(chunk),
+            _ => break,
+        }
+    }
+    let Some(end) = seen.iter().position(|b| *b == b'\n') else {
+        return (None, seen);
+    };
+    let pid = std::str::from_utf8(&seen[..end])
+        .ok()
+        .and_then(|l| l.trim().parse().ok());
+    match pid {
+        Some(pid) => (Some(pid), seen.split_off(end + 1)),
+        None => (None, seen),
+    }
+}
+
 /// Start bash, else sh, in the running container `name`. `None` when the
 /// image has neither.
 ///
 /// # Errors
-/// Docker failure, or finding a shell took too long.
+/// Docker failure, or the shell took too long to start.
 pub async fn open_shell(
     engine: &dyn Engine,
     name: &str,
     cols: u16,
     rows: u16,
-) -> Result<Option<Tty>> {
-    for shell in SHELLS {
+) -> Result<Option<Shell>> {
+    let too_long = |_| loco_rs::Error::string("the shell took too long to start");
+    for program in SHELLS {
         let found = tokio::time::timeout(
             PROBE_TIMEOUT,
-            engine.exec_ok(name, &[shell, "-c", "exit 0"]),
+            engine.exec_ok(name, &[program, "-c", "exit 0"]),
         )
         .await
-        .map_err(|_| loco_rs::Error::string("finding a shell took too long"))??;
-        if found {
-            return engine.exec_tty(name, &[shell], cols, rows).await.map(Some);
+        .map_err(too_long)??;
+        if !found {
+            continue;
         }
+        // The wrapper prints the shell's PID, then becomes the shell: same PID.
+        let wrapper = format!("echo $$; exec {program}");
+        let mut tty = engine
+            .exec_tty(name, &[program, "-c", &wrapper], cols, rows)
+            .await?;
+        let (pid, rest) = tokio::time::timeout(PROBE_TIMEOUT, first_line(&mut tty))
+            .await
+            .map_err(too_long)?;
+        if !rest.is_empty() {
+            let output = std::mem::replace(&mut tty.output, futures_util::stream::empty().boxed());
+            tty.output = futures_util::stream::once(async { Ok(rest) })
+                .chain(output)
+                .boxed();
+        }
+        return Ok(Some(Shell {
+            tty,
+            container: name.to_string(),
+            program,
+            pid,
+        }));
     }
     Ok(None)
+}
+
+/// Tell the browser why the session ends, if it still listens.
+async fn notice<O: Sink<Vec<u8>> + Unpin>(output: &mut O, text: String) {
+    let _ = tokio::time::timeout(NOTICE_TIMEOUT, output.send(text.into_bytes())).await;
 }
 
 /// Pass keys to the shell and its output to the browser until the browser
 /// leaves, the shell exits, or nobody types for `idle`.
 pub async fn pump<I, O>(
     engine: &dyn Engine,
-    tty: Tty,
+    shell: Shell,
     mut input: I,
     mut output: O,
     idle: Duration,
@@ -95,22 +197,38 @@ where
     I: Stream<Item = Input> + Unpin,
     O: Sink<Vec<u8>> + Unpin,
 {
-    let Tty {
-        id,
-        output: mut shell_out,
-        input: mut shell_in,
-    } = tty;
+    let Shell {
+        tty:
+            Tty {
+                id,
+                output: mut shell_out,
+                input: mut shell_in,
+            },
+        container,
+        program,
+        pid,
+    } = shell;
+    // The shell's input is written from its own task, so a paste the shell
+    // reads slowly never stops this loop from passing its output on, or
+    // from seeing the page close or the idle time run out.
+    let (keys, mut queued) = mpsc::channel::<Vec<u8>>(QUEUED);
+    let writer = tokio::spawn(async move {
+        while let Some(k) = queued.recv().await {
+            if shell_in.write_all(&k).await.is_err() || shell_in.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut waiting: Option<Vec<u8>> = None;
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
     let end = loop {
         tokio::select! {
-            msg = input.next() => match msg {
+            msg = input.next(), if waiting.is_none() => match msg {
                 None => break End::Closed,
-                Some(Input::Keys(keys)) => {
+                Some(Input::Keys(k)) => {
                     deadline.as_mut().reset(Instant::now() + idle);
-                    if shell_in.write_all(&keys).await.is_err() || shell_in.flush().await.is_err() {
-                        break End::Exited;
-                    }
+                    waiting = Some(k);
                 }
                 Some(Input::Resize { cols, rows }) => {
                     if let Err(e) = engine.resize_tty(&id, cols, rows).await {
@@ -118,27 +236,34 @@ where
                     }
                 }
             },
+            slot = keys.reserve(), if waiting.is_some() => match (slot, waiting.take()) {
+                (Ok(slot), Some(k)) => slot.send(k),
+                // The writer stopped: the shell's input is gone.
+                _ => break End::Exited,
+            },
             chunk = shell_out.next() => match chunk {
                 Some(Ok(bytes)) => {
-                    if output.send(bytes).await.is_err() {
-                        break End::Closed;
+                    // A browser that stopped reading holds the session no
+                    // longer than its idle time.
+                    tokio::select! {
+                        sent = output.send(bytes) => if sent.is_err() { break End::Closed },
+                        () = &mut deadline => break End::Idle,
                     }
                 }
                 Some(Err(_)) | None => {
-                    let _ = output.send(b"\r\n[The shell exited.]\r\n".to_vec()).await;
+                    notice(&mut output, "\r\n[The shell exited.]\r\n".into()).await;
                     break End::Exited;
                 }
             },
             () = &mut deadline => {
-                let notice = format!("\r\n[Closed after {} minutes idle.]\r\n", idle.as_secs() / 60);
-                let _ = output.send(notice.into_bytes()).await;
+                notice(&mut output, format!("\r\n[Closed after {} minutes idle.]\r\n", idle.as_secs() / 60)).await;
                 break End::Idle;
             }
         }
     };
-    // Closing the shell's input ends an interactive shell, as Ctrl-D would.
-    // ponytail: a program that ignores EOF (a running `top`) outlives the
-    // session until it exits; kill the exec's process if that shows up.
-    let _ = shell_in.shutdown().await;
+    writer.abort();
+    if end != End::Exited {
+        hang_up(engine, &container, program, pid).await;
+    }
     end
 }

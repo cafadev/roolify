@@ -187,6 +187,7 @@ async fn socket(
     let (cols, rows) = (open.cols.clamp(1, 500), open.rows.clamp(1, 500));
     Ok(upgrade
         .protocols([PROTOCOL])
+        .max_message_size(terminal::MAX_MESSAGE)
         .on_upgrade(move |ws| async move {
             let _place = place;
             serve(
@@ -216,8 +217,8 @@ async fn serve(
 ) {
     let (sink, stream) = ws.split();
     let mut sink = sink.with(|b: Vec<u8>| ready(Ok::<_, axum::Error>(Message::Binary(b.into()))));
-    let tty = match terminal::open_shell(engine.as_ref(), container, cols, rows).await {
-        Ok(Some(tty)) => tty,
+    let shell = match terminal::open_shell(engine.as_ref(), container, cols, rows).await {
+        Ok(Some(shell)) => shell,
         Ok(None) => {
             let _ = sink.send(b"This image has no shell.\r\n".to_vec()).await;
             return;
@@ -233,11 +234,12 @@ async fn serve(
         Err(e) => {
             // No shell without a record of who opened it.
             tracing::warn!(error = %e, "terminal session not recorded; closing it");
+            shell.hang_up(engine.as_ref()).await;
             return;
         }
     };
     let input = stream.filter_map(|m| ready(m.ok().and_then(input)));
-    let end = terminal::pump(engine.as_ref(), tty, input, &mut sink, terminal::IDLE).await;
+    let end = terminal::pump(engine.as_ref(), shell, input, &mut sink, terminal::IDLE).await;
     tracing::info!(component, user = email, ?end, "terminal session ended");
     if let Err(e) = terminal_sessions::close(&ctx.db, record.id).await {
         tracing::warn!(error = %e, "terminal session end not recorded");
