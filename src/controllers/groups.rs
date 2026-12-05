@@ -225,6 +225,13 @@ async fn clone_app(
     let new_slug = form.slug.trim();
     let env = environments::find(&ctx.db, g.project_id, form.environment.trim()).await?;
     let members = groups::components(&ctx.db, g.id).await?;
+    if me.role() < crate::models::users::Role::Admin
+        && members.iter().any(|c| c.public_port.is_some())
+    {
+        return Ok(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        ));
+    }
     let slugs: Vec<String> = members
         .iter()
         .map(|c| match c.slug.strip_prefix(&g.slug) {

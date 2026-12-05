@@ -116,15 +116,18 @@ async fn in_a_group<C: ConnectionTrait>(
 }
 
 impl Model {
-    /// A Compose file an admin saved as written: its variables can reach
-    /// the file through `${VAR}`, so only an admin may change them.
+    /// Only an admin may change this component's variables (its own, its
+    /// App's, its environment's): a Compose file an admin saved as written,
+    /// whose variables reach the file through `${VAR}`, or a database whose
+    /// public port is open, where a variable can turn its password off.
     #[must_use]
     pub fn admin_only(&self) -> bool {
-        self.kind == "compose"
-            && self
-                .compose
-                .as_deref()
-                .is_some_and(|c| crate::advanced::screen_compose(c).is_err())
+        self.public_port.is_some()
+            || self.kind == "compose"
+                && self
+                    .compose
+                    .as_deref()
+                    .is_some_and(|c| crate::advanced::screen_compose(c).is_err())
     }
 
     #[must_use]

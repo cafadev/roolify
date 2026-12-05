@@ -409,3 +409,123 @@ async fn two_databases_cannot_hold_the_same_public_port() {
     })
     .await;
 }
+
+/// Create an API token with `role` as the signed-in Admin.
+async fn api_token(server: &TestServer, t: &str, role: &str) -> String {
+    let html = server
+        .post("/settings/api/tokens")
+        .form(&[("authenticity_token", t), ("name", role), ("role", role)])
+        .await
+        .text();
+    let start = html.find("rlf_").expect("token shown once");
+    html[start..]
+        .split(['<', '"', ' '])
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// Every way a Developer could change what reaches the database, each
+/// returning its status.
+async fn developer_changes(server: &TestServer, t: &str, token: &str) -> Vec<(&'static str, u16)> {
+    let form = |extra: &[(&'static str, &'static str)]| {
+        let mut f = vec![("authenticity_token", t.to_string())];
+        f.extend(extra.iter().map(|(k, v)| (*k, (*v).to_string())));
+        f
+    };
+    let auth = [("key", "POSTGRES_HOST_AUTH_METHOD"), ("value", "trust")];
+    let mut out = Vec::new();
+    let res = server
+        .post("/apps/db/settings")
+        .form(&form(&[
+            ("image", "bitnami/postgresql:17"),
+            ("port", "5432"),
+        ]))
+        .await;
+    out.push(("image", res.status_code().as_u16()));
+    let res = server
+        .post("/apps/db/settings")
+        .form(&form(&[
+            ("image", "postgres:17-alpine"),
+            ("port", "5432"),
+            ("advanced", "tmpfs: ['/var/lib/postgresql/data']"),
+        ]))
+        .await;
+    out.push(("tmpfs", res.status_code().as_u16()));
+    let res = server
+        .post("/apps/db/volumes")
+        .form(&form(&[("name", "x"), ("mount_path", "/extra")]))
+        .await;
+    out.push(("volume", res.status_code().as_u16()));
+    let res = server.post("/apps/db/env").form(&form(&auth)).await;
+    out.push(("component variable", res.status_code().as_u16()));
+    let res = server.post("/groups/db/env").form(&form(&auth)).await;
+    out.push(("App variable", res.status_code().as_u16()));
+    let res = server
+        .post("/projects/default/environments/production/env")
+        .form(&form(&auth))
+        .await;
+    out.push(("environment variable", res.status_code().as_u16()));
+    let res = server
+        .put("/api/apps/db/variables")
+        .authorization_bearer(token)
+        .json(&serde_json::json!({"key": "POSTGRES_HOST_AUTH_METHOD", "value": "trust"}))
+        .await;
+    out.push(("API variable", res.status_code().as_u16()));
+    out
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_changes_nothing_of_a_database_while_its_port_is_open() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db").await;
+        let token = api_token(&server, &t, "developer").await;
+        open(&server, &t, "db", "15432", true)
+            .await
+            .assert_status_see_other();
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let td = as_member(&mut server, &ctx, &dev).await;
+        for (what, status) in developer_changes(&server, &td, &token).await {
+            assert_eq!(status, 403, "{what}");
+        }
+        let res = server.get("/apps/db/terminal").await;
+        assert_eq!(res.status_code(), 403);
+        assert!(res.text().contains("The public port is open"));
+        for path in ["/apps/db/delete", "/groups/db/clone"] {
+            let res = server
+                .post(path)
+                .form(&[
+                    ("authenticity_token", td.as_str()),
+                    ("slug", "db2"),
+                    ("environment", "production"),
+                ])
+                .await;
+            assert_eq!(res.status_code(), 403, "{path}");
+        }
+        // Reading and deploying stay open.
+        server.get("/apps/db").await.assert_status_ok();
+        let res = server
+            .post("/apps/db/deploy")
+            .form(&[("authenticity_token", td.as_str())])
+            .await;
+        assert_ne!(res.status_code(), 403);
+        assert_eq!(db(&ctx, "db").await.image, "postgres:17-alpine");
+
+        // Closed again, the same changes go through.
+        let admin = roolify::models::users::Model::find_by_email(&ctx.db, "admin@example.com")
+            .await
+            .unwrap();
+        let ta = as_member(&mut server, &ctx, &admin).await;
+        server
+            .post("/apps/db/public-port/close")
+            .form(&[("authenticity_token", ta.as_str())])
+            .await
+            .assert_status_see_other();
+        let td = as_member(&mut server, &ctx, &dev).await;
+        for (what, status) in developer_changes(&server, &td, &token).await {
+            assert!(status < 400, "{what}: {status}");
+        }
+    })
+    .await;
+}

@@ -122,6 +122,11 @@ Set these variables to skip the questions or change the source:
   checks again: a password weakened or a command set later keeps the port
   closed, the deploy log says why, and the old container is removed rather
   than stopped, so a failed deploy cannot start it again with the port.
+  While the port is open, only an Admin can change the database: its
+  settings (image, command, Advanced), volumes, variables (its own, its
+  App's and its environment's, from the panel and the API), terminal,
+  backup restores, delete, move and clone answer a Developer with 403. A
+  Developer can still read it, reveal its password and deploy it.
   Closing stops and removes the database's container first, then redeploys:
   if that deploy fails, the database stays down, never published. Opening
   or closing restarts the database. A database takes no `ports` in its

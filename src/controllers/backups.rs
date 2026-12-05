@@ -274,6 +274,7 @@ async fn restore(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
+    member: super::session::Member,
     headers: HeaderMap,
     Form(form): Form<RestoreForm>,
 ) -> Result<Response> {
@@ -289,6 +290,11 @@ async fn restore(
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if app.public_port.is_some() && member.require(crate::models::users::Role::Admin).is_err() {
+        return Ok(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        ));
+    }
     let notice = if form.confirm.trim() != app.slug {
         Some(format!("Type {} to restore this backup.", app.slug))
     } else {
