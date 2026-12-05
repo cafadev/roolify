@@ -1,12 +1,18 @@
 //! Push webhooks from Git hosts. Public: each request proves itself with
 //! the app's secret, as an HMAC signature (GitHub, Gitea, Forgejo) or as
-//! the secret itself in `X-Gitlab-Token` (GitLab).
+//! the secret itself in `X-Gitlab-Token` (GitLab). The same endpoint
+//! takes pull request events, which open, update and remove previews.
 
 use axum::{body::Bytes, http::HeaderMap, http::StatusCode};
 use loco_rs::{controller::extractor::webhook, prelude::*};
 use serde::Deserialize;
 
-use crate::{deploy, models::apps, secrets::SecretKey};
+use crate::{
+    deploy,
+    models::{apps, groups},
+    preview::{self, Action, Opened, PullRequest},
+    secrets::SecretKey,
+};
 
 #[derive(Deserialize)]
 struct Push {
@@ -68,6 +74,9 @@ async fn push(
     {
         return Ok(answer(StatusCode::OK, serde_json::json!({"ok": "pong"})));
     }
+    if let Some(pr) = preview::parse(&body) {
+        return pull_request(&ctx, &app, pr).await;
+    }
     let Ok(push) = serde_json::from_slice::<Push>(&body) else {
         return Ok(answer(
             StatusCode::BAD_REQUEST,
@@ -99,6 +108,58 @@ async fn push(
         StatusCode::ACCEPTED,
         serde_json::json!({"deployment": id}),
     ))
+}
+
+fn ignored(why: &str) -> Response {
+    answer(StatusCode::ACCEPTED, serde_json::json!({"ignored": why}))
+}
+
+/// Open, deploy again or remove the preview of a pull request of the
+/// App `app` belongs to.
+async fn pull_request(ctx: &AppContext, app: &apps::Model, pr: PullRequest) -> Result<Response> {
+    let Some(action) = pr.action else {
+        return Ok(ignored("not an open, new commits or close"));
+    };
+    let group = match app.group_id {
+        Some(g) => groups::Entity::find_by_id(g).one(&ctx.db).await?,
+        None => None,
+    }
+    .ok_or(Error::NotFound)?;
+    if !group.previews {
+        return Ok(ignored("previews are off"));
+    }
+    if action == Action::Close {
+        let removed = preview::close(ctx, &group, pr.number).await?;
+        return Ok(answer(
+            StatusCode::ACCEPTED,
+            serde_json::json!({"removed": removed}),
+        ));
+    }
+    // A preview runs with the App's variables: never a stranger's code.
+    if pr.fork {
+        return Ok(ignored("pull request from a fork"));
+    }
+    let branch = app.git_branch.as_deref().unwrap_or("main");
+    if pr.base != branch {
+        return Ok(ignored(&format!("not a pull request into {branch}")));
+    }
+    // The branch ends up in git's argv.
+    if pr.head.is_empty() || apps::validate_branch(&pr.head).is_err() {
+        return Ok(answer(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({"error": "not a branch name"}),
+        ));
+    }
+    Ok(match preview::open(ctx, &group, app, &pr).await? {
+        Opened::Deployed { slug, run } => answer(
+            StatusCode::ACCEPTED,
+            serde_json::json!({"preview": slug, "deployment": run}),
+        ),
+        Opened::Waiting { slug } => answer(
+            StatusCode::ACCEPTED,
+            serde_json::json!({"preview": slug, "waiting": format!("{} previews already run", preview::MAX_RUNNING)}),
+        ),
+    })
 }
 
 pub fn routes() -> Routes {

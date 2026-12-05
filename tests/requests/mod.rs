@@ -6,6 +6,7 @@ mod deployments;
 mod fakes;
 mod groups;
 mod ops;
+mod previews;
 mod projects;
 mod registries;
 mod services;

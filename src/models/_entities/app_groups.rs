@@ -15,6 +15,12 @@ pub struct Model {
     pub name: String,
     #[sea_orm(unique)]
     pub slug: String,
+    /// Pull requests open a preview of this App.
+    pub previews: bool,
+    /// Set on a preview: the App it copies.
+    pub preview_of: Option<i64>,
+    /// Set on a preview: its pull request's number.
+    pub preview_number: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

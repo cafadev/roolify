@@ -66,6 +66,15 @@ Set these variables to skip the questions or change the source:
 
 - **Git deploys.** Clone and build with railpack, on push through a webhook
   (GitHub, GitLab, Gitea, Forgejo). Private repos use a per-app deploy key.
+- **Pull request previews.** Off by default; turned on from the App page,
+  each pull request into the branch a Git component deploys runs as a copy
+  of the App at `<app>-pr-<number>` on the sslip.io host, built from the
+  pull request's branch. It gets a copy of the App's variables and empty
+  volumes of its own, deploys again on new commits, and is removed with its
+  containers, volumes and route when the pull request closes or merges. At
+  most 3 run per App; the next one waits for one to close. Pull requests
+  from forks are ignored, since a preview runs with the App's variables.
+  The webhook takes pull request (merge request) events on the same URL.
 - **Image deploys.** Pull and run any Docker image, public or from a
   private registry with a login saved in Settings > Registries.
 - **Apps with components.** Several containers in one App, on the App's

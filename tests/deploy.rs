@@ -1387,3 +1387,69 @@ async fn a_value_with_quotes_keeps_the_command_whole() {
         ])
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_failed_preview_build_logs_why_and_leaves_the_app_alone() {
+    use roolify::{
+        models::groups,
+        preview::{self, Action, Opened, PullRequest},
+    };
+    let (w, builder) = git_world(healthy_port().await).await;
+    let blog = app(&w.ctx, w.app_id).await;
+    let group = groups::Entity::find_by_id(blog.group_id.unwrap())
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let pr = PullRequest {
+        number: 7,
+        action: Some(Action::Open),
+        head: "feature/x".into(),
+        base: "main".into(),
+        fork: false,
+    };
+    let Opened::Deployed { run, .. } = preview::open(&w.ctx, &group, &blog, &pr).await.unwrap()
+    else {
+        panic!("the first preview does not wait");
+    };
+    builder.fail_build("npm ERR! missing script: build");
+    deploy::run_group(&Deps::from_ctx(&w.ctx).unwrap(), run)
+        .await
+        .unwrap();
+
+    let copy = apps::Model::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(builder
+        .calls()
+        .contains(&"clone https://example.com/acme/blog.git feature/x - key=false".to_string()));
+    let d = deployments::Entity::find()
+        .all(&w.ctx.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|d| d.app_id == copy.id)
+        .unwrap();
+    assert_eq!(d.status, "failed");
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(
+        lines.iter().any(|l| l.contains("missing script")),
+        "{lines:?}"
+    );
+    // The App keeps serving its own version, untouched.
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+    assert_eq!(w.engine.names(), ["roolify-blog-1"]);
+    assert!(!w
+        .engine
+        .calls()
+        .iter()
+        .any(|c| c.contains("roolify-blog-1")));
+    assert!(w.proxy.configs().is_empty(), "Caddy was not touched");
+}
