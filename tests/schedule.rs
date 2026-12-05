@@ -75,8 +75,9 @@ fn a_tick_that_overran_catches_up_the_minutes_it_missed() {
         ["02:01", "02:02"]
     );
     assert!(minutes("2026-12-05T02:00:30Z", "2026-12-05T02:00:59Z").is_empty());
-    // A long stall catches up an hour at most.
-    let caught = minutes("2026-12-05T02:00:00Z", "2026-12-05T05:00:00Z");
-    assert_eq!(caught.len(), 60);
-    assert_eq!(caught.last().map(String::as_str), Some("05:00"));
+    // A long stall catches up the last 5 minutes at most.
+    assert_eq!(
+        minutes("2026-12-05T02:00:00Z", "2026-12-05T05:00:00Z"),
+        ["04:56", "04:57", "04:58", "04:59", "05:00"]
+    );
 }

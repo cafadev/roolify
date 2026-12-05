@@ -1598,3 +1598,84 @@ async fn a_run_is_skipped_while_the_job_runs_in_a_deploy() {
         runs[0].error
     );
 }
+
+/// blog's job with a container left from an earlier run.
+async fn job_with_leftover(w: &World) -> apps::Model {
+    let job = scheduled_job(w, Some("0 2 * * *")).await;
+    w.engine.add(ContainerSpec {
+        name: "roolify-blog-migrate-job-9".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog-migrate".into())]),
+        ..ContainerSpec::default()
+    });
+    job
+}
+
+#[tokio::test]
+#[serial]
+async fn a_stopped_leftover_container_does_not_block_the_next_run() {
+    let w = world(healthy_port().await).await;
+    job_with_leftover(&w).await;
+    w.engine.exit("roolify-blog-migrate-job-9");
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn docker_failing_at_a_scheduled_time_records_a_failed_run_and_alerts() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let job = job_with_leftover(&w).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+
+    w.engine.fail_inspect("docker is down");
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "failed");
+    assert!(
+        runs[0].error.as_deref().unwrap().contains("docker is down"),
+        "{:?}",
+        runs[0].error
+    );
+    assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_wedged_docker_does_not_stall_a_tick() {
+    let w = world(healthy_port().await).await;
+    let job = job_with_leftover(&w).await;
+    w.engine.slow_inspect(std::time::Duration::from_secs(60));
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let started = std::time::Instant::now();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs[0].status, "failed");
+    assert!(runs[0].error.as_deref().unwrap().contains("did not answer"));
+}

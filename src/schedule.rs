@@ -97,15 +97,21 @@ pub fn start(deps: Deps, id: i64) {
 }
 
 /// The minutes to tick after ticking `last`'s minute, up to `now`'s: one
-/// as a rule, more when a tick overran its minute, at most an hour.
+/// as a rule, more when a tick overran its minute, at most the last five.
 #[must_use]
 pub fn minutes_to_tick(last: DateTime<Utc>, now: DateTime<Utc>) -> Vec<DateTime<Utc>> {
     let (last, now) = (
         last.timestamp().div_euclid(60),
         now.timestamp().div_euclid(60),
     );
-    // ponytail: an hour of catch-up at most; a longer stall is an outage.
-    ((last + 1).max(now - 59)..=now)
+    // Five minutes of catch-up at most; older minutes are dropped.
+    if last + 1 < now - 4 {
+        tracing::warn!(
+            skipped = now - 4 - (last + 1),
+            "scheduler fell behind: older minutes are not run"
+        );
+    }
+    ((last + 1).max(now - 4)..=now)
         .filter_map(|m| DateTime::from_timestamp(m * 60, 0))
         .collect()
 }

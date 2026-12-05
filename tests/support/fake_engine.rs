@@ -29,6 +29,8 @@ struct State {
     job_hang: bool,
     /// Every one-shot container run, in order.
     jobs: Vec<ContainerSpec>,
+    /// Containers that exist but no longer run.
+    exited: Vec<String>,
     restarts: BTreeMap<String, i64>,
     /// Health statuses to report, in order; the last one sticks.
     health: BTreeMap<String, Vec<String>>,
@@ -90,6 +92,10 @@ impl FakeEngine {
     }
     pub fn container(&self, name: &str) -> Option<ContainerSpec> {
         self.0.lock().unwrap().containers.get(name).cloned()
+    }
+    /// `name` still exists but has stopped running.
+    pub fn exit(&self, name: &str) {
+        self.0.lock().unwrap().exited.push(name.into());
     }
     /// The specs of the one-shot containers run so far.
     pub fn jobs(&self) -> Vec<ContainerSpec> {
@@ -170,7 +176,7 @@ impl Engine for FakeEngine {
         if let Some(m) = s.fail_inspect.clone() {
             return Err(Error::string(&m));
         }
-        Ok(s.containers.contains_key(name))
+        Ok(s.containers.contains_key(name) && !s.exited.iter().any(|e| e == name))
     }
     async fn image_of(&self, name: &str) -> Result<Option<String>> {
         Ok(self

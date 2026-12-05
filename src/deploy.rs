@@ -545,9 +545,17 @@ pub async fn record_run(deps: &Deps, job_id: i64, source: &str) -> Result<Option
             from.slug, job.slug
         )));
     };
-    // A deploy-time run of the job has no row of its own: its container
-    // is the sign.
-    let busy = deps.engine.containers_for_app(&job.slug).await?.pop();
+    // A deploy-time run of the job has no row of its own: a running
+    // container is the sign. A wedged Docker must not stall the tick.
+    let busy = match tokio::time::timeout(DOCKER_TIMEOUT, running_container(deps, &job.slug)).await
+    {
+        Ok(Ok(busy)) => busy,
+        Ok(Err(e)) => return failed_run(deps, &job, &live.image, source, &e.to_string()).await,
+        Err(_) => {
+            let why = format!("Docker did not answer in {}s", DOCKER_TIMEOUT.as_secs());
+            return failed_run(deps, &job, &live.image, source, &why).await;
+        }
+    };
     // Two starts in the same instant: the one that loses the write gets
     // SQLite's busy error. Once more, and it sees the winner's run.
     match insert_run(db, &job, &live.image, source, busy.as_deref()).await {
@@ -556,6 +564,56 @@ pub async fn record_run(deps: &Deps, job_id: i64, source: &str) -> Result<Option
             insert_run(db, &job, &live.image, source, busy.as_deref()).await
         }
         ok => ok,
+    }
+}
+
+/// How long the checks before a run may wait on Docker.
+pub const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A container of job `slug` that is still running, if any. Exited ones
+/// left behind do not count.
+async fn running_container(deps: &Deps, slug: &str) -> Result<Option<String>> {
+    for name in deps.engine.containers_for_app(slug).await? {
+        if deps.engine.is_running(&name).await? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Record a run that could not start as failed, and tell the channels.
+async fn failed_run(
+    deps: &Deps,
+    job: &apps::Model,
+    image: &str,
+    source: &str,
+    why: &str,
+) -> Result<Option<i64>> {
+    let row = deployments::ActiveModel {
+        app_id: Set(job.id),
+        status: Set(Status::Failed.as_str().into()),
+        image: Set(image.into()),
+        source: Set(source.into()),
+        error: Set(Some(format!("could not start: {why}"))),
+        finished_at: Set(Some(chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .insert(&deps.db)
+    .await?;
+    announce_run_failure(deps, job, row.id, why).await;
+    Ok(None)
+}
+
+/// Tell the channels a job's run failed. Never fails the run.
+async fn announce_run_failure(deps: &Deps, job: &apps::Model, id: i64, why: &str) {
+    let m = crate::notify::Message {
+        event: crate::notify::Event::JobFailed,
+        title: format!("Run #{id} of job {} failed", job.slug),
+        text: why.chars().take(500).collect(),
+        url: crate::notify::panel_url(&deps.settings).map(|u| format!("{u}/deployments/{id}")),
+    };
+    if let Err(e) = crate::notify::send(&deps.db, &deps.key, deps.notifier.as_ref(), &m).await {
+        tracing::warn!(error = %e, "could not record a job notification");
     }
 }
 
@@ -622,16 +680,7 @@ async fn run_alone(deps: &Deps, d: deployments::Model, job: apps::Model) -> Resu
     let failure = outcome.as_ref().err().cloned();
     finish(deps, &mut leg, outcome, false).await?;
     if let Some(e) = failure {
-        let id = leg.d.id;
-        let m = crate::notify::Message {
-            event: crate::notify::Event::JobFailed,
-            title: format!("Run #{id} of job {} failed", job.slug),
-            text: e.chars().take(500).collect(),
-            url: crate::notify::panel_url(&deps.settings).map(|u| format!("{u}/deployments/{id}")),
-        };
-        if let Err(e) = crate::notify::send(&deps.db, &deps.key, deps.notifier.as_ref(), &m).await {
-            tracing::warn!(error = %e, "could not record a job notification");
-        }
+        announce_run_failure(deps, &job, leg.d.id, &e).await;
     }
     Ok(())
 }
