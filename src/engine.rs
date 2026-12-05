@@ -10,13 +10,17 @@ use bollard::{
     exec::{ResizeExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, EndpointSettings, ExecConfig, HealthConfig, HostConfig,
-        HostConfigLogConfig, NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig,
-        PortBinding, ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
+        HostConfigLogConfig, Limit, LocalNodeState, NetworkAttachmentConfig,
+        NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig, PortBinding,
+        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, ServiceSpec, ServiceSpecMode,
+        ServiceSpecModeReplicated, ServiceSpecUpdateConfig, ServiceSpecUpdateConfigFailureActionEnum,
+        ServiceSpecUpdateConfigOrderEnum, ServiceUpdateStatusStateEnum, SwarmInitRequest, TaskSpec,
+        TaskSpecContainerSpec, TaskSpecResources, TaskState,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
-        StopContainerOptionsBuilder,
+        ListTasksOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveVolumeOptionsBuilder, StopContainerOptionsBuilder, UpdateServiceOptionsBuilder,
     },
     Docker,
 };
@@ -164,6 +168,60 @@ pub trait Engine: Send + Sync {
         max_bytes: usize,
         into: &mut Logs,
     ) -> Result<()>;
+    /// Make this Docker a Swarm manager that advertises `addr`. Already a
+    /// manager is fine; a worker of another Swarm is not.
+    async fn swarm_init(&self, addr: &str) -> Result<()>;
+    /// The Swarm this Docker manages, or `None` when it manages none.
+    async fn swarm(&self) -> Result<Option<SwarmState>>;
+    /// Create the Swarm service `spec.name`, or update it in place: new
+    /// tasks start before old ones stop, and a failed update rolls back.
+    async fn run_service(
+        &self,
+        spec: &ContainerSpec,
+        replicas: u32,
+        login: Option<&Login>,
+    ) -> Result<()>;
+    /// Where the service's last create or update stands, counting the
+    /// tasks that run `image`.
+    async fn service_state(&self, name: &str, image: &str) -> Result<ServiceState>;
+    /// Put the service back to its previous version, or remove it when it
+    /// has none.
+    async fn undo_service(&self, name: &str) -> Result<()>;
+    /// Remove a service and its tasks. A missing service is fine.
+    async fn remove_service(&self, name: &str) -> Result<()>;
+}
+
+/// A Swarm seen from its manager. No `Debug`: the token lets a machine
+/// join the cluster and must never reach a log.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SwarmState {
+    /// The worker join token.
+    pub token: String,
+    /// The manager's address for joining, `ip:port`.
+    pub addr: String,
+    pub nodes: Vec<SwarmNode>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct SwarmNode {
+    pub hostname: String,
+    /// `manager` or `worker`.
+    pub role: String,
+    /// `ready`, `down`...
+    pub status: String,
+    /// `active`, `pause` or `drain`.
+    pub availability: String,
+}
+
+/// Where a service's last create or update stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceState {
+    /// Tasks running the wanted image.
+    pub running: u32,
+    /// Swarm finished the update (a new service has nothing to finish).
+    pub settled: bool,
+    /// Swarm gave up on the update and rolls back or paused, with why.
+    pub failed: Option<String>,
 }
 
 /// What one kept line costs beyond its text (the line, its tags, the
@@ -289,12 +347,15 @@ impl Engine for DockerEngine {
             Err(e) if not_found(&e) => {}
             Err(e) => return Err(message(e)),
         }
-        let req = NetworkCreateRequest {
-            name: name.to_string(),
-            driver: Some("bridge".into()),
-            ..Default::default()
-        };
-        match self.0.create_network(req).await {
+        let manager = self
+            .0
+            .info()
+            .await
+            .map_err(message)?
+            .swarm
+            .and_then(|s| s.control_available)
+            == Some(true);
+        match self.0.create_network(network_request(name, manager)).await {
             Ok(_) => Ok(()),
             // created concurrently
             Err(DockerError::DockerResponseServerError {
@@ -623,6 +684,187 @@ impl Engine for DockerEngine {
         Ok(v.version.unwrap_or_default())
     }
 
+    async fn swarm_init(&self, addr: &str) -> Result<()> {
+        let info = self
+            .0
+            .info()
+            .await
+            .map_err(message)?
+            .swarm
+            .unwrap_or_default();
+        if info.control_available == Some(true) {
+            return Ok(());
+        }
+        if info.local_node_state == Some(LocalNodeState::ACTIVE) {
+            return Err(Error::string(
+                "this server is a worker of another Swarm: run `docker swarm leave` on it first",
+            ));
+        }
+        let req = SwarmInitRequest {
+            listen_addr: Some("0.0.0.0:2377".into()),
+            advertise_addr: Some(addr.to_string()),
+            ..Default::default()
+        };
+        self.0.init_swarm(req).await.map(|_| ()).map_err(message)
+    }
+
+    async fn swarm(&self) -> Result<Option<SwarmState>> {
+        let info = self
+            .0
+            .info()
+            .await
+            .map_err(message)?
+            .swarm
+            .unwrap_or_default();
+        if info.control_available != Some(true) {
+            return Ok(None);
+        }
+        let token = self
+            .0
+            .inspect_swarm()
+            .await
+            .map_err(message)?
+            .join_tokens
+            .and_then(|t| t.worker)
+            .unwrap_or_default();
+        let nodes = self
+            .0
+            .list_nodes(None::<bollard::query_parameters::ListNodesOptions>)
+            .await
+            .map_err(message)?
+            .into_iter()
+            .map(|n| {
+                let spec = n.spec.unwrap_or_default();
+                SwarmNode {
+                    hostname: n.description.and_then(|d| d.hostname).unwrap_or_default(),
+                    role: spec.role.map(|r| r.to_string()).unwrap_or_default(),
+                    status: n
+                        .status
+                        .and_then(|s| s.state)
+                        .map(|s| s.to_string())
+                        .unwrap_or_default(),
+                    availability: spec.availability.map(|a| a.to_string()).unwrap_or_default(),
+                }
+            })
+            .collect();
+        Ok(Some(SwarmState {
+            token,
+            addr: format!("{}:2377", info.node_addr.unwrap_or_default()),
+            nodes,
+        }))
+    }
+
+    async fn run_service(
+        &self,
+        spec: &ContainerSpec,
+        replicas: u32,
+        login: Option<&Login>,
+    ) -> Result<()> {
+        let body = service_spec(spec, replicas);
+        let credentials = login.map(|l| DockerCredentials {
+            username: Some(l.username.clone()),
+            password: Some(l.password.clone()),
+            serveraddress: Some(l.server_address()),
+            ..Default::default()
+        });
+        match self.0.inspect_service(&spec.name, None).await {
+            Ok(current) => {
+                let version = current
+                    .version
+                    .and_then(|v| v.index)
+                    .and_then(|i| i32::try_from(i).ok())
+                    .unwrap_or_default();
+                let opts = UpdateServiceOptionsBuilder::new().version(version).build();
+                self.0
+                    .update_service(&spec.name, body, opts, credentials)
+                    .await
+                    .map(|_| ())
+                    .map_err(message)
+            }
+            Err(e) if not_found(&e) => self
+                .0
+                .create_service(body, credentials)
+                .await
+                .map(|_| ())
+                .map_err(message),
+            Err(e) => Err(message(e)),
+        }
+    }
+
+    async fn service_state(&self, name: &str, image: &str) -> Result<ServiceState> {
+        let service = self.0.inspect_service(name, None).await.map_err(message)?;
+        let (settled, failed) = match service.update_status {
+            None => (true, None),
+            Some(u) => match u.state {
+                Some(ServiceUpdateStatusStateEnum::COMPLETED) | None => (true, None),
+                Some(ServiceUpdateStatusStateEnum::UPDATING) => (false, None),
+                Some(other) => (
+                    false,
+                    Some(u.message.unwrap_or_else(|| format!("update {other}"))),
+                ),
+            },
+        };
+        let filters = HashMap::from([
+            ("service", vec![name.to_string()]),
+            ("desired-state", vec!["running".to_string()]),
+        ]);
+        let opts = ListTasksOptionsBuilder::new().filters(&filters).build();
+        let running = self
+            .0
+            .list_tasks(Some(opts))
+            .await
+            .map_err(message)?
+            .into_iter()
+            .filter(|t| t.status.as_ref().and_then(|s| s.state) == Some(TaskState::RUNNING))
+            .filter(|t| {
+                t.spec
+                    .as_ref()
+                    .and_then(|s| s.container_spec.as_ref())
+                    .and_then(|c| c.image.as_deref())
+                    .is_some_and(|i| same_image(i, image))
+            })
+            .count();
+        Ok(ServiceState {
+            running: u32::try_from(running).unwrap_or(u32::MAX),
+            settled,
+            failed,
+        })
+    }
+
+    async fn undo_service(&self, name: &str) -> Result<()> {
+        let current = match self.0.inspect_service(name, None).await {
+            Ok(s) => s,
+            Err(e) if not_found(&e) => return Ok(()),
+            Err(e) => return Err(message(e)),
+        };
+        let version = current
+            .version
+            .and_then(|v| v.index)
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or_default();
+        let opts = UpdateServiceOptionsBuilder::new()
+            .version(version)
+            .rollback("previous")
+            .build();
+        // A service without a previous version has nothing to go back to.
+        if self
+            .0
+            .update_service(name, current.spec.unwrap_or_default(), opts, None)
+            .await
+            .is_err()
+        {
+            return self.remove_service(name).await;
+        }
+        Ok(())
+    }
+
+    async fn remove_service(&self, name: &str) -> Result<()> {
+        match self.0.delete_service(name).await {
+            Err(e) if !not_found(&e) => Err(message(e)),
+            _ => Ok(()),
+        }
+    }
+
     async fn running_apps(&self) -> Result<Vec<(String, String)>> {
         let filters = HashMap::from([("label", vec!["roolify.app".to_string()])]);
         let opts = ListContainersOptionsBuilder::new()
@@ -762,6 +1004,109 @@ impl Engine for DockerEngine {
     }
 }
 
+/// A bridge network, or on a Swarm manager an attachable overlay, which
+/// services on any node and plain containers can both join.
+#[must_use]
+pub fn network_request(name: &str, swarm_manager: bool) -> NetworkCreateRequest {
+    NetworkCreateRequest {
+        name: name.to_string(),
+        driver: Some(if swarm_manager { "overlay" } else { "bridge" }.into()),
+        attachable: swarm_manager.then_some(true),
+        ..Default::default()
+    }
+}
+
+/// Whether a task's image (Swarm pins it as `image@sha256:...`) is `image`.
+fn same_image(task: &str, image: &str) -> bool {
+    task == image || task.strip_prefix(image).is_some_and(|r| r.starts_with('@'))
+}
+
+fn health_config(h: &crate::advanced::Health) -> HealthConfig {
+    let secs = |s: u64| i64::try_from(s.saturating_mul(1_000_000_000)).unwrap_or(i64::MAX);
+    HealthConfig {
+        test: Some(h.test.clone()),
+        interval: Some(secs(h.interval_secs)),
+        timeout: Some(secs(h.timeout_secs)),
+        retries: Some(i64::from(h.retries)),
+        start_period: Some(secs(h.start_secs)),
+        ..Default::default()
+    }
+}
+
+/// The Swarm service for `spec` with `replicas` tasks. Its tasks carry
+/// `roolify.service`, never `roolify.app`, so container cleanup leaves
+/// them to Swarm; the service itself carries the spec's labels.
+#[must_use]
+pub fn service_spec(spec: &ContainerSpec, replicas: u32) -> ServiceSpec {
+    let a = &spec.advanced;
+    let some_vec = |v: &Vec<String>| (!v.is_empty()).then(|| v.clone());
+    let slug = spec.labels.get("roolify.app").cloned().unwrap_or_default();
+    let networks = std::iter::once((spec.network.clone(), spec.aliases.clone()))
+        .chain(spec.extra_networks.iter().cloned())
+        .map(|(target, aliases)| NetworkAttachmentConfig {
+            target: Some(target),
+            aliases: (!aliases.is_empty()).then_some(aliases),
+            ..Default::default()
+        })
+        .collect();
+    ServiceSpec {
+        name: Some(spec.name.clone()),
+        labels: Some(spec.labels.clone().into_iter().collect()),
+        mode: Some(ServiceSpecMode {
+            replicated: Some(ServiceSpecModeReplicated {
+                replicas: Some(i64::from(replicas)),
+            }),
+            ..Default::default()
+        }),
+        update_config: Some(ServiceSpecUpdateConfig {
+            parallelism: Some(1),
+            order: Some(ServiceSpecUpdateConfigOrderEnum::START_FIRST),
+            failure_action: Some(ServiceSpecUpdateConfigFailureActionEnum::ROLLBACK),
+            ..Default::default()
+        }),
+        task_template: Some(TaskSpec {
+            container_spec: Some(TaskSpecContainerSpec {
+                image: Some(spec.image.clone()),
+                labels: Some(HashMap::from([("roolify.service".to_string(), slug)])),
+                command: a.entrypoint.clone(),
+                args: spec.cmd.clone(),
+                env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
+                dir: a.working_dir.clone(),
+                user: a.user.clone(),
+                read_only: a.read_only,
+                init: a.init,
+                stop_signal: a.stop_signal.clone(),
+                healthcheck: a.healthcheck.as_ref().map(health_config),
+                capability_add: some_vec(&a.cap_add),
+                capability_drop: some_vec(&a.cap_drop),
+                sysctls: (!a.sysctls.is_empty()).then(|| a.sysctls.iter().cloned().collect()),
+                ulimits: (!a.ulimits.is_empty()).then(|| {
+                    a.ulimits
+                        .iter()
+                        .map(|(name, soft, hard)| ResourcesUlimits {
+                            name: Some(name.clone()),
+                            soft: Some(*soft),
+                            hard: Some(*hard),
+                        })
+                        .collect()
+                }),
+                ..Default::default()
+            }),
+            resources: Some(TaskSpecResources {
+                limits: Some(Limit {
+                    nano_cpus: a.nano_cpus,
+                    memory_bytes: a.mem_limit,
+                    pids: a.pids_limit,
+                }),
+                ..Default::default()
+            }),
+            networks: Some(networks),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
 /// What Docker is asked to create for `spec`.
 #[must_use]
 pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
@@ -787,7 +1132,6 @@ pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
             },
         );
     let exposed: Vec<String> = port_bindings.keys().cloned().collect();
-    let secs = |s: u64| i64::try_from(s.saturating_mul(1_000_000_000)).unwrap_or(i64::MAX);
     let some_vec = |v: &Vec<String>| (!v.is_empty()).then(|| v.clone());
     ContainerCreateBody {
         hostname: Some(spec.name.clone()),
@@ -799,14 +1143,7 @@ pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
         user: a.user.clone(),
         working_dir: a.working_dir.clone(),
         stop_signal: a.stop_signal.clone(),
-        healthcheck: a.healthcheck.as_ref().map(|h| HealthConfig {
-            test: Some(h.test.clone()),
-            interval: Some(secs(h.interval_secs)),
-            timeout: Some(secs(h.timeout_secs)),
-            retries: Some(i64::from(h.retries)),
-            start_period: Some(secs(h.start_secs)),
-            ..Default::default()
-        }),
+        healthcheck: a.healthcheck.as_ref().map(health_config),
         exposed_ports: (!exposed.is_empty()).then_some(exposed),
         host_config: Some(HostConfig {
             log_config: Some(HostConfigLogConfig {

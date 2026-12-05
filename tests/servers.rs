@@ -32,6 +32,7 @@ fn server(id: i64) -> servers::Model {
         status: "unknown".into(),
         last_error: None,
         checked_at: None,
+        swarm: false,
     }
 }
 
