@@ -10,7 +10,7 @@ use std::{
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use roolify::{
-    engine::{ContainerSpec, Engine, Tty},
+    engine::{ContainerSpec, Engine, LogLine, Logs, Tty},
     registry::Login,
 };
 
@@ -42,6 +42,8 @@ struct State {
     tty_exits: bool,
     /// What a TTY prints first instead of the PID line `42`.
     tty_first_line: Option<String>,
+    /// What each container printed, oldest first.
+    logs: BTreeMap<String, Vec<LogLine>>,
 }
 
 #[derive(Clone, Default)]
@@ -83,6 +85,20 @@ impl FakeEngine {
     /// Every TTY process exits right after printing its PID.
     pub fn tty_exits(&self) {
         self.0.lock().unwrap().tty_exits = true;
+    }
+    /// `name` prints `line` to stdout at `at`.
+    pub fn print(&self, name: &str, at: chrono::DateTime<chrono::Utc>, line: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .logs
+            .entry(name.into())
+            .or_default()
+            .push(LogLine {
+                at,
+                stderr: false,
+                text: line.into(),
+            });
     }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
@@ -374,5 +390,26 @@ impl Engine for FakeEngine {
     async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
         self.record(format!("resize_tty {id} {cols}x{rows}"));
         Ok(())
+    }
+    async fn logs_since(
+        &self,
+        id: &str,
+        since: chrono::DateTime<chrono::Utc>,
+        max_bytes: usize,
+    ) -> Result<Logs> {
+        self.record(format!("logs {id}"));
+        let lines = self
+            .0
+            .lock()
+            .unwrap()
+            .logs
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let mut logs = Logs::default();
+        for l in lines {
+            logs.push(l, since, max_bytes);
+        }
+        Ok(logs)
     }
 }
