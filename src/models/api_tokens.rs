@@ -6,6 +6,8 @@ use sea_orm::{
 };
 use sha2::{Digest, Sha256};
 
+use super::users::Role;
+
 pub use super::_entities::api_tokens::{ActiveModel, Column, Entity, Model};
 
 /// The SHA-256 of a token, in hex: what the database keeps.
@@ -17,14 +19,25 @@ pub fn hash(token: &str) -> String {
         .collect()
 }
 
-/// A new token named `name`, owned by user `owner`; the clear token is
-/// returned this once.
+impl Model {
+    /// The role the token acts with: its own, capped by its owner's, so a
+    /// token never does more than the member who holds it. An unknown value
+    /// reads as viewer, so a bad row never grants writes.
+    #[must_use]
+    pub fn effective_role(&self, owner: Role) -> Role {
+        Role::parse(&self.role).unwrap_or(Role::Viewer).min(owner)
+    }
+}
+
+/// A new token named `name`, owned by user `owner` and acting as `role`
+/// (a [`Role`] name); the clear token is returned this once.
 ///
 /// # Errors
 /// Database failure.
 pub async fn issue(
     db: &DatabaseConnection,
     name: &str,
+    role: &str,
     owner: i64,
 ) -> Result<(Model, String), DbErr> {
     let token = format!(
@@ -35,6 +48,7 @@ pub async fn issue(
     let row = ActiveModel {
         name: Set(name.to_string()),
         token_hash: Set(hash(&token)),
+        role: Set(role.to_string()),
         user_id: Set(Some(owner)),
         ..Default::default()
     }

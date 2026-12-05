@@ -38,7 +38,9 @@ async fn panel() -> (AppContext, String, String) {
     )
     .await
     .unwrap();
-    let (_, token) = api_tokens::issue(&ctx.db, "cli", owner.id).await.unwrap();
+    let (_, token) = api_tokens::issue(&ctx.db, "cli", "admin", owner.id)
+        .await
+        .unwrap();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let router = boot.router.unwrap();

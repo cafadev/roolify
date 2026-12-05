@@ -5,7 +5,7 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">API</h1>
-  <p class="page-sub">A token lets a script or CI list apps, start a deploy and read its status and logs. Send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p></div>
+  <p class="page-sub">A token lets a script, CI or an AI agent list apps and components, start a deploy, read its status and logs, and set variables and domains. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A viewer token only reads.</p></div>
 </header>
 <div class="grid">
   {% if fresh_token %}
@@ -19,7 +19,7 @@
   <div class="mtile mtile--wide">
     <span class="k">Token</span>
     <span class="name">{{ t.name }}</span>
-    <span class="foot">Created {{ t.created }} · {% if t.used %}last used {{ t.used }} UTC{% else %}never used{% endif %}</span>
+    <span class="foot">{{ t.role | capitalize }} · created {{ t.created }} · {% if t.used %}last used {{ t.used }} UTC{% else %}never used{% endif %}</span>
     <form method="post" action="/settings/api/tokens/{{ t.id }}/delete" hx-post="/settings/api/tokens/{{ t.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Revoke {{ t.name }}? Scripts using it stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Revoke</button></form>
   </div>
   {% else %}
@@ -29,13 +29,20 @@
     <span class="k">New token</span>
     {{ csrf_field() | safe }}
     <label class="field"><span>Name</span><input class="input" name="name" placeholder="GitHub Actions"></label>
+    <label class="field"><span>Role</span><select class="input" name="role"><option value="admin">Admin: reads and changes</option><option value="developer">Developer: reads and changes</option><option value="viewer">Viewer: reads only</option></select></label>
     <button class="btn btn-primary" type="submit">Create token</button>
   </form>
   <div class="mtile mtile--full">
     <span class="k">Calls</span>
-    <pre class="mono">GET  /api/apps
-POST /api/apps/&lt;app&gt;/deploy        → 202 {"deployment": {"id": …}}
-GET  /api/deployments/&lt;id&gt;         → status, error and log lines</pre>
+    <pre class="mono">GET    /api/apps
+GET    /api/components?app=&lt;app&gt;
+POST   /api/apps/&lt;app&gt;/deploy             → 202 {"deployment": {"id": …}}
+GET    /api/deployments/&lt;id&gt;              → status, error and log lines
+GET    /api/apps/&lt;app&gt;/variables          → names only
+PUT    /api/apps/&lt;app&gt;/variables          {"key": …, "value": …}
+DELETE /api/apps/&lt;app&gt;/variables/&lt;key&gt;
+PUT    /api/apps/&lt;app&gt;/domain             {"domain": …}
+POST   /api/mcp                             → MCP server for AI agents</pre>
   </div>
 </div>
 {% endblock body %}

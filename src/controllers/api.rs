@@ -1,71 +1,82 @@
-//! The JSON API, for CI and scripts: list apps, trigger a deploy, read a
-//! deploy's status and logs. Every call needs `Authorization: Bearer <token>`;
-//! tokens are made and revoked on Settings > API. A token acts with its
-//! owner's role: a Viewer's token reads, a Developer's also deploys.
+//! The JSON API, for CI, scripts and the MCP endpoint: list apps and
+//! components, trigger a deploy, read its status and logs, set variables and
+//! domains. Every call needs `Authorization: Bearer <token>`; tokens are made
+//! and revoked on Settings > API. A token acts with its own role capped by
+//! its owner's: a viewer token, or any token of a Viewer, only reads.
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     Json,
 };
 use loco_rs::prelude::*;
-use serde_json::json;
+use sea_orm::QueryOrder;
+use serde_json::{json, Value};
 
 use crate::{
     deploy,
     models::{
-        _entities::{apps, deployments},
-        api_tokens, deployment_logs,
+        _entities::{app_groups, apps, deployments},
+        api_tokens, deployment_logs, env_vars,
         users::{self, Role},
     },
+    secrets::SecretKey,
+    settings::Settings,
     views::Views,
 };
 
-fn refuse(status: StatusCode, msg: &str) -> Response {
-    (status, Json(json!({"error": msg}))).into_response()
+/// A JSON answer: its status and body. REST sends it as is; MCP turns it
+/// into tool text.
+pub(crate) type Reply = (StatusCode, Value);
+
+/// What a viewer token hears when it tries to change something.
+pub(crate) const READ_ONLY: &str = "this token can only read";
+
+fn fail(status: StatusCode, msg: impl Into<String>) -> Reply {
+    (status, json!({"error": msg.into()}))
 }
 
-/// Passes when the caller's token acts with at least `min`; else the 401 or
-/// 403 to send back.
-async fn authorized(
+fn send((status, body): Reply) -> Response {
+    (status, Json(body)).into_response()
+}
+
+/// The role the caller's token acts with, or the 401 (no token, or its
+/// owner is gone) or 403 (a write by a viewer) to send back.
+pub(crate) async fn authorized(
     ctx: &AppContext,
     headers: &HeaderMap,
-    min: Role,
-) -> std::result::Result<(), Response> {
+    write: bool,
+) -> std::result::Result<Role, Response> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim);
     let Some(token) = token else {
-        return Err(refuse(
+        return Err(send(fail(
             StatusCode::UNAUTHORIZED,
             "send Authorization: Bearer <token>",
-        ));
+        )));
     };
-    let unknown = || refuse(StatusCode::UNAUTHORIZED, "unknown or revoked token");
+    let unknown = || send(fail(StatusCode::UNAUTHORIZED, "unknown or revoked token"));
     // A token revoked mid-call fails the update; either way, no DB text.
-    let Ok(Some(row)) = api_tokens::authenticate(&ctx.db, token).await else {
+    let Ok(Some(t)) = api_tokens::authenticate(&ctx.db, token).await else {
         return Err(unknown());
     };
-    let Ok(Some(owner)) = users::Entity::find_by_id(row.user_id.unwrap_or_default())
+    // A token whose owner is gone does nothing.
+    let Ok(Some(owner)) = users::Entity::find_by_id(t.user_id.unwrap_or_default())
         .one(&ctx.db)
         .await
     else {
         return Err(unknown());
     };
-    if owner.role() < min {
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "this token's owner may not do this",
-        ));
+    let role = t.effective_role(owner.role());
+    if write && role < Role::Developer {
+        return Err(send(fail(StatusCode::FORBIDDEN, READ_ONLY)));
     }
-    Ok(())
+    Ok(role)
 }
 
-async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, Role::Viewer).await {
-        return Ok(r);
-    }
+pub(crate) async fn apps_list(ctx: &AppContext) -> Result<Reply> {
     let rows: Vec<_> = apps::Entity::find()
         .all(&ctx.db)
         .await?
@@ -77,7 +88,272 @@ async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<
             })
         })
         .collect();
-    Ok(Json(json!({"apps": rows})).into_response())
+    Ok((StatusCode::OK, json!({"apps": rows})))
+}
+
+/// Every component, or those of the App `app`, with the App they are in.
+pub(crate) async fn components(ctx: &AppContext, app: Option<&str>) -> Result<Reply> {
+    let groups = app_groups::Entity::find().all(&ctx.db).await?;
+    let mut q = apps::Entity::find().order_by_asc(apps::Column::Slug);
+    if let Some(slug) = app {
+        let Some(g) = groups.iter().find(|g| g.slug == slug) else {
+            return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+        };
+        q = q.filter(apps::Column::GroupId.eq(g.id));
+    }
+    let rows: Vec<_> = q
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|c| {
+            let app = groups
+                .iter()
+                .find(|g| Some(g.id) == c.group_id)
+                .map(|g| g.slug.clone());
+            json!({
+                "slug": c.slug, "name": c.name, "app": app, "role": c.role().as_str(),
+                "kind": c.kind, "image": c.image, "domain": c.domain, "port": c.port,
+                "current_deployment_id": c.current_deployment_id,
+            })
+        })
+        .collect();
+    Ok((StatusCode::OK, json!({"components": rows})))
+}
+
+pub(crate) async fn deploy(ctx: &AppContext, slug: &str, all: bool) -> Result<Reply> {
+    // A component slug wins, so CI calls made before Apps behave as
+    // before; `?all=true` deploys the whole App that component is in.
+    let component = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await?;
+    let group = match (&component, all) {
+        (Some(c), true) => c.group_id,
+        (None, _) => crate::models::groups::find_by_slug(&ctx.db, slug)
+            .await?
+            .map(|g| g.id),
+        (Some(_), false) => None,
+    };
+    if let Some(g) = group {
+        let (id, rows) = deploy::enqueue_group(ctx, g).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            json!({"app_deployment": {"id": id, "deployments": rows}}),
+        ));
+    }
+    let Some(app) = component else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+    };
+    let id = deploy::enqueue(ctx, app.id, None).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        json!({"deployment": {"id": id, "url": format!("/api/deployments/{id}")}}),
+    ))
+}
+
+pub(crate) async fn deployment(ctx: &AppContext, id: i64) -> Result<Reply> {
+    let Some(d) = deployments::Entity::find_by_id(id).one(&ctx.db).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such deployment"));
+    };
+    let app = apps::Entity::find_by_id(d.app_id).one(&ctx.db).await?;
+    let logs: Vec<String> = deployment_logs::since(&ctx.db, id, 0)
+        .await?
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    Ok((
+        StatusCode::OK,
+        json!({
+            "deployment": {
+                "id": d.id, "app": app.map(|a| a.slug), "status": d.status, "source": d.source,
+                "commit": d.commit_sha, "image": d.image, "error": d.error,
+                "created_at": d.created_at, "finished_at": d.finished_at,
+            },
+            "logs": logs,
+        }),
+    ))
+}
+
+/// Whose variables a call reaches: one component's, or its App's, which
+/// every component of the App gets.
+enum Owner {
+    Component(i64),
+    App(i64),
+}
+
+/// A component slug wins, like deploys; `app` (or an App slug) means the
+/// App's variables.
+async fn owner(ctx: &AppContext, slug: &str, app: bool) -> Result<Option<Owner>> {
+    Ok(
+        match crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? {
+            Some(c) if !app => Some(Owner::Component(c.id)),
+            Some(c) => c.group_id.map(Owner::App),
+            None => crate::models::groups::find_by_slug(&ctx.db, slug)
+                .await?
+                .map(|g| Owner::App(g.id)),
+        },
+    )
+}
+
+/// Whether an admin's Compose file reaches these variables, so only an
+/// admin may change them, as in the panel.
+async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<bool> {
+    Ok(match owner {
+        Owner::Component(id) => crate::models::apps::Entity::find_by_id(*id)
+            .one(&ctx.db)
+            .await?
+            .is_some_and(|c| c.admin_only()),
+        Owner::App(id) => crate::models::groups::components(&ctx.db, *id)
+            .await?
+            .iter()
+            .any(crate::models::apps::Model::admin_only),
+    })
+}
+
+const ADMIN_COMPOSE: &str = "only an admin changes the variables of an admin's Compose file";
+
+/// Variable names only: values stay sealed, as in the panel.
+pub(crate) async fn variables(ctx: &AppContext, slug: &str, app: bool) -> Result<Reply> {
+    let keys: Vec<String> = match owner(ctx, slug, app).await? {
+        None => return Ok(fail(StatusCode::NOT_FOUND, "no such app")),
+        Some(Owner::Component(id)) => env_vars::for_app(&ctx.db, id)
+            .await?
+            .into_iter()
+            .map(|v| v.key)
+            .collect(),
+        Some(Owner::App(id)) => crate::models::groups::env(&ctx.db, id)
+            .await?
+            .into_iter()
+            .map(|v| v.key)
+            .collect(),
+    };
+    Ok((StatusCode::OK, json!({"variables": keys})))
+}
+
+/// Set one variable; it reaches the containers on the next deploy.
+pub(crate) async fn set_variable(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    app: bool,
+    key: &str,
+    value: &str,
+) -> Result<Reply> {
+    let Some(owner) = owner(ctx, slug, app).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+    };
+    if role < Role::Admin && admin_only(ctx, &owner).await? {
+        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    }
+    let key = key.trim();
+    if let Err(e) = env_vars::validate_key(key) {
+        return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()));
+    }
+    let sealed = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?
+        .seal(value);
+    match owner {
+        Owner::Component(id) => env_vars::upsert(&ctx.db, id, key, sealed).await?,
+        Owner::App(id) => crate::models::groups::env_upsert(&ctx.db, id, key, sealed).await?,
+    }
+    variables(ctx, slug, app).await
+}
+
+pub(crate) async fn delete_variable(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    app: bool,
+    key: &str,
+) -> Result<Reply> {
+    let Some(owner) = owner(ctx, slug, app).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+    };
+    if role < Role::Admin && admin_only(ctx, &owner).await? {
+        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    }
+    match owner {
+        Owner::Component(id) => env_vars::remove(&ctx.db, id, key).await?,
+        Owner::App(id) => crate::models::groups::env_remove(&ctx.db, id, key).await?,
+    }
+    variables(ctx, slug, app).await
+}
+
+/// Give component `slug` a domain, or none when `domain` is empty. Caddy
+/// serves it at once, as when saved in the panel.
+pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Result<Reply> {
+    let Some(before) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such component"));
+    };
+    let settings = ctx
+        .shared_store
+        .get::<Settings>()
+        .ok_or_else(|| Error::string("settings missing"))?;
+    let domain = Some(domain.trim()).filter(|d| !d.is_empty());
+    if domain.is_some() && before.role() != crate::models::apps::Role::Public {
+        return Ok(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "only a public component takes a domain",
+        ));
+    }
+    if let Some(d) = domain {
+        let refused = crate::models::apps::domain_refused(
+            &ctx.db,
+            d,
+            settings.panel_domain.as_deref(),
+            Some(before.id),
+        )
+        .await?;
+        if let Some(e) = refused {
+            return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e));
+        }
+    }
+    let mut row: apps::ActiveModel = before.clone().into();
+    row.domain = Set(domain.map(str::to_string));
+    let after = row.update(&ctx.db).await?;
+    if after.domain != before.domain {
+        super::apps::follow_address(ctx, &before, &after, &settings).await?;
+        let proxy = ctx
+            .shared_store
+            .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
+            .ok_or_else(|| Error::string("proxy missing"))?;
+        crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+    }
+    Ok((
+        StatusCode::OK,
+        json!({"component": {
+            "slug": after.slug, "domain": after.domain,
+            "url": crate::proxy::app_url(&after, &settings),
+        }}),
+    ))
+}
+
+/// A JSON body whose rejection answers `{"error": ...}` like every other
+/// API error, not axum's plain text.
+struct Body<T>(T);
+
+impl<T, S> axum::extract::FromRequest<S> for Body<T>
+where
+    Json<T>: axum::extract::FromRequest<S, Rejection = axum::extract::rejection::JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request(
+        req: axum::extract::Request,
+        state: &S,
+    ) -> std::result::Result<Self, Response> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(Self(v)),
+            Err(r) => Err(send(fail(r.status(), r.body_text()))),
+        }
+    }
+}
+
+async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(apps_list(&ctx).await?))
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -92,36 +368,10 @@ async fn deploy_app(
     Path(slug): Path<String>,
     Query(q): Query<DeployQuery>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, Role::Developer).await {
+    if let Err(r) = authorized(&ctx, &headers, true).await {
         return Ok(r);
     }
-    // A component slug wins, so CI calls made before Apps behave as
-    // before; `?all=true` deploys the whole App that component is in.
-    let component = crate::models::apps::Model::find_by_slug(&ctx.db, &slug).await?;
-    let group = match (&component, q.all) {
-        (Some(c), true) => c.group_id,
-        (None, _) => crate::models::groups::find_by_slug(&ctx.db, &slug)
-            .await?
-            .map(|g| g.id),
-        (Some(_), false) => None,
-    };
-    if let Some(g) = group {
-        let (id, rows) = deploy::enqueue_group(&ctx, g).await?;
-        return Ok((
-            StatusCode::ACCEPTED,
-            Json(json!({"app_deployment": {"id": id, "deployments": rows}})),
-        )
-            .into_response());
-    }
-    let Some(app) = component else {
-        return Ok(refuse(StatusCode::NOT_FOUND, "no such app"));
-    };
-    let id = deploy::enqueue(&ctx, app.id, None).await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({"deployment": {"id": id, "url": format!("/api/deployments/{id}")}})),
-    )
-        .into_response())
+    Ok(send(deploy(&ctx, &slug, q.all).await?))
 }
 
 async fn read_deployment(
@@ -129,27 +379,99 @@ async fn read_deployment(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, Role::Viewer).await {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
     }
-    let Some(d) = deployments::Entity::find_by_id(id).one(&ctx.db).await? else {
-        return Ok(refuse(StatusCode::NOT_FOUND, "no such deployment"));
+    Ok(send(deployment(&ctx, id).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct ComponentsQuery {
+    app: Option<String>,
+}
+
+async fn list_components(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Query(q): Query<ComponentsQuery>,
+) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(components(&ctx, q.app.as_deref()).await?))
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ScopeQuery {
+    #[serde(default)]
+    app: bool,
+}
+
+async fn list_variables(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<ScopeQuery>,
+) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(variables(&ctx, &slug, q.app).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct NewVariable {
+    key: String,
+    #[serde(default)]
+    value: String,
+}
+
+async fn put_variable(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<ScopeQuery>,
+    Body(v): Body<NewVariable>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
     };
-    let app = apps::Entity::find_by_id(d.app_id).one(&ctx.db).await?;
-    let logs: Vec<String> = deployment_logs::since(&ctx.db, id, 0)
-        .await?
-        .into_iter()
-        .map(|l| l.line)
-        .collect();
-    Ok(Json(json!({
-        "deployment": {
-            "id": d.id, "app": app.map(|a| a.slug), "status": d.status, "source": d.source,
-            "commit": d.commit_sha, "image": d.image, "error": d.error,
-            "created_at": d.created_at, "finished_at": d.finished_at,
-        },
-        "logs": logs,
-    }))
-    .into_response())
+    Ok(send(
+        set_variable(&ctx, role, &slug, q.app, &v.key, &v.value).await?,
+    ))
+}
+
+async fn remove_variable(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path((slug, key)): Path<(String, String)>,
+    Query(q): Query<ScopeQuery>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(delete_variable(&ctx, role, &slug, q.app, &key).await?))
+}
+
+/// `domain` is required: a typo in the field name must not take a site
+/// offline. `""` removes the domain.
+#[derive(serde::Deserialize)]
+struct NewDomain {
+    domain: String,
+}
+
+async fn put_domain(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Body(d): Body<NewDomain>,
+) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, true).await {
+        return Ok(r);
+    }
+    Ok(send(set_domain(&ctx, &slug, &d.domain).await?))
 }
 
 async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
@@ -158,7 +480,7 @@ async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -
         .iter()
         .map(|t| {
             json!({
-                "id": t.id, "name": t.name,
+                "id": t.id, "name": t.name, "role": t.role,
                 "created": t.created_at.format("%Y-%m-%d").to_string(),
                 "used": t.last_used_at.map(|u| u.format("%Y-%m-%d %H:%M").to_string()),
             })
@@ -187,6 +509,8 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
 struct NewToken {
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    role: String,
 }
 
 async fn create(
@@ -199,7 +523,22 @@ async fn create(
         "" => "token",
         n => n,
     };
-    let (_, token) = api_tokens::issue(&ctx.db, name, me.id).await?;
+    // No role means admin, the default; any other unknown value is refused
+    // rather than widened.
+    let role = match f.role.as_str() {
+        "" => "admin",
+        r => match Role::parse(r) {
+            Some(known) => known.as_str(),
+            None => {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Pick admin, developer or viewer.",
+                )
+                    .into_response())
+            }
+        },
+    };
+    let (_, token) = api_tokens::issue(&ctx.db, name, role, me.id).await?;
     tokens_page(&ctx, &v, Some((name, &token))).await
 }
 
@@ -213,6 +552,14 @@ pub fn routes() -> Routes {
         .add("/api/apps", get(list_apps))
         .add("/api/apps/{slug}/deploy", post(deploy_app))
         .add("/api/deployments/{id}", get(read_deployment))
+        .add("/api/components", get(list_components))
+        .add(
+            "/api/apps/{slug}/variables",
+            get(list_variables).put(put_variable),
+        )
+        .add("/api/apps/{slug}/variables/{key}", delete(remove_variable))
+        .add("/api/apps/{slug}/domain", put(put_domain))
+        .add("/api/mcp", post(super::mcp::rpc))
         .add("/settings/api", get(show))
         .add("/settings/api/tokens", post(create))
         .add("/settings/api/tokens/{id}/delete", post(revoke))

@@ -131,6 +131,8 @@ Set these variables to skip the questions or change the source:
   reads every App page, a Developer also deploys and edits Apps, and only an
   Admin opens Settings, Members and Update. Removing a member ends their
   sessions and revokes their API tokens; the last admin cannot be removed.
+- **JSON API and MCP server.** List apps, trigger a deploy, read its status
+  and logs, set variables and domains, from a script or an AI agent.
 
 ## Apps and components
 
@@ -345,12 +347,28 @@ Create a token in Settings > API. The token is shown once and can be
 revoked. Every call sends it as `Authorization: Bearer <token>`. A token acts
 with its owner's role: a Viewer's token reads, a deploy needs a Developer's.
 
+A token has a role. Admin and Developer tokens read and change; a Viewer
+token only reads, and any change answers `403`. Tokens made before roles
+existed are Admin tokens.
+
 | Method | Path | Does |
 | --- | --- | --- |
-| `GET` | `/api/apps` | List apps: slug, kind, domain, current deployment |
+| `GET` | `/api/apps` | List components: slug, kind, domain, current deployment |
+| `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
 | `POST` | `/api/apps/{slug}/deploy?all=true` | Deploy all for the App of that component (or of an App slug); answers `202` with `app_deployment.id` and the component deployment ids |
 | `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
+| `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
+| `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
+| `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
+| `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it |
+| `POST` | `/api/mcp` | The MCP server, below |
+
+The variable calls take `?app=true` to reach the App's variables, which
+every component of the App gets, instead of the component's own. An App
+slug that is not also a component slug reaches the App's variables without
+it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
+`415` or `422`, including a body that is not the JSON a call expects.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
@@ -359,6 +377,73 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/deployments/42
+
+curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  "https://panel.example.com/api/components?app=shop"
+# {"components":[{"slug":"shop-web","name":"web","app":"shop","role":"public",
+#   "kind":"image","image":"ghcr.io/acme/shop:1","domain":"shop.example.com",
+#   "port":8080,"current_deployment_id":41}, ...]}
+
+curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"key":"DATABASE_URL","value":"postgres://app:pw@shop-db/app"}' \
+  https://panel.example.com/api/apps/shop-web/variables
+# {"variables":["DATABASE_URL"]}
+
+curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  "https://panel.example.com/api/apps/shop/variables?app=true"
+# {"variables":["SECRET_KEY_BASE","SMTP_HOST"]}
+
+curl -X DELETE -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/apps/shop-web/variables/DATABASE_URL
+# {"variables":[]}
+
+curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  -H "Content-Type: application/json" -d '{"domain":"shop.example.com"}' \
+  https://panel.example.com/api/apps/shop-web/domain
+# {"component":{"slug":"shop-web","domain":"shop.example.com","url":"https://shop.example.com"}}
+```
+
+### MCP server
+
+`/api/mcp` lets an AI agent work the panel: list Apps and components,
+deploy, read a deploy's status and logs, and set variables and domains. It
+speaks MCP over Streamable HTTP and takes the same token. Each tool calls
+one endpoint above, and an API error comes back as the tool's text. A Viewer
+token only sees the read tools. Send one JSON-RPC message per request:
+batches answer `-32600`. The server answers with JSON and opens no event
+stream, and it refuses a browser request whose `Origin` is another site.
+
+| Tool | Endpoint |
+| --- | --- |
+| `list_apps` | `GET /api/apps` |
+| `list_components` | `GET /api/components` |
+| `deploy` | `POST /api/apps/{app}/deploy` |
+| `get_deployment` | `GET /api/deployments/{id}` |
+| `list_variables` | `GET /api/apps/{app}/variables` |
+| `set_variable` | `PUT /api/apps/{app}/variables` |
+| `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
+| `set_domain` | `PUT /api/apps/{app}/domain` |
+
+Register it in Claude Code:
+
+```sh
+claude mcp add --transport http roolify https://panel.example.com/api/mcp \
+  --header "Authorization: Bearer $ROOLIFY_TOKEN"
+```
+
+Or in a client that reads an `mcpServers` JSON file, such as Cursor:
+
+```json
+{
+  "mcpServers": {
+    "roolify": {
+      "type": "http",
+      "url": "https://panel.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer rlf_..." }
+    }
+  }
+}
 ```
 
 ### CLI
