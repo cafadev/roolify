@@ -74,14 +74,15 @@ impl Hooks for App {
         let key = crate::secrets::SecretKey::load_or_create(&settings.data_dir.join("secret.key"))
             .map_err(|e| loco_rs::Error::string(&e.to_string()))?;
         ctx.shared_store.insert(key);
-        let builder: Arc<dyn crate::builder::Builder> = Arc::new(crate::builder::CliBuilder {
-            known_hosts: settings.data_dir.join("known_hosts"),
-        });
+        let builder: Arc<dyn crate::builder::Builder> = Arc::new(
+            crate::builder::CliBuilder::local(settings.data_dir.join("known_hosts")),
+        );
         ctx.shared_store.insert(builder);
         let compose: Arc<dyn crate::compose::Compose> = Arc::new(crate::compose::CliCompose);
         ctx.shared_store.insert(compose);
         let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper);
         ctx.shared_store.insert(dumper);
+        let settings_dir = settings.data_dir.clone();
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
         ctx.shared_store.insert(crate::lockout::Lockout::default());
@@ -95,6 +96,12 @@ impl Hooks for App {
         ctx.shared_store.insert(proxy);
         let notifier: Arc<dyn crate::notify::Notifier> = Arc::new(crate::notify::LiveNotifier);
         ctx.shared_store.insert(notifier);
+        let connector: Arc<dyn crate::servers::Connector> =
+            Arc::new(crate::servers::SshConnector::new(
+                settings_dir.join("servers"),
+                settings_dir.join("known_hosts"),
+            ));
+        ctx.shared_store.insert(connector);
         Ok(ctx)
     }
 
@@ -111,7 +118,7 @@ impl Hooks for App {
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
-            crate::proxy::sync(&ctx.db, &settings, deps.proxy.as_ref()).await?;
+            deps.sync_proxy(&ctx.db).await?;
         }
         if settings.manage_runtime {
             // An update stands once this version has stayed up a while.
@@ -151,6 +158,7 @@ impl Hooks for App {
             .add_route(controllers::update::routes())
             .add_route(controllers::api::routes())
             .add_route(controllers::registries::routes())
+            .add_route(controllers::servers::routes())
             .add_route(controllers::groups::routes())
             .add_route(controllers::terminal::routes())
             .add_route(controllers::two_factor::routes())

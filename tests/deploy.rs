@@ -14,11 +14,13 @@ use roolify::{
     },
     proxy::Proxy,
     secrets::SecretKey,
+    servers::Connector,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serial_test::serial;
 use support::{
     fake_builder::{self, FakeBuilder},
+    fake_connector::FakeConnector,
     fake_engine::FakeEngine,
     fake_proxy::FakeProxy,
 };
@@ -784,7 +786,10 @@ async fn a_git_deploy_clones_builds_and_switches() {
         "clone https://example.com/acme/blog.git main - key=false"
     );
     assert_eq!(calls[1], format!("build roolify/blog:{id} blog"));
-    assert!(calls[2].starts_with("prune blog keep="), "{calls:?}");
+    assert!(
+        calls[2].starts_with("prune roolify/blog: keep="),
+        "{calls:?}"
+    );
     assert!(calls[2].contains(&format!("roolify/blog:{id}")));
     let lines: Vec<String> = deployment_logs::since(&w.ctx.db, id, 0)
         .await
@@ -797,6 +802,147 @@ async fn a_git_deploy_clones_builds_and_switches() {
         "build output is logged"
     );
     assert!(lines.iter().any(|l| l.starts_with("==> clone")));
+}
+
+/// "blog" builds on server "builder" and pushes to ghcr.io/acme/web,
+/// whose login is saved. Returns the panel's and the build server's
+/// builders.
+async fn build_server_world(port: u16) -> (World, FakeBuilder, FakeBuilder) {
+    let (w, panel) = git_world(port).await;
+    let connector = FakeConnector::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let key: SecretKey = w.ctx.shared_store.get().unwrap();
+    let server = roolify::models::servers::create(
+        &w.ctx.db,
+        &key,
+        &roolify::models::servers::NewServer {
+            name: "builder".into(),
+            host: "203.0.113.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap();
+    roolify::registry::save(&w.ctx.db, &key, "ghcr.io", "bot", "registry-pass-123")
+        .await
+        .unwrap();
+    let saved = app(&w.ctx, w.app_id)
+        .await
+        .set_build_server(&w.ctx.db, Some(server.id), "ghcr.io/acme/web")
+        .await
+        .unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    let remote = connector.builder(server.id);
+    (w, panel, remote)
+}
+
+async fn log_lines(ctx: &AppContext, id: i64) -> Vec<String> {
+    deployment_logs::since(&ctx.db, id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_build_server_builds_and_pushes_then_the_app_pulls_its_image() {
+    let (w, panel, remote) = build_server_world(healthy_port().await).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let image = format!("ghcr.io/acme/web:blog-{id}");
+    assert_eq!(d.image, image);
+    assert_eq!(
+        remote.calls(),
+        [
+            format!("build {image} blog"),
+            format!("push {image} as bot@ghcr.io"),
+        ],
+        "built and pushed on the build server"
+    );
+    let calls = panel.calls();
+    assert!(calls[0].starts_with("clone "), "cloned on the panel");
+    assert!(!calls.iter().any(|c| c.starts_with("build ")), "{calls:?}");
+    assert!(
+        w.engine.calls().contains(&format!("pull {image} as bot")),
+        "the server it runs on pulls it with the login"
+    );
+    assert_eq!(
+        w.engine
+            .container(&format!("roolify-blog-{id}"))
+            .unwrap()
+            .image,
+        image
+    );
+    let prune = calls.iter().find(|c| c.starts_with("prune ")).unwrap();
+    assert!(
+        prune.starts_with("prune ghcr.io/acme/web:blog- keep="),
+        "only this component's tags are pruned: {prune}"
+    );
+    let lines = log_lines(&w.ctx, id).await;
+    for want in ["==> build", "==> push", "==> pull"] {
+        assert!(
+            lines.iter().any(|l| l.starts_with(want)),
+            "{want}: {lines:?}"
+        );
+    }
+    assert!(
+        !lines.iter().any(|l| l.contains("registry-pass-123")),
+        "the password is never logged"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_push_keeps_the_old_version_and_names_build() {
+    let (w, _, remote) = build_server_world(healthy_port().await).await;
+    remote.fail_push("denied: permission_denied");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(
+        (d.status.as_str(), d.step.as_deref()),
+        ("failed", Some("build"))
+    );
+    assert!(d.error.unwrap().contains("permission_denied"));
+    assert_ne!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    assert!(!w.engine.calls().iter().any(|c| c.starts_with("pull ")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_build_server_that_cannot_be_reached_fails_the_build() {
+    let (w, _, remote) = build_server_world(healthy_port().await).await;
+    let server = app(&w.ctx, w.app_id).await.build_server_id.unwrap();
+    let fake = FakeConnector::default();
+    fake.unreachable(server, "Connection refused");
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(fake));
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    let error = d.error.unwrap();
+    assert!(
+        error.contains("could not reach build server builder"),
+        "{error}"
+    );
+    assert!(remote.calls().is_empty());
 }
 
 #[tokio::test]
@@ -835,7 +981,7 @@ async fn cleanup_keeps_only_the_last_three_built_images() {
     }
     let last = builder.calls().last().cloned().unwrap();
     let keep: Vec<&str> = last
-        .trim_start_matches("prune blog keep=")
+        .trim_start_matches("prune roolify/blog: keep=")
         .split(',')
         .collect();
     assert_eq!(keep.len(), 3, "{last}");
@@ -865,7 +1011,7 @@ async fn cleanup_keeps_the_image_a_lagging_dependent_still_runs() {
     let prune = builder
         .calls()
         .into_iter()
-        .find(|c| c.starts_with("prune blog keep="))
+        .find(|c| c.starts_with("prune roolify/blog: keep="))
         .unwrap();
     assert!(prune.contains("roolify/blog:7"), "{prune}");
 }
@@ -2406,4 +2552,121 @@ async fn a_closing_preview_whose_removal_failed_is_removed_by_hand() {
             .unwrap()
             .is_none()
     );
+}
+
+/// Put App "blog" on server "edge" (198.51.100.9), whose Docker already
+/// runs roolify-blog-1. Returns the fake connector and the server id.
+async fn on_server(w: &World) -> (support::fake_connector::FakeConnector, i64) {
+    use roolify::{models::servers, servers::Connector};
+    let connector = support::fake_connector::FakeConnector::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let key: SecretKey = w.ctx.shared_store.get().unwrap();
+    let s = servers::create(
+        &w.ctx.db,
+        &key,
+        &servers::NewServer {
+            name: "edge".into(),
+            host: "198.51.100.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "private",
+        "ssh-ed25519 AAAA",
+    )
+    .await
+    .unwrap();
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let mut g: roolify::models::_entities::app_groups::ActiveModel =
+        roolify::models::_entities::app_groups::Entity::find_by_id(group)
+            .one(&w.ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    g.server_id = Set(Some(s.id));
+    g.update(&w.ctx.db).await.unwrap();
+    connector.engine(s.id).add(spec("roolify-blog-1"));
+    (connector, s.id)
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_on_a_server_deploys_with_that_servers_docker_and_caddy() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid) = on_server(&w).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+
+    let remote = connector.engine(sid);
+    let calls = remote.calls();
+    assert!(calls.contains(&"pull img:1".to_string()), "{calls:?}");
+    assert!(
+        calls.contains(&"run roolify-blog-2".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"remove roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+    // Nothing ran on the panel host.
+    assert!(w.engine.calls().is_empty(), "{:?}", w.engine.calls());
+    assert!(w.proxy.configs().is_empty());
+
+    // The server's Caddy routes it at the server's sslip host, and does
+    // not serve the panel.
+    let cfg = connector.proxy(sid).configs().pop().unwrap().to_string();
+    assert!(cfg.contains("blog.198-51-100-9.sslip.io"), "{cfg}");
+    assert!(cfg.contains(&format!("roolify-blog-2:{}", w.port)), "{cfg}");
+    assert!(!cfg.contains("203-0-113-7"), "{cfg}");
+
+    // The panel host's Caddy no longer lists it.
+    let settings = w
+        .ctx
+        .shared_store
+        .get::<roolify::settings::Settings>()
+        .unwrap();
+    roolify::proxy::sync(&w.ctx.db, &settings, &w.proxy, None)
+        .await
+        .unwrap();
+    let local = w.proxy.configs().pop().unwrap().to_string();
+    assert!(!local.contains("blog."), "{local}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_that_cannot_be_reached_fails_the_deploy_and_says_why() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid) = on_server(&w).await;
+    connector.unreachable(sid, "SSH failed: Connection refused");
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    let err = d.error.unwrap();
+    assert!(err.contains("could not reach server edge"), "{err}");
+    assert!(err.contains("Connection refused"), "{err}");
+    assert!(w.engine.calls().is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn config_files_do_not_reach_a_server() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid) = on_server(&w).await;
+    roolify::models::_entities::component_files::ActiveModel {
+        app_id: Set(w.app_id),
+        path: Set("/etc/app.conf".into()),
+        content: Set("x".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.error.as_deref(), Some(deploy::REMOTE_FILES));
+    assert!(!connector
+        .engine(sid)
+        .calls()
+        .contains(&"run roolify-blog-2".to_string()));
 }

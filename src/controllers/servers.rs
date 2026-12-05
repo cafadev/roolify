@@ -1,0 +1,151 @@
+//! Settings > Servers: machines Apps can run on, reached over SSH with a
+//! key the panel makes.
+
+use axum::http::StatusCode;
+use loco_rs::prelude::*;
+use serde::Deserialize;
+
+use crate::{
+    deploy::Deps,
+    models::servers::{self, NewServer},
+    views::Views,
+};
+
+async fn page(
+    ctx: &AppContext,
+    v: &Views,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let deps = Deps::from_ctx(ctx)?;
+    let known_hosts = deps.settings.data_dir.join("known_hosts");
+    let mut rows = Vec::new();
+    for s in servers::all(&ctx.db).await? {
+        rows.push(serde_json::json!({
+            "id": s.id, "name": s.name, "host": s.host, "port": s.port, "user": s.user,
+            "public_key": s.ssh_key_pub, "status": s.status, "last_error": s.last_error,
+            "checked": s.checked_at.map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()),
+            "host_key": crate::servers::host_key(&known_hosts, &s).await,
+            "apps": servers::users_of(&ctx.db, s.id).await?,
+        }));
+    }
+    let html = format::render().view(
+        v,
+        "settings/servers.html",
+        data!({"section": "servers", "servers": rows, "notice": notice}),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    page(&ctx, &v, None, StatusCode::OK).await
+}
+
+#[derive(Deserialize)]
+struct Add {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    port: String,
+    #[serde(default)]
+    user: String,
+}
+
+async fn add(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Form(f): Form<Add>,
+) -> Result<Response> {
+    let new = NewServer {
+        name: f.name.trim().to_string(),
+        host: f.host.trim().to_string(),
+        port: match f.port.trim() {
+            "" => 22,
+            p => p.parse().unwrap_or(0),
+        },
+        user: match f.user.trim() {
+            "" => "root".to_string(),
+            u => u.to_string(),
+        },
+    };
+    if let Err(e) = new.validate() {
+        return page(&ctx, &v, Some(e.0), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
+    let deps = Deps::from_ctx(&ctx)?;
+    let (private, public) = deps
+        .builder
+        .keygen(&format!("roolify-{}", new.name))
+        .await?;
+    if servers::create(&ctx.db, &deps.key, &new, &private, &public)
+        .await
+        .is_err()
+    {
+        let msg = "A server with that name already exists.";
+        return page(&ctx, &v, Some(msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
+    format::redirect("/settings/servers")
+}
+
+async fn find(ctx: &AppContext, id: i64) -> Result<servers::Model> {
+    servers::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+/// Connect, check Docker, start the network and Caddy, record the outcome.
+async fn check(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+    let s = find(&ctx, id).await?;
+    let deps = Deps::from_ctx(&ctx)?;
+    let outcome = crate::servers::check(&deps, &s)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    servers::record_check(&ctx.db, id, outcome).await?;
+    format::redirect("/settings/servers")
+}
+
+async fn forget_host_key(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+    let s = find(&ctx, id).await?;
+    let deps = Deps::from_ctx(&ctx)?;
+    let known_hosts = deps.settings.data_dir.join("known_hosts");
+    crate::servers::forget_host_key(&deps, &known_hosts, &s).await?;
+    format::redirect("/settings/servers")
+}
+
+async fn remove(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let s = find(&ctx, id).await?;
+    let users = servers::users_of(&ctx.db, id).await?;
+    if !users.is_empty() {
+        let msg = format!(
+            "{} cannot be deleted: {} run there. Move or delete them first.",
+            s.name,
+            users.join(", ")
+        );
+        return page(&ctx, &v, Some(&msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
+    let deps = Deps::from_ctx(&ctx)?;
+    deps.connector.forget(id).await;
+    servers::Entity::delete_by_id(id).exec(&ctx.db).await?;
+    let _ = tokio::fs::remove_dir_all(deps.settings.data_dir.join("servers").join(id.to_string()))
+        .await;
+    format::redirect("/settings/servers")
+}
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .add("/settings/servers", get(show))
+        .add("/settings/servers", post(add))
+        .add("/settings/servers/{id}/check", post(check))
+        .add(
+            "/settings/servers/{id}/forget-host-key",
+            post(forget_host_key),
+        )
+        .add("/settings/servers/{id}/delete", post(remove))
+}

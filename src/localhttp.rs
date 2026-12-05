@@ -65,6 +65,28 @@ pub async fn request(
         .map_err(|_| Error::string(&format!("{target}: no answer within {timeout:?}")))?
 }
 
+/// Send one request over a stream `connect` opens, all within `timeout`.
+///
+/// # Errors
+/// Connect failure, protocol error, or the timeout elapsing.
+pub async fn request_over<F, Fut, S>(
+    connect: F,
+    method: Method,
+    path: &str,
+    host: &str,
+    timeout: Duration,
+) -> Result<(StatusCode, String)>
+where
+    F: FnOnce() -> Fut + Send,
+    Fut: std::future::Future<Output = std::io::Result<S>> + Send,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let fut = async { send(connect().await?, method, path, host, None).await };
+    tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| Error::string(&format!("no answer within {timeout:?}")))?
+}
+
 async fn send<S>(
     stream: S,
     method: Method,

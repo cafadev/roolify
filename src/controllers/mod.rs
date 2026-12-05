@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod members;
 pub mod projects;
 pub mod registries;
+pub mod servers;
 pub mod services;
 pub mod session;
 pub mod settings;

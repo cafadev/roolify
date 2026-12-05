@@ -1,5 +1,6 @@
 mod api;
 mod apps;
+mod build_server;
 mod cli;
 mod deployments;
 mod environments;
@@ -13,6 +14,7 @@ mod previews;
 mod projects;
 mod registries;
 mod routing;
+mod servers;
 mod services;
 mod session;
 mod settings;

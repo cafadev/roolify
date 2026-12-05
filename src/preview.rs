@@ -365,7 +365,15 @@ async fn copy(
 /// # Errors
 /// Docker, Caddy or database failure.
 pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
-    let deps = Deps::from_ctx(ctx)?;
+    let server = match preview.server_id {
+        Some(id) => {
+            crate::models::servers::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
+    };
+    let deps = Deps::from_ctx(ctx)?.on(server).await?;
     let members = groups::components(&ctx.db, preview.id).await?;
     for c in &members {
         if c.kind == "compose" {
@@ -387,7 +395,7 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
         }
         let _ = tokio::fs::remove_dir_all(deploy::files_dir(&deps.settings, &c.slug)).await;
         if c.git_url.is_some() {
-            if let Err(e) = deps.builder.prune(&c.slug, &[]).await {
+            if let Err(e) = deps.builder.prune(&c.image_prefix(), &[]).await {
                 tracing::warn!(error = %e, slug = c.slug, "could not remove a preview's images");
             }
         }
@@ -404,7 +412,7 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
         .exec(&txn)
         .await?;
     groups::delete_if_empty(&txn, preview.id).await?;
-    crate::proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    deps.sync_proxy(&txn).await?;
     txn.commit().await?;
     Ok(())
 }

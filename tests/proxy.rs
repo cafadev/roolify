@@ -216,7 +216,7 @@ async fn sites_hold_the_panel_and_only_live_apps() {
         panel_domain: Some("panel.example.com".into()),
         ..Settings::default()
     };
-    let mut got: Vec<(String, String, bool)> = sites(db, &settings)
+    let mut got: Vec<(String, String, bool)> = sites(db, &settings, None)
         .await
         .unwrap()
         .into_iter()
@@ -277,14 +277,14 @@ async fn only_public_components_get_a_route() {
         ..Settings::default()
     };
     let hosts = |s: Vec<roolify::proxy::Site>| s.into_iter().map(|s| s.host).collect::<Vec<_>>();
-    assert!(hosts(sites(db, &settings).await.unwrap())
+    assert!(hosts(sites(db, &settings, None).await.unwrap())
         .contains(&"api.203-0-113-7.sslip.io".to_string()));
 
     let mut a: apps::ActiveModel = api.into();
     a.role = Set("internal".into());
     a.update(db).await.unwrap();
     assert_eq!(
-        hosts(sites(db, &settings).await.unwrap()),
+        hosts(sites(db, &settings, None).await.unwrap()),
         ["203-0-113-7.sslip.io"]
     );
 }
@@ -422,7 +422,7 @@ async fn sites_carry_the_redirect_auth_and_uploaded_certificate() {
         data_dir: dir.path().into(),
         ..Settings::default()
     };
-    let got = sites(db, &settings).await.unwrap();
+    let got = sites(db, &settings, None).await.unwrap();
     let site = |h: &str| got.iter().find(|s| s.host == h).unwrap().clone();
     let auth = Some(BasicAuth {
         user: "staff".into(),
