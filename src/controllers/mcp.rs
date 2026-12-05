@@ -178,7 +178,7 @@ async fn call(
         .iter()
         .find(|(n, ty, _)| args.get(*n).is_some_and(|v| !typed(v, ty)))
     {
-        return Err(json!({"code": -32602, "message": format!("{name} must be a {ty}")}));
+        return Err(json!({"code": -32602, "message": format!("{name}: expected {ty}")}));
     }
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.

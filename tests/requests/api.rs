@@ -730,6 +730,7 @@ async fn mcp_errors_stay_in_the_envelope() {
 
         let bad_id = call("get_deployment", json!({"id": "42"})).await;
         assert_eq!(bad_id["error"]["code"], -32602, "{bad_id}");
+        assert_eq!(bad_id["error"]["message"], "id: expected integer");
 
         // Malformed messages get JSON-RPC errors, never silence.
         let post = |body: Value| {
