@@ -12,10 +12,25 @@ use loco_rs::prelude::*;
 use crate::views::Views;
 use serde::Deserialize;
 
-use crate::{lockout::Lockout, models::users};
+use crate::{
+    lockout::Lockout,
+    models::{two_factors, users},
+    secrets::SecretKey,
+};
 
 const WRONG: &str = "Wrong email or password.";
+const WRONG_CODE: &str = "Wrong code.";
 const LOCKED: &str = "Too many failed attempts. Try again in 15 minutes.";
+
+/// Session key holding `[pid, unix seconds]` between the password and the
+/// code. No user id is set until the code checks out.
+const PENDING: &str = "two_factor_pending";
+/// How long the code step stays open after the password.
+const PENDING_SECS: i64 = 5 * 60;
+/// Session flag for a member whose 2FA was reset: they may only reach the
+/// setup page until they enroll again.
+pub const MUST_ENROLL: &str = "must_enroll";
+pub const SETUP_PAGE: &str = "/settings/security";
 
 #[derive(Deserialize)]
 pub struct LoginForm {
@@ -55,17 +70,85 @@ async fn create(
         tokio::task::spawn_blocking(move || user.filter(|u| u.verify_password(&password)))
             .await
             .map_err(Error::wrap)?;
-    match verified {
-        Some(u) => {
-            lockout.reset(&form.email);
-            Ok((
-                session.renew().set_user_id(u.pid.to_string()),
-                format::redirect("/projects")?,
+    let Some(u) = verified else {
+        return page(&v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email);
+    };
+    lockout.reset(&form.email);
+    let second = two_factors::for_user(&ctx.db, u.id).await?;
+    let pid = u.pid.to_string();
+    let session = session.renew();
+    Ok(match second {
+        Some(t) if t.enabled => {
+            let pending = (pid, chrono::Utc::now().timestamp());
+            (
+                session.insert(PENDING, &pending)?,
+                format::redirect("/login/two-factor")?,
             )
-                .into_response())
+                .into_response()
         }
-        None => page(&v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email),
+        Some(t) if t.must_enroll => (
+            session.set_user_id(pid).insert(MUST_ENROLL, &true)?,
+            format::redirect(SETUP_PAGE)?,
+        )
+            .into_response(),
+        _ => (session.set_user_id(pid), format::redirect("/projects")?).into_response(),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct CodeForm {
+    pub code: String,
+}
+
+/// The member whose password just checked out, while the code step is open.
+fn pending(session: &Session) -> Option<String> {
+    let (pid, at) = session.get::<(String, i64)>(PENDING)?;
+    (chrono::Utc::now().timestamp() - at < PENDING_SECS).then_some(pid)
+}
+
+fn code_page(v: &Views, status: StatusCode, error: Option<&str>) -> Result<Response> {
+    let html = format::render().view(v, "session/two_factor.html", data!({"error": error}))?;
+    Ok((status, html).into_response())
+}
+
+async fn code_form(ViewEngine(v): ViewEngine<Views>, session: Session) -> Result<Response> {
+    if pending(&session).is_none() {
+        return format::redirect("/login");
     }
+    code_page(&v, StatusCode::OK, None)
+}
+
+async fn check_code(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    session: Session,
+    Form(form): Form<CodeForm>,
+) -> Result<Response> {
+    let Some(pid) = pending(&session) else {
+        return format::redirect("/login");
+    };
+    let lockout = ctx.shared_store.get::<Lockout>().unwrap_or_default();
+    let guard = format!("two-factor:{pid}");
+    if lockout.attempt(&guard).is_err() {
+        return code_page(&v, StatusCode::TOO_MANY_REQUESTS, Some(LOCKED));
+    }
+    let user = users::Model::find_by_pid(&ctx.db, &pid).await?;
+    let Some(row) = two_factors::for_user(&ctx.db, user.id).await? else {
+        return format::redirect("/login");
+    };
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    if !two_factors::verify(&ctx.db, &key, &row, &user.email, &form.code).await? {
+        return code_page(&v, StatusCode::UNAUTHORIZED, Some(WRONG_CODE));
+    }
+    lockout.reset(&guard);
+    Ok((
+        session.renew().set_user_id(pid),
+        format::redirect("/projects")?,
+    )
+        .into_response())
 }
 
 async fn destroy(session: Session) -> Result<Response> {
@@ -76,11 +159,13 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/login", get(new))
         .add("/login", post(create))
+        .add("/login/two-factor", get(code_form))
+        .add("/login/two-factor", post(check_code))
         .add("/logout", post(destroy))
 }
 
 fn is_public(path: &str) -> bool {
-    matches!(path, "/login" | "/_ping" | "/_health" | "/_readiness")
+    matches!(path, "/login" | "/login/two-factor" | "/_ping" | "/_health" | "/_readiness")
         || path.starts_with("/static/")
         // Git hosts sign each push; the hook checks the signature itself.
         || path.starts_with("/hooks/")
@@ -96,16 +181,25 @@ pub async fn require_admin(ctx: AppContext, req: Request, next: Next) -> Respons
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();
-    let signed_in = match Session::from_parts(&parts, &ctx)
-        .await
-        .ok()
-        .and_then(|s| s.user_id())
-    {
+    let session = Session::from_parts(&parts, &ctx).await.ok();
+    let signed_in = match session.as_ref().and_then(Session::user_id) {
         Some(pid) => users::Model::find_by_pid(&ctx.db, &pid).await.is_ok(),
         None => false,
     };
-    if signed_in {
-        return next.run(Request::from_parts(parts, body)).await;
+    if !signed_in {
+        return super::navigate(&parts.headers, "/login").into_response();
     }
-    super::navigate(&parts.headers, "/login").into_response()
+    if let Some(held) = session.and_then(|s| enrollment_hold(&s, &parts)) {
+        return held;
+    }
+    next.run(Request::from_parts(parts, body)).await
+}
+
+/// A member whose 2FA was reset reaches only the setup page and logout
+/// until they enroll again.
+fn enrollment_hold(session: &Session, parts: &axum::http::request::Parts) -> Option<Response> {
+    let path = parts.uri.path();
+    let open = path == SETUP_PAGE || path.starts_with("/settings/security/") || path == "/logout";
+    (session.get::<bool>(MUST_ENROLL) == Some(true) && !open)
+        .then(|| super::navigate(&parts.headers, SETUP_PAGE).into_response())
 }
