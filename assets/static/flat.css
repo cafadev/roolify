@@ -108,6 +108,8 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
 .muted { color: var(--ink-2); }
 .faint, .evh-muted { color: var(--ink-3); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Radios and checkboxes take the seal color instead of the browser's blue. */
+input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .label, .k, .evh-label {
   font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3);
@@ -127,6 +129,7 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
 .rail-top a.on, .rail-end a.on { color: var(--brand-ink); }
 .rail .ic { width: 18px; height: 18px; }
 .rail .out { margin: 0; }
+.brand { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--f-brand); letter-spacing: .24em; color: var(--ink); }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
 /* The section bar: what can be done with one app, project or setting. */
 .appbar { flex: 1; overflow-y: auto; padding: 20px 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
@@ -171,15 +174,38 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
 /* ============================================================
    Metro tiles
    ============================================================ */
-.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+/* A tile grid always closes as a full rectangle. Tiles wrap in rows of four
+   (two on a narrow page, one on a phone), measured on the page, not the
+   window; the tiles of a short last row grow to fill it, and every tile in
+   a row takes the row's height. A last row of one tile is balanced with the
+   row above it: 4 + 1 becomes 3 + 2, 2 + 1 becomes a row of 3, and an odd
+   run of wide tiles ends in a row of three. */
+.page, .drawer-body { container-type: inline-size; }
+.grid { --gap: 12px; display: flex; flex-wrap: wrap; gap: var(--gap); }
+.grid > * { flex: 1 1 100%; min-width: 0; }
+.grid > .mtile { flex-basis: calc((100% - 3 * var(--gap)) / 4); }
+.grid > .mtile--wide { flex-basis: calc((100% - var(--gap)) / 2); }
+.grid > .mtile--full { flex-basis: 100%; }
+@container (min-width: 860px) {
+  .grid:has(> .mtile:not(.mtile--wide, .mtile--full):nth-last-child(1 of .mtile:not(.mtile--wide, .mtile--full)):nth-child(4n + 5 of .mtile:not(.mtile--wide, .mtile--full)))
+    > .mtile:not(.mtile--wide, .mtile--full):nth-last-child(-n + 5 of .mtile:not(.mtile--wide, .mtile--full)),
+  .grid:has(> .mtile--wide:nth-last-child(1 of .mtile--wide):nth-child(2n + 3 of .mtile--wide))
+    > .mtile--wide:nth-last-child(-n + 3 of .mtile--wide) { flex-basis: calc((100% - 2 * var(--gap)) / 3); }
+}
+@container (max-width: 859px) {
+  .grid > .mtile { flex-basis: calc((100% - var(--gap)) / 2); }
+  .grid > .mtile--wide { flex-basis: 100%; }
+}
+@container (min-width: 481px) and (max-width: 859px) {
+  .grid:has(> .mtile:not(.mtile--wide, .mtile--full):nth-last-child(1 of .mtile:not(.mtile--wide, .mtile--full)):nth-child(2n + 3 of .mtile:not(.mtile--wide, .mtile--full)))
+    > .mtile:not(.mtile--wide, .mtile--full):nth-last-child(-n + 3 of .mtile:not(.mtile--wide, .mtile--full)) { flex-basis: calc((100% - 2 * var(--gap)) / 3); }
+}
+@container (max-width: 480px) { .grid > .mtile { flex-basis: 100%; } }
+/* A form tile fills its slot; the 560px reading width is for forms on the page. */
+.grid > .form { max-width: none; }
 .mtile { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 112px; padding: 18px; background: var(--tile); border-radius: var(--r-ctl); color: var(--ink); --fill: var(--tile-2); }
 a.mtile { transition: background var(--dur-2); }
 a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-strong)); }
-.mtile--wide { grid-column: span 2; }
-.mtile--full { grid-column: 1 / -1; }
-@media (max-width: 520px) { .mtile--wide { grid-column: auto; } }
 .mtile .v { font: 400 26px/1.15 var(--f-body); letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mtile .name { font: 500 16px/1.3 var(--f-body); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .mtile .foot { margin-top: auto; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
@@ -222,7 +248,7 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .dot-up { background: var(--ok); }
 .dot-down { background: var(--bad); }
 .dot-deploying { background: var(--brand); }
-.status-not-deployed, .status-unknown, .status-skipped { --c: var(--ink-3); }
+.status-not-deployed, .status-unknown, .status-skipped, .status-idle { --c: var(--ink-3); }
 
 /* ============================================================
    Controls
@@ -250,7 +276,15 @@ form > .btn, form > .evh-btn { justify-self: start; }
   transition: border-color var(--dur-2), box-shadow var(--dur-2);
 }
 textarea.input, textarea.evh-input { height: auto; min-height: 72px; padding: 10px 12px; resize: vertical; line-height: 1.5; }
-select.input { appearance: none; cursor: pointer; }
+/* A select draws its chevron in the theme's ink, clear of the text. */
+select.input, select.evh-input {
+  appearance: none; cursor: pointer; padding-right: 38px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%), linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
+  background-position: calc(100% - 20px) 50%, calc(100% - 15px) 50%;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+select.input:hover { background-color: color-mix(in srgb, var(--fill) 80%, var(--line-strong)); }
+select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 .input::placeholder, .evh-input::placeholder { color: var(--ink-3); }
 .input:focus, .evh-input:focus { outline: none; border-color: var(--brand); background-color: var(--surface); box-shadow: var(--ring); }
 .input[aria-invalid="true"], .evh-input[aria-invalid="true"] { border-color: var(--bad); }
@@ -290,12 +324,15 @@ select.input { appearance: none; cursor: pointer; }
 /* ── App page ── */
 .env-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 10px; align-items: end; }
 .env-form textarea.input { min-height: 40px; height: 40px; padding-top: 9px; }
+/* The button lines up with the inputs beside it. */
+.env-form > .btn { height: 40px; }
 @media (max-width: 760px) { .env-form { grid-template-columns: minmax(0, 1fr); } }
 .mtile.form { display: flex; }
 .mtile.form .btn { align-self: flex-start; }
 .steps { margin-bottom: 4px; }
 .steps .mtile { min-height: 84px; }
-@media (min-width: 1001px) { .steps { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+/* The deploy steps read left to right in one row when the page has room. */
+@container (min-width: 860px) { .grid.steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
 
 /* A section title inside a tile grid. */
 .grid > .label.mtile--full { margin: 18px 0 2px; }
@@ -312,7 +349,9 @@ select.input { appearance: none; cursor: pointer; }
 .form:not(:has(input[name="source"][value="reuse"]:checked)) .src-reuse,
 .form:has(select[name="role"] option:is([value="worker"], [value="job"]):checked) .when-port { display: none; }
 .span-2 { grid-column: 1 / -1; }
-.src { display: grid; gap: 14px; }
+.src, .when-port { display: grid; gap: 14px; }
+/* A form tile spans its row; its fields keep a readable width inside it. */
+.mtile.form > :not(.k, .notice, .help, .btn, .form-acts) { max-width: 880px; }
 .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
 @media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .notice--ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); color: var(--ink); overflow-wrap: anywhere; }
@@ -342,11 +381,12 @@ select.input { appearance: none; cursor: pointer; }
 .tone-mem { --c: var(--evh-secondary); color: var(--evh-secondary); }
 .tone-disk { --c: var(--evh-success); color: var(--evh-success); }
 /* Stats sit on the page, not in cards: columns split by hairlines. */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); padding: 6px 0 4px; }
+.stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 6px 0 4px; }
 .stat { padding: 0 26px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .stat:first-child { padding-left: 0; border-left: 0; }
 .stat.is-stale { opacity: .55; }
-.num { display: flex; align-items: flex-start; gap: 10px; color: var(--ink); }
+.num { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 10px; color: var(--ink); }
+.num b { white-space: nowrap; }
 .num b { font: 200 52px/.9 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); font-variant-numeric: tabular-nums; }
 .num b small { font-size: 22px; font-weight: 300; margin-left: 3px; }
 .num span { font: 600 10px/1.5 var(--f-body); letter-spacing: .16em; text-transform: uppercase; color: var(--ink-3); padding-top: 4px; }
@@ -364,7 +404,6 @@ select.input { appearance: none; cursor: pointer; }
 .mtile .v { font: 200 34px/1.05 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); }
 .mtile--run, .mtile--down, .mtile--ok { border-color: transparent; }
 .panel { background: var(--tile); border: 0; border-radius: 6px; }
-.grid { gap: 12px; }
 .grid > .label.mtile--full { margin: 26px 0 4px; }
 
 .page-title { font-weight: 200; font-size: 34px; }
@@ -380,18 +419,33 @@ select.input { appearance: none; cursor: pointer; }
 .tone-down .num b { color: var(--bad); }
 
 /* Drawers: a native dialog that slides in from the right. */
-dialog.drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(520px, 100%); height: 100dvh; max-height: none; max-width: 100%; padding: 28px 28px 24px; border: 0; border-left: 1px solid var(--line); background: var(--app); color: var(--ink); overflow-y: auto; transform: translateX(0); transition: transform var(--dur-2) cubic-bezier(.2,.8,.2,1), opacity var(--dur-2); }
+/* The title stays at the top and the form's actions at the bottom; only the
+   fields between them scroll. Full width on a phone. */
+dialog.drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(680px, 100vw); height: 100dvh; max-height: none; max-width: 100vw; padding: 0; border: 0; border-left: 1px solid var(--line); background: var(--app); color: var(--ink); overflow: hidden; transform: translateX(0); transition: transform var(--dur-2) cubic-bezier(.2,.8,.2,1), opacity var(--dur-2); }
 dialog.drawer[open] { animation: drawer-in 280ms cubic-bezier(.2,.8,.2,1); }
 dialog.drawer.is-closing { transform: translateX(100%); }
 dialog.drawer::backdrop { background: rgba(0, 0, 0, .5); }
 dialog.drawer.is-loading { opacity: .6; }
 @keyframes drawer-in { from { transform: translateX(100%); } }
-.drawer-x { position: absolute; top: 18px; right: 18px; }
-.drawer-body { display: grid; gap: 14px; }
-.drawer-body .page-h { margin-bottom: 4px; padding-right: 40px; }
+.drawer-x { position: absolute; top: 18px; right: 18px; z-index: 2; }
+.drawer-body { display: grid; gap: 14px; align-content: start; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 0 32px; }
+.drawer-body .page-h { position: sticky; top: 0; z-index: 1; margin: 0 -32px; padding: 28px 72px 14px 32px; background: var(--app); border-bottom: 1px solid var(--line); }
+.form-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.drawer-body .form-acts { position: sticky; bottom: 0; z-index: 1; margin: 0 -32px; padding: 14px 32px 24px; background: var(--app); border-top: 1px solid var(--line); }
 .drawer-body .page-title { font-size: 26px; }
 .drawer-body .form, .drawer-body .panel { max-width: none; border: 0; padding: 0; background: transparent; }
+@media (max-width: 520px) {
+  .drawer-body { padding: 0 18px; }
+  .drawer-body .page-h { margin: 0 -18px; padding: 20px 60px 12px 18px; }
+  .drawer-body .form-acts { margin: 0 -18px; padding: 12px 18px 18px; }
+  .drawer-x { top: 12px; right: 12px; }
+}
 @media (prefers-reduced-motion: reduce) { dialog.drawer, dialog.drawer[open] { animation: none; transition: none; } }
+/* The confirm box for destructive actions, in place of the browser's. */
+dialog.confirm { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+dialog.confirm::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.confirm .confirm-q { margin-bottom: 20px; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+dialog.confirm .form-acts { justify-content: flex-end; }
 .btn-primary { background: var(--brand); color: var(--evh-neutral-950); }
 .btn-primary:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); }
 .btn-danger { background: var(--bad-soft); }
@@ -399,12 +453,15 @@ dialog.drawer.is-loading { opacity: .6; }
 .pill--pub { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
 td .bar { min-width: 110px; }
 .stats--plain .num b { font-size: 40px; }
-@media (max-width: 760px) {
-  .stats { gap: 18px; }
+/* A narrow page stacks the stats; the plain ones pair up, an odd last one
+   takes the whole row. */
+@container (max-width: 599px) {
+  .stats { grid-auto-flow: row; gap: 18px; }
   .stat { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .stat:first-child { padding-top: 0; border-top: 0; }
   .stats--plain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats--plain .stat { border-top: 0; padding-top: 0; }
+  .stats--plain .stat:nth-child(odd):last-child { grid-column: 1 / -1; }
 }
 
 /* The theme switch shows the mode it moves to; the icons turn and swap. */

@@ -954,7 +954,7 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
             .get("/apps/db/settings")
             .await
             .text()
-            .contains("Set one up on Settings"));
+            .contains("Set up the backup bucket"));
 
         server
             .post("/settings/backups/target")
