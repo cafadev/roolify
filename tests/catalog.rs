@@ -103,7 +103,7 @@ fn normalize_strips_coolify_only_keys() {
 #[test]
 fn the_override_declares_named_volumes_only() {
     let compose = "services:\n  a:\n    image: x\n    volumes:\n      - 'uptime-kuma-data:/app/data'\n      - './conf:/conf'\n      - '/srv:/srv:ro'\n      - 'memos/:/var/opt/memos'\n      - type: volume\n        source: cache\n        target: /cache\n";
-    let out = roolify::compose::override_file(compose, "kuma", Some("a")).unwrap();
+    let out = roolify::compose::override_file(compose, "kuma").unwrap();
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
     let vols: Vec<&str> = doc["volumes"]
         .as_mapping()
@@ -160,24 +160,20 @@ fn compose_settings_never_reach_the_env_file() {
 }
 
 #[test]
-fn only_the_routed_service_joins_the_shared_network() {
-    // Compose adds each service's name as an alias on every network it
-    // joins: two apps with a `postgres` service on `roolify` would answer
-    // for each other.
+fn the_override_keeps_every_service_off_the_shared_network() {
+    // Compose adds each service's bare name as an alias on every network it
+    // joins: two apps with a `web` service on `roolify` would answer for
+    // each other. The deploy joins each container itself, under
+    // `<slug>-<service>` only; the override leaves networks to the file, so
+    // services still reach each other by bare name on the App's own network.
     let compose = "services:\n  web:\n    image: x\n  postgres:\n    image: y\n";
-    let out = roolify::compose::override_file(compose, "blog", Some("web")).unwrap();
+    let out = roolify::compose::override_file(compose, "blog").unwrap();
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
-    assert_eq!(
-        doc["services"]["web"]["networks"]["roolify"]["aliases"][0],
-        "blog-web"
-    );
-    assert!(
-        doc["services"]["postgres"].get("networks").is_none(),
-        "{out}"
-    );
-    assert_eq!(doc["services"]["postgres"]["labels"]["roolify.app"], "blog");
-    let none = roolify::compose::override_file(compose, "blog", None).unwrap();
-    assert!(!none.contains("aliases"), "{none}");
+    for svc in ["web", "postgres"] {
+        assert!(doc["services"][svc].get("networks").is_none(), "{out}");
+        assert_eq!(doc["services"][svc]["labels"]["roolify.app"], "blog");
+    }
+    assert!(!out.contains("roolify:"), "{out}");
 }
 
 #[test]

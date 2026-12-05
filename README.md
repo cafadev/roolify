@@ -99,7 +99,14 @@ Set these variables to skip the questions or change the source:
   own network, each deployed with zero downtime, without a compose file.
   See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
-  `roolify` network as `<app>-<service>`.
+  `roolify` network as `<app>-<service>` only, never by its bare service
+  name, so two Apps with a `web` service never answer for each other.
+  Every service, databases included, is reachable from other Apps by that
+  name, so a component name that would clash with it is refused. Services
+  in another's network namespace (`network_mode: host`, `service:x`) stay
+  off the network.
+  Inside the App, services reach each other by their bare names on the
+  App's own network.
 - **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
   generated credentials and the image version you pick.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
@@ -286,10 +293,11 @@ shown.
   settings, config files and, in Compose files, `environment`, `command`,
   `entrypoint`, `healthcheck.test`, `extra_hosts` and `links` get the same
   rewrite; if one still names something outside the copy, the clone is
-  refused and says where, so you edit it or clone by hand. A Compose App's
-  public service also answers by its bare name on the shared network, for
-  the original and the copy alike, so only its `<app>-<service>` name
-  follows the copy. Not detected: container IP
+  refused and says where, so you edit it or clone by hand. A Compose App
+  deployed before Roolify stopped publishing bare service names keeps its
+  bare name on the shared network until its next deploy, so the clone
+  treats a Compose App's bare service name as outside the copy for its
+  other components. Not detected: container IP
   addresses, the server's public IP with a published port, and services
   outside Roolify.
 - **Moving an App to another project** moves all its components and puts

@@ -930,7 +930,7 @@ const COMPOSE: &str =
 #[serial]
 async fn a_compose_app_runs_up_and_routes_to_its_service() {
     let w = world(healthy_port().await).await;
-    let compose = support::fake_compose::FakeCompose::default();
+    let compose = support::fake_compose::FakeCompose::with_engine(w.engine.clone());
     w.ctx
         .shared_store
         .insert::<Arc<dyn roolify::compose::Compose>>(Arc::new(compose.clone()));
@@ -939,11 +939,42 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     a.compose = Set(Some(COMPOSE.into()));
     a.compose_service = Set(Some("web".into()));
     a.update(&w.ctx.db).await.unwrap();
-    // The routed service answers through the fake engine's IP.
-    w.engine.add(ContainerSpec {
-        name: "roolify-blog-web-1".into(),
-        ..spec("roolify-blog-web-1")
-    });
+    // The containers Compose made, found by its labels; `cache` runs two.
+    for (name, svc) in [
+        ("roolify-blog-web-1", "web"),
+        ("roolify-blog-cache-1", "cache"),
+        ("roolify-blog-cache-2", "cache"),
+    ] {
+        let mut c = spec(name);
+        c.labels
+            .insert("com.docker.compose.project".into(), "roolify-blog".into());
+        c.labels
+            .insert("com.docker.compose.service".into(), svc.into());
+        w.engine.add(c);
+    }
+    // A container in another's network namespace cannot join a network.
+    for (name, mode) in [
+        ("roolify-blog-vpn-1", "container:abc123"),
+        ("roolify-blog-exporter-1", "host"),
+        ("roolify-blog-off-1", "none"),
+    ] {
+        let mut c = spec(name);
+        c.network = mode.into();
+        c.labels
+            .insert("com.docker.compose.project".into(), "roolify-blog".into());
+        c.labels
+            .insert("com.docker.compose.service".into(), name.into());
+        w.engine.add(c);
+    }
+    // Another project's container is never touched.
+    let mut other = spec("roolify-shop-web-1");
+    other
+        .labels
+        .insert("com.docker.compose.project".into(), "roolify-shop".into());
+    other
+        .labels
+        .insert("com.docker.compose.service".into(), "web".into());
+    w.engine.add(other);
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
@@ -958,7 +989,36 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     let calls = compose.calls();
     assert!(calls[0].starts_with("up roolify-blog\n"), "{calls:?}");
     assert!(calls[0].contains("nginx:alpine"));
-    assert!(calls[0].contains("blog-web") && calls[0].contains("external: true"));
+    assert!(!calls[0].contains("aliases"), "{calls:?}");
+    // Every service's containers join the shared network under
+    // `<slug>-<service>` only, never the bare service name, between
+    // creating them and starting them.
+    let calls = w.engine.calls();
+    let at = |p: &str| calls.iter().position(|c| c.starts_with(p));
+    let mut joined: Vec<String> = calls
+        .iter()
+        .filter(|c| c.starts_with("connect "))
+        .cloned()
+        .collect();
+    let (created, first, last, up) = (
+        at("compose create roolify-blog").expect("compose create"),
+        at("connect ").expect("connect"),
+        calls
+            .iter()
+            .rposition(|c| c.starts_with("connect "))
+            .unwrap(),
+        at("compose up roolify-blog").expect("compose up"),
+    );
+    assert!(created < first && last < up, "{calls:?}");
+    joined.sort();
+    assert_eq!(
+        joined,
+        [
+            "connect roolify-blog-cache-1 roolify blog-cache",
+            "connect roolify-blog-cache-2 roolify blog-cache",
+            "connect roolify-blog-web-1 roolify blog-web",
+        ]
+    );
     let config = w.proxy.configs().last().unwrap().to_string();
     assert!(config.contains(&format!("blog-web:{}", w.port)), "{config}");
 }

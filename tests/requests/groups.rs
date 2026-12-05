@@ -152,6 +152,57 @@ async fn a_component_joins_an_app_under_its_name() {
         let taken = add("x").await;
         assert_eq!(taken.status_code(), 422);
         assert!(taken.text().contains("already taken"));
+
+        // A Compose component answers as `<slug>-<service>` on the shared
+        // network: a component may not take that name.
+        apps::ActiveModel {
+            slug: Set("shop-c".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            compose: Set(Some("services:\n  y:\n    image: x\n".into())),
+            port: Set(0),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let alias = add("c-y").await;
+        assert_eq!(alias.status_code(), 422);
+        assert!(alias.text().contains("shop-c-y is already taken."));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_compose_file_may_not_name_a_service_after_another_app() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        apps::ActiveModel {
+            slug: Set("store-w".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // Service `w` of App `store` would answer as `store-w`.
+        let res = server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "store"),
+                ("source", "compose"),
+                ("compose", "services:\n  w:\n    image: x\n"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(
+            res.text().contains("store-w is already taken."),
+            "{}",
+            res.text()
+        );
     })
     .await;
 }

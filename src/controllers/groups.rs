@@ -362,9 +362,9 @@ async fn clone_app(
         }
         own_vars.push(vars);
     }
-    // A Compose App's public service also answers by its bare name on the
-    // shared network, for the original and the copy alike: outside its own
-    // Compose file, that name could reach either.
+    // A Compose App deployed before its services left the shared
+    // network under their bare names still answers by them until its next
+    // deploy: outside its own Compose file, that name could reach either.
     let mut plain = rw.clone();
     for c in members.iter().filter(|c| c.kind == "compose") {
         if let Some(svc) = &c.compose_service {
