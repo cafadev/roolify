@@ -263,29 +263,48 @@ fn own_binds(v: &Value) -> Result<(), String> {
         return Err("volumes must be a list.".into());
     };
     for entry in entries {
-        let source = match entry {
+        let (source, read_only) = match entry {
             Value::Mapping(m) => {
-                if ["type", "source"].iter().any(|k| {
-                    m.get(Value::String((*k).into()))
-                        .is_some_and(|v| !scalar(v))
-                }) {
+                let raw = |k: &str| m.get(Value::String(k.into()));
+                if ["type", "source"]
+                    .iter()
+                    .any(|k| raw(k).is_some_and(|v| !scalar(v)))
+                {
                     return Err("A volume's type and source must be plain text.".into());
                 }
-                let get = |k: &str| m.get(Value::String(k.into())).and_then(text);
+                let get = |k: &str| raw(k).and_then(text);
                 if get("type").is_some_and(|t| t != "bind" && t != "volume") {
                     return Err(format!("Mounts {}.", get("type").unwrap_or_default()));
                 }
-                get("source").unwrap_or_default()
+                match raw("volume") {
+                    None => {}
+                    Some(Value::Mapping(opts)) => {
+                        if let Some(sub) = opts.get(Value::String("subpath".into())) {
+                            if !scalar(sub) || !text(sub).is_some_and(|p| own_path(&p)) {
+                                return Err("A volume's subpath must stay inside it.".into());
+                            }
+                        }
+                    }
+                    Some(_) => return Err("A volume's options must be a mapping.".into()),
+                }
+                (
+                    get("source").unwrap_or_default(),
+                    raw("read_only").and_then(Value::as_bool) == Some(true),
+                )
             }
             other => {
                 let Some(s) = text(other) else {
                     return Err("Each volume must be text or a mapping.".into());
                 };
-                if s.contains(':') {
-                    s.split(':').next().unwrap_or_default().to_string()
-                } else {
+                let mut parts = s.splitn(3, ':');
+                let source = parts.next().unwrap_or_default().to_string();
+                if parts.next().is_none() {
                     continue;
                 }
+                let ro = parts
+                    .next()
+                    .is_some_and(|o| o.split(',').any(|o| o == "ro"));
+                (source, ro)
             }
         };
         let named = !source.is_empty()
@@ -293,8 +312,49 @@ fn own_binds(v: &Value) -> Result<(), String> {
             && !source.starts_with('.')
             && !source.starts_with('~');
         let path = source.trim_end_matches('/');
-        if !(named || HOST_FILES.contains(&path) || (!source.is_empty() && own_path(&source))) {
+        if HOST_FILES.contains(&path) {
+            if !read_only {
+                return Err(format!("Mounts {path} writable; add :ro."));
+            }
+        } else if !(named || (!source.is_empty() && own_path(&source))) {
             return Err(format!("Needs {source} from the server."));
+        }
+    }
+    Ok(())
+}
+
+/// A service's networks: its own ones by name, never Roolify's shared
+/// network, and no fixed addresses or extra names to answer for others.
+fn own_networks(v: &Value) -> Result<(), String> {
+    let names: Vec<(String, Option<&Value>)> = match v {
+        Value::Sequence(items) => items
+            .iter()
+            .map(|n| text(n).filter(|_| scalar(n)).map(|n| (n, None)))
+            .collect::<Option<_>>()
+            .ok_or("networks must list names.")?,
+        Value::Mapping(m) => m
+            .iter()
+            .map(|(n, o)| text(n).filter(|_| scalar(n)).map(|n| (n, Some(o))))
+            .collect::<Option<_>>()
+            .ok_or("networks must list names.")?,
+        _ => return Err("networks must list names.".into()),
+    };
+    for (name, opts) in names {
+        if name == crate::deploy::NETWORK {
+            return Err(format!(
+                "Joins {name}; Roolify adds the routed service to it."
+            ));
+        }
+        match opts {
+            None | Some(Value::Null) => {}
+            Some(Value::Mapping(o)) => {
+                for key in ["aliases", "ipv4_address", "ipv6_address", "link_local_ips"] {
+                    if o.contains_key(Value::String(key.into())) {
+                        return Err(format!("Sets {key} on {name}."));
+                    }
+                }
+            }
+            Some(_) => return Err(format!("{name}'s settings must be a mapping.")),
         }
     }
     Ok(())
@@ -333,6 +393,9 @@ fn screen_service(svc: &Mapping) -> Result<(), String> {
     let get = |k: &str| svc.get(Value::String(k.into()));
     if let Some(v) = get("volumes") {
         own_binds(v)?;
+    }
+    if let Some(v) = get("networks") {
+        own_networks(v)?;
     }
     if let Some(f) = get("env_file") {
         let entries = match f {

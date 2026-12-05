@@ -251,3 +251,35 @@ fn a_tag_never_turns_a_refused_file_into_an_accepted_one() {
     let key = "services:\n  x:\n    image: a\n    !x volumes: ['./d:/d']\n";
     assert!(advanced::screen_compose(key).is_err(), "{key}");
 }
+
+/// Host files mount read-only, the shared network is not the file's to
+/// join or name itself on, and a volume's subpath stays inside it.
+#[test]
+fn a_compose_file_keeps_to_its_own_files_and_names() {
+    let refused = [
+        "services:\n  x:\n    image: a\n    volumes: ['/etc/localtime:/etc/localtime']\n",
+        "services:\n  x:\n    image: a\n    volumes: ['/etc/timezone:/etc/timezone:rw']\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: bind, source: /dev/urandom, target: /dev/urandom}\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: bind, source: /etc/localtime, target: /t, read_only: false}\n",
+        "services:\n  x:\n    image: a\n    networks: [roolify]\n",
+        "services:\n  x:\n    image: a\n    networks:\n      roolify: {}\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        aliases: [blog-web]\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        ipv4_address: 172.18.0.2\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        ipv6_address: fd00::2\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        link_local_ips: [169.254.1.1]\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: volume, source: d, target: /d, volume: {subpath: ../other}}\n",
+    ];
+    for file in refused {
+        assert!(advanced::screen_compose(file).is_err(), "{file}");
+    }
+    let fine = [
+        "services:\n  x:\n    image: a\n    volumes: ['/etc/localtime:/etc/localtime:ro']\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: bind, source: /etc/localtime, target: /t, read_only: true}\n",
+        "services:\n  x:\n    image: a\n    networks: [default, back]\nnetworks:\n  back: {}\n",
+        "services:\n  x:\n    image: a\n    networks:\n      back: {priority: 1}\nnetworks:\n  back: {}\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: volume, source: d, target: /d, volume: {subpath: sub/dir}}\nvolumes:\n  d: {}\n",
+    ];
+    for file in fine {
+        advanced::screen_compose(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+    }
+}
