@@ -72,9 +72,16 @@ Set these variables to skip the questions or change the source:
   pull request's branch. It gets a copy of the App's variables and empty
   volumes of its own, deploys again on new commits, and is removed with its
   containers, volumes and route when the pull request closes or merges. At
-  most 3 run per App; the next one waits for one to close. Pull requests
+  most 3 run per App; the next one waits for one to close, and a failed
+  one keeps its turn until its pull request closes or is removed. An App's
+  previews follow its first Git component's repository. Pull requests
   from forks are ignored, since a preview runs with the App's variables.
   The webhook takes pull request (merge request) events on the same URL.
+  **Warning:** a preview runs the pull request's code, jobs included,
+  with a copy of the App's variables. A variable pointing outside the App,
+  like a `DATABASE_URL` for an external or managed database, lets a pull
+  request's migrations run against that database. Point such variables at
+  a component of the App before turning previews on.
 - **Image deploys.** Pull and run any Docker image, public or from a
   private registry with a login saved in Settings > Registries.
 - **Apps with components.** Several containers in one App, on the App's
