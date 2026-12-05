@@ -7,10 +7,11 @@ use async_trait::async_trait;
 use bollard::{
     auth::DockerCredentials,
     errors::Error as DockerError,
+    exec::{ResizeExecOptions, StartExecOptions, StartExecResults},
     models::{
-        ContainerCreateBody, EndpointSettings, HealthConfig, HostConfig, NetworkConnectRequest,
-        NetworkCreateRequest, NetworkingConfig, PortBinding, ResourcesUlimits, RestartPolicy,
-        RestartPolicyNameEnum,
+        ContainerCreateBody, EndpointSettings, ExecConfig, HealthConfig, HostConfig,
+        NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig, PortBinding,
+        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -45,6 +46,15 @@ pub struct ContainerSpec {
     /// options, already resolved. Aliases, host files and start order are
     /// the deploy's business and are not read here.
     pub advanced: crate::advanced::Advanced,
+}
+
+/// A process inside a container, attached to a TTY: what it prints comes
+/// out of `output`, what is written to `input` is typed into it.
+pub struct Tty {
+    /// Docker's exec id, to resize it.
+    pub id: String,
+    pub output: futures_util::stream::BoxStream<'static, Result<Vec<u8>>>,
+    pub input: std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
 }
 
 #[async_trait]
@@ -91,6 +101,13 @@ pub trait Engine: Send + Sync {
         timeout: Duration,
         on_line: &(dyn Fn(String) + Send + Sync),
     ) -> Result<i64>;
+    /// Whether `cmd` runs to exit code 0 inside the running container `name`.
+    async fn exec_ok(&self, name: &str, cmd: &[&str]) -> Result<bool>;
+    /// Start `cmd` inside the running container `name` on a TTY of
+    /// `cols` by `rows`.
+    async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty>;
+    /// Resize the TTY of a process from `exec_tty`.
+    async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()>;
 }
 
 pub struct DockerEngine(Docker);
@@ -414,6 +431,67 @@ impl Engine for DockerEngine {
             Err(e) if not_found(&e) => Ok(false),
             Err(e) => Err(message(e)),
         }
+    }
+
+    async fn exec_ok(&self, name: &str, cmd: &[&str]) -> Result<bool> {
+        let config = ExecConfig {
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(cmd.iter().map(ToString::to_string).collect()),
+            ..Default::default()
+        };
+        let id = self.0.create_exec(name, config).await.map_err(message)?.id;
+        if let StartExecResults::Attached { mut output, .. } =
+            self.0.start_exec(&id, None).await.map_err(message)?
+        {
+            while output.next().await.is_some() {}
+        }
+        // The output ends a moment before Docker records the exit code.
+        for _ in 0..20 {
+            let info = self.0.inspect_exec(&id).await.map_err(message)?;
+            if info.running != Some(true) {
+                return Ok(info.exit_code == Some(0));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(false)
+    }
+
+    async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty> {
+        let config = ExecConfig {
+            attach_stdin: Some(true),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            tty: Some(true),
+            console_size: Some(vec![usize::from(rows), usize::from(cols)]),
+            env: Some(vec!["TERM=xterm-256color".into()]),
+            cmd: Some(cmd.iter().map(ToString::to_string).collect()),
+            ..Default::default()
+        };
+        let id = self.0.create_exec(name, config).await.map_err(message)?.id;
+        let opts = StartExecOptions {
+            detach: false,
+            tty: true,
+            output_capacity: None,
+        };
+        match self.0.start_exec(&id, Some(opts)).await.map_err(message)? {
+            StartExecResults::Attached { output, input } => Ok(Tty {
+                id,
+                output: output
+                    .map(|chunk| chunk.map(|o| o.into_bytes().to_vec()).map_err(message))
+                    .boxed(),
+                input,
+            }),
+            StartExecResults::Detached => Err(Error::string("the shell did not attach")),
+        }
+    }
+
+    async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
+        let opts = ResizeExecOptions {
+            height: rows,
+            width: cols,
+        };
+        self.0.resize_exec(id, opts).await.map_err(message)
     }
 }
 

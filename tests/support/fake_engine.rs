@@ -10,7 +10,7 @@ use std::{
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use roolify::{
-    engine::{ContainerSpec, Engine},
+    engine::{ContainerSpec, Engine, Tty},
     registry::Login,
 };
 
@@ -30,6 +30,8 @@ struct State {
     restarts: BTreeMap<String, i64>,
     /// Health statuses to report, in order; the last one sticks.
     health: BTreeMap<String, Vec<String>>,
+    /// Commands an exec finds; `None` means every command exists.
+    commands: Option<Vec<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +57,10 @@ impl FakeEngine {
             name.into(),
             statuses.iter().map(|s| (*s).to_string()).collect(),
         );
+    }
+    /// Only these commands exist inside containers.
+    pub fn set_commands(&self, commands: &[&str]) {
+        self.0.lock().unwrap().commands = Some(commands.iter().map(|c| (*c).to_string()).collect());
     }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
@@ -250,5 +256,39 @@ impl Engine for FakeEngine {
         }
         on_line(format!("job {} ran", spec.name));
         Ok(code)
+    }
+    async fn exec_ok(&self, name: &str, cmd: &[&str]) -> Result<bool> {
+        self.record(format!("exec_ok {name} {}", cmd.join(" ")));
+        let s = self.0.lock().unwrap();
+        Ok(s.commands
+            .as_ref()
+            .is_none_or(|c| c.iter().any(|c| c == cmd[0])))
+    }
+    /// A TTY that echoes what is typed, like a terminal in cooked mode.
+    async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncReadExt;
+        self.record(format!("exec_tty {name} {} {cols}x{rows}", cmd.join(" ")));
+        let (typed, echo) = tokio::io::duplex(4096);
+        let output = futures_util::stream::unfold(echo, |mut echo| async move {
+            let mut buf = vec![0; 1024];
+            match echo.read(&mut buf).await {
+                Ok(0) | Err(_) => None,
+                Ok(n) => {
+                    buf.truncate(n);
+                    Some((Ok(buf), echo))
+                }
+            }
+        })
+        .boxed();
+        Ok(Tty {
+            id: format!("exec-{name}"),
+            output,
+            input: Box::pin(typed),
+        })
+    }
+    async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
+        self.record(format!("resize_tty {id} {cols}x{rows}"));
+        Ok(())
     }
 }
