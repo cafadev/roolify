@@ -149,6 +149,11 @@ async fn finish_runs(ctx: &AppContext) {
         .exec(&ctx.db)
         .await
         .unwrap();
+    deployments::Entity::update_many()
+        .col_expr(deployments::Column::Status, "succeeded".into())
+        .exec(&ctx.db)
+        .await
+        .unwrap();
 }
 
 async fn runs(ctx: &AppContext, group_id: i64) -> u64 {

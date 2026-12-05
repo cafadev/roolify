@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use loco_rs::{app::AppContext, Result};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
-    TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, TransactionTrait,
 };
 use serde_json::Value;
 
@@ -16,7 +16,8 @@ use crate::{
     deploy::{self, Deps},
     models::{
         _entities::{
-            app_volumes, apps, component_files, env_vars, group_deployments, group_env_vars,
+            app_volumes, apps, component_files, deployments, env_vars, group_deployments,
+            group_env_vars,
         },
         deployments::Status,
         groups,
@@ -411,53 +412,137 @@ pub enum Closed {
     None,
 }
 
+/// Whether a deploy of the preview, of the whole App or of one component,
+/// is queued or running: it owns the preview's Docker objects meanwhile.
+async fn busy(db: &sea_orm::DatabaseConnection, preview_id: i64) -> Result<bool> {
+    let open = [Status::Queued.as_str(), Status::Running.as_str()];
+    let runs = group_deployments::Entity::find()
+        .filter(group_deployments::Column::GroupId.eq(preview_id))
+        .filter(group_deployments::Column::Status.is_in(open))
+        .count(db)
+        .await?;
+    let ids: Vec<i64> = groups::components(db, preview_id)
+        .await?
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    let deploys = deployments::Entity::find()
+        .filter(deployments::Column::AppId.is_in(ids))
+        .filter(deployments::Column::Status.is_in(open))
+        .count(db)
+        .await?;
+    Ok(runs + deploys > 0)
+}
+
 /// Remove a preview now, or once its deploy ends, then let a waiting one
 /// start.
 ///
 /// # Errors
 /// Docker, Caddy, database or queue failure.
 pub async fn retire(ctx: &AppContext, preview: &groups::Model) -> Result<Closed> {
-    let busy = last_run(&ctx.db, preview.id)
-        .await?
-        .is_some_and(|r| Status::parse(&r.status).is_some_and(|s| !s.is_finished()));
-    if busy {
-        let mut row: groups::ActiveModel = preview.clone().into();
-        row.preview_closing = Set(true);
-        row.update(&ctx.db).await?;
-        return Ok(Closed::AfterDeploy);
+    {
+        let _turn = TURNS.lock().await;
+        if busy(&ctx.db, preview.id).await? {
+            let mut row: groups::ActiveModel = preview.clone().into();
+            row.preview_closing = Set(true);
+            row.update(&ctx.db).await?;
+            return Ok(Closed::AfterDeploy);
+        }
+        remove(ctx, preview).await?;
     }
-    remove(ctx, preview).await?;
     if let Some(parent) = preview.preview_of {
         start_waiting(ctx, parent).await?;
     }
     Ok(Closed::Removed)
 }
 
-/// The preview App deploy `run` belongs to, when its pull request closed
-/// meanwhile.
+/// The App a deploy belongs to: App deploy `run`, else deployment `id`.
 ///
 /// # Errors
 /// Database failure.
-pub async fn closing(db: &sea_orm::DatabaseConnection, run: i64) -> Result<Option<groups::Model>> {
-    let Some(gd) = group_deployments::Entity::find_by_id(run).one(db).await? else {
+pub async fn group_of(
+    db: &sea_orm::DatabaseConnection,
+    run: Option<i64>,
+    id: i64,
+) -> Result<Option<i64>> {
+    if let Some(run) = run {
+        return Ok(group_deployments::Entity::find_by_id(run)
+            .one(db)
+            .await?
+            .map(|gd| gd.group_id));
+    }
+    let Some(d) = deployments::Entity::find_by_id(id).one(db).await? else {
         return Ok(None);
     };
-    Ok(groups::Entity::find_by_id(gd.group_id)
+    Ok(apps::Entity::find_by_id(d.app_id)
         .one(db)
         .await?
-        .filter(|g| g.preview_closing))
+        .and_then(|a| a.group_id))
 }
 
-/// After App deploy `run`: remove its preview if it closed meanwhile.
+/// Whether App `group_id` is a preview whose pull request closed.
+///
+/// # Errors
+/// Database failure.
+pub async fn is_closing(db: &sea_orm::DatabaseConnection, group_id: i64) -> Result<bool> {
+    Ok(groups::Entity::find_by_id(group_id)
+        .one(db)
+        .await?
+        .is_some_and(|g| g.preview_closing))
+}
+
+/// After a deploy of App `group_id`: if it is a preview whose pull request
+/// closed meanwhile, end its unfinished deploys (so a failed removal can be
+/// retried by hand) and remove it.
 ///
 /// # Errors
 /// Docker, Caddy, database or queue failure.
-pub async fn after_run(ctx: &AppContext, run: i64) -> Result<()> {
-    if let Some(p) = closing(&ctx.db, run).await? {
-        remove(ctx, &p).await?;
-        if let Some(parent) = p.preview_of {
-            start_waiting(ctx, parent).await?;
+pub async fn after_run(ctx: &AppContext, group_id: i64) -> Result<()> {
+    let parent = {
+        let _turn = TURNS.lock().await;
+        // Read again under the lock: a reopen may have cleared the flag.
+        let Some(p) = groups::Entity::find_by_id(group_id)
+            .one(&ctx.db)
+            .await?
+            .filter(|g| g.preview_closing)
+        else {
+            return Ok(());
+        };
+        let why = "pull request closed";
+        group_deployments::Entity::update_many()
+            .col_expr(
+                group_deployments::Column::Status,
+                Status::Failed.as_str().into(),
+            )
+            .col_expr(
+                group_deployments::Column::Error,
+                Some(why.to_string()).into(),
+            )
+            .filter(group_deployments::Column::GroupId.eq(p.id))
+            .filter(
+                group_deployments::Column::Status
+                    .is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+            )
+            .exec(&ctx.db)
+            .await?;
+        for c in groups::components(&ctx.db, p.id).await? {
+            let open = deployments::Entity::find()
+                .filter(deployments::Column::AppId.eq(c.id))
+                .filter(
+                    deployments::Column::Status
+                        .is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+                )
+                .all(&ctx.db)
+                .await?;
+            for d in open {
+                deploy::mark_failed(&ctx.db, d.id, why).await?;
+            }
         }
+        remove(ctx, &p).await?;
+        p.preview_of
+    };
+    if let Some(parent) = parent {
+        start_waiting(ctx, parent).await?;
     }
     Ok(())
 }

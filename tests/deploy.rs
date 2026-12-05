@@ -1547,3 +1547,127 @@ async fn simultaneous_pull_request_events_keep_one_preview_and_the_cap() {
     assert_eq!(waiting, 1);
     assert_eq!(preview::of(&w.ctx.db, g.id).await.unwrap().len(), 4);
 }
+
+/// Mark every App deploy finished, as if the worker had run them.
+async fn finish_runs(ctx: &AppContext) {
+    use roolify::models::_entities::group_deployments;
+    group_deployments::Entity::update_many()
+        .col_expr(group_deployments::Column::Status, "succeeded".into())
+        .exec(&ctx.db)
+        .await
+        .unwrap();
+    deployments::Entity::update_many()
+        .col_expr(deployments::Column::Status, "succeeded".into())
+        .exec(&ctx.db)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn a_reopen_while_the_preview_is_removed_gets_a_preview() {
+    use roolify::preview;
+    let (w, _builder) = git_world(healthy_port().await).await;
+    let (g, blog) = previews_on(&w).await;
+    preview::open(&w.ctx, &g, &blog, &pull(7)).await.unwrap();
+    finish_runs(&w.ctx).await;
+    let p = roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .unwrap();
+    // Closed, then reopened while the removal runs.
+    let reopen = pull(7);
+    let (closed, reopened) = tokio::join!(
+        preview::retire(&w.ctx, &p),
+        preview::open(&w.ctx, &g, &blog, &reopen)
+    );
+    closed.unwrap();
+    reopened.unwrap();
+    let again = roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .expect("the reopened pull request has a preview");
+    assert!(preview::last_run(&w.ctx.db, again.id)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_preview_closed_during_a_component_deploy_waits_for_it() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use roolify::{
+        preview::{self, Closed},
+        workers::deploy::{DeployArgs, DeployWorker},
+    };
+    let (w, _builder) = git_world(healthy_port().await).await;
+    let (g, blog) = previews_on(&w).await;
+    preview::open(&w.ctx, &g, &blog, &pull(7)).await.unwrap();
+    finish_runs(&w.ctx).await;
+    // One component deployed from its own page.
+    let copy = apps::Model::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .unwrap();
+    let id = deploy::enqueue(&w.ctx, copy.id, None).await.unwrap();
+    assert_eq!(
+        preview::close(&w.ctx, &g, 7).await.unwrap(),
+        Closed::AfterDeploy
+    );
+    DeployWorker::build(&w.ctx)
+        .perform(DeployArgs {
+            deployment_id: id,
+            group_deployment_id: None,
+        })
+        .await
+        .unwrap();
+    assert!(apps::Model::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(!w.engine.calls().iter().any(|c| c.starts_with("run ")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_closing_preview_whose_removal_failed_is_removed_by_hand() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use roolify::{
+        preview::{self, Closed, Opened},
+        workers::deploy::{DeployArgs, DeployWorker},
+    };
+    let (w, _builder) = git_world(healthy_port().await).await;
+    let (g, blog) = previews_on(&w).await;
+    let Opened::Deployed { run, .. } = preview::open(&w.ctx, &g, &blog, &pull(7)).await.unwrap()
+    else {
+        panic!("the first preview does not wait");
+    };
+    preview::close(&w.ctx, &g, 7).await.unwrap();
+    w.engine.add(ContainerSpec {
+        name: "roolify-blog-pr-7-9".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog-pr-7".into())]),
+        ..ContainerSpec::default()
+    });
+    w.engine.fail_remove("docker is down");
+    DeployWorker::build(&w.ctx)
+        .perform(DeployArgs {
+            deployment_id: 0,
+            group_deployment_id: Some(run),
+        })
+        .await
+        .unwrap();
+    let p = roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .expect("kept: Docker refused");
+    // The skipped run is over, so Remove removes instead of waiting again.
+    w.engine.allow_remove();
+    assert_eq!(preview::retire(&w.ctx, &p).await.unwrap(), Closed::Removed);
+    assert!(
+        roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

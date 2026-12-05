@@ -75,6 +75,10 @@ impl FakeEngine {
     pub fn fail_remove(&self, msg: &str) {
         self.0.lock().unwrap().fail_remove = Some(msg.into());
     }
+    /// Removing works again.
+    pub fn allow_remove(&self) {
+        self.0.lock().unwrap().fail_remove = None;
+    }
     /// Pretend a container already exists, as after a crash.
     pub fn add(&self, spec: ContainerSpec) {
         self.0
