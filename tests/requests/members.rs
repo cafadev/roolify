@@ -557,3 +557,37 @@ async fn only_an_admin_changes_the_variables_of_an_admins_compose_file() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn re_inviting_an_email_says_the_old_link_stopped_working() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        let first = invite(&server, &t, "new@example.com", "viewer").await;
+        let res = server
+            .post("/settings/members/invites")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("email", "NEW@example.com"),
+                ("role", "developer"),
+            ])
+            .await;
+        res.assert_status_ok();
+        assert!(res.text().contains(
+            "Replaced the pending invite for new@example.com; the old link no longer works."
+        ));
+        assert_eq!(server.get(&first).await.status_code(), 410);
+        // A first invite says nothing of the kind.
+        let other = server
+            .post("/settings/members/invites")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("email", "other@example.com"),
+                ("role", "viewer"),
+            ])
+            .await;
+        assert!(!other.text().contains("Replaced the pending invite"));
+    })
+    .await;
+}

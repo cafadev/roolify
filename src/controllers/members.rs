@@ -26,6 +26,8 @@ const NO_LONGER_VALID: &str = "This invite is no longer valid.";
 struct Notice<'a> {
     error: Option<&'a str>,
     sent: Option<&'a str>,
+    /// The email whose earlier pending invite this one replaced.
+    replaced: Option<&'a str>,
     /// The link to copy when it could not be emailed, and why.
     link: Option<(&'a str, &'a str)>,
 }
@@ -65,7 +67,7 @@ async fn page(
         "settings/members.html",
         data!({
             "section": "members", "members": members, "invites": invites, "roles": roles,
-            "error": n.error, "sent": n.sent,
+            "error": n.error, "sent": n.sent, "replaced": n.replaced,
             "link": n.link.map(|l| l.0), "link_reason": n.link.map(|l| l.1),
         }),
     )?;
@@ -137,7 +139,7 @@ async fn invite(
     if users::Model::find_by_email(&ctx.db, &email).await.is_ok() {
         return refuse("That person is already a member.").await;
     }
-    let (_, token) = invites::create(&ctx.db, &email, role).await?;
+    let (_, token, replaced) = invites::create(&ctx.db, &email, role).await?;
     let link = format!("{}/invite/{token}", base_url(&ctx, &headers));
     let m = Message {
         event: Event::MemberInvited,
@@ -150,7 +152,7 @@ async fn invite(
         ),
         url: Some(link.clone()),
     };
-    let n = match notify::email_to(&ctx, &email, &m).await {
+    let mut n = match notify::email_to(&ctx, &email, &m).await {
         Ok(true) => Notice {
             sent: Some(&email),
             ..Default::default()
@@ -167,6 +169,7 @@ async fn invite(
             }
         }
     };
+    n.replaced = replaced.then_some(email.as_str());
     page(&ctx, &v, &me, n, StatusCode::OK).await
 }
 

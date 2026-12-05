@@ -18,7 +18,7 @@ use super::{
 pub const VALID_DAYS: i64 = 7;
 
 /// A new invite for `email`, replacing any earlier one for it; the clear
-/// token is returned this once.
+/// token is returned this once, with whether a pending invite was replaced.
 ///
 /// # Errors
 /// Database failure.
@@ -26,13 +26,20 @@ pub async fn create(
     db: &DatabaseConnection,
     email: &str,
     role: Role,
-) -> Result<(Model, String), DbErr> {
+) -> Result<(Model, String, bool), DbErr> {
     let token = format!(
         "inv_{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
     let txn = db.begin().await?;
+    let replaced = Entity::delete_many()
+        .filter(Column::Email.eq(email))
+        .filter(Column::ExpiresAt.gt(Utc::now()))
+        .exec(&txn)
+        .await?
+        .rows_affected
+        > 0;
     Entity::delete_many()
         .filter(Column::Email.eq(email))
         .exec(&txn)
@@ -47,7 +54,7 @@ pub async fn create(
     .insert(&txn)
     .await?;
     txn.commit().await?;
-    Ok((row, token))
+    Ok((row, token, replaced))
 }
 
 /// Invites whose link still works, oldest first. Expired ones are deleted.
