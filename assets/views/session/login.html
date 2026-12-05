@@ -13,6 +13,9 @@
       <input class="input" type="password" name="password" autocomplete="current-password" required>
     </label>
     <button class="btn btn-primary" type="submit">Sign in</button>
+    {% for p in providers %}
+    <a class="btn" href="/login/sso/{{ p.slug }}">Sign in with {{ p.label }}</a>
+    {% endfor %}
   </form>
 </main>
 {% endblock shell %}

@@ -175,6 +175,19 @@ Set these variables to skip the questions or change the source:
   reads every App page, a Developer also deploys and edits Apps, and only an
   Admin opens Settings, Members and Update. Removing a member ends their
   sessions and revokes their API tokens; the last admin cannot be removed.
+- **Sign in with GitHub, Google or SSO.** An admin adds an OAuth client in
+  Settings > Sign-in (any OpenID Connect provider takes its authorize, token
+  and userinfo URLs, all https) and registers the callback URL the page
+  shows, which needs a panel domain or public IP. The login page then shows
+  a button per provider. The provider's verified email decides who signs
+  in: the member with that email, or someone with a pending invite to it,
+  who joins with the invite's role. Anyone else is refused, so a provider
+  never creates a member on its own. 2FA, the reset hold and the 5-tries
+  lockout apply as with a password. The client secret is sealed and never
+  shown back. A provider can sign in any member whose email it verifies,
+  Admins included, even members who never use it: turn on 2FA for Admins
+  and list each provider's allowed email domains (with one domain, Google's
+  account picker shows only that Workspace).
 - **JSON API and MCP server.** List apps, trigger a deploy, read its status
   and logs, set variables and domains, from a script or an AI agent.
 - **Environments.** Keep production and staging apart inside one project,
