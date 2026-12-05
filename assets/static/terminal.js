@@ -33,4 +33,15 @@
   term.onData((d) => { if (open()) ws.send(keys.encode(d)); });
   term.onResize(({ cols, rows }) => { if (open()) ws.send(JSON.stringify({ cols, rows })); });
   new ResizeObserver(() => fit.fit()).observe(el);
+
+  // Leaving the page ends the shell. A navigation can keep the page alive in
+  // the back/forward cache with its socket open, so close it explicitly; and
+  // close it when the terminal leaves the page without a navigation (an
+  // htmx swap). The server also pings and ends a session nobody answers.
+  const close = () => { if (ws.readyState <= WebSocket.OPEN) ws.close(1000, 'left'); };
+  addEventListener('pagehide', close);
+  addEventListener('beforeunload', close);
+  new MutationObserver((_, watch) => {
+    if (!el.isConnected) { close(); term.dispose(); watch.disconnect(); }
+  }).observe(document.body, { childList: true, subtree: true });
 })();

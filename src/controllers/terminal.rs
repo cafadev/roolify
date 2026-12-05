@@ -28,7 +28,7 @@ use serde::Deserialize;
 use crate::{
     engine::Engine,
     models::{_entities::deployments, apps, terminal_sessions, users},
-    terminal::{self, Input, Sessions},
+    terminal::{self, Input, Out, Sessions},
     views::Views,
 };
 
@@ -134,6 +134,7 @@ fn input(msg: Message) -> Option<Input> {
     }
     match msg {
         Message::Binary(keys) => Some(Input::Keys(keys.to_vec())),
+        Message::Pong(_) => Some(Input::Alive),
         Message::Text(t) => serde_json::from_str::<Size>(&t)
             .ok()
             .map(|s| Input::Resize {
@@ -216,16 +217,25 @@ async fn serve(
     rows: u16,
 ) {
     let (sink, stream) = ws.split();
-    let mut sink = sink.with(|b: Vec<u8>| ready(Ok::<_, axum::Error>(Message::Binary(b.into()))));
+    let mut sink = sink.with(|o: Out| {
+        ready(Ok::<_, axum::Error>(match o {
+            Out::Bytes(b) => Message::Binary(b.into()),
+            Out::Ping => Message::Ping(axum::body::Bytes::new()),
+        }))
+    });
     let shell = match terminal::open_shell(engine.as_ref(), container, cols, rows).await {
         Ok(Some(shell)) => shell,
         Ok(None) => {
-            let _ = sink.send(b"This image has no shell.\r\n".to_vec()).await;
+            let _ = sink
+                .send(Out::Bytes(b"This image has no shell.\r\n".to_vec()))
+                .await;
             return;
         }
         Err(e) => {
             tracing::warn!(error = %e, component, "terminal could not start a shell");
-            let _ = sink.send(b"The shell could not start.\r\n".to_vec()).await;
+            let _ = sink
+                .send(Out::Bytes(b"The shell could not start.\r\n".to_vec()))
+                .await;
             return;
         }
     };
@@ -238,8 +248,19 @@ async fn serve(
             return;
         }
     };
+    let _live = ctx
+        .shared_store
+        .get::<Sessions>()
+        .map(|s| s.mark_live(record.id));
     let input = stream.filter_map(|m| ready(m.ok().and_then(input)));
-    let end = terminal::pump(engine.as_ref(), shell, input, &mut sink, terminal::IDLE).await;
+    let end = terminal::pump(
+        engine.as_ref(),
+        shell,
+        input,
+        &mut sink,
+        terminal::Limits::default(),
+    )
+    .await;
     tracing::info!(component, user = email, ?end, "terminal session ended");
     if let Err(e) = terminal_sessions::close(&ctx.db, record.id).await {
         tracing::warn!(error = %e, "terminal session end not recorded");
@@ -252,7 +273,14 @@ async fn sessions(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
-    let list = terminal_sessions::recent(&ctx.db).await?;
+    let sessions = ctx
+        .shared_store
+        .get::<Sessions>()
+        .ok_or_else(|| Error::string("terminal sessions missing"))?;
+    let mut list = terminal_sessions::recent(&ctx.db).await?;
+    for row in &mut list {
+        row.live = sessions.is_live(row.id);
+    }
     format::render().view(
         &v,
         "settings/terminal.html",

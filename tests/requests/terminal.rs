@@ -202,7 +202,10 @@ async fn settings_lists_the_last_100_sessions() {
             page.contains("<td>0s</td>"),
             "a finished session has a duration"
         );
-        assert!(page.contains("Open, or cut short"));
+        assert!(
+            page.contains("Cut short by a restart"),
+            "an unfinished session no terminal holds"
+        );
         assert!(page.contains("<code>c100</code>"));
         assert!(!page.contains("<code>c1</code>"), "only the last 100");
         assert!(!page.contains("<code>c0</code>"));
@@ -258,6 +261,35 @@ async fn only_the_last_1000_sessions_are_kept() {
             .await
             .unwrap()
             .is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_live_session_is_told_apart_from_one_cut_short() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        // Never held by a terminal of this panel run, as after a restart.
+        terminal_sessions::open(&ctx.db, "ops@example.com", "before")
+            .await
+            .unwrap();
+        let now = terminal_sessions::open(&ctx.db, "ops@example.com", "after")
+            .await
+            .unwrap();
+        let sessions = ctx.shared_store.get::<Sessions>().unwrap();
+        let live = sessions.mark_live(now.id);
+        let page = server.get("/settings/terminal").await.text();
+        let (after, before) = page.split_at(page.find("<code>before</code>").unwrap());
+        assert!(before.contains("Cut short by a restart"), "{before}");
+        assert!(after.contains(">Open<"), "{after}");
+        assert!(!after.contains("Cut short"), "{after}");
+        drop(live);
+        let page = server.get("/settings/terminal").await.text();
+        assert!(
+            !page.contains(">Open<"),
+            "a closed terminal is no longer live"
+        );
     })
     .await;
 }

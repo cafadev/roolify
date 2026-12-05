@@ -55,10 +55,13 @@ pub async fn close(db: &DatabaseConnection, id: i64) -> Result<(), DbErr> {
 /// A session as Settings lists it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Row {
+    pub id: i64,
+    /// Open in this panel run; the caller knows, the database does not.
+    pub live: bool,
     pub user: String,
     pub component: String,
     pub started: String,
-    /// `None` while open, or when the panel stopped before it ended.
+    /// `None` while open, or when a restart cut it short.
     pub duration: Option<String>,
 }
 
@@ -87,6 +90,8 @@ pub async fn recent(db: &DatabaseConnection) -> Result<Vec<Row>, DbErr> {
     Ok(rows
         .into_iter()
         .map(|r| Row {
+            id: r.id,
+            live: false,
             duration: r
                 .ended_at
                 .map(|end| duration((end - r.created_at).num_seconds().max(0))),

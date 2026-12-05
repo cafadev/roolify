@@ -3,14 +3,30 @@ mod support;
 use std::time::Duration;
 
 use futures_util::{stream, SinkExt as _, StreamExt as _};
-use roolify::terminal::{open_shell, pump, End, Input, Sessions, Shell};
+use roolify::terminal::{open_shell, pump, End, Input, Limits, Out, Sessions, Shell};
 use support::fake_engine::FakeEngine;
 
 /// The fake shell prints its PID first, as the real wrapper does.
 const HANG_UP: &str = "exec_ok c sh -c kill -HUP 42";
 
-fn text(out: &[Vec<u8>]) -> String {
-    String::from_utf8(out.concat()).unwrap()
+fn text(out: &[Out]) -> String {
+    let bytes: Vec<u8> = out
+        .iter()
+        .filter_map(|o| match o {
+            Out::Bytes(b) => Some(b.clone()),
+            Out::Ping => None,
+        })
+        .flatten()
+        .collect();
+    String::from_utf8(bytes).unwrap()
+}
+
+/// The real ping timing, with `idle` as the idle time.
+fn idle(idle: Duration) -> Limits {
+    Limits {
+        idle,
+        ..Limits::default()
+    }
 }
 
 async fn sh(engine: &FakeEngine) -> Shell {
@@ -77,7 +93,7 @@ async fn keys_reach_the_shell_and_its_output_reaches_the_browser() {
         shell,
         input,
         &mut out,
-        Duration::from_millis(300),
+        idle(Duration::from_millis(300)),
     ))
     .await;
     assert_eq!(end, End::Idle);
@@ -97,7 +113,7 @@ async fn an_idle_session_ends_with_a_notice_and_hangs_up_the_shell() {
         shell,
         stream::pending(),
         &mut out,
-        Duration::from_millis(50),
+        idle(Duration::from_millis(50)),
     ))
     .await;
     assert_eq!(end, End::Idle);
@@ -115,7 +131,7 @@ async fn closing_the_page_hangs_up_the_shell() {
         shell,
         stream::empty(),
         &mut out,
-        Duration::from_secs(60),
+        idle(Duration::from_secs(60)),
     ))
     .await;
     assert_eq!(end, End::Closed);
@@ -134,7 +150,7 @@ async fn a_shell_that_exited_is_not_signalled() {
         shell,
         stream::pending(),
         &mut out,
-        Duration::from_secs(60),
+        idle(Duration::from_secs(60)),
     ))
     .await;
     assert_eq!(end, End::Exited);
@@ -154,7 +170,7 @@ async fn a_large_paste_does_not_wedge_the_session() {
         shell,
         input,
         &mut out,
-        Duration::from_secs(60),
+        idle(Duration::from_secs(60)),
     ))
     .await;
     assert_eq!(end, End::Closed);
@@ -166,16 +182,15 @@ async fn a_browser_that_stopped_reading_does_not_hold_the_session() {
     let engine = FakeEngine::default();
     let shell = sh(&engine).await;
     // A connection that died silently: nothing sent to it ever completes.
-    let stuck = futures_util::sink::drain().with(|_: Vec<u8>| {
-        futures_util::future::pending::<Result<Vec<u8>, std::convert::Infallible>>()
-    });
+    let stuck = futures_util::sink::drain()
+        .with(|_: Out| futures_util::future::pending::<Result<Out, std::convert::Infallible>>());
     let input = stream::iter([Input::Keys(b"yes\r".to_vec())]).chain(stream::pending());
     let end = ends(pump(
         &engine,
         shell,
         input,
         stuck,
-        Duration::from_millis(100),
+        idle(Duration::from_millis(100)),
     ))
     .await;
     assert_eq!(end, End::Idle);
@@ -195,7 +210,7 @@ async fn without_a_pid(first_line: &str) {
         shell,
         input,
         &mut out,
-        Duration::from_millis(200),
+        idle(Duration::from_millis(200)),
     ))
     .await;
     assert_eq!(end, End::Idle);
@@ -217,6 +232,52 @@ async fn pid_1_is_never_signalled() {
 async fn a_first_line_that_is_no_pid_reaches_the_browser() {
     without_a_pid("welcome").await;
     without_a_pid("").await;
+}
+
+/// Quick pings, so the tests do not wait 30 s.
+fn quick_pings() -> Limits {
+    Limits {
+        idle: Duration::from_secs(60),
+        ping: Duration::from_millis(30),
+        gone: Duration::from_millis(100),
+    }
+}
+
+#[tokio::test]
+async fn a_browser_that_stops_answering_pings_ends_the_session() {
+    // Navigated away or lost its connection without a close.
+    let engine = FakeEngine::default();
+    let shell = sh(&engine).await;
+    let mut out = Vec::new();
+    let end = ends(pump(
+        &engine,
+        shell,
+        stream::pending(),
+        &mut out,
+        quick_pings(),
+    ))
+    .await;
+    assert_eq!(end, End::Gone);
+    assert!(out.contains(&Out::Ping));
+    assert!(engine.calls().contains(&HANG_UP.into()));
+}
+
+#[tokio::test]
+async fn pongs_keep_a_quiet_session_open_until_its_idle_time() {
+    let engine = FakeEngine::default();
+    let shell = sh(&engine).await;
+    let pongs = stream::unfold((), |()| async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        Some((Input::Alive, ()))
+    });
+    let mut out = Vec::new();
+    let limits = Limits {
+        idle: Duration::from_millis(400),
+        ..quick_pings()
+    };
+    let end = ends(pump(&engine, shell, Box::pin(pongs), &mut out, limits)).await;
+    // Alive, but nobody typed: idle, not gone.
+    assert_eq!(end, End::Idle);
 }
 
 #[test]

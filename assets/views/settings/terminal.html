@@ -13,7 +13,7 @@
     <thead><tr><th>User</th><th>Component</th><th>Started (UTC)</th><th>Duration</th></tr></thead>
     <tbody>
       {% for s in sessions %}
-      <tr><td>{{ s.user }}</td><td><code>{{ s.component }}</code></td><td>{{ s.started }}</td><td>{% if s.duration %}{{ s.duration }}{% else %}<span class="muted">Open, or cut short by a restart</span>{% endif %}</td></tr>
+      <tr><td>{{ s.user }}</td><td><code>{{ s.component }}</code></td><td>{{ s.started }}</td><td>{% if s.duration %}{{ s.duration }}{% elif s.live %}<span class="status status-up">Open</span>{% else %}<span class="muted">Cut short by a restart</span>{% endif %}</td></tr>
       {% endfor %}
     </tbody>
   </table></div>

@@ -2,7 +2,11 @@
 //! to start, how many may be open, and the loop between the browser and
 //! the shell. Typed input passes through and is never kept.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use loco_rs::Result;
@@ -31,15 +35,37 @@ const SHELLS: [&str; 2] = ["bash", "sh"];
 /// How long finding a shell may take before the terminal gives up.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Places for open terminals; a held [`Place`] is one open terminal.
+/// Places for open terminals, and which recorded sessions are open in this
+/// panel run. A recorded session that is not, and has no end, was cut
+/// short by a restart.
 #[derive(Clone)]
-pub struct Sessions(Arc<Semaphore>);
+pub struct Sessions {
+    places: Arc<Semaphore>,
+    live: Arc<Mutex<HashSet<i64>>>,
+}
 
+/// A held place is one open terminal.
 pub type Place = tokio::sync::OwnedSemaphorePermit;
+
+/// Recorded session `id` is open until this drops.
+pub struct Live(Arc<Mutex<HashSet<i64>>>, i64);
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        lock(&self.0).remove(&self.1);
+    }
+}
+
+fn lock(m: &Mutex<HashSet<i64>>) -> std::sync::MutexGuard<'_, HashSet<i64>> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 impl Default for Sessions {
     fn default() -> Self {
-        Self(Arc::new(Semaphore::new(MAX_SESSIONS)))
+        Self {
+            places: Arc::new(Semaphore::new(MAX_SESSIONS)),
+            live: Arc::default(),
+        }
     }
 }
 
@@ -47,7 +73,19 @@ impl Sessions {
     /// A place for one more terminal, or `None` when all are taken.
     #[must_use]
     pub fn try_open(&self) -> Option<Place> {
-        self.0.clone().try_acquire_owned().ok()
+        self.places.clone().try_acquire_owned().ok()
+    }
+
+    /// Mark recorded session `id` open while the returned guard lives.
+    #[must_use]
+    pub fn mark_live(&self, id: i64) -> Live {
+        lock(&self.live).insert(id);
+        Live(self.live.clone(), id)
+    }
+
+    #[must_use]
+    pub fn is_live(&self, id: i64) -> bool {
+        lock(&self.live).contains(&id)
     }
 }
 
@@ -55,7 +93,42 @@ impl Sessions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Keys(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
+    /// An answer to a ping.
+    Alive,
+}
+
+/// What goes to the browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Out {
+    Bytes(Vec<u8>),
+    /// Asks the browser to answer, to find out it is still there.
+    Ping,
+}
+
+/// How long a session waits.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Without typing, the session closes after this.
+    pub idle: Duration,
+    /// The browser is pinged this often.
+    pub ping: Duration,
+    /// Not heard from for this long, the browser is gone (navigated away,
+    /// lost its connection) and the session ends.
+    pub gone: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            idle: IDLE,
+            ping: Duration::from_secs(20),
+            gone: Duration::from_secs(30),
+        }
+    }
 }
 
 /// Why a session ended.
@@ -66,6 +139,8 @@ pub enum End {
     /// The shell exited.
     Exited,
     Idle,
+    /// The browser stopped answering pings.
+    Gone,
 }
 
 /// A shell running in a container on a TTY.
@@ -188,23 +263,25 @@ pub async fn open_shell(
 }
 
 /// Tell the browser why the session ends, if it still listens.
-async fn notice<O: Sink<Vec<u8>> + Unpin>(output: &mut O, text: String) {
-    let _ = tokio::time::timeout(NOTICE_TIMEOUT, output.send(text.into_bytes())).await;
+async fn notice<O: Sink<Out> + Unpin>(output: &mut O, text: String) {
+    let _ = tokio::time::timeout(NOTICE_TIMEOUT, output.send(Out::Bytes(text.into_bytes()))).await;
 }
 
 /// Pass keys to the shell and its output to the browser until the browser
-/// leaves, the shell exits, or nobody types for `idle`.
+/// leaves or stops answering pings, the shell exits, or nobody types for
+/// the idle time. Then hang the shell up, unless it exited.
 pub async fn pump<I, O>(
     engine: &dyn Engine,
     shell: Shell,
     mut input: I,
     mut output: O,
-    idle: Duration,
+    limits: Limits,
 ) -> End
 where
     I: Stream<Item = Input> + Unpin,
-    O: Sink<Vec<u8>> + Unpin,
+    O: Sink<Out> + Unpin,
 {
+    let Limits { idle, ping, gone } = limits;
     let Shell {
         tty:
             Tty {
@@ -230,18 +307,24 @@ where
     let mut waiting: Option<Vec<u8>> = None;
     let deadline = tokio::time::sleep(idle);
     tokio::pin!(deadline);
+    let mut pings = tokio::time::interval_at(Instant::now() + ping, ping);
+    let mut heard = Instant::now();
     let end = loop {
         tokio::select! {
-            msg = input.next(), if waiting.is_none() => match msg {
-                None => break End::Closed,
-                Some(Input::Keys(k)) => {
-                    deadline.as_mut().reset(Instant::now() + idle);
-                    waiting = Some(k);
-                }
-                Some(Input::Resize { cols, rows }) => {
-                    if let Err(e) = engine.resize_tty(&id, cols, rows).await {
-                        tracing::debug!(error = %e, "terminal resize failed");
+            msg = input.next(), if waiting.is_none() => {
+                heard = Instant::now();
+                match msg {
+                    None => break End::Closed,
+                    Some(Input::Keys(k)) => {
+                        deadline.as_mut().reset(Instant::now() + idle);
+                        waiting = Some(k);
                     }
+                    Some(Input::Resize { cols, rows }) => {
+                        if let Err(e) = engine.resize_tty(&id, cols, rows).await {
+                            tracing::debug!(error = %e, "terminal resize failed");
+                        }
+                    }
+                    Some(Input::Alive) => {}
                 }
             },
             slot = keys.reserve(), if waiting.is_some() => match (slot, waiting.take()) {
@@ -254,13 +337,25 @@ where
                     // A browser that stopped reading holds the session no
                     // longer than its idle time.
                     tokio::select! {
-                        sent = output.send(bytes) => if sent.is_err() { break End::Closed },
+                        sent = output.send(Out::Bytes(bytes)) => if sent.is_err() { break End::Closed },
                         () = &mut deadline => break End::Idle,
                     }
                 }
                 Some(Err(_)) | None => {
                     notice(&mut output, "\r\n[The shell exited.]\r\n".into()).await;
                     break End::Exited;
+                }
+            },
+            _ = pings.tick() => {
+                // While a paste waits for the shell, answers are not read.
+                if waiting.is_some() {
+                    heard = Instant::now();
+                }
+                if heard.elapsed() >= gone {
+                    break End::Gone;
+                }
+                if !matches!(tokio::time::timeout(gone, output.send(Out::Ping)).await, Ok(Ok(()))) {
+                    break End::Gone;
                 }
             },
             () = &mut deadline => {
