@@ -39,7 +39,7 @@ async fn test_can_validate_model() {
 
 #[tokio::test]
 #[serial]
-async fn can_create_with_password() {
+async fn can_create_admin_with_password() {
     configure_insta!();
 
     let boot = boot_test::<App>()
@@ -52,7 +52,7 @@ async fn can_create_with_password() {
         name: "framework".to_string(),
     };
 
-    let user = Model::create_with_password(&boot.app_context.db, &params)
+    let user = Model::create_admin_with_password(&boot.app_context.db, &params)
         .await
         .expect("a user should be created");
 
@@ -69,7 +69,7 @@ async fn can_create_with_password() {
 }
 #[tokio::test]
 #[serial]
-async fn handle_create_with_password_with_duplicate() {
+async fn handle_create_admin_with_password_with_duplicate() {
     configure_insta!();
 
     let boot = boot_test::<App>()
@@ -79,7 +79,7 @@ async fn handle_create_with_password_with_duplicate() {
         .await
         .expect("Failed to seed database");
 
-    let new_user = Model::create_with_password(
+    let new_user = Model::create_admin_with_password(
         &boot.app_context.db,
         &RegisterParams {
             email: "user1@example.com".to_string(),
@@ -108,7 +108,7 @@ async fn can_find_by_email() {
     let non_existing_user_results =
         Model::find_by_email(&boot.app_context.db, "un@existing-email.com").await;
 
-    // Narrowed on purpose — see `can_create_with_password` above.
+    // Narrowed on purpose — see `can_create_admin_with_password` above.
     assert_debug_snapshot!(existing_user.map(|user| (user.email, user.name)));
     assert_debug_snapshot!(non_existing_user_results.map(|user| (user.email, user.name)));
 }
@@ -130,7 +130,7 @@ async fn can_find_by_pid() {
     let non_existing_user_results =
         Model::find_by_pid(&boot.app_context.db, "23232323-2323-2323-2323-232323232323").await;
 
-    // Narrowed on purpose — see `can_create_with_password` above.
+    // Narrowed on purpose — see `can_create_admin_with_password` above.
     assert_debug_snapshot!(existing_user.map(|user| (user.pid, user.email)));
     assert_debug_snapshot!(non_existing_user_results.map(|user| (user.pid, user.email)));
 }

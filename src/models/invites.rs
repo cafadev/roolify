@@ -50,11 +50,15 @@ pub async fn create(
     Ok((row, token))
 }
 
-/// Invites whose link still works, oldest first.
+/// Invites whose link still works, oldest first. Expired ones are deleted.
 ///
 /// # Errors
 /// Database failure.
 pub async fn pending(db: &DatabaseConnection) -> Result<Vec<Model>, DbErr> {
+    Entity::delete_many()
+        .filter(Column::ExpiresAt.lte(Utc::now()))
+        .exec(db)
+        .await?;
     Entity::find()
         .filter(Column::ExpiresAt.gt(Utc::now()))
         .order_by_asc(Column::Id)

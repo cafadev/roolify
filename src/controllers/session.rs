@@ -129,12 +129,19 @@ const FORBIDDEN_PAGE: &str = r#"<!doctype html>
 <a class="btn" href="/projects">Back to Projects</a>
 </div></main></body></html>"#;
 
-/// The 403 page a member gets for something their role cannot do.
+/// The 403 page a member gets for something their role cannot do. An htmx
+/// request swaps its `<main>` over the page's, so a click that changes
+/// nothing still says why; a plain request ignores the `HX-` headers.
 #[must_use]
 pub fn forbidden() -> Response {
     (
         StatusCode::FORBIDDEN,
-        [("content-type", "text/html; charset=utf-8")],
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("hx-retarget", "main"),
+            ("hx-reselect", "main"),
+            ("hx-reswap", "outerHTML"),
+        ],
         FORBIDDEN_PAGE,
     )
         .into_response()

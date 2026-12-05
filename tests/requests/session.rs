@@ -13,7 +13,7 @@ fn config() -> RequestConfig {
 }
 
 async fn admin(ctx: &loco_rs::app::AppContext) {
-    Model::create_with_password(
+    Model::create_admin_with_password(
         &ctx.db,
         &RegisterParams {
             email: EMAIL.into(),

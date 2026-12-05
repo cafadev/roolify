@@ -93,18 +93,18 @@ struct InviteForm {
     role: String,
 }
 
-/// The panel's address for links: the configured one, else the host this
-/// request came in on.
+/// The panel's address for links: the configured one, else the host and
+/// scheme this request came in on, as the proxy in front reports them.
 fn base_url(ctx: &AppContext, headers: &HeaderMap) -> String {
+    let get = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());
+    let scheme = match get("x-forwarded-proto") {
+        Some("https") => "https",
+        _ => "http",
+    };
     ctx.shared_store
         .get::<Settings>()
         .and_then(|s| notify::panel_url(&s))
-        .or_else(|| {
-            headers
-                .get(header::HOST)
-                .and_then(|h| h.to_str().ok())
-                .map(|h| format!("http://{h}"))
-        })
+        .or_else(|| get(header::HOST.as_str()).map(|h| format!("{scheme}://{h}")))
         .unwrap_or_default()
 }
 

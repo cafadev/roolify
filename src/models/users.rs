@@ -141,15 +141,19 @@ impl Model {
     ///
     /// When could not find user by the given token or DB query error
     pub async fn find_by_email(db: &DatabaseConnection, email: &str) -> ModelResult<Self> {
-        let user = users::Entity::find()
-            .filter(
-                model::query::condition()
-                    .eq(users::Column::Email, email)
-                    .build(),
-            )
+        Self::by_email(db, email)
+            .await?
+            .ok_or_else(|| ModelError::EntityNotFound)
+    }
+
+    /// Emails compare case-insensitively: `Ops@Example.com` is one person.
+    async fn by_email<C: ConnectionTrait>(db: &C, email: &str) -> Result<Option<Self>, DbErr> {
+        use sea_orm::sea_query::{Expr, ExprTrait, Func};
+        let lower = Expr::expr(Func::lower(Expr::col(users::Column::Email)));
+        users::Entity::find()
+            .filter(ExprTrait::eq(lower, email.trim().to_lowercase()))
             .one(db)
-            .await?;
-        user.ok_or_else(|| ModelError::EntityNotFound)
+            .await
     }
 
     /// finds a user by the provided verification token
@@ -294,7 +298,7 @@ impl Model {
     /// # Errors
     ///
     /// When could not save the user into the DB
-    pub async fn create_with_password(
+    pub async fn create_admin_with_password(
         db: &DatabaseConnection,
         params: &RegisterParams,
     ) -> ModelResult<Self> {
@@ -314,23 +318,14 @@ impl Model {
         params: &RegisterParams,
         role: Role,
     ) -> ModelResult<Self> {
-        if users::Entity::find()
-            .filter(
-                model::query::condition()
-                    .eq(users::Column::Email, &params.email)
-                    .build(),
-            )
-            .one(txn)
-            .await?
-            .is_some()
-        {
+        if Self::by_email(txn, &params.email).await?.is_some() {
             return Err(ModelError::EntityAlreadyExists {});
         }
 
         let password_hash =
             hash::hash_password(&params.password).map_err(|e| ModelError::Any(e.into()))?;
         let user = users::ActiveModel {
-            email: ActiveValue::set(params.email.clone()),
+            email: ActiveValue::set(params.email.trim().to_lowercase()),
             password: ActiveValue::set(password_hash),
             name: ActiveValue::set(params.name.clone()),
             role: ActiveValue::set(role.as_str().to_string()),
