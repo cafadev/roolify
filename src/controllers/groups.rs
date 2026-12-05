@@ -262,8 +262,34 @@ async fn clone_app(
                 host.as_deref(),
             );
         }
+        // Its Compose services answer as `<slug>-<service>`.
+        for svc in compose_services(c) {
+            rw.sibling(&format!("{}-{svc}", c.slug), &format!("{s}-{svc}"));
+        }
     }
-    outside(&ctx, &mut rw, g.id, env.id).await?;
+    let engine: Arc<dyn Engine> = shared(&ctx, "engine")?;
+    let names = match engine.network_names(deploy::NETWORK).await {
+        Ok(n) => n,
+        Err(e) => {
+            let why = format!(
+                "Roolify could not list the names on its network, so it cannot tell what the copy would reach: {e}"
+            );
+            return show_view(
+                &ctx,
+                &v,
+                &g,
+                Ok((&form, why)),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        }
+    };
+    let mine: Vec<(&str, &str)> = members
+        .iter()
+        .zip(&slugs)
+        .map(|(c, s)| (c.slug.as_str(), s.as_str()))
+        .collect();
+    outside(&ctx, &mut rw, g.id, &mine, names, ip).await?;
     let fresh = |rw: &mut crate::clone::Rewrite, k: &str, kind: Option<&str>, old: &str| {
         let db_password = kind
             .and_then(databases::find)
@@ -438,30 +464,60 @@ fn generated(k: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
-/// Teach `rw` what the copy of App `group_id` must not reach: every other
-/// App outside environment `env_id`, by its slug, its database password
-/// and its generated secrets. Values the panel key cannot open are skipped.
+/// A Compose component's services, by name.
+fn compose_services(c: &app_rows::Model) -> Vec<String> {
+    match (&c.kind[..], &c.compose) {
+        ("compose", Some(text)) => crate::compose::services(text).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Teach `rw` every other name the copy of App `group_id` could reach, so
+/// a value naming one is dropped. From Docker: every name and alias on the
+/// shared network; those of a component of the App (`mine`, old slug to
+/// new) map to the copy's when they follow its slug, the rest are outside.
+/// From the panel: every other App's slug, Compose service hosts, domain,
+/// sslip host, database password and generated secrets. Values the panel
+/// key cannot open are skipped.
 async fn outside(
     ctx: &AppContext,
     rw: &mut crate::clone::Rewrite,
     group_id: i64,
-    env_id: i64,
+    mine: &[(&str, &str)],
+    names: Vec<(String, Option<String>)>,
+    ip: Option<std::net::Ipv4Addr>,
 ) -> Result<()> {
+    for (name, owner) in names {
+        let ours = owner
+            .as_deref()
+            .and_then(|o| mine.iter().find(|(old, _)| *old == o));
+        match ours.and_then(|(old, new)| Some((name.strip_prefix(old)?, new))) {
+            Some((rest, new)) if rest.is_empty() || rest.starts_with('-') => {
+                rw.sibling(&name, &format!("{new}{rest}"));
+            }
+            _ => rw.outside_host(&name),
+        }
+    }
     let key = shared::<SecretKey>(ctx, "secret key")?;
-    let mut mine: Vec<i64> = groups::Entity::find()
-        .filter(groups::Column::EnvironmentId.eq(env_id))
-        .all(&ctx.db)
-        .await?
-        .iter()
-        .map(|g| g.id)
-        .collect();
-    mine.push(group_id);
     let others = app_rows::Entity::find()
-        .filter(app_rows::Column::GroupId.is_not_in(mine))
+        .filter(
+            sea_orm::Condition::any()
+                .add(app_rows::Column::GroupId.ne(group_id))
+                .add(app_rows::Column::GroupId.is_null()),
+        )
         .all(&ctx.db)
         .await?;
     for a in &others {
         rw.outside_host(&a.slug);
+        for svc in compose_services(a) {
+            rw.outside_host(&format!("{}-{svc}", a.slug));
+        }
+        if let Some(d) = &a.domain {
+            rw.outside_address(d);
+        }
+        if let Some(ip) = ip {
+            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), ip));
+        }
         if let Some(db) = databases::find(&a.kind) {
             for r in env_vars::for_app(&ctx.db, a.id).await? {
                 if r.key == db.password_var {

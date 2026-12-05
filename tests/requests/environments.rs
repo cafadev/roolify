@@ -749,3 +749,167 @@ async fn a_change_in_the_same_second_as_a_deploy_still_asks_for_a_redeploy() {
     })
     .await;
 }
+
+/// A fake engine the test can add containers to.
+fn engine(ctx: &AppContext) -> FakeEngine {
+    let e = FakeEngine::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Engine>>(Arc::new(e.clone()));
+    ctx.shared_store
+        .insert::<Arc<dyn Proxy>>(Arc::new(FakeProxy::default()));
+    e
+}
+
+/// A container on Roolify's shared network answering to `aliases`.
+fn on_network(e: &FakeEngine, name: &str, app: Option<&str>, aliases: &[&str]) {
+    e.add(roolify::engine::ContainerSpec {
+        name: name.into(),
+        network: roolify::deploy::NETWORK.into(),
+        aliases: aliases.iter().map(|a| (*a).to_string()).collect(),
+        labels: app
+            .map(|a| [("roolify.app".to_string(), a.to_string())].into())
+            .unwrap_or_default(),
+        ..Default::default()
+    });
+}
+
+async fn shared_var(ctx: &AppContext, c: &apps::Model, k: &str, v: &str) {
+    group_env_vars::ActiveModel {
+        group_id: Set(c.group_id.unwrap()),
+        key: Set(k.into()),
+        value_sealed: Set(seal(ctx, v)),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+}
+
+async fn clone_shop(server: &axum_test::TestServer, t: &str) -> String {
+    let res = server
+        .post("/groups/shop/clone")
+        .form(&[
+            ("authenticity_token", t),
+            ("environment", "staging"),
+            ("slug", "shop-staging"),
+        ])
+        .await;
+    res.assert_status_see_other();
+    res.header("location").to_str().unwrap().to_string()
+}
+
+/// The copy's App variables, opened.
+async fn copied(ctx: &AppContext) -> Vec<(String, String)> {
+    let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut out: Vec<(String, String)> = group_env_vars::Entity::find()
+        .filter(group_env_vars::Column::GroupId.eq(copy.id))
+        .all(&ctx.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.key.clone(), open(ctx, &r.value_sealed)))
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_drops_names_only_the_engine_or_compose_knows_and_outside_domains() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let e = engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        // A Compose App `billing` whose service `db` answers as billing-db.
+        apps::ActiveModel {
+            slug: Set("billing".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // An App with a public domain.
+        let api = component(&ctx, "api").await;
+        let mut a: apps::ActiveModel = api.into();
+        a.domain = Set(Some("api.shop.com".into()));
+        a.update(&ctx.db).await.unwrap();
+        // A container only Docker knows about.
+        on_network(&e, "roolify-legacy-1", None, &["mystery-cache"]);
+        let shop = component(&ctx, "shop").await;
+        for (k, v) in [
+            ("DATABASE_URL", "postgres://u:pw@billing-db:5432/b"),
+            ("API_URL", "https://api.shop.com/v1"),
+            ("REDIS_URL", "redis://mystery-cache:6379"),
+            ("MODE", "live"),
+        ] {
+            shared_var(&ctx, &shop, k, v).await;
+        }
+        let to = clone_shop(&server, &t).await;
+        assert_eq!(
+            copied(&ctx).await,
+            [("MODE".to_string(), "live".to_string())]
+        );
+        let page = server.get(&to).await.text();
+        for k in ["DATABASE_URL", "API_URL", "REDIS_URL"] {
+            assert!(page.contains(k), "{k}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_points_siblings_at_the_copys_compose_services() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let e = engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        let shop = component(&ctx, "shop").await;
+        apps::ActiveModel {
+            slug: Set("shop-stack".into()),
+            name: Set(Some("stack".into())),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(8080),
+            compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
+            compose_service: Set(Some("db".into())),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // The original's routed service, as Docker reports it.
+        on_network(
+            &e,
+            "shop-stack-db-1",
+            Some("shop-stack"),
+            &["shop-stack-db", "db"],
+        );
+        shared_var(&ctx, &shop, "DB_HOST", "shop-stack-db").await;
+        shared_var(&ctx, &shop, "DB_URL", "postgres://u:x@shop-stack-db:5432/a").await;
+        clone_shop(&server, &t).await;
+        assert_eq!(
+            copied(&ctx).await,
+            [
+                ("DB_HOST".to_string(), "shop-staging-stack-db".to_string()),
+                (
+                    "DB_URL".to_string(),
+                    "postgres://u:x@shop-staging-stack-db:5432/a".to_string()
+                ),
+            ]
+        );
+    })
+    .await;
+}

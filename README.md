@@ -175,12 +175,16 @@ shown.
   style variables and database passwords), no domain and so only its sslip
   address. Variables that spelled out a regenerated password, the
   original's address or a sibling's name are rewritten to the copy's.
-  Variables that reach another App (its name as a host, or its database
-  password) or the original's domain when the server has no public IP are
-  not copied: the copy's page lists them to set for the new environment,
+  Variables that name anything else the copy could reach (any name or
+  alias on Roolify's Docker network, another App's slug, Compose service,
+  domain or sslip host, its database password or generated secrets), or
+  the original's domain when the server has no public IP, are not copied:
+  the copy's page lists them to set for the new environment,
   and lists the ones copied unchanged so you can rotate signing keys. Git
   components keep the deploy key and get a new webhook secret. Nothing
   deploys until you deploy the copy.
+  Not detected: container IP addresses, the server's public IP with a
+  published port, and services outside Roolify.
 - **Moving an App to another project** moves all its components and puts
   it in that project's first environment.
 

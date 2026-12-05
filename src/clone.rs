@@ -12,9 +12,32 @@ const BEFORE: &str = r#"(^|//|[\s=,;(@"'])"#;
 const BEFORE_DOMAIN: &str = r#"(^|//|[\s=,;("'])"#;
 /// What may follow a host: the end, a port, a path, a query, a separator.
 const AFTER: &str = r#"($|[:/?#\s,;)"'])"#;
+/// Where a password stands as a value: the whole value, after the `:` of
+/// a login or a keyword's `=`, before the `@` of a host or a separator.
+const BEFORE_SECRET: &str = r#"(^|[:=\s,;"'])"#;
+const AFTER_SECRET: &str = r#"($|[@\s,;&"'/])"#;
 
 fn host_re(before: &str, host: &str) -> Regex {
-    Regex::new(&format!("{before}{}{AFTER}", regex::escape(host))).expect("escaped host")
+    bounded(before, host, AFTER)
+}
+
+fn bounded(before: &str, text: &str, after: &str) -> Regex {
+    Regex::new(&format!("{before}{}{after}", regex::escape(text))).expect("escaped text")
+}
+
+/// `re` replaced by `to` until nothing changes: a match consumes the
+/// separator after it, which the next occurrence needs before it. Bounded,
+/// in case the replacement itself contains a match.
+fn replace_stable(re: &Regex, value: String, to: &str) -> String {
+    let mut v = value;
+    for _ in 0..4 {
+        let next = re.replace_all(&v, to).into_owned();
+        if next == v {
+            break;
+        }
+        v = next;
+    }
+    v
 }
 
 /// One variable of the copy.
@@ -31,7 +54,7 @@ pub enum Value {
 
 #[derive(Debug, Default)]
 pub struct Rewrite {
-    secrets: Vec<(String, String)>,
+    secrets: Vec<(Regex, String)>,
     /// A host of the original and the copy's, or `None` when the copy has
     /// none to offer.
     hosts: Vec<(Regex, Option<String>)>,
@@ -43,7 +66,9 @@ impl Rewrite {
     /// A secret the copy got a fresh value for; every mention follows.
     pub fn secret(&mut self, old: &str, new: &str) {
         if !old.is_empty() {
-            self.secrets.push((old.into(), new.into()));
+            let to = format!("${{1}}{}${{2}}", new.replace('$', "$$"));
+            self.secrets
+                .push((bounded(BEFORE_SECRET, old, AFTER_SECRET), to));
         }
     }
 
@@ -64,9 +89,14 @@ impl Rewrite {
         self.hosts.push((bare, to("")));
     }
 
-    /// A host the copy must not reach: an App outside it.
+    /// A name on the shared network the copy must not reach.
     pub fn outside_host(&mut self, host: &str) {
         self.outside_hosts.push(host_re(BEFORE, host));
+    }
+
+    /// A public address (domain or sslip host) of an App outside the copy.
+    pub fn outside_address(&mut self, host: &str) {
+        self.outside_hosts.push(host_re(BEFORE_DOMAIN, host));
     }
 
     /// A credential of an App outside the copy.
@@ -80,12 +110,12 @@ impl Rewrite {
     #[must_use]
     pub fn apply(&self, value: &str) -> Value {
         let mut v = value.to_string();
-        for (old, new) in &self.secrets {
-            v = v.replace(old, new);
+        for (re, to) in &self.secrets {
+            v = replace_stable(re, v, to);
         }
         for (re, to) in &self.hosts {
             match to {
-                Some(to) => v = re.replace_all(&v, to.as_str()).into_owned(),
+                Some(to) => v = replace_stable(re, v, to),
                 None if re.is_match(&v) => return Value::Dropped,
                 None => {}
             }
@@ -167,6 +197,32 @@ mod tests {
         let mut r = Rewrite::default();
         r.secret("pw", "fresh");
         assert_eq!(changed(&r, "postgres://u:pw@db"), "postgres://u:fresh@db");
+    }
+
+    #[test]
+    fn a_host_repeated_next_to_itself_is_rewritten_every_time() {
+        let mut r = Rewrite::default();
+        r.sibling("shop-db", "shop-staging-db");
+        assert_eq!(
+            changed(&r, "shop-db,shop-db"),
+            "shop-staging-db,shop-staging-db"
+        );
+    }
+
+    #[test]
+    fn a_secret_is_swapped_only_where_it_stands_as_a_value() {
+        let mut r = Rewrite::default();
+        r.secret("postgres", "fresh");
+        assert_eq!(changed(&r, "postgres"), "fresh");
+        assert_eq!(
+            changed(&r, "postgres://postgres:postgres@db:5432/postgres"),
+            "postgres://postgres:fresh@db:5432/postgres"
+        );
+        assert_eq!(
+            changed(&r, "password=postgres host=db"),
+            "password=fresh host=db"
+        );
+        assert_eq!(r.apply("my-postgres-tool"), Value::Same);
     }
 
     #[test]
