@@ -7,7 +7,10 @@ use sea_orm::{
 };
 
 pub use super::_entities::servers::{ActiveModel, Column, Entity, Model};
-use super::{_entities::app_groups, FieldError};
+use super::{
+    _entities::{app_groups, apps},
+    FieldError,
+};
 use crate::secrets::SecretKey;
 
 impl sea_orm::ActiveModelBehavior for ActiveModel {}
@@ -107,14 +110,24 @@ pub async fn all<C: ConnectionTrait>(db: &C) -> Result<Vec<Model>, DbErr> {
 /// # Errors
 /// Database failure.
 pub async fn users_of<C: ConnectionTrait>(db: &C, id: i64) -> Result<Vec<String>, DbErr> {
-    Ok(app_groups::Entity::find()
+    let mut names: Vec<String> = app_groups::Entity::find()
         .filter(app_groups::Column::ServerId.eq(id))
         .order_by_asc(app_groups::Column::Name)
         .all(db)
         .await?
         .into_iter()
         .map(|g| g.name)
-        .collect())
+        .collect();
+    names.extend(
+        apps::Entity::find()
+            .filter(apps::Column::BuildServerId.eq(id))
+            .order_by_asc(apps::Column::Slug)
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|a| format!("{} (builds there)", a.slug)),
+    );
+    Ok(names)
 }
 
 /// Record the outcome of a check: `ok`, or `error` with why.

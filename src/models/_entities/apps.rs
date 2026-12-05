@@ -75,6 +75,10 @@ pub struct Model {
     pub tls_not_after: Option<i64>,
     /// A job's five-field cron expression, read in UTC.
     pub schedule: Option<String>,
+    /// The server a Git component builds on; `None` builds where it runs.
+    pub build_server_id: Option<i64>,
+    /// The registry repository a build on `build_server_id` is pushed to.
+    pub build_image: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
