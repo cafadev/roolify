@@ -454,8 +454,16 @@ async fn the_api_runs_the_same_redirect_checks_as_the_form() {
             .contains("Its redirect needs www.blog.example.com, already used by blog."));
         assert_eq!(shop(&ctx).await.domain.as_deref(), Some("shop.example.com"));
 
-        // The mirrored mode fits: the redirect follows the domain.
-        put("shop", "www.shop.example.com").await.assert_status_ok();
+        // The mirrored mode fits: the redirect follows the domain, and the
+        // reply says so, as the form does.
+        let res = put("shop", "www.shop.example.com").await;
+        res.assert_status_ok();
+        let body: Value = res.json();
+        assert_eq!(
+            body["notices"],
+            json!(["The redirect now sends shop.example.com to www.shop.example.com."]),
+            "{body}"
+        );
         let row = shop(&ctx).await;
         assert_eq!(row.domain_redirect.as_deref(), Some("apex_to_www"));
     })
