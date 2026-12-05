@@ -23,4 +23,5 @@ pub mod panel_secrets;
 pub mod projects;
 pub mod registries;
 pub mod terminal_sessions;
+pub mod two_factors;
 pub mod users;

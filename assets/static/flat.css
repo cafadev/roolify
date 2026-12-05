@@ -431,3 +431,6 @@ td .bar { min-width: 110px; }
 /* The Terminal tab: xterm.js fills the panel; resizing the window refits it. */
 .term-panel { padding: 10px; }
 .term { height: 65vh; min-height: 240px; }
+
+/* Settings > Security */
+.qr svg { display: block; width: 200px; height: auto; border-radius: var(--r-ctl); }
