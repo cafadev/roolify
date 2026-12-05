@@ -66,6 +66,12 @@ Set these variables to skip the questions or change the source:
 
 - **Git deploys.** Clone and build with railpack, on push through a webhook
   (GitHub, GitLab, Gitea, Forgejo). Private repos use a per-app deploy key.
+  Watch paths (globs such as `services/api/**`, one per line) make a push
+  deploy only when it changes a file under them; other pushes show as
+  skipped in the history. A payload that does not list every changed file
+  always deploys. With a GitHub token in Settings, deploys of GitHub repos
+  post a commit status (pending, success or failure) linked to the deploy;
+  a status that cannot be posted is logged and never fails the deploy.
 - **Image deploys.** Pull and run any Docker image, public or from a
   private registry with a login saved in Settings > Registries.
 - **Apps with components.** Several containers in one App, on the App's
@@ -126,6 +132,9 @@ calling it by name may reach either the old or the new container.
   Databases and components with volumes always work this way.
 - **Grace period.** Seconds the old container gets after SIGTERM, 30 by
   default.
+- **Resource limits.** CPU in cores (`0.5`) and memory as a size (`512m`).
+  They win over `cpus` and `mem_limit` in Advanced, and show next to the
+  component's CPU and memory charts.
 - **App env vars.** Every component gets them; its own vars win. A value may
   reference another variable as `${NAME}`, `$NAME` or `${NAME:-default}`,
   resolved at deploy; `$$` is a literal `$`, and a name nobody defines stays
@@ -135,9 +144,9 @@ calling it by name may reach either the old or the new container.
   `entrypoint`, `user`, `working_dir`, `healthcheck`, `depends_on`, `ports`,
   `container_name`, and the options a shared server can afford (`ulimits`,
   `shm_size`, `init`, `read_only`, `tmpfs`, `net.*` sysctls, `mem_limit`,
-  `pids_limit`, `cap_drop`, and `cap_add` for capabilities that do not reach
-  the server). Privileged mode, the host network, devices, the Docker socket
-  and system paths are refused with the reason. A `healthcheck` makes
+  `cpus`, `pids_limit`, `cap_drop`, and `cap_add` for capabilities that do
+  not reach the server). Privileged mode, the host network, devices, the
+  Docker socket and system paths are refused with the reason. A `healthcheck` makes
   Docker's healthy status the check; published `ports` stop the old
   container first, like volumes.
 - **Config files.** A component can mount files the panel writes at each
