@@ -158,3 +158,69 @@ impl Kind {
 pub fn new_password() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
+
+/// Shortest password a database may face the internet with.
+pub const PUBLIC_MIN_LEN: usize = 16;
+/// Fewest different characters in it.
+pub const PUBLIC_MIN_DISTINCT: usize = 10;
+
+/// Why a database `app` may not be published on its public port, given its
+/// resolved variables; `None` when it may. Never names the password.
+#[must_use]
+pub fn public_port_refusal(
+    app: &super::apps::Model,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let Some(kind) = find(&app.kind) else {
+        return Some("Only a database has a public port.".into());
+    };
+    // Redis reads its password from its start command; a custom one may
+    // drop it. ponytail: at rebase on the KeyDB/Dragonfly kinds, use
+    // `kind.password_by_command()` here.
+    let password_by_command = kind.kind == "redis";
+    if password_by_command && app.command.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+        return Some(format!(
+            "This {} has a custom command, which may start it without its password. Clear the command first.",
+            kind.label
+        ));
+    }
+    let Some(password) = vars.get(kind.password_var).filter(|p| !p.is_empty()) else {
+        return Some(format!(
+            "The database has no {} variable.",
+            kind.password_var
+        ));
+    };
+    let distinct = password
+        .chars()
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    (password.chars().count() < PUBLIC_MIN_LEN || distinct < PUBLIC_MIN_DISTINCT).then(|| {
+        format!(
+            "The password is too weak to face the internet: use at least {PUBLIC_MIN_LEN} characters with {PUBLIC_MIN_DISTINCT} or more different ones in {}.",
+            kind.password_var
+        )
+    })
+}
+
+/// The host port to publish for a database `app`, or why it stays closed.
+///
+/// # Errors
+/// The reason from [`public_port_refusal`].
+pub fn public_port(
+    app: &super::apps::Model,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<crate::advanced::PortMap>, String> {
+    let (Some(host), Some(kind)) = (app.public_port, find(&app.kind)) else {
+        return Ok(None);
+    };
+    if let Some(why) = public_port_refusal(app, vars) {
+        return Err(why);
+    }
+    Ok(u16::try_from(host)
+        .ok()
+        .map(|host| crate::advanced::PortMap {
+            host,
+            container: kind.port,
+            udp: false,
+        }))
+}

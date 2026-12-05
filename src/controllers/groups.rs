@@ -500,6 +500,8 @@ async fn clone_app(
         // A copied job runs with its deploys only, like a preview's: a
         // nightly run in staging is the person's choice to make again.
         row.schedule = Set(None);
+        // A copy never faces the internet until an Admin opens it.
+        row.public_port = Set(None);
         // No domain: no redirect, and no certificate for one.
         row.domain_redirect = Set(None);
         row.tls_cert = Set(None);
