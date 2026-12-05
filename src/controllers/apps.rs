@@ -14,6 +14,7 @@ use crate::{
         env_vars, projects,
     },
     proxy::sslip_host,
+    routing::RoutingForm,
     secrets::SecretKey,
     settings::Settings,
 };
@@ -490,6 +491,7 @@ async fn settings_view(
     data["compose_text"] = serde_json::json!(form.compose);
     data["compose_error"] = serde_json::json!(errors.get("compose"));
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
+    data["routing"] = routing_data(app, None, &FormErrors::new());
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
         .iter()
@@ -594,6 +596,86 @@ async fn update(
                 &errors,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 serde_json::json!({}),
+            )
+            .await
+        }
+        Err(Err(db)) => Err(db.into()),
+    }
+}
+
+/// The Routing card: what is saved, or what was typed when it was refused.
+/// Neither the password nor the key ever comes back.
+fn routing_data(
+    app: &apps::Model,
+    typed: Option<&RoutingForm>,
+    errors: &FormErrors,
+) -> serde_json::Value {
+    let (redirect, auth_user, tls_cert) = typed.map_or_else(
+        || {
+            (
+                app.domain_redirect.clone().unwrap_or_default(),
+                app.basic_auth_user.clone().unwrap_or_default(),
+                app.tls_cert.clone().unwrap_or_default(),
+            )
+        },
+        |f| (f.redirect.clone(), f.auth_user.clone(), f.tls_cert.clone()),
+    );
+    let expires = app
+        .tls_not_after
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        .map(|t| t.format("%Y-%m-%d").to_string());
+    serde_json::json!({
+        "shown": app.role() == Role::Public,
+        "redirect": redirect,
+        "auth_user": auth_user,
+        "has_password": app.basic_auth_hash.is_some(),
+        "tls_cert": tls_cert,
+        "has_key": app.tls_key.is_some(),
+        "expires": expires,
+        "errors": errors,
+    })
+}
+
+/// Save the Routing card and give Caddy the new routes now.
+async fn routing(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<RoutingForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if app.role() != Role::Public {
+        return Err(Error::NotFound);
+    }
+    let settings = settings(&ctx)?;
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let now = chrono::Utc::now().timestamp();
+    match form
+        .check(&ctx.db, &app, settings.panel_domain.as_deref(), &key, now)
+        .await
+    {
+        Ok(row) => {
+            row.update(&ctx.db).await?;
+            let proxy = ctx
+                .shared_store
+                .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
+                .ok_or_else(|| Error::string("proxy missing"))?;
+            crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+            super::navigate(&headers, &format!("/apps/{}/settings#routing", app.slug))
+        }
+        Err(Ok(errors)) => {
+            settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({"routing": routing_data(&app, Some(&form), &errors)}),
             )
             .await
         }
@@ -876,6 +958,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/reveal", post(reveal))
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
+        .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
         .add("/apps/{slug}/files/{id}", post(save_file))

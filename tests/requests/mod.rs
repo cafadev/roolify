@@ -8,6 +8,7 @@ mod groups;
 mod ops;
 mod projects;
 mod registries;
+mod routing;
 mod services;
 mod session;
 mod settings;
