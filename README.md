@@ -88,17 +88,18 @@ Set these variables to skip the questions or change the source:
   get certificates. Ask for a username and password before any request
   reaches the app (stored as a bcrypt hash; the panel's own health checks
   reach the container directly). Upload a certificate and key to use instead
-  of Let's Encrypt: the panel refuses a key that does not match or an
-  expired certificate, seals the key like env vars, and raises an alert 14
+  of Let's Encrypt: the panel refuses a key that does not match, an
+  expired certificate, or one that does not name the domain and its
+  redirect's other name (SAN, or CN when there is none; `*.example.com`
+  names one label), seals the key like env vars, and raises an alert 14
   days before the certificate expires, and again when it expires.
   Basic auth is set per component and only guards what Caddy routes: ports
   published on the host (Advanced ports, Compose) skip it. Each wrong
   password costs Caddy one bcrypt check (cost 10), so a stream of bad
-  guesses uses CPU on a small server. The panel does not check that an
-  uploaded certificate covers the domain (its SAN) or has started
-  (notBefore); Caddy falls back to Let's Encrypt for a name it does not
-  cover. Clearing a component's domain removes its certificate and turns
-  off its redirect. Caddy holds the key in plaintext in memory and in its
+  guesses uses CPU on a small server. The panel does not check notBefore.
+  A domain change keeps the certificate only if it names the new domain;
+  the redirect flips to the mirrored mode when that fits, or turns off, and
+  the page says so. Caddy holds the key in plaintext in memory and in its
   autosave, in the root-only `roolify-caddy-config` volume, the same way it
   keeps its own Let's Encrypt keys in `roolify-caddy-data`.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown

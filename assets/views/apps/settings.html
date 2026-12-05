@@ -51,7 +51,7 @@
     </div>
     <label class="field"><span>Certificate (PEM)</span>
       <textarea class="input mono" name="tls_cert" rows="{% if routing.tls_cert %}6{% else %}3{% endif %}" spellcheck="false"{% if routing.errors.tls_cert %} aria-invalid="true"{% endif %}>{{ routing.tls_cert }}</textarea>
-      {% if routing.errors.tls_cert %}<span class="err">{{ routing.errors.tls_cert }}</span>{% else %}<span class="help">{% if routing.expires %}Expires {{ routing.expires }}. {% endif %}The domain's certificate first, then its intermediates. Empty uses Let's Encrypt.</span>{% endif %}
+      {% if routing.errors.tls_cert %}<span class="err">{{ routing.errors.tls_cert }}</span>{% else %}<span class="help">{% if routing.expires %}Expires {{ routing.expires }}. {% endif %}It must name the domain and the redirect's other name. The domain's certificate first, then its intermediates. Empty uses Let's Encrypt.</span>{% endif %}
     </label>
     <label class="field"><span>Private key (PEM)</span>
       <textarea class="input mono" name="tls_key" rows="3" spellcheck="false" autocomplete="off"{% if routing.has_key %} placeholder="Sealed. Empty keeps it."{% endif %}{% if routing.errors.tls_key %} aria-invalid="true"{% endif %}></textarea>
