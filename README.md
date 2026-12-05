@@ -147,7 +147,8 @@ Set these variables to skip the questions or change the source:
   checked; leave them out of a tunnelled component. An empty token turns the
   tunnel off and removes the container. A token change that Docker cannot
   start puts the previous tunnel back, and the card says when `cloudflared`
-  is not running. A redeploy keeps the tunnel; deleting the component
+  is not running, when Docker has restarted it (Cloudflare refusing the
+  token makes it exit), and when a cleared domain leaves no route. A redeploy keeps the tunnel; deleting the component
   removes it first. Clones and previews never copy the token, and a preview
   cannot have one. Developers can see the card but not change it. Other
   containers on the `roolify` network can still reach port 8080 directly.

@@ -1058,22 +1058,27 @@ async fn env_delete(
     env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }
 
-/// The Cloudflare Tunnel card. The token never comes back. `running`
-/// says whether `cloudflared` is up while the tunnel is on.
+/// The Cloudflare Tunnel card. The token never comes back. While the
+/// tunnel is on, `running` says whether `cloudflared` is up and `restarts`
+/// how often Docker restarted it: it exits when Cloudflare refuses the
+/// token, so a running container is not proof it connected.
 async fn tunnel_data(ctx: &AppContext, app: &apps::Model) -> serde_json::Value {
+    let name = crate::tunnel::container_name(&app.slug);
     let engine = ctx
         .shared_store
         .get::<std::sync::Arc<dyn crate::engine::Engine>>();
-    let running = match (&app.tunnel_token, engine) {
-        (Some(_), Some(e)) => e
-            .is_running(&crate::tunnel::container_name(&app.slug))
-            .await
-            .unwrap_or(false),
-        _ => true,
+    let (running, restarts) = match (&app.tunnel_token, engine) {
+        (Some(_), Some(e)) => (
+            e.is_running(&name).await.unwrap_or(false),
+            e.restarts(&name).await.unwrap_or(0),
+        ),
+        _ => (true, 0),
     };
     serde_json::json!({
         "on": app.tunnel_token.is_some(),
         "running": running,
+        "restarts": restarts,
+        "container": name,
         "service": format!("http://{}:{}", crate::boot::CADDY_NAME, crate::proxy::TUNNEL_PORT),
     })
 }

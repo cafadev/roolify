@@ -396,3 +396,44 @@ async fn a_tunnel_that_cannot_be_removed_keeps_the_component() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_card_warns_when_cloudflared_keeps_restarting() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, _proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        tunnel_on(&server, &t, &engine).await;
+        let page = server.get("/apps/shop/settings").await.text();
+        assert!(page.contains("reached only through Cloudflare"));
+        assert!(!page.contains("has restarted"));
+        // A revoked or mistyped token: cloudflared exits and Docker
+        // restarts it, so it shows as running.
+        engine.set_restarts(NAME, 4);
+        let page = server.get("/apps/shop/settings").await.text();
+        assert!(!page.contains("reached only through Cloudflare"));
+        assert!(page.contains("cloudflared has restarted 4 times"), "{page}");
+        assert!(page.contains("docker logs roolify_tunnel_shop"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_card_says_a_tunnel_without_a_domain_routes_nothing() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, _proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        tunnel_on(&server, &t, &engine).await;
+        let mut a: apps::ActiveModel = shop(&ctx).await.into();
+        a.domain = Set(None);
+        a.update(&ctx.db).await.unwrap();
+        let page = server.get("/apps/shop/settings").await.text();
+        assert!(
+            page.contains("No route: set a domain, or turn the tunnel off."),
+            "{page}"
+        );
+        assert!(!page.contains("reached only through Cloudflare"));
+    })
+    .await;
+}
