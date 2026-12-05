@@ -27,6 +27,26 @@
     {% if not revealed %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}
   </form>
   {% endif %}
+  {% if public_port %}
+  <div class="mtile mtile--full">
+    <span class="k">Public port</span>
+    {% if public_port.open %}
+    <p class="help">Open on port {{ public_port.open }} of every address of the server{% if public_port.address %}: <code>{{ public_port.address }}</code>{% endif %}. Anyone on the internet can try the password. Use a firewall allowlist so only your own addresses get through.</p>
+    <form class="form" method="post" action="/apps/{{ app.slug }}/public-port/close">
+      {{ csrf_field() | safe }}
+      <button class="btn btn-sm" type="submit">Close the port</button>
+    </form>
+    {% else %}
+    <p class="help">Closed. Opening it publishes the database on the server's public address. Anyone on the internet can then try the password. Roolify opens it only for an Admin and only while the password is strong. Use a firewall allowlist so only your own addresses get through.</p>
+    <form class="form" method="post" action="/apps/{{ app.slug }}/public-port">
+      {{ csrf_field() | safe }}
+      <label class="field"><span>Host port</span><input class="input" type="number" name="port" min="1024" max="65535" value="{{ public_port.suggested }}" required></label>
+      <label class="check"><input type="checkbox" name="confirm" required> I understand that anyone on the internet can reach this database.</label>
+      <button class="btn btn-sm" type="submit">Open the port</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if status and status.latest %}
   <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% else %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
     <span class="k">{% if app.role == "job" %}Last run{% else %}Last deploy{% endif %}</span>

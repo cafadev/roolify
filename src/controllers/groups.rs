@@ -501,6 +501,8 @@ async fn clone_app(
         row.slug = Set(s.clone());
         row.group_id = Set(Some(copy.id));
         row.domain = Set(None);
+        // A copy never faces the internet until an Admin opens it.
+        row.public_port = Set(None);
         // No domain: no redirect, and no certificate for one.
         row.domain_redirect = Set(None);
         row.tls_cert = Set(None);

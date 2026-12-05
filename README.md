@@ -102,6 +102,17 @@ Set these variables to skip the questions or change the source:
   `roolify` network as `<app>-<service>`.
 - **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
   generated credentials and the image version you pick.
+- **Public database port.** Off by default: a database has no public
+  address. An Admin can open its port from Public port on its Overview, on a
+  host port from 1024 to 65535 that no other database uses, after ticking a
+  warning. Anyone on the internet can then try the password, so allow only
+  your own addresses in the server's firewall. Roolify opens it only while
+  the password variable has at least 16 characters with 10 or more different
+  ones, and never for a Redis with a custom command (it may drop the
+  password). Every deploy checks again: a password weakened later keeps the
+  port closed and the deploy log says why. Opening or closing redeploys the
+  database, which restarts it. A database takes no `ports` in its Advanced
+  settings; a database saved with them keeps them until its next save.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
   so a deploy has no downtime unless a component writes a volume. The other

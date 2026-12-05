@@ -2407,3 +2407,60 @@ async fn a_closing_preview_whose_removal_failed_is_removed_by_hand() {
             .is_none()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_database_publishes_its_public_port_only_while_its_password_is_strong() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.kind = Set("postgres".into());
+        a.public_port = Set(Some(15432));
+    })
+    .await;
+    own_var(&w, "POSTGRES_PASSWORD", "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d").await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert_eq!(
+        c.advanced.ports,
+        [roolify::advanced::PortMap {
+            host: 15432,
+            container: 5432,
+            udp: false
+        }]
+    );
+
+    // A weak password, set after the port was opened, keeps it closed.
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let mut v: env_vars::ActiveModel = env_vars::Entity::find()
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    v.value_sealed = Set(key.seal("postgres"));
+    v.update(&w.ctx.db).await.unwrap();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert!(c.advanced.ports.is_empty(), "{:?}", c.advanced.ports);
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("public port stays closed:")),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("postgres\"")));
+}
