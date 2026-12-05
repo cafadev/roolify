@@ -9,7 +9,7 @@
 {% block body %}
 {% set heading = "Terminal" %}{% include "apps/_head.html" %}
 {% if running %}
-<p class="page-sub">A shell in the running container: bash, or sh when the image has no bash. It closes after {{ idle_minutes }} minutes without typing, or when you leave this page. At most {{ max_sessions }} terminals are open at once. Who opened it and when is recorded; what you type is not.</p>
+<p class="page-sub">A shell in the running container: bash, or sh when the image has no bash. It closes after {{ idle_minutes }} minutes without typing, or when you leave this page. At most {{ max_sessions }} terminals are open at once. Who opened it and when is recorded; what you type is not. The shell sees the container's environment, secrets included.</p>
 <div class="panel term-panel"><div id="term" class="term" data-ws="/apps/{{ app.slug }}/terminal/ws" data-token="{{ csrf_token() }}"></div></div>
 {% else %}
 <div class="panel"><p class="muted">The component is not running. Deploy it to open a terminal.</p></div>
