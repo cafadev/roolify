@@ -309,7 +309,8 @@ impl Engine for FakeEngine {
         if let Some(m) = s.fail_inspect.clone() {
             return Err(Error::string(&m));
         }
-        Ok(s.containers.contains_key(name) && !s.exited.iter().any(|e| e == name))
+        Ok(s.services.contains_key(name)
+            || (s.containers.contains_key(name) && !s.exited.iter().any(|e| e == name)))
     }
     async fn image_of(&self, name: &str) -> Result<Option<String>> {
         Ok(self

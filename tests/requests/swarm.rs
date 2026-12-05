@@ -6,7 +6,7 @@ use roolify::{
     app::App,
     engine::{ContainerSpec, Engine},
     models::{
-        _entities::{app_groups, apps},
+        _entities::{app_groups, apps, deployments},
         servers::{self, NewServer},
         users::{Model, RegisterParams, Role},
     },
@@ -243,7 +243,20 @@ async fn deleting_a_component_on_a_swarm_server_removes_its_service() {
         let mut s: servers::ActiveModel = edge.clone().into();
         s.swarm = Set(true);
         s.update(&ctx.db).await.unwrap();
-        on_server(&ctx, &edge, "web", false).await;
+        let web = on_server(&ctx, &edge, "web", false).await;
+        let d = deployments::ActiveModel {
+            app_id: Set(web.id),
+            status: Set("succeeded".into()),
+            image: Set("ghcr.io/acme/web:1".into()),
+            container_name: Set(Some("web".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let mut a: apps::ActiveModel = web.into();
+        a.current_deployment_id = Set(Some(d.id));
+        a.update(&ctx.db).await.unwrap();
         let engine = connector.engine(edge.id);
         engine
             .run_service(

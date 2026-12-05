@@ -545,7 +545,20 @@ impl Engine for DockerEngine {
     async fn is_running(&self, name: &str) -> Result<bool> {
         match self.0.inspect_container(name, None).await {
             Ok(info) => Ok(info.state.and_then(|s| s.running) == Some(true)),
-            Err(e) if not_found(&e) => Ok(false),
+            // A Swarm service runs while one of its tasks does. Docker
+            // without Swarm refuses the task list: nothing runs.
+            Err(e) if not_found(&e) => {
+                let filters = HashMap::from([
+                    ("service", vec![name.to_string()]),
+                    ("desired-state", vec!["running".to_string()]),
+                ]);
+                let opts = ListTasksOptionsBuilder::new().filters(&filters).build();
+                Ok(self.0.list_tasks(Some(opts)).await.is_ok_and(|tasks| {
+                    tasks.iter().any(|t| {
+                        t.status.as_ref().and_then(|s| s.state) == Some(TaskState::RUNNING)
+                    })
+                }))
+            }
             Err(e) => Err(message(e)),
         }
     }

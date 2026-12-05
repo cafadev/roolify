@@ -124,10 +124,10 @@ pub fn join_command(s: &SwarmState) -> String {
     format!("docker swarm join --token {} {}", s.token, s.addr)
 }
 
-/// Make `server` a Swarm manager. Refused while anything uses the server:
+/// Make `server` a Swarm manager, from the panel's `deps`. Refused while anything uses the server:
 /// the networks its containers sit on were made as bridges, which services
-/// cannot join. Caddy and the shared network are removed so that the
-/// server's runtime comes back on an overlay network.
+/// cannot join. Caddy and the shared network are rebuilt, the network as
+/// an overlay.
 ///
 /// # Errors
 /// The server is in use (the message says by what), cannot be reached,
@@ -140,11 +140,11 @@ pub async fn turn_on(deps: &Deps, server: &servers::Model) -> Result<()> {
             users.join(", ")
         )));
     }
-    let remote = crate::servers::remote(deps, server).await?;
-    remote.engine.swarm_init(&server.host).await?;
+    let on = deps.on(Some(server.clone())).await?;
+    on.engine.swarm_init(&server.host).await?;
     // Nothing else is on them: no App uses the server.
-    remote.engine.remove(crate::boot::CADDY_NAME).await?;
-    remote.engine.remove_network(NETWORK).await?;
+    on.engine.remove(crate::boot::CADDY_NAME).await?;
+    on.engine.remove_network(NETWORK).await?;
     servers::ActiveModel {
         id: Unchanged(server.id),
         swarm: Set(true),
@@ -152,5 +152,6 @@ pub async fn turn_on(deps: &Deps, server: &servers::Model) -> Result<()> {
     }
     .update(&deps.db)
     .await?;
-    Ok(())
+    // Back as an overlay network, now that the server manages a Swarm.
+    crate::boot::ensure_remote_runtime(&on).await
 }

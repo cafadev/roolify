@@ -26,9 +26,8 @@ async fn page(
         "notice": notice,
     });
     if server.swarm {
-        let deps = Deps::from_ctx(ctx)?;
-        let state = match crate::servers::remote(&deps, server).await {
-            Ok(r) => r.engine.swarm().await,
+        let state = match Deps::from_ctx(ctx)?.on(Some(server.clone())).await {
+            Ok(on) => on.engine.swarm().await,
             Err(e) => Err(e),
         };
         match state {

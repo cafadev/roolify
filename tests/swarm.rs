@@ -332,7 +332,11 @@ async fn logs(ctx: &AppContext, id: i64) -> String {
 async fn on_a_swarm_server_an_image_component_deploys_as_a_service_with_its_replicas() {
     let w = world(true).await;
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
-    deploy::run(&deps(&w), id).await.unwrap();
+    // From the panel's deps, as the deploy worker starts: the deploy
+    // aims them at the App's server itself.
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
 
     let d = deployment(&w.ctx, id).await;
     assert_eq!(d.status, "succeeded", "{:?}", d.error);
@@ -483,13 +487,18 @@ async fn a_server_without_swarm_deploys_containers_as_before() {
 async fn turning_on_swarm_makes_a_manager_and_rebuilds_caddy_on_an_overlay() {
     let w = world(false).await;
     let idle = new_server(&w.ctx, "idle").await;
-    swarm::turn_on(&deps(&w), &idle).await.unwrap();
+    let panel = Deps::from_ctx(&w.ctx).unwrap();
+    swarm::turn_on(&panel, &idle).await.unwrap();
 
     let engine = w.connector.engine(idle.id);
     let calls = engine.calls();
     assert_eq!(calls[0], "swarm_init 203.0.113.7", "{calls:?}");
+    // Caddy goes, then comes back on the network made again.
+    let removed = calls.iter().position(|c| c == "remove roolify-caddy");
+    let ran = calls.iter().rposition(|c| c == "run roolify-caddy");
+    assert!(removed.is_some() && removed < ran, "{calls:?}");
     assert!(
-        calls.contains(&"remove roolify-caddy".to_string()),
+        calls.contains(&"ensure_network roolify".to_string()),
         "{calls:?}"
     );
     let s = servers::Entity::find_by_id(idle.id)
@@ -501,14 +510,15 @@ async fn turning_on_swarm_makes_a_manager_and_rebuilds_caddy_on_an_overlay() {
     let state = engine.swarm().await.unwrap().unwrap();
     assert_eq!(state.nodes[0].role, "manager");
     // Running it again is harmless.
-    swarm::turn_on(&deps(&w), &s).await.unwrap();
+    swarm::turn_on(&panel, &s).await.unwrap();
 }
 
 #[tokio::test]
 #[serial]
 async fn swarm_is_refused_on_a_server_that_already_runs_an_app() {
     let w = world(false).await;
-    let err = swarm::turn_on(&deps(&w), &w.server).await.unwrap_err();
+    let panel = Deps::from_ctx(&w.ctx).unwrap();
+    let err = swarm::turn_on(&panel, &w.server).await.unwrap_err();
     assert!(err.to_string().contains("blog"), "{err}");
     assert!(w
         .engine
