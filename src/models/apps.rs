@@ -665,6 +665,17 @@ impl AppForm {
         )
         .await
         .map_err(Err)?;
+        if app.tunnel_token.is_some() {
+            if let sea_orm::ActiveValue::Set(Some(a)) = &row.advanced {
+                if crate::advanced::parse(a).is_ok_and(|a| !a.ports.is_empty()) {
+                    errors.insert(
+                        "advanced",
+                        "Published ports go around the tunnel. An Admin turns the tunnel off first."
+                            .into(),
+                    );
+                }
+            }
+        }
         if !errors.is_empty() {
             return Err(Ok(errors));
         }

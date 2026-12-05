@@ -326,6 +326,13 @@ async fn delete_app(
             let _ = tokio::fs::remove_dir_all(&dir).await;
         }
     }
+    // Before the row goes: a container left holding the token would have
+    // nothing pointing at it.
+    if app.tunnel_token.is_some() {
+        deps.engine
+            .remove(&crate::tunnel::container_name(&app.slug))
+            .await?;
+    }
     let txn = ctx.db.begin().await?;
     crate::backup::forget_app(&txn, app.id).await?;
     apps::Entity::delete_by_id(app.id).exec(&txn).await?;

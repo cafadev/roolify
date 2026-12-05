@@ -19,4 +19,5 @@ mod settings;
 mod shell;
 mod support;
 mod terminal;
+mod tunnel;
 mod two_factor;
