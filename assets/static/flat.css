@@ -321,6 +321,8 @@ select.input { appearance: none; cursor: pointer; }
 .sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
 .sched .input { width: auto; }
 .chan .k-url, .chan .k-telegram, .chan .k-email { display: none; }
+.drain .k-axiom, .drain .k-newrelic, .drain .k-custom { display: none; }
+.drain:has(option[value="axiom"]:checked) .k-axiom, .drain:has(option[value="newrelic"]:checked) .k-newrelic, .drain:has(option[value="custom"]:checked) .k-custom { display: grid; }
 .chan:has(option[value="webhook"]:checked) .k-url, .chan:has(option[value="discord"]:checked) .k-url, .chan:has(option[value="slack"]:checked) .k-url, .chan:has(option[value="telegram"]:checked) .k-telegram, .chan:has(option[value="email"]:checked) .k-email { display: grid; }
 .mtile .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }

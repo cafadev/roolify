@@ -146,6 +146,18 @@ Set these variables to skip the questions or change the source:
   and an alert when an uploaded certificate is 14 days from expiry.
 - **Notifications.** Deploys, alerts, failed backups and failed job runs by
   email (SMTP), webhook, Discord, Telegram or Slack.
+- **Log drains.** An admin adds a drain in Settings > Log drains: Axiom
+  (dataset and API token), New Relic (license key, US or EU) or a custom
+  HTTP endpoint (URL and an optional `Authorization` header). While one
+  exists, every line an App container prints goes to every drain within
+  about 10 seconds, as JSON with the time, message, App slug, container and
+  stream (stdout or stderr). The panel reads Docker's logs itself every 5 s;
+  nothing extra runs on the server. Logs are best effort, Docker keeps the
+  originals: a batch a drain refuses is not retried (the drain shows the
+  error), one read keeps at most 1 MiB per container and says how much it
+  skipped past that, and after a panel restart sending starts from then,
+  without replaying. Without a drain, no log line leaves the server. Only
+  containers on the panel host are drained for now, not remote servers.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
   dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
   the panel database. Apps restore from the panel; the panel itself restores
