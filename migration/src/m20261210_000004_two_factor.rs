@@ -20,6 +20,8 @@ impl MigrationTrait for Migration {
                 ("must_enroll", ColType::BooleanWithDefault(false)),
                 ("recovery_codes", ColType::TextWithDefault("[]".into())),
                 ("last_step", ColType::BigIntegerNull),
+                // Unix milliseconds: sessions signed in earlier are ended.
+                ("sessions_after", ColType::BigIntegerNull),
             ],
             &[("user", "")],
         )

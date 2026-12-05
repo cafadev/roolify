@@ -1,11 +1,11 @@
 //! Settings > Security: any member turns on TOTP two-factor login, and an
 //! admin clears a member's second factor when they lose their phone.
 
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 
-use super::session::MUST_ENROLL;
+use super::session::{MUST_ENROLL, SIGNED_IN_AT};
 use crate::{
     models::{two_factors, users},
     secrets::SecretKey,
@@ -58,7 +58,14 @@ async fn page(
             "must_enroll": session.get::<bool>(MUST_ENROLL) == Some(true),
         }),
     )?;
-    Ok((status, html).into_response())
+    Ok(no_store((status, html).into_response()))
+}
+
+/// The secret, the QR code and the recovery codes stay out of every cache.
+fn no_store(mut res: Response) -> Response {
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
 }
 
 async fn show(
@@ -83,8 +90,9 @@ async fn enable(
     Form(form): Form<CodeForm>,
 ) -> Result<Response> {
     let user = current(&ctx, &session).await?;
+    let now = two_factors::now_ms();
     let codes =
-        two_factors::confirm(&ctx.db, &key(&ctx)?, user.id, &user.email, &form.code).await?;
+        two_factors::confirm(&ctx.db, &key(&ctx)?, user.id, &user.email, &form.code, now).await?;
     let Some(codes) = codes else {
         let msg = "That code did not match. Check the time on your phone and try the next one.";
         return page(
@@ -102,7 +110,9 @@ async fn enable(
         "settings/security.html",
         data!({"section": "security", "enabled": true, "recovery_codes": codes}),
     )?;
-    Ok((session.remove(MUST_ENROLL), html).into_response())
+    // Other sessions end; this one is stamped as signed in now and stays.
+    let session = session.remove(MUST_ENROLL).insert(SIGNED_IN_AT, &now)?;
+    Ok(no_store((session, html).into_response()))
 }
 
 /// Admin only. Until roles exist every signed-in member is an admin, so

@@ -31,6 +31,17 @@ const PENDING_SECS: i64 = 5 * 60;
 /// setup page until they enroll again.
 pub const MUST_ENROLL: &str = "must_enroll";
 pub const SETUP_PAGE: &str = "/settings/security";
+/// Session key with the sign-in time in Unix milliseconds. A 2FA reset or
+/// a new factor ends sessions signed in before it.
+pub const SIGNED_IN_AT: &str = "signed_in_at";
+
+/// A fresh session for `pid`, stamped with its sign-in time.
+///
+/// # Errors
+/// When the session no longer fits in its cookie.
+pub fn sign_in(session: Session, pid: String, at: i64) -> Result<Session> {
+    session.renew().set_user_id(pid).insert(SIGNED_IN_AT, &at)
+}
 
 #[derive(Deserialize)]
 pub struct LoginForm {
@@ -76,22 +87,22 @@ async fn create(
     lockout.reset(&form.email);
     let second = two_factors::for_user(&ctx.db, u.id).await?;
     let pid = u.pid.to_string();
-    let session = session.renew();
+    let now = two_factors::now_ms();
     Ok(match second {
         Some(t) if t.enabled => {
             let pending = (pid, chrono::Utc::now().timestamp());
             (
-                session.insert(PENDING, &pending)?,
+                session.renew().insert(PENDING, &pending)?,
                 format::redirect("/login/two-factor")?,
             )
                 .into_response()
         }
         Some(t) if t.must_enroll => (
-            session.set_user_id(pid).insert(MUST_ENROLL, &true)?,
+            sign_in(session, pid, now)?.insert(MUST_ENROLL, &true)?,
             format::redirect(SETUP_PAGE)?,
         )
             .into_response(),
-        _ => (session.set_user_id(pid), format::redirect("/projects")?).into_response(),
+        _ => (sign_in(session, pid, now)?, format::redirect("/projects")?).into_response(),
     })
 }
 
@@ -100,10 +111,16 @@ pub struct CodeForm {
     pub code: String,
 }
 
+/// Whether a code step opened at `at` is still open at `now` (seconds).
+#[must_use]
+pub fn pending_is_fresh(at: i64, now: i64) -> bool {
+    (0..PENDING_SECS).contains(&(now - at))
+}
+
 /// The member whose password just checked out, while the code step is open.
 fn pending(session: &Session) -> Option<String> {
     let (pid, at) = session.get::<(String, i64)>(PENDING)?;
-    (chrono::Utc::now().timestamp() - at < PENDING_SECS).then_some(pid)
+    pending_is_fresh(at, chrono::Utc::now().timestamp()).then_some(pid)
 }
 
 fn code_page(v: &Views, status: StatusCode, error: Option<&str>) -> Result<Response> {
@@ -132,9 +149,12 @@ async fn check_code(
     if lockout.attempt(&guard).is_err() {
         return code_page(&v, StatusCode::TOO_MANY_REQUESTS, Some(LOCKED));
     }
-    let user = users::Model::find_by_pid(&ctx.db, &pid).await?;
+    // Removed meanwhile, or 2FA reset meanwhile: start over.
+    let Ok(user) = users::Model::find_by_pid(&ctx.db, &pid).await else {
+        return Ok((session.clear(), format::redirect("/login")?).into_response());
+    };
     let Some(row) = two_factors::for_user(&ctx.db, user.id).await? else {
-        return format::redirect("/login");
+        return Ok((session.clear(), format::redirect("/login")?).into_response());
     };
     let key = ctx
         .shared_store
@@ -145,7 +165,7 @@ async fn check_code(
     }
     lockout.reset(&guard);
     Ok((
-        session.renew().set_user_id(pid),
+        sign_in(session, pid, two_factors::now_ms())?,
         format::redirect("/projects")?,
     )
         .into_response())
@@ -181,18 +201,32 @@ pub async fn require_admin(ctx: AppContext, req: Request, next: Next) -> Respons
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();
-    let session = Session::from_parts(&parts, &ctx).await.ok();
-    let signed_in = match session.as_ref().and_then(Session::user_id) {
-        Some(pid) => users::Model::find_by_pid(&ctx.db, &pid).await.is_ok(),
-        None => false,
-    };
-    if !signed_in {
+    let Some(session) = Session::from_parts(&parts, &ctx).await.ok() else {
         return super::navigate(&parts.headers, "/login").into_response();
+    };
+    let user = match session.user_id() {
+        Some(pid) => users::Model::find_by_pid(&ctx.db, &pid).await.ok(),
+        None => None,
+    };
+    let Some(user) = user else {
+        return super::navigate(&parts.headers, "/login").into_response();
+    };
+    if !session_current(&ctx, &session, &user).await {
+        return (session.clear(), super::navigate(&parts.headers, "/login")).into_response();
     }
-    if let Some(held) = session.and_then(|s| enrollment_hold(&s, &parts)) {
+    if let Some(held) = enrollment_hold(&session, &parts) {
         return held;
     }
     next.run(Request::from_parts(parts, body)).await
+}
+
+/// False for a session signed in before the member's 2FA was reset or
+/// turned on, and on a database error (fail closed).
+async fn session_current(ctx: &AppContext, session: &Session, user: &users::Model) -> bool {
+    let at = session.get::<i64>(SIGNED_IN_AT);
+    two_factors::session_valid(&ctx.db, user.id, at)
+        .await
+        .unwrap_or(false)
 }
 
 /// A member whose 2FA was reset reaches only the setup page and logout

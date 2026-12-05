@@ -14,6 +14,12 @@ use crate::secrets::SecretKey;
 
 pub const RECOVERY_CODES: usize = 10;
 
+/// Now, in the unit of `sessions_after` and the session's sign-in time.
+#[must_use]
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
 impl sea_orm::ActiveModelBehavior for ActiveModel {}
 
 /// A fresh 160-bit secret, base32 as authenticator apps show it.
@@ -123,8 +129,10 @@ pub async fn pending_secret(
     Ok(secret)
 }
 
-/// Turn 2FA on when `code` matches the pending secret. Returns the recovery
-/// codes in the clear, this once; `None` for a wrong code.
+/// Turn 2FA on when `code` matches the pending secret, and end every
+/// session signed in before `now` (milliseconds). Returns the recovery codes
+/// in the clear, this once; `None` for a wrong code, or when a reset or
+/// another confirm changed the row meanwhile.
 ///
 /// # Errors
 /// Database failure, or a stored secret the key cannot open.
@@ -134,6 +142,7 @@ pub async fn confirm(
     user_id: i64,
     account: &str,
     code: &str,
+    now: i64,
 ) -> Result<Option<Vec<String>>, loco_rs::Error> {
     let Some(row) = for_user(db, user_id).await? else {
         return Ok(None);
@@ -148,13 +157,26 @@ pub async fn confirm(
     };
     let codes = recovery_codes();
     let hashes: Vec<String> = codes.iter().map(|c| hash(c)).collect();
-    let mut a: ActiveModel = row.into();
-    a.enabled = Set(true);
-    a.must_enroll = Set(false);
-    a.recovery_codes = Set(serde_json::to_string(&hashes)?);
-    a.last_step = Set(Some(i64::try_from(step).unwrap_or(i64::MAX)));
-    a.update(db).await?;
-    Ok(Some(codes))
+    // Compare-and-set on the pending secret, so a reset racing this cannot
+    // leave 2FA on without a secret.
+    let done = Entity::update_many()
+        .col_expr(Column::Enabled, Expr::value(true))
+        .col_expr(Column::MustEnroll, Expr::value(false))
+        .col_expr(
+            Column::RecoveryCodes,
+            Expr::value(serde_json::to_string(&hashes)?),
+        )
+        .col_expr(
+            Column::LastStep,
+            Expr::value(i64::try_from(step).unwrap_or(i64::MAX)),
+        )
+        .col_expr(Column::SessionsAfter, Expr::value(now))
+        .filter(Column::Id.eq(row.id))
+        .filter(Column::Enabled.eq(false))
+        .filter(Column::SecretSealed.eq(sealed.clone()))
+        .exec(db)
+        .await?;
+    Ok((done.rows_affected == 1).then_some(codes))
 }
 
 /// Whether `code` is the member's current TOTP code or one of their unused
@@ -209,8 +231,8 @@ pub async fn verify(
     Ok(done.rows_affected == 1)
 }
 
-/// Clear the member's second factor and make them set up a new one at their
-/// next sign-in.
+/// Clear the member's second factor, end their open sessions, and make
+/// them set up a new one at their next sign-in.
 ///
 /// # Errors
 /// Database failure.
@@ -227,6 +249,21 @@ pub async fn reset(db: &DatabaseConnection, user_id: i64) -> Result<(), DbErr> {
     a.must_enroll = Set(true);
     a.recovery_codes = Set("[]".into());
     a.last_step = Set(None);
+    a.sessions_after = Set(Some(now_ms()));
     a.save(db).await?;
     Ok(())
+}
+
+/// Whether a session the member signed in at `signed_in_at` (milliseconds)
+/// is still good: false once a reset or a new factor came after it.
+///
+/// # Errors
+/// Database failure.
+pub async fn session_valid(
+    db: &DatabaseConnection,
+    user_id: i64,
+    signed_in_at: Option<i64>,
+) -> Result<bool, DbErr> {
+    let after = for_user(db, user_id).await?.and_then(|r| r.sessions_after);
+    Ok(after.is_none_or(|t| signed_in_at.is_some_and(|s| s >= t)))
 }

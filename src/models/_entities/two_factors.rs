@@ -17,6 +17,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub recovery_codes: String,
     pub last_step: Option<i64>,
+    pub sessions_after: Option<i64>,
     #[sea_orm(unique)]
     pub user_id: i64,
 }

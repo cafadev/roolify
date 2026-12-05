@@ -87,10 +87,17 @@ async fn enroll(ctx: &AppContext, user: &Model) -> Vec<String> {
         .await
         .unwrap();
     let c = code(ctx, user.id, 0).await;
-    two_factors::confirm(&ctx.db, &key(ctx), user.id, EMAIL, &c)
-        .await
-        .unwrap()
-        .expect("code accepted")
+    two_factors::confirm(
+        &ctx.db,
+        &key(ctx),
+        user.id,
+        EMAIL,
+        &c,
+        two_factors::now_ms(),
+    )
+    .await
+    .unwrap()
+    .expect("code accepted")
 }
 
 #[tokio::test]
@@ -307,4 +314,154 @@ async fn reset_of_an_unknown_member_is_not_found() {
         res.assert_status_not_found();
     })
     .await;
+}
+
+/// Sign in through the password and the code; returns a fresh CSRF token.
+async fn full_login(server: &TestServer, ctx: &AppContext, user: &Model) -> String {
+    password_login(server).await.assert_status_see_other();
+    let c = code(ctx, user.id, 1).await;
+    send_code(server, &c).await.assert_status_see_other();
+    csrf(&server.get("/apps").await.text())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_reset_ends_sessions_that_were_already_open() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        let user = member(&ctx).await;
+        enroll(&ctx, &user).await;
+        full_login(&server, &ctx, &user).await;
+        // The admin resets from elsewhere; this cookie is the lost phone's.
+        two_factors::reset(&ctx.db, user.id).await.unwrap();
+        let res = server.get("/apps").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/login");
+        let res = server.get("/settings/security").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/login");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn turning_2fa_on_ends_other_sessions_but_keeps_this_one() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        let user = member(&ctx).await;
+        // A session opened with the password alone, before 2FA.
+        let old = password_login(&server).await.cookies();
+        let html = server.get("/settings/security").await.text();
+        let t = csrf(&html);
+        let c = code(&ctx, user.id, 0).await;
+        server
+            .post("/settings/security")
+            .form(&[("code", c.as_str()), ("authenticity_token", &t)])
+            .await
+            .assert_status_ok();
+        // This browser stays signed in.
+        server.get("/apps").await.assert_status_ok();
+        let res = server.get("/apps").clear_cookies().add_cookies(old).await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/login");
+    })
+    .await;
+}
+
+/// Sign in a member whose 2FA an admin reset; they are now held.
+async fn held(server: &TestServer, ctx: &AppContext) -> Model {
+    let user = member(ctx).await;
+    two_factors::reset(&ctx.db, user.id).await.unwrap();
+    let res = password_login(server).await;
+    assert_eq!(res.header("location"), "/settings/security");
+    user
+}
+
+#[tokio::test]
+#[serial]
+async fn the_hold_redirects_htmx_requests_too() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        held(&server, &ctx).await;
+        let res = server.get("/apps").add_header("HX-Request", "true").await;
+        res.assert_status_ok();
+        assert_eq!(res.header("hx-redirect"), "/settings/security");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_held_member_cannot_post_elsewhere() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        held(&server, &ctx).await;
+        let t = csrf(&server.get("/settings/security").await.text());
+        let res = server
+            .post("/settings/api/tokens")
+            .form(&[("name", "ci"), ("authenticity_token", t.as_str())])
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/settings/security");
+        assert!(roolify::models::api_tokens::list(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn pages_with_the_secret_or_codes_are_not_cached() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        let user = member(&ctx).await;
+        password_login(&server).await.assert_status_see_other();
+        let res = server.get("/settings/security").await;
+        assert_eq!(res.header("cache-control"), "no-store");
+        let t = csrf(&res.text());
+        let res = server
+            .post("/settings/security")
+            .form(&[("code", "000000"), ("authenticity_token", &t)])
+            .await;
+        assert_eq!(res.header("cache-control"), "no-store");
+        let c = code(&ctx, user.id, 0).await;
+        let res = server
+            .post("/settings/security")
+            .form(&[("code", c.as_str()), ("authenticity_token", &t)])
+            .await;
+        res.assert_status_ok();
+        assert_eq!(res.header("cache-control"), "no-store");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_member_deleted_during_the_code_step_goes_back_to_login() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        use sea_orm::EntityTrait;
+        let user = member(&ctx).await;
+        enroll(&ctx, &user).await;
+        password_login(&server).await.assert_status_see_other();
+        let t = csrf(&server.get("/login/two-factor").await.text());
+        roolify::models::_entities::users::Entity::delete_by_id(user.id)
+            .exec(&ctx.db)
+            .await
+            .unwrap();
+        let res = server
+            .post("/login/two-factor")
+            .form(&[("code", "000000"), ("authenticity_token", t.as_str())])
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/login");
+    })
+    .await;
+}
+
+#[test]
+fn the_code_step_expires_after_five_minutes() {
+    use roolify::controllers::session::pending_is_fresh;
+    let at = 1_000_000;
+    assert!(pending_is_fresh(at, at));
+    assert!(pending_is_fresh(at, at + 299));
+    assert!(!pending_is_fresh(at, at + 300));
+    assert!(!pending_is_fresh(at, at - 1), "a time from the future");
 }
