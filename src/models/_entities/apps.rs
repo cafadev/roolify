@@ -75,6 +75,10 @@ pub struct Model {
     pub tls_not_after: Option<i64>,
     /// A job's five-field cron expression, read in UTC.
     pub schedule: Option<String>,
+    /// The Cloudflare Tunnel token, sealed. Set: the domain reaches Caddy
+    /// through `cloudflared` over plain HTTP.
+    #[serde(skip)]
+    pub tunnel_token: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
