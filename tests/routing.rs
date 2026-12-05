@@ -25,8 +25,12 @@ fn the_other_name_redirects_to_the_domain() {
 #[test]
 fn a_matching_certificate_passes_until_it_expires() {
     // notAfter=Dec  2 00:49:20 2036 GMT, as `openssl x509 -enddate` reads it.
-    let not_after = check_certificate(CERT, KEY, 0).unwrap();
+    let (not_after, chain) = check_certificate(CERT, KEY, 0).unwrap();
     assert_eq!(not_after, 2_111_791_760);
+    // Stored re-encoded: only the certificate blocks, whatever came around them.
+    assert_eq!(chain, CERT.trim());
+    let messy = format!("subject=CN shop\r\n{}", CERT.replace('\n', "\r\n"));
+    assert_eq!(check_certificate(&messy, KEY, 0).unwrap().1, CERT.trim());
     assert_eq!(
         check_certificate(CERT, KEY, not_after),
         Err("The certificate has expired.")
@@ -38,6 +42,15 @@ fn a_key_that_does_not_match_is_refused() {
     assert_eq!(
         check_certificate(CERT, OTHER_KEY, 0),
         Err("The private key does not match the certificate.")
+    );
+}
+
+#[test]
+fn a_key_pasted_with_the_certificate_is_refused() {
+    let bundle = format!("{CERT}{KEY}");
+    assert_eq!(
+        check_certificate(&bundle, KEY, 0),
+        Err("Paste the private key in its own field, not with the certificate.")
     );
 }
 

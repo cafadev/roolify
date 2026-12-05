@@ -618,7 +618,15 @@ fn routing_data(
                 app.tls_cert.clone().unwrap_or_default(),
             )
         },
-        |f| (f.redirect.clone(), f.auth_user.clone(), f.tls_cert.clone()),
+        |f| {
+            // A key pasted into the wrong field is never echoed back.
+            let cert = if f.tls_cert.contains("PRIVATE KEY") {
+                String::new()
+            } else {
+                f.tls_cert.clone()
+            };
+            (f.redirect.clone(), f.auth_user.clone(), cert)
+        },
     );
     let expires = app
         .tls_not_after

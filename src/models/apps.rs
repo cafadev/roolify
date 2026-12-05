@@ -578,6 +578,20 @@ impl AppForm {
             .map_err(Err)?;
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
+        let domain = match &row.domain {
+            sea_orm::ActiveValue::Set(d) => d.clone(),
+            _ => app.domain.clone(),
+        };
+        follow_domain(
+            db,
+            panel_domain,
+            app,
+            domain.as_deref(),
+            &mut row,
+            &mut errors,
+        )
+        .await
+        .map_err(Err)?;
         if !errors.is_empty() {
             return Err(Ok(errors));
         }
@@ -588,6 +602,42 @@ impl AppForm {
         }
         Ok(row)
     }
+}
+
+/// The routing options follow a domain change: the redirect's other name
+/// moves with the domain and must still be free; a redirect the new domain
+/// does not fit turns off; no domain means no uploaded certificate.
+/// Whoever changes a domain (the app form, the API) must call this.
+///
+/// # Errors
+/// Database failure.
+pub async fn follow_domain(
+    db: &DatabaseConnection,
+    panel_domain: Option<&str>,
+    app: &Model,
+    domain: Option<&str>,
+    row: &mut ActiveModel,
+    errors: &mut FormErrors,
+) -> Result<(), DbErr> {
+    use sea_orm::ActiveValue::Set;
+    let Some(domain) = domain else {
+        row.domain_redirect = Set(None);
+        row.tls_cert = Set(None);
+        row.tls_key = Set(None);
+        row.tls_not_after = Set(None);
+        return Ok(());
+    };
+    match crate::routing::alias(domain, app.domain_redirect.as_deref()) {
+        Some(other) => {
+            if let Some(why) =
+                crate::routing::alias_refused(db, &other, panel_domain, Some(app.id)).await?
+            {
+                errors.insert("domain", format!("Its redirect needs {other}, {why}."));
+            }
+        }
+        None => row.domain_redirect = Set(None),
+    }
+    Ok(())
 }
 
 use std::sync::LazyLock;

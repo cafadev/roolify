@@ -58,14 +58,50 @@ pub async fn alias_owner(
         .map(|a| a.slug))
 }
 
+/// Why the app `except` cannot have `host` as its redirect's other name:
+/// "the panel's domain" or "already used by <slug>". Every path that sets a
+/// domain or a redirect (the app form, the Routing card, the API) must ask.
+///
+/// # Errors
+/// Database failure.
+pub async fn alias_refused(
+    db: &DatabaseConnection,
+    host: &str,
+    panel_domain: Option<&str>,
+    except: Option<i64>,
+) -> Result<Option<String>, DbErr> {
+    if panel_domain == Some(host) {
+        return Ok(Some("the panel's domain".into()));
+    }
+    let used = match apps::Entity::find()
+        .filter(apps::Column::Domain.eq(host))
+        .one(db)
+        .await?
+        .filter(|a| Some(a.id) != except)
+    {
+        Some(a) => Some(a.slug),
+        None => alias_owner(db, host, except).await?,
+    };
+    Ok(used.map(|slug| format!("already used by {slug}")))
+}
+
 /// Check an uploaded certificate chain and private key, both PEM: the key
 /// matches the first certificate, which has not expired at `now`.
-/// Returns when it expires, in Unix seconds.
+/// Returns when it expires, in Unix seconds, and the chain re-encoded, so
+/// nothing but certificates is ever stored.
 ///
 /// # Errors
 /// The reason, for the form.
-pub fn check_certificate(cert_pem: &str, key_pem: &str, now: i64) -> Result<i64, &'static str> {
+pub fn check_certificate(
+    cert_pem: &str,
+    key_pem: &str,
+    now: i64,
+) -> Result<(i64, String), &'static str> {
+    use base64::Engine;
     use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    if cert_pem.contains("PRIVATE KEY") {
+        return Err("Paste the private key in its own field, not with the certificate.");
+    }
     let chain = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "Paste the certificate as PEM.")?;
@@ -79,13 +115,29 @@ pub fn check_certificate(cert_pem: &str, key_pem: &str, now: i64) -> Result<i64,
         .key_provider
         .load_private_key(key)
         .map_err(|_| "Use an RSA, ECDSA or Ed25519 private key.")?;
-    rustls::sign::CertifiedKey::new(chain, signing)
+    rustls::sign::CertifiedKey::new(chain.clone(), signing)
         .keys_match()
         .map_err(|_| "The private key does not match the certificate.")?;
     if not_after <= now {
         return Err("The certificate has expired.");
     }
-    Ok(not_after)
+    let pem = chain
+        .iter()
+        .map(|c| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(c);
+            let lines: Vec<&str> = b64
+                .as_bytes()
+                .chunks(64)
+                .map(|l| std::str::from_utf8(l).unwrap_or_default())
+                .collect();
+            format!(
+                "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+                lines.join("\n")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok((not_after, pem))
 }
 
 /// One DER element: its tag, its content and what follows it.
@@ -199,20 +251,11 @@ impl RoutingForm {
                     );
                 }
                 (Some(_), Some(other)) => {
-                    let used = apps::Entity::find()
-                        .filter(apps::Column::Domain.eq(other.as_str()))
-                        .one(db)
+                    if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id))
                         .await
                         .map_err(Err)?
-                        .map(|a| a.slug);
-                    let used = match used {
-                        Some(slug) => Some(slug),
-                        None => alias_owner(db, &other, Some(app.id)).await.map_err(Err)?,
-                    };
-                    if panel_domain == Some(other.as_str()) {
-                        errors.insert("redirect", format!("{other} is the panel's domain."));
-                    } else if let Some(slug) = used {
-                        errors.insert("redirect", format!("{other} is already used by {slug}."));
+                    {
+                        errors.insert("redirect", format!("{other} is {why}."));
                     }
                 }
             }
@@ -261,9 +304,9 @@ impl RoutingForm {
                     errors.insert("tls_key", "Paste the private key.".into());
                 }
                 Some(pem) => match check_certificate(&cert, &pem, now) {
-                    Ok(not_after) => {
+                    Ok((not_after, chain)) => {
                         row.tls_key = Set(Some(key.seal(&pem)));
-                        row.tls_cert = Set(Some(cert));
+                        row.tls_cert = Set(Some(chain));
                         row.tls_not_after = Set(Some(not_after));
                     }
                     Err(e) => {

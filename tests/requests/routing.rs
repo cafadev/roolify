@@ -223,6 +223,7 @@ async fn an_uploaded_certificate_is_checked_sealed_and_loaded() {
         let key = ctx.shared_store.get::<SecretKey>().unwrap();
         assert_eq!(key.open(&sealed).unwrap(), KEY.trim());
         assert_eq!(row.tls_not_after, Some(2_111_791_760));
+        assert_eq!(row.tls_cert.as_deref(), Some(CERT.trim()));
         let cfg = proxy.configs().pop().unwrap();
         assert_eq!(
             cfg["apps"]["tls"]["certificates"]["load_pem"][0]["key"],
@@ -249,6 +250,96 @@ async fn an_uploaded_certificate_is_checked_sealed_and_loaded() {
         let row = shop(&ctx).await;
         assert_eq!((row.tls_cert, row.tls_key), (None, None));
         assert!(proxy.configs().pop().unwrap()["apps"].get("tls").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_domain_change_keeps_the_redirect_off_other_apps() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let proxy = live_shop(&ctx).await;
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(
+                &t,
+                &[
+                    ("slug", "blog"),
+                    ("image", "img"),
+                    ("port", "80"),
+                    ("domain", "www.blog.example.com"),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        server
+            .post("/apps/shop/routing")
+            .form(&form(
+                &t,
+                &[
+                    ("redirect", "www_to_apex"),
+                    ("tls_cert", CERT),
+                    ("tls_key", KEY),
+                ],
+            ))
+            .await
+            .assert_status_see_other();
+        let edit = |domain: &'static str| [("image", "img"), ("port", "80"), ("domain", domain)];
+
+        // shop's www name would become blog's domain.
+        let res = server
+            .post("/apps/shop/settings")
+            .form(&form(&t, &edit("blog.example.com")))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("Its redirect needs www.blog.example.com, already used by blog."));
+        assert_eq!(shop(&ctx).await.domain.as_deref(), Some("shop.example.com"));
+
+        // A domain the redirect no longer fits turns the redirect off.
+        server
+            .post("/apps/shop/settings")
+            .form(&form(&t, &edit("www.shop.example.com")))
+            .await
+            .assert_status_see_other();
+        assert_eq!(shop(&ctx).await.domain_redirect, None);
+        assert_eq!(route(&proxy, "www.www.shop.example.com"), Value::Null);
+        assert!(shop(&ctx).await.tls_cert.is_some());
+
+        // No domain, no certificate: nothing is left to warn about.
+        server
+            .post("/apps/shop/settings")
+            .form(&form(&t, &edit("")))
+            .await
+            .assert_status_see_other();
+        let row = shop(&ctx).await;
+        assert_eq!(
+            (row.tls_cert, row.tls_key, row.tls_not_after),
+            (None, None, None)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_key_pasted_into_the_certificate_field_is_never_stored() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        live_shop(&ctx).await;
+        let t = signed_in(&mut server, &ctx).await;
+        let bundle = format!("{CERT}{KEY}");
+        let res = server
+            .post("/apps/shop/routing")
+            .form(&form(&t, &[("tls_cert", &bundle), ("tls_key", KEY)]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        let page = res.text();
+        assert!(page.contains("Paste the private key in its own field"));
+        // Not even echoed back into the form.
+        assert!(!page.contains("PRIVATE KEY"));
+        assert_eq!(shop(&ctx).await.tls_cert, None);
     })
     .await;
 }
