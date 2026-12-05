@@ -755,11 +755,9 @@ async fn mcp_errors_stay_in_the_envelope() {
             json!({"app": "blog", "domain": "blog.example.com"}),
         )
         .await;
+        // Caddy's own words are the panel's internals: logged, not sent.
         assert_eq!(refused["result"]["isError"], true, "{refused}");
-        assert!(refused["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("caddy said no"));
+        assert_eq!(refused["result"]["content"][0]["text"], "internal error");
 
         let bad_id = call("get_deployment", json!({"id": "42"})).await;
         assert_eq!(bad_id["error"]["code"], -32602, "{bad_id}");
@@ -858,6 +856,61 @@ async fn a_token_acts_with_at_most_its_owners_role() {
             .unwrap();
         let gone = server.get("/api/apps").authorization_bearer(&tok).await;
         assert_eq!(gone.status_code(), 401);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_internal_failure_never_reaches_the_caller() {
+    use sea_orm::ConnectionTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (app, _) = blog(&ctx).await;
+        let d = deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set("succeeded".into()),
+            image: Set("img:1".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let tok = token(&server, &t, "ci").await;
+        // Reading a deploy now fails inside the database.
+        ctx.db
+            .execute_unprepared("DROP TABLE deployment_logs")
+            .await
+            .unwrap();
+
+        let rest = server
+            .get(&format!("/api/deployments/{}", d.id))
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(rest.status_code(), 500);
+        assert_eq!(rest.json::<Value>(), json!({"error": "internal error"}));
+
+        let mcp = rpc(
+            &server,
+            &tok,
+            "tools/call",
+            json!({"name": "get_deployment", "arguments": {"id": d.id}}),
+        )
+        .await;
+        assert_eq!(mcp["result"]["isError"], true, "{mcp}");
+        assert_eq!(mcp["result"]["content"][0]["text"], "internal error");
+        assert!(!mcp.to_string().contains("deployment_logs"), "{mcp}");
+
+        // Expected refusals keep their words and status.
+        let missing = server
+            .get("/api/deployments/999")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(missing.status_code(), 404);
+        assert_eq!(
+            missing.json::<Value>(),
+            json!({"error": "no such deployment"})
+        );
     })
     .await;
 }

@@ -472,7 +472,10 @@ The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
-`415` or `422`, including a body that is not the JSON a call expects.
+`415` or `422`, including a body that is not the JSON a call expects. A
+failure inside the panel (database, Docker, Caddy) answers `500` with
+`{"error": "internal error"}`, and over MCP the tool text `internal error`;
+the cause goes to the panel's log only.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
