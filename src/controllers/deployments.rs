@@ -464,12 +464,12 @@ async fn rollback(
     super::navigate(&headers, &format!("/deployments/{}", back.id))
 }
 
-/// Start a job now, the way its schedule does. When it cannot start, the
-/// job's page says why: a run still going (the skip is recorded), or a
-/// source never deployed.
+/// Start a job now, the way its schedule does, and go back to the job's
+/// page. When it cannot start, that page says why once: a run still going
+/// (the skip is recorded), or a source never deployed.
 async fn run_now(
     State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
+    session: Session,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
@@ -492,7 +492,8 @@ async fn run_now(
         Err(Error::BadRequest(why)) => why,
         Err(e) => return Err(e),
     };
-    super::apps::overview(&ctx, &v, &slug, false, Some(&notice)).await
+    let back = super::navigate(&headers, &format!("/apps/{slug}"))?;
+    Ok((session.insert(super::apps::NOTICE, &notice)?, back).into_response())
 }
 
 pub fn routes() -> Routes {

@@ -712,22 +712,33 @@ async fn run_now_explains_why_a_job_did_not_start() {
         .await
         .unwrap();
         let res = run_now().await;
-        assert_eq!(res.status_code(), 422);
-        let page = res.text();
+        // A redirect: reloading the job page posts nothing again.
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/apps/shop-nightly");
+        let page = server.get("/apps/shop-nightly").await.text();
         assert!(
             page.contains(&format!("run #{} is still going", going.id)),
             "{page}"
         );
         assert!(page.contains("status status-skipped"), "{page}");
+        // The notice shows once.
+        let again = server.get("/apps/shop-nightly").await.text();
+        assert!(!again.contains("is still going"));
+        let rows = deployments::Entity::find()
+            .filter(deployments::Column::AppId.eq(job.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
 
         // Its source was never deployed: the job page says so.
         let mut s = shop.into_active_model();
         s.current_deployment_id = Set(None);
         s.update(&ctx.db).await.unwrap();
         let res = run_now().await;
-        assert_eq!(res.status_code(), 422);
-        assert!(res.text().contains("Deploy shop first"), "{}", res.text());
-        assert!(res.text().contains("<html"));
+        res.assert_status_see_other();
+        let page = server.get("/apps/shop-nightly").await.text();
+        assert!(page.contains("Deploy shop first"), "{page}");
     })
     .await;
 }

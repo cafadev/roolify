@@ -318,12 +318,22 @@ pub async fn page(
     Ok((app, data))
 }
 
+/// Where an action that redirects to an app's page leaves its notice for
+/// that page, shown once.
+pub const NOTICE: &str = "notice";
+
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    session: Session,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    overview(&ctx, &v, &slug, false, None).await
+    let notice: Option<String> = session.get(NOTICE);
+    let page = overview(&ctx, &v, &slug, false, notice.as_deref()).await?;
+    if notice.is_none() {
+        return Ok(page);
+    }
+    Ok((session.remove(NOTICE), page).into_response())
 }
 
 /// Show a database's connection URL with its password, this once.
@@ -409,13 +419,7 @@ pub async fn overview(
     if app.role() == Role::Job {
         data["job"] = job_data(&ctx, &app).await?;
     }
-    let html = format::render().view(v, "apps/show.html", data)?;
-    let status = if notice.is_some() {
-        StatusCode::UNPROCESSABLE_ENTITY
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, html).into_response())
+    format::render().view(v, "apps/show.html", data)
 }
 
 /// A job's schedule in words, its next run, its source, and its last 50
