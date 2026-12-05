@@ -234,3 +234,30 @@ async fn a_session_record_holds_no_typed_input() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn only_the_last_1000_sessions_are_kept() {
+    request_with_config::<App, _, _>(config(), |_server, ctx| async move {
+        use sea_orm::{EntityTrait, PaginatorTrait};
+        let first = terminal_sessions::open(&ctx.db, "ops@example.com", "first")
+            .await
+            .unwrap();
+        for _ in 0..terminal_sessions::KEPT {
+            terminal_sessions::open(&ctx.db, "ops@example.com", "blog")
+                .await
+                .unwrap();
+        }
+        let left = terminal_sessions::Entity::find()
+            .count(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(left, terminal_sessions::KEPT);
+        assert!(terminal_sessions::Entity::find_by_id(first.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .is_none());
+    })
+    .await;
+}

@@ -2,8 +2,8 @@
 //! is never stored.
 
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, DatabaseConnection, DbErr, EntityTrait, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::Serialize;
 
@@ -11,8 +11,10 @@ pub use super::_entities::terminal_sessions::{ActiveModel, Column, Entity, Model
 
 /// How many sessions Settings lists.
 pub const SHOWN: u64 = 100;
+/// How many sessions are kept; opening one drops the oldest beyond this.
+pub const KEPT: u64 = 1000;
 
-/// Record a session starting now.
+/// Record a session starting now, and forget all but the last [`KEPT`].
 ///
 /// # Errors
 /// Database failure.
@@ -21,13 +23,18 @@ pub async fn open(
     user_email: &str,
     component: &str,
 ) -> Result<Model, DbErr> {
-    ActiveModel {
+    let row = ActiveModel {
         user_email: Set(user_email.to_string()),
         component: Set(component.to_string()),
         ..Default::default()
     }
     .insert(db)
-    .await
+    .await?;
+    Entity::delete_many()
+        .filter(Column::Id.lte(row.id - i64::try_from(KEPT).unwrap_or(i64::MAX)))
+        .exec(db)
+        .await?;
+    Ok(row)
 }
 
 /// Record that session `id` ended now.
