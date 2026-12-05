@@ -498,6 +498,9 @@ async fn clone_app(
         row.slug = Set(s.clone());
         row.group_id = Set(Some(copy.id));
         row.domain = Set(None);
+        // A copied job runs with its deploys only, like a preview's: a
+        // nightly run in staging is the person's choice to make again.
+        row.schedule = Set(None);
         // No domain: no redirect, and no certificate for one.
         row.domain_redirect = Set(None);
         row.tls_cert = Set(None);
