@@ -321,14 +321,15 @@ existed are Admin tokens.
 | `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
-| `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable |
-| `PUT` | `/api/apps/{slug}/domain` | Serve a component on `{"domain"}` now; the field is required and `""` removes it |
+| `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
+| `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
-it. Errors answer `{"error": "..."}` with `401`, `403`, `404` or `422`.
+it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
+`415` or `422`, including a body that is not the JSON a call expects.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
