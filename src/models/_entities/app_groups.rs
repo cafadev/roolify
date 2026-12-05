@@ -25,6 +25,9 @@ pub struct Model {
     pub clone_report: Option<String>,
     /// Pull requests open a preview of this App.
     pub previews: bool,
+    /// An Admin turned previews on: needed for an App with an admin's
+    /// Compose file.
+    pub previews_admin: bool,
     /// Set on a preview: the App it copies.
     pub preview_of: Option<i64>,
     /// Set on a preview: its pull request's number.

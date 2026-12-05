@@ -1,11 +1,13 @@
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
-    models::_entities::{apps, env_vars},
+    models::_entities::{apps, deployments, env_vars},
     secrets::SecretKey,
     settings::Settings,
 };
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+};
 use serial_test::serial;
 
 use super::support::{config, signed_in};
@@ -551,6 +553,41 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
         );
         let page = server.get("/apps/blog/settings").await.text();
         assert!(page.contains("value=\"512m\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_skipped_deploy_is_not_painted_as_running() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = apps::ActiveModel {
+            slug: Set("blog".into()),
+            image: Set("img:1".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let d = deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set("skipped".into()),
+            source: Set("git".into()),
+            image: Set("img:1".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let page = server.get("/apps/blog").await.text();
+        assert!(page.contains("Last deploy"), "{page}");
+        assert!(!page.contains("mtile--run"), "{page}");
+        let mut d: deployments::ActiveModel = d.into();
+        d.status = Set("building".into());
+        d.update(&ctx.db).await.unwrap();
+        assert!(server.get("/apps/blog").await.text().contains("mtile--run"));
     })
     .await;
 }

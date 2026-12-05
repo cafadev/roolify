@@ -225,6 +225,13 @@ async fn pull_request(ctx: &AppContext, app: &apps::Model, pr: PullRequest) -> R
             serde_json::json!({"removed": removed}),
         ));
     }
+    // Turned on by a non-admin, or before an admin's Compose file arrived:
+    // a preview would run that file's host binds a second time.
+    if !group.previews_admin && groups::admin_only(&ctx.db, group.id).await? {
+        return Ok(ignored(
+            "the App runs an admin's Compose file: an admin must turn previews on",
+        ));
+    }
     // A preview runs with the App's variables: never a stranger's code.
     if pr.fork {
         return Ok(ignored("pull request from a fork"));
