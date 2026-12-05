@@ -69,10 +69,12 @@ async fn running_container(
     Ok(running.then_some(name))
 }
 
-fn engine(ctx: &AppContext) -> Result<Arc<dyn Engine>> {
-    ctx.shared_store
-        .get::<Arc<dyn Engine>>()
-        .ok_or_else(|| Error::string("engine missing"))
+/// The Docker of the server the component runs on.
+async fn engine(ctx: &AppContext, app: &apps::Model) -> Result<Arc<dyn Engine>> {
+    Ok(crate::deploy::Deps::from_ctx(ctx)?
+        .for_app(app)
+        .await?
+        .engine)
 }
 
 /// The signed-in user. The session middleware already turned away anyone
@@ -96,7 +98,7 @@ async fn page(
 ) -> Result<Response> {
     member(&ctx, &session).await?;
     let (app, mut data) = super::apps::page(&ctx, &slug, "terminal").await?;
-    let engine = engine(&ctx)?;
+    let engine = engine(&ctx, &app).await?;
     data["running"] = serde_json::json!(running_container(&ctx, engine.as_ref(), &app)
         .await?
         .is_some());
@@ -167,7 +169,7 @@ async fn socket(
     let app = apps::Model::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
-    let engine = engine(&ctx)?;
+    let engine = engine(&ctx, &app).await?;
     let Some(container) = running_container(&ctx, engine.as_ref(), &app).await? else {
         return Ok(refuse(StatusCode::CONFLICT, "the component is not running"));
     };

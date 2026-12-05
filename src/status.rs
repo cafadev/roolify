@@ -10,9 +10,10 @@ use serde::Serialize;
 use crate::{
     engine::Engine,
     models::{
-        _entities::{apps, deployments},
+        _entities::{app_groups, apps, deployments},
         apps::Role,
         deployments::{Status, Step},
+        servers,
     },
 };
 
@@ -101,6 +102,76 @@ pub async fn states(
     engine: &dyn Engine,
     list: &[apps::Model],
 ) -> Result<HashMap<i64, AppStatus>> {
+    check(db, Some(engine), list).await
+}
+
+/// The server of every App placed on one, by App (group) id.
+///
+/// # Errors
+/// Database failure.
+pub async fn placements(db: &DatabaseConnection) -> Result<HashMap<i64, servers::Model>> {
+    let all: HashMap<i64, servers::Model> = servers::all(db)
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s))
+        .collect();
+    Ok(app_groups::Entity::find()
+        .filter(app_groups::Column::ServerId.is_not_null())
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|g| Some((g.id, all.get(&g.server_id?)?.clone())))
+        .collect())
+}
+
+/// The server component `a` runs on, `None` for the panel host.
+#[must_use]
+pub fn server_of<'a>(
+    placed: &'a HashMap<i64, servers::Model>,
+    a: &apps::Model,
+) -> Option<&'a servers::Model> {
+    a.group_id.and_then(|g| placed.get(&g))
+}
+
+/// [`states`], each component checked on the server it runs on. A server
+/// that cannot be reached in time shows its components as unknown.
+///
+/// # Errors
+/// Database failure.
+pub async fn states_everywhere(
+    deps: &crate::deploy::Deps,
+    list: &[apps::Model],
+) -> Result<HashMap<i64, AppStatus>> {
+    let placed = placements(&deps.db).await?;
+    let mut by_server: std::collections::BTreeMap<Option<i64>, Vec<apps::Model>> =
+        std::collections::BTreeMap::new();
+    for a in list {
+        by_server
+            .entry(server_of(&placed, a).map(|s| s.id))
+            .or_default()
+            .push(a.clone());
+    }
+    let mut out = HashMap::new();
+    for (server, members) in by_server {
+        let server = server.and_then(|id| placed.values().find(|s| s.id == id).cloned());
+        let aimed = match server {
+            None => Some(deps.clone()),
+            Some(s) => tokio::time::timeout(INSPECT_TIMEOUT, deps.on(Some(s)))
+                .await
+                .ok()
+                .and_then(Result::ok),
+        };
+        let engine = aimed.as_ref().map(|d| d.engine.as_ref());
+        out.extend(check(&deps.db, engine, &members).await?);
+    }
+    Ok(out)
+}
+
+async fn check(
+    db: &DatabaseConnection,
+    engine: Option<&dyn Engine>,
+    list: &[apps::Model],
+) -> Result<HashMap<i64, AppStatus>> {
     let ids: Vec<i64> = list.iter().map(|a| a.id).collect();
     let deps = deployments::Entity::find()
         .filter(deployments::Column::AppId.is_in(ids))
@@ -153,8 +224,8 @@ pub async fn states(
                     Some(_) => (AppState::Up, None, None),
                     None => (AppState::NotDeployed, None, None),
                 },
-                (false, Some(name)) => {
-                    match tokio::time::timeout(INSPECT_TIMEOUT, engine.is_running(&name)).await {
+                (false, Some(name)) => match engine.map(|e| e.is_running(&name)) {
+                    Some(running) => match tokio::time::timeout(INSPECT_TIMEOUT, running).await {
                         Ok(Ok(true)) => (AppState::Up, None, None),
                         Ok(Ok(false)) => (
                             AppState::Down,
@@ -162,8 +233,10 @@ pub async fn states(
                             None,
                         ),
                         Ok(Err(_)) | Err(_) => (AppState::Unknown, None, None),
-                    }
-                }
+                    },
+                    // Its server could not be reached.
+                    None => (AppState::Unknown, None, None),
+                },
                 // Nothing was ever switched in: down once a deploy has failed.
                 (false, None) => match last_failed {
                     Some(d) => (AppState::Down, Some(failure(d)), Some(d.id)),

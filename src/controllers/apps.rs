@@ -472,14 +472,11 @@ pub async fn overview(
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
     data["revealed"] = serde_json::json!(reveal);
-    let address = settings(&ctx)?
-        .public_ip
+    let deps = crate::deploy::Deps::from_ctx(&ctx)?;
+    let server = crate::deploy::Deps::server_of(&ctx.db, &app).await?;
+    let address = crate::proxy::public_ip(&deps.settings, server.as_ref())
         .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
-    let engine = ctx
-        .shared_store
-        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
-        .ok_or_else(|| Error::string("engine missing"))?;
-    let status = crate::status::states(&ctx.db, engine.as_ref(), std::slice::from_ref(&app))
+    let status = crate::status::states_everywhere(&deps, std::slice::from_ref(&app))
         .await?
         .remove(&app.id);
     let accents: Vec<serde_json::Value> = status

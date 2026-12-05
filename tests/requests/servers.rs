@@ -371,3 +371,94 @@ async fn a_new_app_can_start_on_a_server_but_not_as_compose() {
     })
     .await;
 }
+
+/// App "shop" on server edge, serving deployment `roolify-shop-1` that
+/// runs on the server's Docker only.
+async fn deployed_on_server(
+    ctx: &loco_rs::app::AppContext,
+    connector: &FakeConnector,
+) -> (servers::Model, apps::Model) {
+    let s = add_server(ctx).await;
+    let (c, g) = app_on(ctx, "shop").await;
+    let mut g: app_groups::ActiveModel = g.into();
+    g.server_id = Set(Some(s.id));
+    g.update(&ctx.db).await.unwrap();
+    let d = roolify::models::_entities::deployments::ActiveModel {
+        app_id: Set(c.id),
+        status: Set("succeeded".into()),
+        image: Set("img:1".into()),
+        container_name: Set(Some("roolify-shop-1".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = c.into();
+    a.current_deployment_id = Set(Some(d.id));
+    let c = a.update(&ctx.db).await.unwrap();
+    connector.engine(s.id).add(roolify::engine::ContainerSpec {
+        name: "roolify-shop-1".into(),
+        ..Default::default()
+    });
+    (s, c)
+}
+
+#[tokio::test]
+#[serial]
+async fn status_and_terminal_read_the_apps_server_and_backups_refuse_it() {
+    use super::fakes::fake_engine::FakeEngine;
+    use roolify::{engine::Engine, status::AppState};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let connector = fakes(&ctx);
+        let local = FakeEngine::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Engine>>(Arc::new(local.clone()));
+        signed_in(&mut server, &ctx).await;
+        let (s, c) = deployed_on_server(&ctx, &connector).await;
+
+        let deps = roolify::deploy::Deps::from_ctx(&ctx).unwrap();
+        let states = roolify::status::states_everywhere(&deps, std::slice::from_ref(&c))
+            .await
+            .unwrap();
+        assert_eq!(states[&c.id].state, AppState::Up);
+
+        let page = server.get("/apps/shop/terminal").await.text();
+        assert!(page.contains("A shell in the running container"), "{page}");
+        let page = server.get("/apps/shop").await.text();
+        assert!(page.contains("shop.198-51-100-9.sslip.io"), "{page}");
+        // The panel host's Docker was never asked about the remote container.
+        assert!(
+            !local.calls().iter().any(|c| c.contains("roolify-shop-1")),
+            "{:?}",
+            local.calls()
+        );
+        assert!(connector
+            .engine(s.id)
+            .calls()
+            .contains(&"is_running roolify-shop-1".to_string()));
+
+        connector.unreachable(s.id, "down");
+        let states = roolify::status::states_everywhere(&deps, std::slice::from_ref(&c))
+            .await
+            .unwrap();
+        assert_eq!(states[&c.id].state, AppState::Unknown);
+
+        let job = roolify::models::_entities::backup_jobs::ActiveModel {
+            app_id: Set(Some(c.id)),
+            hour: Set(2),
+            minute: Set(0),
+            keep: Set(7),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        ctx.shared_store.insert(roolify::backup::TestStore(
+            opendal::Operator::new(opendal::services::Memory::default()).unwrap(),
+        ));
+        let err = roolify::backup::run(&ctx, &job).await.unwrap_err();
+        assert!(err.to_string().contains("panel host only"), "{err}");
+    })
+    .await;
+}
