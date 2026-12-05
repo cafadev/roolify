@@ -337,6 +337,11 @@ async fn delete_app(
     for name in deps.engine.containers_for_app(&app.slug).await? {
         deps.engine.remove(&name).await?;
     }
+    if app.tunnel_token.is_some() {
+        deps.engine
+            .remove(&crate::tunnel::container_name(&app.slug))
+            .await?;
+    }
     super::navigate(&headers, "/apps")
 }
 

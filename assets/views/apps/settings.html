@@ -62,6 +62,17 @@
     </label>
     <button class="btn btn-primary" type="submit">Save routing</button>
   </form>
+  <form class="mtile mtile--full form" id="tunnel" method="post" action="/apps/{{ app.slug }}/tunnel">
+    <span class="k">Cloudflare Tunnel</span>
+    {{ csrf_field() | safe }}
+    <p class="help">{% if tunnel.on %}On. {{ app.domain }} reaches this component only through Cloudflare.{% else %}Off.{% endif %} Only an Admin can change it.</p>
+    <p class="help">In Cloudflare Zero Trust, create a tunnel and add a public hostname: the hostname is this component's domain{% if app.domain %} ({{ app.domain }}){% endif %}, the service is <code>{{ tunnel.service }}</code>. Paste the tunnel's token below. While the tunnel is on, the domain has no route on ports 80 and 443 and no sslip.io address; Cloudflare serves its certificate. Basic auth and the redirect still apply.</p>
+    <label class="field"><span>Tunnel token</span>
+      <input class="input mono" type="password" name="token" autocomplete="off"{% if tunnel.on %} placeholder="Sealed. Empty turns the tunnel off."{% endif %}{% if tunnel.error %} aria-invalid="true"{% endif %}>
+      {% if tunnel.error %}<span class="err">{{ tunnel.error }}</span>{% else %}<span class="help">Stored sealed and never shown again. Empty turns the tunnel off.</span>{% endif %}
+    </label>
+    <button class="btn btn-primary" type="submit">Save tunnel</button>
+  </form>
   {% endif %}
   {% if app.kind != "compose" %}
   <section class="mtile mtile--full" id="storage">

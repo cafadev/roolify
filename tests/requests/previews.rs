@@ -575,6 +575,7 @@ async fn a_preview_copies_its_apps_environment_compose_file_and_routing_guards()
         web_row.basic_auth_hash = Set(Some("$2b$10$hash".into()));
         web_row.cpu_limit = Set(Some("0.5".into()));
         web_row.mem_limit = Set(Some("256m".into()));
+        web_row.tunnel_token = Set(Some(vec![4, 5, 6]));
         web_row.update(&ctx.db).await.unwrap();
         // Saved by an admin, as written: a copy must keep it byte for byte.
         let compose =
@@ -606,6 +607,7 @@ async fn a_preview_copies_its_apps_environment_compose_file_and_routing_guards()
         let web = copies.iter().find(|c| c.kind != "compose").unwrap();
         assert_eq!(web.basic_auth_user.as_deref(), Some("team"));
         assert_eq!(web.basic_auth_hash.as_deref(), Some("$2b$10$hash"));
+        assert_eq!(web.tunnel_token, None, "a preview never shares the tunnel");
         assert_eq!(
             (web.cpu_limit.as_deref(), web.mem_limit.as_deref()),
             (Some("0.5"), Some("256m"))

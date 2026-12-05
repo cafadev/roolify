@@ -588,6 +588,7 @@ async fn settings_view(
     data["compose_error"] = serde_json::json!(errors.get("compose"));
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
     data["routing"] = routing_data(app, None, &FormErrors::new());
+    data["tunnel"] = tunnel_data(app, None);
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
         .iter()
@@ -1057,6 +1058,96 @@ async fn env_delete(
     env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }
 
+/// The Cloudflare Tunnel card. The token never comes back.
+fn tunnel_data(app: &apps::Model, error: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "on": app.tunnel_token.is_some(),
+        "service": format!("http://{}:{}", crate::boot::CADDY_NAME, crate::proxy::TUNNEL_PORT),
+        "error": error,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct TunnelForm {
+    #[serde(default)]
+    pub token: String,
+}
+
+/// Turn the Cloudflare Tunnel of a public component on, change its token,
+/// or turn it off with an empty token. Admin only: it opens a way in.
+/// `cloudflared` starts (or goes) before anything is saved, so a Docker
+/// failure leaves the component as it was.
+async fn tunnel(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    member: Member,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<TunnelForm>,
+) -> Result<Response> {
+    use crate::tunnel;
+    if let Err(r) = member.require(users::Role::Admin) {
+        return Ok(r);
+    }
+    let app = app_or_404(&ctx, &slug).await?;
+    if app.role() != Role::Public {
+        return Err(Error::NotFound);
+    }
+    let token = if form.token.trim().is_empty() {
+        Ok(None)
+    } else if app.domain.is_none() {
+        Err("Set a domain first: Cloudflare sends it to the tunnel.")
+    } else {
+        tunnel::read_token(&form.token).map(Some)
+    };
+    let engine = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
+        .ok_or_else(|| Error::string("engine missing"))?;
+    let token = match token {
+        Ok(token) => tunnel::apply(engine.as_ref(), &app.slug, token.as_deref())
+            .await
+            .map(|()| token)
+            .map_err(|e| {
+                tracing::warn!(app = %app.slug, error = %e, "could not change the tunnel");
+                "Docker could not change the tunnel; see the panel log."
+            }),
+        Err(why) => Err(why),
+    };
+    let token = match token {
+        Ok(token) => token,
+        Err(why) => {
+            return settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({"tunnel": tunnel_data(&app, Some(why))}),
+            )
+            .await;
+        }
+    };
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    apps::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(app.id),
+        tunnel_token: sea_orm::ActiveValue::Set(token.map(|t| key.seal(&t))),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
+    let proxy = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
+        .ok_or_else(|| Error::string("proxy missing"))?;
+    crate::proxy::sync(&ctx.db, &settings(&ctx)?, proxy.as_ref()).await?;
+    super::navigate(&headers, &format!("/apps/{}/settings#tunnel", app.slug))
+}
+
 #[derive(Deserialize)]
 pub struct MoveForm {
     pub project_id: i64,
@@ -1115,6 +1206,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/routing", post(routing))
+        .add("/apps/{slug}/tunnel", post(tunnel))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
         .add("/apps/{slug}/files/{id}", post(save_file))

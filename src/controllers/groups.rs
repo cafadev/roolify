@@ -506,6 +506,8 @@ async fn clone_app(
         row.tls_cert = Set(None);
         row.tls_key = Set(None);
         row.tls_not_after = Set(None);
+        // Two `cloudflared` with one token would split the traffic.
+        row.tunnel_token = Set(None);
         row.current_deployment_id = Set(None);
         row.image_from = Set(None);
         row.webhook_secret = Set(c

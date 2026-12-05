@@ -129,6 +129,22 @@ Set these variables to skip the questions or change the source:
   the page says so. Caddy holds the key in plaintext in memory and in its
   autosave, in the root-only `roolify-caddy-config` volume, the same way it
   keeps its own Let's Encrypt keys in `roolify-caddy-data`.
+- **Cloudflare Tunnel.** Reach a public component through Cloudflare with
+  no port open on the server. In Cloudflare Zero Trust, create a tunnel and
+  add a public hostname: the hostname is the component's domain, the
+  service is `http://roolify-caddy:8080`. An Admin pastes the tunnel's token
+  (or the install command that holds it) on the component's Settings page.
+  The panel seals the token, runs `roolify-tunnel-<slug>`
+  (`cloudflare/cloudflared:2026.12.0`, token in its environment only) and
+  serves the domain on Caddy's port 8080, which is not published. While the
+  tunnel is on, the domain and its redirect's other name have no route on
+  ports 80 and 443 and the component has no `sslip.io` address, so nobody
+  goes around Cloudflare's Access rules or firewall; Cloudflare serves the
+  certificate. Basic auth and the redirect still apply. An empty token turns
+  the tunnel off and removes the container. A redeploy keeps the tunnel;
+  deleting the component removes it. Clones and previews never copy the
+  token. Developers can see the card but not change it. Other containers on
+  the `roolify` network can still reach port 8080 directly.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
 - **Two-factor login.** Any member turns it on in Settings > Security with

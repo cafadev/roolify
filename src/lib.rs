@@ -33,6 +33,7 @@ pub mod settings;
 pub mod status;
 pub mod tasks;
 pub mod terminal;
+pub mod tunnel;
 pub mod update;
 pub mod vars;
 pub mod views;
