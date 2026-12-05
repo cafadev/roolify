@@ -217,7 +217,7 @@ impl SshConnector {
         let sock = dir.join("docker.sock");
         let docker_host = format!("unix://{}", sock.display());
         Ok(Remote {
-            engine: Arc::new(DockerEngine::at(&sock)?),
+            engine: Arc::new(DockerEngine::at(&sock)?.swarm(server.swarm)),
             proxy: Arc::new(CaddyProxy {
                 admin_socket: dir.join("caddy.sock"),
             }),

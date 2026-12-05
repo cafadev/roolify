@@ -124,14 +124,15 @@ pub fn join_command(s: &SwarmState) -> String {
     format!("docker swarm join --token {} {}", s.token, s.addr)
 }
 
-/// Make `server` a Swarm manager, from the panel's `deps`. Refused while anything uses the server:
-/// the networks its containers sit on were made as bridges, which services
-/// cannot join. Caddy and the shared network are rebuilt, the network as
-/// an overlay.
+/// Make `server` a Swarm manager, from the panel's `deps`. Refused while
+/// anything uses the server: the networks its containers sit on were made
+/// as bridges, which services cannot join. Caddy and the shared network
+/// are rebuilt, the network as an overlay; the server is marked Swarm only
+/// once Caddy is back.
 ///
 /// # Errors
-/// The server is in use (the message says by what), cannot be reached,
-/// or Docker refuses.
+/// The server is in use (the message says by what), is saved by host
+/// name, cannot be reached, or Docker refuses.
 pub async fn turn_on(deps: &Deps, server: &servers::Model) -> Result<()> {
     let users = servers::users_of(&deps.db, server.id).await?;
     if !users.is_empty() {
@@ -140,11 +141,28 @@ pub async fn turn_on(deps: &Deps, server: &servers::Model) -> Result<()> {
             users.join(", ")
         )));
     }
-    let on = deps.on(Some(server.clone())).await?;
+    // Docker advertises an address or an interface, never a host name.
+    if server.host.parse::<std::net::IpAddr>().is_err() {
+        return Err(Error::BadRequest(format!(
+            "Swarm needs the server saved by its IP address, not {}: \
+             add it again with its IP.",
+            server.host
+        )));
+    }
+    let swarm = servers::Model {
+        swarm: true,
+        ..server.clone()
+    };
+    let on = deps.on(Some(swarm)).await?;
     on.engine.swarm_init(&server.host).await?;
     // Nothing else is on them: no App uses the server.
     on.engine.remove(crate::boot::CADDY_NAME).await?;
     on.engine.remove_network(NETWORK).await?;
+    crate::boot::ensure_remote_runtime(&on).await.map_err(|e| {
+        Error::string(&format!(
+            "Swarm is on, but Caddy did not come back: {e}. Turn on Swarm again."
+        ))
+    })?;
     servers::ActiveModel {
         id: Unchanged(server.id),
         swarm: Set(true),
@@ -152,6 +170,5 @@ pub async fn turn_on(deps: &Deps, server: &servers::Model) -> Result<()> {
     }
     .update(&deps.db)
     .await?;
-    // Back as an overlay network, now that the server manages a Swarm.
-    crate::boot::ensure_remote_runtime(&on).await
+    Ok(())
 }

@@ -40,7 +40,13 @@ async fn page(
         }
     }
     let html = format::render().view(v, "settings/swarm.html", data)?;
-    Ok((status, html).into_response())
+    // The join token must not stay in a browser or proxy cache.
+    Ok((
+        status,
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        html,
+    )
+        .into_response())
 }
 
 async fn show(

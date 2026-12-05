@@ -65,6 +65,9 @@ pub struct ContainerSpec {
     pub one_shot: bool,
     /// Networks joined before start, each with its aliases.
     pub extra_networks: Vec<(String, Vec<String>)>,
+    /// Seconds between SIGTERM and SIGKILL; Docker's default when unset.
+    /// Only a Swarm service reads it: a container is stopped by the deploy.
+    pub stop_grace_secs: Option<u64>,
     /// Entrypoint, user, healthcheck, published ports and container
     /// options, already resolved. Aliases, host files and start order are
     /// the deploy's business and are not read here.
@@ -175,17 +178,20 @@ pub trait Engine: Send + Sync {
     async fn swarm(&self) -> Result<Option<SwarmState>>;
     /// Create the Swarm service `spec.name`, or update it in place: new
     /// tasks start before old ones stop, and a failed update rolls back.
+    /// A new `generation` replaces every task even when nothing else
+    /// changed, as a redeploy of the same tag must. Whether it created
+    /// the service.
     async fn run_service(
         &self,
         spec: &ContainerSpec,
         replicas: u32,
+        generation: u64,
         login: Option<&Login>,
-    ) -> Result<()>;
+    ) -> Result<bool>;
     /// Where the service's last create or update stands, counting the
-    /// tasks that run `image`.
-    async fn service_state(&self, name: &str, image: &str) -> Result<ServiceState>;
-    /// Put the service back to its previous version, or remove it when it
-    /// has none.
+    /// tasks of `generation`.
+    async fn service_state(&self, name: &str, generation: u64) -> Result<ServiceState>;
+    /// Put the service back to its previous version.
     async fn undo_service(&self, name: &str) -> Result<()>;
     /// Remove a service and its tasks. A missing service is fine.
     async fn remove_service(&self, name: &str) -> Result<()>;
@@ -285,14 +291,16 @@ pub fn parse_log_line(raw: &str, stderr: bool) -> Option<LogLine> {
     })
 }
 
-pub struct DockerEngine(Docker);
+/// Docker, and whether the server it runs on is a Swarm server (its
+/// networks are then overlays).
+pub struct DockerEngine(Docker, bool);
 
 impl DockerEngine {
     /// # Errors
     /// When no Docker socket is configured.
     pub fn connect() -> Result<Self> {
         Docker::connect_with_local_defaults()
-            .map(Self)
+            .map(|d| Self(d, false))
             .map_err(Error::wrap)
     }
 
@@ -306,8 +314,14 @@ impl DockerEngine {
             120,
             bollard::API_DEFAULT_VERSION,
         )
-        .map(Self)
+        .map(|d| Self(d, false))
         .map_err(Error::wrap)
+    }
+
+    /// The server runs Swarm (`servers.swarm`): new networks are overlays.
+    #[must_use]
+    pub fn swarm(self, on: bool) -> Self {
+        Self(self.0, on)
     }
 }
 
@@ -347,15 +361,7 @@ impl Engine for DockerEngine {
             Err(e) if not_found(&e) => {}
             Err(e) => return Err(message(e)),
         }
-        let manager = self
-            .0
-            .info()
-            .await
-            .map_err(message)?
-            .swarm
-            .and_then(|s| s.control_available)
-            == Some(true);
-        match self.0.create_network(network_request(name, manager)).await {
+        match self.0.create_network(network_request(name, self.1)).await {
             Ok(_) => Ok(()),
             // created concurrently
             Err(DockerError::DockerResponseServerError {
@@ -771,9 +777,10 @@ impl Engine for DockerEngine {
         &self,
         spec: &ContainerSpec,
         replicas: u32,
+        generation: u64,
         login: Option<&Login>,
-    ) -> Result<()> {
-        let body = service_spec(spec, replicas);
+    ) -> Result<bool> {
+        let body = service_spec(spec, replicas, generation);
         let credentials = login.map(|l| DockerCredentials {
             username: Some(l.username.clone()),
             password: Some(l.password.clone()),
@@ -791,20 +798,20 @@ impl Engine for DockerEngine {
                 self.0
                     .update_service(&spec.name, body, opts, credentials)
                     .await
-                    .map(|_| ())
+                    .map(|_| false)
                     .map_err(message)
             }
             Err(e) if not_found(&e) => self
                 .0
                 .create_service(body, credentials)
                 .await
-                .map(|_| ())
+                .map(|_| true)
                 .map_err(message),
             Err(e) => Err(message(e)),
         }
     }
 
-    async fn service_state(&self, name: &str, image: &str) -> Result<ServiceState> {
+    async fn service_state(&self, name: &str, generation: u64) -> Result<ServiceState> {
         let service = self.0.inspect_service(name, None).await.map_err(message)?;
         let (settled, failed) = match service.update_status {
             None => (true, None),
@@ -829,13 +836,7 @@ impl Engine for DockerEngine {
             .map_err(message)?
             .into_iter()
             .filter(|t| t.status.as_ref().and_then(|s| s.state) == Some(TaskState::RUNNING))
-            .filter(|t| {
-                t.spec
-                    .as_ref()
-                    .and_then(|s| s.container_spec.as_ref())
-                    .and_then(|c| c.image.as_deref())
-                    .is_some_and(|i| same_image(i, image))
-            })
+            .filter(|t| t.spec.as_ref().and_then(|s| s.force_update) == Some(generation))
             .count();
         Ok(ServiceState {
             running: u32::try_from(running).unwrap_or(u32::MAX),
@@ -859,16 +860,11 @@ impl Engine for DockerEngine {
             .version(version)
             .rollback("previous")
             .build();
-        // A service without a previous version has nothing to go back to.
-        if self
-            .0
+        self.0
             .update_service(name, current.spec.unwrap_or_default(), opts, None)
             .await
-            .is_err()
-        {
-            return self.remove_service(name).await;
-        }
-        Ok(())
+            .map(|_| ())
+            .map_err(message)
     }
 
     async fn remove_service(&self, name: &str) -> Result<()> {
@@ -1017,21 +1013,18 @@ impl Engine for DockerEngine {
     }
 }
 
-/// A bridge network, or on a Swarm manager an attachable overlay, which
-/// services on any node and plain containers can both join.
+/// A bridge network, or on a Swarm server an attachable overlay, which
+/// services on any node and plain containers can both join. Its traffic
+/// between nodes is encrypted: they often talk over the internet.
 #[must_use]
-pub fn network_request(name: &str, swarm_manager: bool) -> NetworkCreateRequest {
+pub fn network_request(name: &str, swarm: bool) -> NetworkCreateRequest {
     NetworkCreateRequest {
         name: name.to_string(),
-        driver: Some(if swarm_manager { "overlay" } else { "bridge" }.into()),
-        attachable: swarm_manager.then_some(true),
+        driver: Some(if swarm { "overlay" } else { "bridge" }.into()),
+        attachable: swarm.then_some(true),
+        options: swarm.then(|| HashMap::from([("encrypted".to_string(), String::new())])),
         ..Default::default()
     }
-}
-
-/// Whether a task's image (Swarm pins it as `image@sha256:...`) is `image`.
-fn same_image(task: &str, image: &str) -> bool {
-    task == image || task.strip_prefix(image).is_some_and(|r| r.starts_with('@'))
 }
 
 fn health_config(h: &crate::advanced::Health) -> HealthConfig {
@@ -1046,11 +1039,11 @@ fn health_config(h: &crate::advanced::Health) -> HealthConfig {
     }
 }
 
-/// The Swarm service for `spec` with `replicas` tasks. Its tasks carry
+/// The Swarm service for `spec` with `replicas` tasks of `generation`. Its tasks carry
 /// `roolify.service`, never `roolify.app`, so container cleanup leaves
 /// them to Swarm; the service itself carries the spec's labels.
 #[must_use]
-pub fn service_spec(spec: &ContainerSpec, replicas: u32) -> ServiceSpec {
+pub fn service_spec(spec: &ContainerSpec, replicas: u32, generation: u64) -> ServiceSpec {
     let a = &spec.advanced;
     let some_vec = |v: &Vec<String>| (!v.is_empty()).then(|| v.clone());
     let slug = spec.labels.get("roolify.app").cloned().unwrap_or_default();
@@ -1089,6 +1082,9 @@ pub fn service_spec(spec: &ContainerSpec, replicas: u32) -> ServiceSpec {
                 read_only: a.read_only,
                 init: a.init,
                 stop_signal: a.stop_signal.clone(),
+                stop_grace_period: spec
+                    .stop_grace_secs
+                    .map(|g| i64::try_from(g.saturating_mul(1_000_000_000)).unwrap_or(i64::MAX)),
                 healthcheck: a.healthcheck.as_ref().map(health_config),
                 capability_add: some_vec(&a.cap_add),
                 capability_drop: some_vec(&a.cap_drop),
@@ -1114,6 +1110,7 @@ pub fn service_spec(spec: &ContainerSpec, replicas: u32) -> ServiceSpec {
                 ..Default::default()
             }),
             networks: Some(networks),
+            force_update: Some(generation),
             ..Default::default()
         }),
         ..Default::default()

@@ -1435,6 +1435,11 @@ async fn swap(
         };
         return service_swap(deps, app, d, &spec, at).await;
     }
+    if deps.server.as_ref().is_some_and(|s| s.swarm) {
+        // It may have run as a service before: its name must not answer
+        // from two versions at once.
+        deps.engine.remove_service(&app.slug).await?;
+    }
     deps.engine.run(&spec).await?;
     set(deps, id, |r| r.container_name = Set(Some(name.to_string()))).await?;
 
@@ -1482,9 +1487,10 @@ async fn swap(
 }
 
 /// A component on a Swarm manager: create or update its service, wait
-/// until every replica runs the new image, switch, then remove the
-/// containers it ran as before. A failed check or switch puts the service
-/// back to its previous version.
+/// until every replica of this deploy runs, switch, then remove the
+/// containers it ran as before. When that fails, a service this deploy
+/// created goes; an older one goes back to its previous version, unless
+/// Swarm already took it back.
 async fn service_swap(
     deps: &Deps,
     app: &apps::Model,
@@ -1495,9 +1501,18 @@ async fn service_swap(
     let id = d.id;
     let name = &spec.name;
     let replicas = u32::try_from(app.replicas).unwrap_or(1).max(1);
+    let grace = u64::try_from(app.grace_secs).unwrap_or(30);
+    let spec = ContainerSpec {
+        stop_grace_secs: Some(grace),
+        ..spec.clone()
+    };
+    // The deployment id: every deploy replaces the tasks, even of the
+    // same tag, and only this deploy's tasks count as ready.
+    let generation = u64::try_from(id).unwrap_or_default();
     let login = crate::registry::login_for(&deps.db, &deps.key, &d.image).await?;
-    deps.engine
-        .run_service(spec, replicas, login.as_ref())
+    let created = deps
+        .engine
+        .run_service(&spec, replicas, generation, login.as_ref())
         .await?;
     log(
         deps,
@@ -1506,18 +1521,31 @@ async fn service_swap(
     )
     .await?;
     set(deps, id, |r| r.container_name = Set(Some(name.clone()))).await?;
+    let mut swarm_went_back = false;
     let live = async {
         *at = Step::Health;
         step(deps, id, Step::Health, "health").await?;
-        service_ready(deps, name, &d.image, replicas).await?;
+        if let Some(why) = service_ready(deps, name, generation, replicas).await? {
+            swarm_went_back = true;
+            return Err(Error::string(&format!(
+                "Swarm stopped the update and went back to the previous version: {why}"
+            )));
+        }
         *at = Step::Switch;
         step(deps, id, Step::Switch, "switch").await?;
         switch(deps, app, id).await
     }
     .await;
     if let Err(e) = live {
-        if let Err(u) = deps.engine.undo_service(name).await {
-            log(deps, id, &format!("could not roll the service back: {u}")).await?;
+        let undone = if created {
+            deps.engine.remove_service(name).await
+        } else if swarm_went_back {
+            Ok(())
+        } else {
+            deps.engine.undo_service(name).await
+        };
+        if let Err(u) = undone {
+            log(deps, id, &format!("could not put the service back: {u}")).await?;
         }
         return Err(e);
     }
@@ -1525,7 +1553,7 @@ async fn service_swap(
     step(deps, id, Step::Cleanup, "cleanup").await?;
     // Containers from before the component ran as a service. Its tasks
     // carry no roolify.app label, so they are not listed.
-    let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
+    let grace = Duration::from_secs(grace);
     for old in deps
         .engine
         .containers_for_app(&app.slug)
@@ -1543,19 +1571,25 @@ async fn service_swap(
     Ok(())
 }
 
-/// Wait until Swarm finished the update and `replicas` tasks run `image`
-/// (healthy, when the image has a healthcheck: Swarm counts a task as
-/// running only then).
-async fn service_ready(deps: &Deps, name: &str, image: &str, replicas: u32) -> Result<()> {
+/// Wait until Swarm finished the update and `replicas` tasks of
+/// `generation` run (healthy, when the image has a healthcheck: Swarm
+/// counts a task as running only then). `Some(why)` when Swarm gave up on
+/// the update and rolls back by itself.
+async fn service_ready(
+    deps: &Deps,
+    name: &str,
+    generation: u64,
+    replicas: u32,
+) -> Result<Option<String>> {
     let timeout = deps.settings.health_timeout_secs;
     let deadline = Instant::now() + Duration::from_secs(timeout);
     loop {
-        let s = deps.engine.service_state(name, image).await?;
-        if let Some(why) = s.failed {
-            return Err(Error::string(&format!("Swarm stopped the update: {why}")));
+        let s = deps.engine.service_state(name, generation).await?;
+        if s.failed.is_some() {
+            return Ok(s.failed);
         }
         if s.settled && s.running >= replicas {
-            return Ok(());
+            return Ok(None);
         }
         if Instant::now() >= deadline {
             return Err(Error::string(&format!(

@@ -107,7 +107,10 @@ async fn an_admin_turns_on_swarm_and_gets_the_join_command_and_the_nodes() {
             .engine(edge.id)
             .calls()
             .contains(&"swarm_init 203.0.113.7".to_string()));
-        let page = server.get(&url).await.text();
+        let res = server.get(&url).await;
+        // The token must not stay in a browser or proxy cache.
+        assert_eq!(res.header("cache-control"), "no-store");
+        let page = res.text();
         assert!(
             page.contains(&format!(
                 "docker swarm join --token {FAKE_JOIN_TOKEN} 203.0.113.7:2377"
@@ -266,6 +269,7 @@ async fn deleting_a_component_on_a_swarm_server_removes_its_service() {
                     ..ContainerSpec::default()
                 },
                 2,
+                1,
                 None,
             )
             .await

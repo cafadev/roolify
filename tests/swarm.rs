@@ -115,6 +115,8 @@ fn a_swarm_manager_makes_attachable_overlays_and_others_bridges() {
     let o = network_request("roolify", true);
     assert_eq!(o.driver.as_deref(), Some("overlay"));
     assert_eq!(o.attachable, Some(true));
+    // Nodes often talk over the internet: VXLAN between them is encrypted.
+    assert!(o.options.unwrap().contains_key("encrypted"));
     let b = network_request("roolify", false);
     assert_eq!(b.driver.as_deref(), Some("bridge"));
     assert_eq!(b.attachable, None);
@@ -150,7 +152,11 @@ fn a_service_starts_new_tasks_first_rolls_back_and_leaves_its_tasks_to_swarm() {
         },
         ..ContainerSpec::default()
     };
-    let s = service_spec(&spec, 3);
+    let spec = ContainerSpec {
+        stop_grace_secs: Some(45),
+        ..spec
+    };
+    let s = service_spec(&spec, 3, 7);
     assert_eq!(s.name.as_deref(), Some("shop-web"));
     assert_eq!(
         s.mode.unwrap().replicated.unwrap().replicas,
@@ -165,7 +171,9 @@ fn a_service_starts_new_tasks_first_rolls_back_and_leaves_its_tasks_to_swarm() {
         Some("shop-web")
     );
     let t = s.task_template.unwrap();
+    assert_eq!(t.force_update, Some(7));
     let c = t.container_spec.unwrap();
+    assert_eq!(c.stop_grace_period, Some(45_000_000_000));
     let labels = c.labels.unwrap();
     assert!(!labels.contains_key("roolify.app"), "{labels:?}");
     assert_eq!(
@@ -363,7 +371,7 @@ async fn on_a_swarm_server_an_image_component_deploys_as_a_service_with_its_repl
 
 #[tokio::test]
 #[serial]
-async fn replicas_that_never_all_run_fail_the_deploy_and_put_the_service_back() {
+async fn a_new_service_whose_replicas_never_all_run_is_removed() {
     let w = world(true).await;
     w.engine.set_service_states(&[ServiceState {
         running: 1,
@@ -383,16 +391,61 @@ async fn replicas_that_never_all_run_fail_the_deploy_and_put_the_service_back() 
         "{:?}",
         d.error
     );
-    assert!(w.engine.calls().contains(&"undo_service blog".to_string()));
-    // The previous version keeps serving.
+    // This deploy made the service: it goes, and the container from
+    // before keeps serving.
+    let calls = w.engine.calls();
+    assert!(
+        calls.contains(&"remove_service blog".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.contains(&"undo_service blog".to_string()),
+        "{calls:?}"
+    );
+    assert!(w.engine.service("blog").is_none());
     assert_ne!(current(&w.ctx, w.app_id).await, Some(id));
     assert!(w.engine.container("roolify-blog-1").is_some());
 }
 
 #[tokio::test]
 #[serial]
-async fn an_update_swarm_rolls_back_fails_the_deploy_with_swarms_reason() {
+async fn an_existing_service_whose_replicas_never_all_run_goes_back_to_its_previous_version() {
     let w = world(true).await;
+    w.engine.add_service(&ContainerSpec {
+        name: "blog".into(),
+        image: "img:0".into(),
+        ..ContainerSpec::default()
+    });
+    w.engine.set_service_states(&[ServiceState {
+        running: 1,
+        settled: false,
+        failed: None,
+    }]);
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let _ = deploy::run(&deps(&w), id).await;
+
+    assert_eq!(deployment(&w.ctx, id).await.status, "failed");
+    let calls = w.engine.calls();
+    assert!(
+        calls.contains(&"undo_service blog".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.contains(&"remove_service blog".to_string()),
+        "{calls:?}"
+    );
+    assert!(w.engine.service("blog").is_some());
+}
+
+#[tokio::test]
+#[serial]
+async fn an_update_swarm_rolls_back_fails_the_deploy_and_leaves_the_service_to_swarm() {
+    let w = world(true).await;
+    w.engine.add_service(&ContainerSpec {
+        name: "blog".into(),
+        image: "img:0".into(),
+        ..ContainerSpec::default()
+    });
     w.engine.set_service_states(&[ServiceState {
         running: 0,
         settled: false,
@@ -411,7 +464,45 @@ async fn an_update_swarm_rolls_back_fails_the_deploy_with_swarms_reason() {
         "{:?}",
         d.error
     );
-    assert!(w.engine.calls().contains(&"undo_service blog".to_string()));
+    // Swarm already went back to the version that served: the panel
+    // neither rolls back again nor removes anything.
+    let calls = w.engine.calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c == "undo_service blog" || c == "remove_service blog"),
+        "{calls:?}"
+    );
+    assert!(w.engine.service("blog").is_some());
+}
+
+#[tokio::test]
+#[serial]
+async fn every_deploy_of_the_same_image_starts_new_tasks() {
+    let w = world(true).await;
+    let first = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), first).await.unwrap();
+    let second = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), second).await.unwrap();
+
+    let runs: Vec<String> = w
+        .engine
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("run_service blog"))
+        .collect();
+    assert_eq!(
+        runs,
+        vec![
+            format!("run_service blog x3 gen {first}"),
+            format!("run_service blog x3 gen {second}"),
+        ]
+    );
+    // The component's grace period reaches Swarm.
+    assert_eq!(
+        w.engine.service("blog").unwrap().0.stop_grace_secs,
+        Some(30)
+    );
 }
 
 #[tokio::test]
@@ -464,6 +555,37 @@ async fn a_component_that_cannot_be_a_service_stays_a_container_on_the_manager()
 
 #[tokio::test]
 #[serial]
+async fn a_component_that_stops_being_a_service_loses_its_service_before_its_container_starts() {
+    let w = world(true).await;
+    w.engine.add_service(&ContainerSpec {
+        name: "blog".into(),
+        image: "img:0".into(),
+        ..ContainerSpec::default()
+    });
+    let mut a: apps::ActiveModel = apps::Entity::find_by_id(w.app_id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    a.one_at_a_time = Set(true);
+    a.port = Set(0);
+    a.update(&w.ctx.db).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), id).await.unwrap();
+
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(w.engine.service("blog").is_none());
+    let calls = w.engine.calls();
+    let removed = calls.iter().position(|c| c == "remove_service blog");
+    let ran = calls
+        .iter()
+        .position(|c| c.starts_with("run roolify-blog-"));
+    assert!(removed.is_some() && removed < ran, "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
 async fn a_server_without_swarm_deploys_containers_as_before() {
     let w = world(false).await;
     let mut a: apps::ActiveModel = apps::Entity::find_by_id(w.app_id)
@@ -511,6 +633,38 @@ async fn turning_on_swarm_makes_a_manager_and_rebuilds_caddy_on_an_overlay() {
     assert_eq!(state.nodes[0].role, "manager");
     // Running it again is harmless.
     swarm::turn_on(&panel, &s).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn swarm_needs_a_server_saved_by_its_ip_address() {
+    let w = world(false).await;
+    let mut named: servers::ActiveModel = new_server(&w.ctx, "named").await.into();
+    named.host = Set("box.example.com".into());
+    let named = named.update(&w.ctx.db).await.unwrap();
+    let panel = Deps::from_ctx(&w.ctx).unwrap();
+    let err = swarm::turn_on(&panel, &named).await.unwrap_err();
+    assert!(err.to_string().contains("IP address"), "{err}");
+    assert!(w.connector.engine(named.id).calls().is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_whose_caddy_does_not_come_back_is_not_marked_swarm() {
+    let w = world(false).await;
+    let idle = new_server(&w.ctx, "idle").await;
+    w.connector
+        .engine(idle.id)
+        .fail_run("no space left on device");
+    let panel = Deps::from_ctx(&w.ctx).unwrap();
+    let err = swarm::turn_on(&panel, &idle).await.unwrap_err();
+    assert!(err.to_string().contains("Turn on Swarm again"), "{err}");
+    let s = servers::Entity::find_by_id(idle.id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!s.swarm);
 }
 
 #[tokio::test]

@@ -454,7 +454,10 @@ button. It makes the server a Swarm manager, and the page then shows the
 node, and lists the nodes. The command carries the cluster's join token:
 the panel reads it from the manager when the page loads and never stores
 or logs it. Nodes need TCP 2377, TCP and UDP 7946 and UDP 4789 open
-between them.
+between them, and only between them: never open these ports to the
+internet. Traffic between nodes on the panel's overlay networks is
+encrypted. The server must be saved by its IP address, which Swarm
+advertises to the nodes.
 
 Turn Swarm on before the server runs any App: the panel refuses
 otherwise. It rebuilds the server's Caddy and its `roolify` network, and
@@ -466,12 +469,16 @@ On a Swarm server, an image component with role public, internal or
 worker runs as a Swarm service named after the component, with the
 **Replicas** of its Settings (1 to 20). Caddy routes its domain to the
 service, and Swarm spreads requests over the replicas. A deploy starts
-new replicas before stopping old ones and succeeds once every replica
-runs the new image within the health timeout; with a healthcheck in
+new replicas before stopping old ones, replaces every replica even when
+the image tag did not change, gives the old ones the component's grace
+period, and succeeds once every replica of that deploy runs within the
+health timeout; with a healthcheck in
 Advanced, a replica counts only once Docker says it is healthy. The
 health path is not probed for a service. A deploy that does not get
-there fails, Swarm puts the service back to its previous version, and
-that version keeps serving. Deleting the component removes the service.
+there fails, the service goes back to its previous version (a service
+the deploy created is removed), and that version keeps serving. Deleting
+the component removes the service, and so does a deploy that turns it
+back into a container.
 
 Everything else stays a container on the manager, and its Settings say
 why: Git builds (worker nodes cannot pull an image built on the manager),

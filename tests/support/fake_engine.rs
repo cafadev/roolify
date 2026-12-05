@@ -175,6 +175,14 @@ impl FakeEngine {
     pub fn note(&self, call: String) {
         self.record(call);
     }
+    /// A service that already runs, as from an earlier deploy.
+    pub fn add_service(&self, spec: &ContainerSpec) {
+        self.0
+            .lock()
+            .unwrap()
+            .services
+            .insert(spec.name.clone(), (spec.clone(), 1));
+    }
     /// A service as last created or updated, with its replica count.
     pub fn service(&self, name: &str) -> Option<(ContainerSpec, u32)> {
         self.0.lock().unwrap().services.get(name).cloned()
@@ -499,24 +507,23 @@ impl Engine for FakeEngine {
         &self,
         spec: &ContainerSpec,
         replicas: u32,
+        generation: u64,
         login: Option<&Login>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        let call = format!("run_service {} x{replicas} gen {generation}", spec.name);
         match login {
-            Some(l) => self.record(format!(
-                "run_service {} x{replicas} as {}",
-                spec.name, l.username
-            )),
-            None => self.record(format!("run_service {} x{replicas}", spec.name)),
+            Some(l) => self.record(format!("{call} as {}", l.username)),
+            None => self.record(call),
         }
         let mut s = self.0.lock().unwrap();
         if let Some(m) = s.fail_run.clone() {
             return Err(Error::string(&m));
         }
-        s.services
-            .insert(spec.name.clone(), (spec.clone(), replicas));
-        Ok(())
+        Ok(s.services
+            .insert(spec.name.clone(), (spec.clone(), replicas))
+            .is_none())
     }
-    async fn service_state(&self, name: &str, _image: &str) -> Result<ServiceState> {
+    async fn service_state(&self, name: &str, _generation: u64) -> Result<ServiceState> {
         let mut s = self.0.lock().unwrap();
         let Some((_, replicas)) = s.services.get(name).cloned() else {
             return Err(Error::string(&format!("service {name} not found")));
