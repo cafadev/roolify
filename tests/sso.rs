@@ -1,6 +1,6 @@
 //! Sign-in providers: which answers count as a verified email, and the
 //! authorization request the browser is sent with.
-use roolify::sso::{self, Config, Identity, Provider};
+use roolify::sso::{self, Config, Flow, Identity, Provider};
 use serde_json::json;
 
 #[test]
@@ -87,4 +87,55 @@ fn oidc_endpoints_must_be_https() {
     assert!(!sso::is_https("http://id.example.com/token"));
     assert!(!sso::is_https("id.example.com/token"));
     assert!(!sso::is_https("file:///etc/passwd"));
+}
+
+#[test]
+fn a_flow_matches_only_its_provider_state_and_ten_minutes() {
+    let flow = Flow {
+        provider: "github".into(),
+        state: "st".into(),
+        verifier: "v".into(),
+        at: 1_000,
+    };
+    assert!(flow.matches("github", Some("st"), 1_000));
+    assert!(flow.matches("github", Some("st"), 1_000 + 599));
+    assert!(!flow.matches("github", Some("st"), 1_000 + 600), "expired");
+    assert!(!flow.matches("github", Some("st"), 999), "from the future");
+    assert!(
+        !flow.matches("google", Some("st"), 1_000),
+        "another provider"
+    );
+    assert!(!flow.matches("github", Some("other"), 1_000));
+    assert!(!flow.matches("github", None, 1_000));
+}
+
+#[test]
+fn allowed_domains_match_the_whole_domain() {
+    let open = Config::default();
+    assert!(open.allows("anyone@anywhere.com"));
+    let c = Config {
+        allowed_domains: vec!["company.com".into()],
+        ..Config::default()
+    };
+    assert!(c.allows("dev@company.com"));
+    assert!(c.allows("Dev@Company.COM"));
+    assert!(!c.allows("dev@evilcompany.com"));
+    assert!(!c.allows("dev@sub.company.com"));
+    assert!(!c.allows("dev@company.com.evil.io"));
+    assert!(!c.allows("company.com"));
+}
+
+#[test]
+fn the_domain_list_is_parsed_forgivingly() {
+    assert_eq!(
+        sso::parse_domains(" Company.com, @other.org\nthird.io ,, "),
+        Ok(vec![
+            "company.com".to_string(),
+            "other.org".into(),
+            "third.io".into()
+        ])
+    );
+    assert!(sso::parse_domains("not a domain!").is_err());
+    assert!(sso::parse_domains("dev@company.com").is_err());
+    assert_eq!(sso::parse_domains(""), Ok(vec![]));
 }

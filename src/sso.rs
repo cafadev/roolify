@@ -94,6 +94,72 @@ pub struct Config {
     pub token_url: String,
     #[serde(default)]
     pub userinfo_url: String,
+    /// When not empty, only emails at these domains sign in.
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
+}
+
+impl Config {
+    /// Whether `email`'s domain is allowed: any, when the list is empty;
+    /// else exactly one of the listed domains.
+    #[must_use]
+    pub fn allows(&self, email: &str) -> bool {
+        let Some((_, domain)) = email.rsplit_once('@') else {
+            return false;
+        };
+        self.allowed_domains.is_empty()
+            || self
+                .allowed_domains
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(domain))
+    }
+}
+
+/// The allowed domains an Admin typed: separated by commas or whitespace,
+/// a leading `@` dropped, lowercased.
+///
+/// # Errors
+/// A value that is not a domain name.
+pub fn parse_domains(raw: &str) -> std::result::Result<Vec<String>, &'static str> {
+    raw.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|d| !d.is_empty())
+        .map(|d| {
+            let d = d.strip_prefix('@').unwrap_or(d).to_lowercase();
+            let label_ok = |l: &str| {
+                !l.is_empty()
+                    && !l.starts_with('-')
+                    && !l.ends_with('-')
+                    && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            };
+            (d.contains('.') && d.split('.').all(label_ok))
+                .then_some(d)
+                .ok_or("Allowed domains must be domain names, such as company.com.")
+        })
+        .collect()
+}
+
+/// What the start of a sign-in leaves in the session for the callback.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Flow {
+    pub provider: String,
+    pub state: String,
+    pub verifier: String,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+/// How long a member has to finish at the provider.
+pub const FLOW_SECS: i64 = 10 * 60;
+
+impl Flow {
+    /// Whether this flow belongs to a callback on `provider` with `state`
+    /// at `now`: same provider, same state, started under ten minutes ago.
+    #[must_use]
+    pub fn matches(&self, provider: &str, state: Option<&str>, now: i64) -> bool {
+        self.provider == provider
+            && state.is_some_and(|s| s == self.state)
+            && (0..FLOW_SECS).contains(&(now - self.at))
+    }
 }
 
 /// # Errors
@@ -170,6 +236,10 @@ pub fn authorize_url(
         .append_pair("state", state)
         .append_pair("code_challenge", &challenge(verifier))
         .append_pair("code_challenge_method", "S256");
+    // Google's account picker shows only that Workspace domain.
+    if let (Provider::Google, [domain]) = (p, c.allowed_domains.as_slice()) {
+        url.query_pairs_mut().append_pair("hd", domain);
+    }
     Ok(url.into())
 }
 
