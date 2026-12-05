@@ -12,7 +12,13 @@ async fn the_migration_puts_every_existing_app_in_production() {
     let db = &boot.app_context.db;
     // Back to the schema before environments, with two projects and an
     // App in each, as an upgraded install has them.
-    Migrator::down(db, Some(1)).await.unwrap();
+    let all = Migrator::migrations();
+    let envs = all
+        .iter()
+        .position(|m| m.name() == "m20261210_000006_environments")
+        .unwrap();
+    let back = u32::try_from(all.len() - envs).unwrap();
+    Migrator::down(db, Some(back)).await.unwrap();
     for sql in [
         "INSERT INTO projects (id, name, slug, created_at, updated_at) \
          VALUES (2, 'Shop', 'shop', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",

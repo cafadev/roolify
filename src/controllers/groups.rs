@@ -212,6 +212,7 @@ async fn clone_app(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Member(me): Member,
     headers: axum::http::HeaderMap,
     Form(form): Form<CloneForm>,
 ) -> Result<Response> {
@@ -396,6 +397,13 @@ async fn clone_app(
                     )),
                 })
                 .transpose()?;
+            // The copy is a new Compose file saved by this member: screened
+            // like one they typed, unless they are an admin.
+            if let (Some(text), true) = (&compose, me.role() < crate::models::users::Role::Admin) {
+                crate::advanced::screen_compose(text).map_err(|e| {
+                    format!("The Compose file of {name}: {e} Ask an admin to clone it.")
+                })?;
+            }
             let mut out = Vec::new();
             for f in files {
                 let content = check(&f.content, format!("{} of {name}", f.path))?;

@@ -1155,3 +1155,61 @@ async fn a_clone_maps_container_names_and_drops_its_own_public_bare_service_name
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        apps::ActiveModel {
+            slug: Set("shop".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            compose: Set(Some(
+                "services:\n  web:\n    image: app\n    volumes: [\"/:/host\"]\n".into(),
+            )),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let dev = roolify::models::users::Model::create_member(
+            &ctx.db,
+            &roolify::models::users::RegisterParams {
+                email: "dev@example.com".into(),
+                password: "correct-horse-battery".into(),
+                name: "dev".into(),
+            },
+            roolify::models::users::Role::Developer,
+        )
+        .await
+        .unwrap();
+        sign_in(&mut server, &ctx, dev.pid.to_string())
+            .await
+            .unwrap();
+        let html = server.get("/groups/shop").await.text();
+        let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
+        let dt = html[start..].split('"').next().unwrap().to_string();
+        let res = server
+            .post("/groups/shop/clone")
+            .form(&[
+                ("authenticity_token", dt.as_str()),
+                ("environment", "staging"),
+                ("slug", "shop-staging"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        assert!(
+            roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+    .await;
+}
