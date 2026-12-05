@@ -148,7 +148,10 @@ Set these variables to skip the questions or change the source:
   sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
   and an alert when an uploaded certificate is 14 days from expiry.
 - **Notifications.** Deploys, alerts, failed backups and failed job runs by
-  email (SMTP), webhook, Discord, Telegram or Slack.
+  email (SMTP), webhook, Discord, Telegram, Slack, Microsoft Teams (a
+  Workflows or incoming webhook URL), Pushover, ntfy (ntfy.sh or your own
+  server, with an optional access token) or Gotify. Tokens and webhook URLs
+  are stored encrypted and never shown again.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
   dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
   the panel database. Apps restore from the panel; the panel itself restores

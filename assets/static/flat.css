@@ -321,7 +321,12 @@ select.input { appearance: none; cursor: pointer; }
 .sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
 .sched .input { width: auto; }
 .chan .k-url, .chan .k-telegram, .chan .k-email { display: none; }
-.chan:has(option[value="webhook"]:checked) .k-url, .chan:has(option[value="discord"]:checked) .k-url, .chan:has(option[value="slack"]:checked) .k-url, .chan:has(option[value="telegram"]:checked) .k-telegram, .chan:has(option[value="email"]:checked) .k-email { display: grid; }
+.chan:has(option[value="webhook"]:checked) .k-url, .chan:has(option[value="discord"]:checked) .k-url, .chan:has(option[value="slack"]:checked) .k-url, .chan:has(option[value="teams"]:checked) .k-url, .chan:has(option[value="telegram"]:checked) .k-telegram, .chan:has(option[value="email"]:checked) .k-email { display: grid; }
+.chan:not(:has(option[value="pushover"]:checked, option[value="ntfy"]:checked, option[value="gotify"]:checked)) .k-push,
+.chan:not(:has(option[value="ntfy"]:checked, option[value="gotify"]:checked)) .k-server,
+.chan:not(:has(option[value="ntfy"]:checked)) :is(.k-topic, .k-access),
+.chan:not(:has(option[value="pushover"]:checked, option[value="gotify"]:checked)) .k-apptoken,
+.chan:not(:has(option[value="pushover"]:checked)) .k-userkey { display: none; }
 .mtile .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }
 .restore { display: inline-flex; gap: 6px; }
