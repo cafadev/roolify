@@ -1,0 +1,1 @@
+<form method="post" action="/settings/members/{{ m.pid }}/two-factor/reset" hx-confirm="Reset two-factor login for {{ m.email }}? They set it up again at their next sign-in.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Reset 2FA</button></form>
