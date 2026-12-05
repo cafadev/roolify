@@ -577,7 +577,8 @@ async fn a_preview_copies_its_apps_environment_compose_file_and_routing_guards()
         web_row.mem_limit = Set(Some("256m".into()));
         web_row.update(&ctx.db).await.unwrap();
         // Saved by an admin, as written: a copy must keep it byte for byte.
-        let compose = "services:\n  cache:\n    image: redis\n    volumes: [\"/srv/cache:/data\"]  # host\n";
+        let compose =
+            "services:\n  cache:\n    image: redis\n    volumes: [\"/srv/cache:/data\"]  # host\n";
         apps::ActiveModel {
             slug: Set("web-cache".into()),
             kind: Set("compose".into()),
