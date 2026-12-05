@@ -1,0 +1,524 @@
+//! Docker Swarm: which components run as services, the service Docker
+//! gets, the deploy that waits for its replicas, and turning Swarm on.
+mod support;
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use loco_rs::{app::AppContext, testing::prelude::*};
+use roolify::{
+    advanced::Advanced,
+    app::App,
+    deploy::{self, Deps},
+    engine::{network_request, service_spec, ContainerSpec, Engine, ServiceState, SwarmState},
+    models::{
+        _entities::{app_groups, apps, deployments},
+        deployment_logs,
+        servers::{self, NewServer},
+    },
+    proxy::Proxy,
+    secrets::SecretKey,
+    servers::Connector,
+    swarm,
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use serial_test::serial;
+use support::{
+    fake_connector::FakeConnector,
+    fake_engine::{FakeEngine, FAKE_JOIN_TOKEN},
+    fake_proxy::FakeProxy,
+};
+
+/// A saved component of `kind` and `role`.
+async fn component(ctx: &AppContext, slug: &str, kind: &str, role: &str) -> apps::Model {
+    apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img:1".into()),
+        kind: Set(kind.into()),
+        role: Set(role.into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn an_image_component_runs_as_a_service_and_the_rest_say_why_not() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let none = Advanced::default();
+    for role in ["public", "internal", "worker"] {
+        let c = component(&ctx, role, "app", role).await;
+        assert_eq!(
+            swarm::container_reason(&c, false, false, &none),
+            None,
+            "{role}"
+        );
+    }
+    let reason = |app: &apps::Model, built: bool, binds: bool, a: &Advanced| {
+        swarm::container_reason(app, built, binds, a).expect("stays a container")
+    };
+    let web = component(&ctx, "web", "app", "public").await;
+    let stack = component(&ctx, "stack", "compose", "public").await;
+    let db = component(&ctx, "db", "postgres", "internal").await;
+    let job = component(&ctx, "job", "app", "job").await;
+    assert!(reason(&stack, false, false, &none).contains("Compose"));
+    assert!(reason(&db, false, false, &none).contains("database"));
+    assert!(reason(&job, false, false, &none).contains("job"));
+    assert!(reason(&web, true, false, &none).contains("built"));
+    assert!(reason(&web, false, true, &none).contains("volumes"));
+    let ports = Advanced {
+        ports: vec![roolify::advanced::PortMap {
+            host: 5432,
+            container: 5432,
+            udp: false,
+        }],
+        ..Advanced::default()
+    };
+    assert!(reason(&web, false, false, &ports).contains("ports"));
+    let one = apps::Model {
+        one_at_a_time: true,
+        ..web.clone()
+    };
+    assert!(reason(&one, false, false, &none).contains("One at a time"));
+    let tmpfs = Advanced {
+        tmpfs: vec!["/tmp".into()],
+        ..Advanced::default()
+    };
+    assert!(reason(&web, false, false, &tmpfs).contains("tmpfs"));
+}
+
+#[test]
+fn a_git_build_is_built_here_and_a_registry_image_is_not() {
+    assert!(swarm::built_here("roolify/shop:42"));
+    assert!(!swarm::built_here("ghcr.io/acme/shop:1"));
+    assert!(!swarm::built_here("nginx"));
+}
+
+#[test]
+fn the_join_command_names_the_token_and_the_manager() {
+    let s = SwarmState {
+        token: "SWMTKN-1-abc".into(),
+        addr: "203.0.113.7:2377".into(),
+        nodes: Vec::new(),
+    };
+    assert_eq!(
+        swarm::join_command(&s),
+        "docker swarm join --token SWMTKN-1-abc 203.0.113.7:2377"
+    );
+}
+
+#[test]
+fn a_swarm_manager_makes_attachable_overlays_and_others_bridges() {
+    let o = network_request("roolify", true);
+    assert_eq!(o.driver.as_deref(), Some("overlay"));
+    assert_eq!(o.attachable, Some(true));
+    let b = network_request("roolify", false);
+    assert_eq!(b.driver.as_deref(), Some("bridge"));
+    assert_eq!(b.attachable, None);
+}
+
+#[test]
+fn a_service_starts_new_tasks_first_rolls_back_and_leaves_its_tasks_to_swarm() {
+    use bollard::models::{
+        ServiceSpecUpdateConfigFailureActionEnum as Failure,
+        ServiceSpecUpdateConfigOrderEnum as Order,
+    };
+    let spec = ContainerSpec {
+        name: "shop-web".into(),
+        image: "ghcr.io/acme/shop:1".into(),
+        env: vec![("PORT".into(), "8080".into())],
+        labels: BTreeMap::from([("roolify.app".into(), "shop-web".into())]),
+        network: "roolify".into(),
+        aliases: vec!["shop-web".into()],
+        extra_networks: vec![("roolify-app-3".into(), vec!["web".into()])],
+        cmd: Some(vec!["serve".into()]),
+        advanced: Advanced {
+            entrypoint: Some(vec!["/bin/app".into()]),
+            mem_limit: Some(256 << 20),
+            nano_cpus: Some(500_000_000),
+            healthcheck: Some(roolify::advanced::Health {
+                test: vec!["CMD".into(), "true".into()],
+                interval_secs: 5,
+                timeout_secs: 2,
+                retries: 3,
+                start_secs: 1,
+            }),
+            ..Advanced::default()
+        },
+        ..ContainerSpec::default()
+    };
+    let s = service_spec(&spec, 3);
+    assert_eq!(s.name.as_deref(), Some("shop-web"));
+    assert_eq!(
+        s.mode.unwrap().replicated.unwrap().replicas,
+        Some(3),
+        "replicas"
+    );
+    let u = s.update_config.unwrap();
+    assert_eq!(u.order, Some(Order::START_FIRST));
+    assert_eq!(u.failure_action, Some(Failure::ROLLBACK));
+    assert_eq!(
+        s.labels.unwrap().get("roolify.app").map(String::as_str),
+        Some("shop-web")
+    );
+    let t = s.task_template.unwrap();
+    let c = t.container_spec.unwrap();
+    let labels = c.labels.unwrap();
+    assert!(!labels.contains_key("roolify.app"), "{labels:?}");
+    assert_eq!(
+        labels.get("roolify.service").map(String::as_str),
+        Some("shop-web")
+    );
+    assert_eq!(c.image.as_deref(), Some("ghcr.io/acme/shop:1"));
+    assert_eq!(c.command, Some(vec!["/bin/app".to_string()]));
+    assert_eq!(c.args, Some(vec!["serve".to_string()]));
+    assert_eq!(c.env, Some(vec!["PORT=8080".to_string()]));
+    assert!(c.healthcheck.is_some());
+    let limits = t.resources.unwrap().limits.unwrap();
+    assert_eq!(limits.memory_bytes, Some(256 << 20));
+    assert_eq!(limits.nano_cpus, Some(500_000_000));
+    let nets: Vec<_> = t
+        .networks
+        .unwrap()
+        .into_iter()
+        .map(|n| (n.target.unwrap(), n.aliases.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        nets,
+        vec![
+            ("roolify".to_string(), vec!["shop-web".to_string()]),
+            ("roolify-app-3".to_string(), vec!["web".to_string()]),
+        ]
+    );
+}
+
+struct World {
+    ctx: AppContext,
+    engine: FakeEngine,
+    proxy: FakeProxy,
+    connector: FakeConnector,
+    server: servers::Model,
+    app_id: i64,
+}
+
+async fn new_server(ctx: &AppContext, name: &str) -> servers::Model {
+    let key: SecretKey = ctx.shared_store.get().unwrap();
+    servers::create(
+        &ctx.db,
+        &key,
+        &NewServer {
+            name: name.into(),
+            host: "203.0.113.7".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap()
+}
+
+async fn place(ctx: &AppContext, app: &apps::Model, server: &servers::Model) {
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.server_id = Set(Some(server.id));
+    g.update(&ctx.db).await.unwrap();
+}
+
+/// Component "blog" (image `img:1`, 3 replicas) on server "edge", serving
+/// deployment 1 as container roolify-blog-1, from before Swarm.
+async fn world(swarm_on: bool) -> World {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let connector = FakeConnector::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let mut server = new_server(&ctx, "edge").await;
+    if swarm_on {
+        let mut s: servers::ActiveModel = server.into();
+        s.swarm = Set(true);
+        server = s.update(&ctx.db).await.unwrap();
+    }
+    let engine = connector.engine(server.id);
+    let proxy = connector.proxy(server.id);
+    let app = apps::ActiveModel {
+        slug: Set("blog".into()),
+        image: Set("img:1".into()),
+        port: Set(8080),
+        replicas: Set(3),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    place(&ctx, &app, &server).await;
+    let d1 = deployments::ActiveModel {
+        app_id: Set(app.id),
+        status: Set("succeeded".into()),
+        image: Set("img:0".into()),
+        container_name: Set(Some("roolify-blog-1".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = app.clone().into();
+    a.current_deployment_id = Set(Some(d1.id));
+    a.update(&ctx.db).await.unwrap();
+    engine.add(ContainerSpec {
+        name: "roolify-blog-1".into(),
+        image: "img:0".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog".into())]),
+        network: "roolify".into(),
+        ..ContainerSpec::default()
+    });
+    World {
+        ctx,
+        engine,
+        proxy,
+        connector,
+        server,
+        app_id: app.id,
+    }
+}
+
+/// The panel's deps aimed at the server, as a deploy gets them.
+fn deps(w: &World) -> Deps {
+    Deps {
+        engine: Arc::new(w.engine.clone()),
+        proxy: Arc::new(w.proxy.clone()) as Arc<dyn Proxy>,
+        server: Some(w.server.clone()),
+        ..Deps::from_ctx(&w.ctx).unwrap()
+    }
+}
+
+async fn deployment(ctx: &AppContext, id: i64) -> deployments::Model {
+    deployments::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn current(ctx: &AppContext, id: i64) -> Option<i64> {
+    apps::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .current_deployment_id
+}
+
+async fn logs(ctx: &AppContext, id: i64) -> String {
+    deployment_logs::since(&ctx.db, id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+#[serial]
+async fn on_a_swarm_server_an_image_component_deploys_as_a_service_with_its_replicas() {
+    let w = world(true).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), id).await.unwrap();
+
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(d.container_name.as_deref(), Some("blog"));
+    assert_eq!(current(&w.ctx, w.app_id).await, Some(id));
+    let (spec, replicas) = w.engine.service("blog").expect("a service");
+    assert_eq!(replicas, 3);
+    assert_eq!(spec.image, "img:1");
+    assert_eq!(spec.network, "roolify");
+    // Caddy dials the service name: Swarm spreads it over the replicas.
+    assert!(w
+        .proxy
+        .configs()
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("blog:8080"));
+    let calls = w.engine.calls();
+    assert!(!calls.iter().any(|c| c.starts_with("run ")), "{calls:?}");
+    // The container it ran as before is gone; the service stays.
+    assert!(w.engine.container("roolify-blog-1").is_none(), "{calls:?}");
+    assert!(!logs(&w.ctx, id).await.contains(FAKE_JOIN_TOKEN));
+}
+
+#[tokio::test]
+#[serial]
+async fn replicas_that_never_all_run_fail_the_deploy_and_put_the_service_back() {
+    let w = world(true).await;
+    w.engine.set_service_states(&[ServiceState {
+        running: 1,
+        settled: false,
+        failed: None,
+    }]);
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let _ = deploy::run(&deps(&w), id).await;
+
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert!(
+        d.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("1 of 3 replicas"),
+        "{:?}",
+        d.error
+    );
+    assert!(w.engine.calls().contains(&"undo_service blog".to_string()));
+    // The previous version keeps serving.
+    assert_ne!(current(&w.ctx, w.app_id).await, Some(id));
+    assert!(w.engine.container("roolify-blog-1").is_some());
+}
+
+#[tokio::test]
+#[serial]
+async fn an_update_swarm_rolls_back_fails_the_deploy_with_swarms_reason() {
+    let w = world(true).await;
+    w.engine.set_service_states(&[ServiceState {
+        running: 0,
+        settled: false,
+        failed: Some("update paused due to failure".into()),
+    }]);
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let _ = deploy::run(&deps(&w), id).await;
+
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert!(
+        d.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("update paused"),
+        "{:?}",
+        d.error
+    );
+    assert!(w.engine.calls().contains(&"undo_service blog".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_rollback_puts_the_previous_image_back_on_the_service() {
+    let w = world(true).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), id).await.unwrap();
+    let back = deployments::ActiveModel {
+        app_id: Set(w.app_id),
+        status: Set("queued".into()),
+        image: Set("img:0".into()),
+        source: Set("rollback".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    deploy::run(&deps(&w), back.id).await.unwrap();
+
+    assert_eq!(deployment(&w.ctx, back.id).await.status, "succeeded");
+    assert_eq!(w.engine.service("blog").unwrap().0.image, "img:0");
+    assert_eq!(current(&w.ctx, w.app_id).await, Some(back.id));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_that_cannot_be_a_service_stays_a_container_on_the_manager() {
+    let w = world(true).await;
+    let mut a: apps::ActiveModel = apps::Entity::find_by_id(w.app_id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    a.one_at_a_time = Set(true);
+    a.port = Set(0);
+    a.update(&w.ctx.db).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), id).await.unwrap();
+
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(w.engine.service("blog").is_none());
+    assert!(w
+        .engine
+        .calls()
+        .iter()
+        .any(|c| c.starts_with("run roolify-blog-")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_without_swarm_deploys_containers_as_before() {
+    let w = world(false).await;
+    let mut a: apps::ActiveModel = apps::Entity::find_by_id(w.app_id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    a.port = Set(0);
+    a.update(&w.ctx.db).await.unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&deps(&w), id).await.unwrap();
+
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(w.engine.service("blog").is_none());
+    assert!(!w.engine.calls().iter().any(|c| c.contains("service")));
+}
+
+#[tokio::test]
+#[serial]
+async fn turning_on_swarm_makes_a_manager_and_rebuilds_caddy_on_an_overlay() {
+    let w = world(false).await;
+    let idle = new_server(&w.ctx, "idle").await;
+    swarm::turn_on(&deps(&w), &idle).await.unwrap();
+
+    let engine = w.connector.engine(idle.id);
+    let calls = engine.calls();
+    assert_eq!(calls[0], "swarm_init 203.0.113.7", "{calls:?}");
+    assert!(
+        calls.contains(&"remove roolify-caddy".to_string()),
+        "{calls:?}"
+    );
+    let s = servers::Entity::find_by_id(idle.id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(s.swarm);
+    let state = engine.swarm().await.unwrap().unwrap();
+    assert_eq!(state.nodes[0].role, "manager");
+    // Running it again is harmless.
+    swarm::turn_on(&deps(&w), &s).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn swarm_is_refused_on_a_server_that_already_runs_an_app() {
+    let w = world(false).await;
+    let err = swarm::turn_on(&deps(&w), &w.server).await.unwrap_err();
+    assert!(err.to_string().contains("blog"), "{err}");
+    assert!(w
+        .engine
+        .calls()
+        .iter()
+        .all(|c| !c.starts_with("swarm_init")));
+    let s = servers::Entity::find_by_id(w.server.id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!s.swarm);
+}
