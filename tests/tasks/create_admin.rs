@@ -29,6 +29,8 @@ async fn creates_first_admin() {
         .await
         .unwrap();
     assert!(u.verify_password("correct-horse-battery"));
+    // The column defaults to the least access; the install's admin is Admin.
+    assert_eq!(u.role(), roolify::models::users::Role::Admin);
 }
 
 #[tokio::test]

@@ -115,8 +115,8 @@ async fn enable(
     Ok(no_store((session, html).into_response()))
 }
 
-/// Admin only. Until roles exist every signed-in member is an admin, so
-/// the session middleware is the gate.
+/// Admin only: `session::required_role` keeps `/settings/members*` for
+/// Admins.
 async fn reset(State(ctx): State<AppContext>, Path(pid): Path<String>) -> Result<Response> {
     let user = users::Model::find_by_pid(&ctx.db, &pid)
         .await

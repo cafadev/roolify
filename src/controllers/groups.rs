@@ -20,6 +20,23 @@ use crate::{
 };
 
 use super::apps::{env_row, EnvForm};
+use super::session::Member;
+
+/// The 403 page when a component of the App runs an admin's Compose file
+/// as written and `member` is not an admin: App variables reach it too.
+async fn guard_vars(
+    ctx: &AppContext,
+    g: &groups::Model,
+    member: &Member,
+) -> Result<Option<Response>> {
+    let admin_only = groups::components(&ctx.db, g.id)
+        .await?
+        .iter()
+        .any(crate::models::apps::Model::admin_only);
+    Ok(admin_only
+        .then(|| member.require(crate::models::users::Role::Admin).err())
+        .flatten())
+}
 
 async fn group_or_404(ctx: &AppContext, slug: &str) -> Result<groups::Model> {
     groups::find_by_slug(&ctx.db, slug)
@@ -158,9 +175,13 @@ async fn env_upsert(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    member: Member,
     Form(form): Form<EnvForm>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    if let Some(r) = guard_vars(&ctx, &g, &member).await? {
+        return Ok(r);
+    }
     let key = form.key.trim();
     if let Err(e) = env_vars::validate_key(key) {
         return env_list(
@@ -182,8 +203,12 @@ async fn env_delete(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path((slug, key)): Path<(String, String)>,
+    member: Member,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    if let Some(r) = guard_vars(&ctx, &g, &member).await? {
+        return Ok(r);
+    }
     groups::env_remove(&ctx.db, g.id, &key).await?;
     env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
 }

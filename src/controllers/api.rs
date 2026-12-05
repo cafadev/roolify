@@ -1,6 +1,7 @@
 //! The JSON API, for CI and scripts: list apps, trigger a deploy, read a
 //! deploy's status and logs. Every call needs `Authorization: Bearer <token>`;
-//! tokens are made and revoked on Settings > API.
+//! tokens are made and revoked on Settings > API. A token acts with its
+//! owner's role: a Viewer's token reads, a Developer's also deploys.
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -14,6 +15,7 @@ use crate::{
     models::{
         _entities::{apps, deployments},
         api_tokens, deployment_logs,
+        users::{self, Role},
     },
     views::Views,
 };
@@ -22,8 +24,13 @@ fn refuse(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({"error": msg}))).into_response()
 }
 
-/// The caller's token, or the 401 to send back.
-async fn authorized(ctx: &AppContext, headers: &HeaderMap) -> std::result::Result<(), Response> {
+/// Passes when the caller's token acts with at least `min`; else the 401 or
+/// 403 to send back.
+async fn authorized(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    min: Role,
+) -> std::result::Result<(), Response> {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -35,16 +42,28 @@ async fn authorized(ctx: &AppContext, headers: &HeaderMap) -> std::result::Resul
             "send Authorization: Bearer <token>",
         ));
     };
-    match api_tokens::authenticate(&ctx.db, token).await {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(refuse(StatusCode::UNAUTHORIZED, "unknown or revoked token")),
-        // A token revoked mid-call fails the update; either way, no DB text.
-        Err(_) => Err(refuse(StatusCode::UNAUTHORIZED, "unknown or revoked token")),
+    let unknown = || refuse(StatusCode::UNAUTHORIZED, "unknown or revoked token");
+    // A token revoked mid-call fails the update; either way, no DB text.
+    let Ok(Some(row)) = api_tokens::authenticate(&ctx.db, token).await else {
+        return Err(unknown());
+    };
+    let Ok(Some(owner)) = users::Entity::find_by_id(row.user_id.unwrap_or_default())
+        .one(&ctx.db)
+        .await
+    else {
+        return Err(unknown());
+    };
+    if owner.role() < min {
+        return Err(refuse(
+            StatusCode::FORBIDDEN,
+            "this token's owner may not do this",
+        ));
     }
+    Ok(())
 }
 
 async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers).await {
+    if let Err(r) = authorized(&ctx, &headers, Role::Viewer).await {
         return Ok(r);
     }
     let rows: Vec<_> = apps::Entity::find()
@@ -73,7 +92,7 @@ async fn deploy_app(
     Path(slug): Path<String>,
     Query(q): Query<DeployQuery>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers).await {
+    if let Err(r) = authorized(&ctx, &headers, Role::Developer).await {
         return Ok(r);
     }
     // A component slug wins, so CI calls made before Apps behave as
@@ -110,7 +129,7 @@ async fn read_deployment(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers).await {
+    if let Err(r) = authorized(&ctx, &headers, Role::Viewer).await {
         return Ok(r);
     }
     let Some(d) = deployments::Entity::find_by_id(id).one(&ctx.db).await? else {
@@ -173,13 +192,14 @@ struct NewToken {
 async fn create(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    super::session::Member(me): super::session::Member,
     Form(f): Form<NewToken>,
 ) -> Result<Response> {
     let name = match f.name.trim() {
         "" => "token",
         n => n,
     };
-    let (_, token) = api_tokens::issue(&ctx.db, name).await?;
+    let (_, token) = api_tokens::issue(&ctx.db, name, me.id).await?;
     tokens_page(&ctx, &v, Some((name, &token))).await
 }
 

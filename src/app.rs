@@ -131,7 +131,7 @@ impl Hooks for App {
         }
         let ctx = ctx.clone();
         Ok(router.layer(axum::middleware::from_fn(move |req, next| {
-            controllers::session::require_admin(ctx.clone(), req, next)
+            controllers::session::require_member(ctx.clone(), req, next)
         })))
     }
 
@@ -153,6 +153,7 @@ impl Hooks for App {
             .add_route(controllers::groups::routes())
             .add_route(controllers::terminal::routes())
             .add_route(controllers::two_factor::routes())
+            .add_route(controllers::members::routes())
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;

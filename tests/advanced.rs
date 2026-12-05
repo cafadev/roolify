@@ -176,3 +176,113 @@ fn interpolation_follows_compose() {
     assert_eq!(interpolate("${B:?missing}", &v), "${B:?missing}");
     assert_eq!(interpolate("cost $5", &v), "cost $5");
 }
+
+/// What a non-admin's Compose file may not do, each with the reason shown.
+#[test]
+fn a_compose_file_is_screened_service_by_service() {
+    let refused = [
+        ("services:\n  x:\n    image: a\n    privileged: true\n", "x: Runs privileged."),
+        ("services:\n  x:\n    image: a\n    volumes: ['/:/host']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes: ['/home/me:/h']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes: ['../../:/data']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes: ['${ROOT}:/data']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes:\n      - type: bind\n        source: /\n        target: /h\n", "x: "),
+        ("services:\n  x:\n    image: a\n    pid: '${P}'\n", "x: "),
+        ("services:\n  x:\n    image: a\n    pid: container:other\n", "x: "),
+        ("services:\n  x:\n    image: a\n    userns_mode: host\n", "x: "),
+        ("services:\n  x:\n    image: a\n    env_file: /etc/roolify/roolify.env\n", "x: "),
+        ("services:\n  x:\n    image: a\n    security_opt: ['label:disable']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    network_mode: host\n", "x: Uses the host network."),
+        ("services:\n  x:\n    image: a\n    volumes: ['/var/run/docker.sock:/s']\n", "x: "),
+        ("x-bad: &bad\n  privileged: true\nservices:\n  x:\n    image: a\n    <<: *bad\n", "x: Runs privileged."),
+        ("services:\n  x:\n    image: a\nvolumes:\n  d:\n    driver_opts: {type: none, o: bind, device: /}\n", "d"),
+        ("services:\n  x:\n    image: a\nvolumes:\n  d:\n    external: true\n", "d"),
+        ("include: [/etc/x.yml]\nservices:\n  x:\n    image: a\n", "include"),
+    ];
+    for (file, says) in refused {
+        let err = advanced::screen_compose(file).expect_err(file);
+        assert!(err.contains(says), "{file}: {err}");
+    }
+    let fine = "services:\n  web:\n    image: nginx:${TAG:-1}\n    environment:\n      A: ${A}\n    \
+                volumes: ['./conf:/etc/nginx/conf.d:ro', 'data:/data', '/etc/localtime:/etc/localtime:ro']\n    \
+                ports: ['8080:80']\n    restart: unless-stopped\n    depends_on: [db]\n  \
+                db:\n    image: postgres:16\nvolumes:\n  data: {}\n";
+    advanced::screen_compose(fine).expect("a plain stack passes");
+}
+
+/// Files Compose runs with host access although a plain reading skips them:
+/// a tag hides a value, a long form hides a path.
+const BYPASSES: [&str; 6] = [
+    "services:\n  x:\n    image: a\n    volumes: [ !x \"/:/host\" ]\n",
+    "services:\n  x:\n    image: a\n    env_file: !x /etc/roolify/roolify.env\n",
+    "services:\n  x:\n    image: a\n    env_file: [{path: /etc/roolify/roolify.env, required: false}]\n",
+    "services:\n  x:\n    image: a\n    cap_add: !x [SYS_ADMIN]\n",
+    "services:\n  x:\n    image: a\n    security_opt: !x [\"apparmor=unconfined\"]\n",
+    "services:\n  x:\n    image: a\n    build: {context: ., dockerfile: /etc/roolify/roolify.env}\n",
+];
+
+#[test]
+fn a_compose_file_cannot_hide_a_value_from_the_screen() {
+    for file in BYPASSES {
+        assert!(advanced::screen_compose(file).is_err(), "{file}");
+    }
+}
+
+/// Any refused file stays refused when one of its values carries a tag.
+#[test]
+fn a_tag_never_turns_a_refused_file_into_an_accepted_one() {
+    let refused = [
+        "services:\n  x:\n    image: a\n    privileged: true\n",
+        "services:\n  x:\n    image: a\n    volumes: ['/:/host']\n",
+        "services:\n  x:\n    image: a\n    env_file: /etc/roolify/roolify.env\n",
+        "services:\n  x:\n    image: a\n    cap_add: [SYS_ADMIN]\n",
+        "services:\n  x:\n    image: a\n    security_opt: ['apparmor=unconfined']\n",
+        "services:\n  x:\n    image: a\n    network_mode: host\n",
+        "services:\n  x:\n    image: a\n    pid: host\n",
+        "services:\n  x:\n    image: a\n    build: {context: /}\n",
+    ];
+    for file in refused {
+        assert!(advanced::screen_compose(file).is_err(), "{file}");
+        // Tag the value after the last key: `key: value` -> `key: !x value`.
+        let (head, value) = file.trim_end().rsplit_once(": ").unwrap();
+        for tag in ["!x", "!override", "!reset"] {
+            let tagged = format!("{head}: {tag} {value}\n");
+            assert!(advanced::screen_compose(&tagged).is_err(), "{tagged}");
+        }
+    }
+    // A tag on a key is refused too.
+    let key = "services:\n  x:\n    image: a\n    !x volumes: ['./d:/d']\n";
+    assert!(advanced::screen_compose(key).is_err(), "{key}");
+}
+
+/// Host files mount read-only, the shared network is not the file's to
+/// join or name itself on, and a volume's subpath stays inside it.
+#[test]
+fn a_compose_file_keeps_to_its_own_files_and_names() {
+    let refused = [
+        "services:\n  x:\n    image: a\n    volumes: ['/etc/localtime:/etc/localtime']\n",
+        "services:\n  x:\n    image: a\n    volumes: ['/etc/timezone:/etc/timezone:rw']\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: bind, source: /dev/urandom, target: /dev/urandom}\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: bind, source: /etc/localtime, target: /t, read_only: false}\n",
+        "services:\n  x:\n    image: a\n    networks: [roolify]\n",
+        "services:\n  x:\n    image: a\n    networks:\n      roolify: {}\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        aliases: [blog-web]\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        ipv4_address: 172.18.0.2\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        ipv6_address: fd00::2\n",
+        "services:\n  x:\n    image: a\n    networks:\n      default:\n        link_local_ips: [169.254.1.1]\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: volume, source: d, target: /d, volume: {subpath: ../other}}\n",
+    ];
+    for file in refused {
+        assert!(advanced::screen_compose(file).is_err(), "{file}");
+    }
+    let fine = [
+        "services:\n  x:\n    image: a\n    volumes: ['/etc/localtime:/etc/localtime:ro']\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: bind, source: /etc/localtime, target: /t, read_only: true}\n",
+        "services:\n  x:\n    image: a\n    networks: [default, back]\nnetworks:\n  back: {}\n",
+        "services:\n  x:\n    image: a\n    networks:\n      back: {priority: 1}\nnetworks:\n  back: {}\n",
+        "services:\n  x:\n    image: a\n    volumes:\n      - {type: volume, source: d, target: /d, volume: {subpath: sub/dir}}\nvolumes:\n  d: {}\n",
+    ];
+    for file in fine {
+        advanced::screen_compose(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+    }
+}

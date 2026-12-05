@@ -1,0 +1,55 @@
+{% extends "layout.html" %}
+{% block title %}Members · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Members</h1>
+  <p class="page-sub">A Viewer reads every page. A Developer also deploys and edits Apps. An Admin also manages Settings and members.</p></div>
+</header>
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+{% if sent %}<p class="notice notice--ok" role="status">Invite emailed to {{ sent }}.</p>{% endif %}
+{% if replaced %}<p class="notice notice--ok" role="status">Replaced the pending invite for {{ replaced }}; the old link no longer works.</p>{% endif %}
+<div class="grid">
+  {% if link %}
+  <div class="mtile mtile--full mtile--ok">
+    <span class="k">Invite link</span>
+    <input class="input mono" readonly value="{{ link }}" aria-label="Invite link">
+    <span class="foot">{{ link_reason }}: copy this link and send it yourself. It works once, for 7 days.</span>
+  </div>
+  {% endif %}
+  {% for m in members %}
+  <div class="mtile mtile--wide">
+    <span class="k">{{ m.role }}</span>
+    <span class="name">{{ m.name }}{% if m.you %} (you){% endif %}</span>
+    <span class="foot">{{ m.email }}{% if m.two_factor %} · 2FA on{% endif %}</span>
+    <div class="acts">
+      {% include "settings/_two_factor_reset.html" %}
+      <form method="post" action="/settings/members/{{ m.pid }}/delete" hx-post="/settings/members/{{ m.pid }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove {{ m.email }}? Their sessions end and their API tokens stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form>
+    </div>
+  </div>
+  {% endfor %}
+  {% if invites %}<p class="label mtile--full">Pending invites</p>{% endif %}
+  {% for i in invites %}
+  <div class="mtile mtile--wide">
+    <span class="k">{{ i.role }} · invited</span>
+    <span class="name">{{ i.email }}</span>
+    <span class="foot">Link works until {{ i.expires }}</span>
+    <form method="post" action="/settings/members/invites/{{ i.id }}/delete" hx-post="/settings/members/invites/{{ i.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Cancel the invite for {{ i.email }}?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Cancel invite</button></form>
+  </div>
+  {% endfor %}
+  <form class="mtile mtile--full form" method="post" action="/settings/members/invites">
+    <span class="k">Invite a member</span>
+    {{ csrf_field() | safe }}
+    <div class="cols">
+      <label class="field"><span>Email</span><input class="input" type="email" name="email" required placeholder="dev@example.com"></label>
+      <label class="field"><span>Role</span>
+        <select class="input" name="role">
+          {% for r in roles %}<option value="{{ r }}"{% if r == "developer" %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <button class="btn btn-primary" type="submit">Send invite</button>
+  </form>
+</div>
+{% endblock body %}

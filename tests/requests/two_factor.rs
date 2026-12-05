@@ -16,7 +16,7 @@ const EMAIL: &str = "ops@example.com";
 const PASSWORD: &str = "correct-horse-battery";
 
 async fn member(ctx: &AppContext) -> Model {
-    Model::create_with_password(
+    Model::create_admin_with_password(
         &ctx.db,
         &RegisterParams {
             email: EMAIL.into(),

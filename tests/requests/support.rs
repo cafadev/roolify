@@ -8,7 +8,7 @@ pub fn config() -> RequestConfig {
 
 /// Sign the server in as a fresh admin and return an authenticity token.
 pub async fn signed_in(server: &mut TestServer, ctx: &AppContext) -> String {
-    let admin = Model::create_with_password(
+    let admin = Model::create_admin_with_password(
         &ctx.db,
         &RegisterParams {
             email: "ops@example.com".into(),

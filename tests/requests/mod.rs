@@ -6,6 +6,7 @@ mod deployments;
 #[path = "../support/mod.rs"]
 mod fakes;
 mod groups;
+mod members;
 mod ops;
 mod projects;
 mod registries;
