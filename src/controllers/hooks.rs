@@ -14,6 +14,9 @@ struct Push {
     git_ref: String,
     #[serde(default)]
     after: String,
+    /// All zeros for a new branch, on every host.
+    #[serde(default)]
+    before: String,
     /// Read loosely, like the counts: what this code cannot read means
     /// unknown files, never a refused push.
     #[serde(default)]
@@ -39,7 +42,9 @@ impl Push {
     /// Every file the push changed, or `None` when the payload does not
     /// list them all.
     fn files(&self) -> Option<Vec<&str>> {
-        if self.forced.as_bool() == Some(true) || self.created.as_bool() == Some(true) {
+        let new_branch = !self.before.is_empty() && self.before.bytes().all(|b| b == b'0');
+        if new_branch || self.forced.as_bool() == Some(true) || self.created.as_bool() == Some(true)
+        {
             return None;
         }
         let commits = self.commits.as_array().filter(|c| !c.is_empty())?;

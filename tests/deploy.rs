@@ -1611,3 +1611,52 @@ async fn a_status_is_never_left_pending_when_the_run_errors() {
     assert!(ran.is_err());
     assert_eq!(states(&seen), ["pending", "failure"]);
 }
+
+#[tokio::test]
+#[serial]
+async fn a_run_that_errors_keeps_the_success_of_a_component_that_switched() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    // "web2" swaps after blog and fails its check; recording that failure
+    // errors, as with a full disk.
+    let web2 = own(&w, "web2", "public", "").await;
+    set_component(&w.ctx, web2.id, |a| {
+        a.git_url = Set(Some("git@github.com:acme/web2.git".into()));
+        a.git_branch = Set(Some("main".into()));
+        a.port = Set(i64::from(dead_port()));
+    })
+    .await;
+    {
+        use sea_orm::ConnectionTrait;
+        w.ctx
+            .db
+            .execute_unprepared(
+                "CREATE TRIGGER no_failures BEFORE UPDATE ON deployments \
+                 WHEN NEW.status = 'failed' BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .await
+            .unwrap();
+    }
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let (gid, _) = deploy::enqueue_group(&w.ctx, group).await.unwrap();
+    let ran = deploy::run_group(&Deps::from_ctx(&w.ctx).unwrap(), gid).await;
+    {
+        use sea_orm::ConnectionTrait;
+        w.ctx
+            .db
+            .execute_unprepared("DROP TRIGGER IF EXISTS no_failures")
+            .await
+            .unwrap();
+    }
+    assert!(ran.is_err());
+    let by = |ctx: &str| -> Vec<String> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, b)| b["context"] == ctx)
+            .map(|(_, _, b)| b["state"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(by("roolify/blog"), ["pending", "success"]);
+    assert_eq!(by("roolify/blog-web2"), ["pending", "failure"]);
+}

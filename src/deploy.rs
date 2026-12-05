@@ -601,7 +601,8 @@ async fn dependent_row(
 }
 
 /// Walk a run, see [`walk`]. A run that ends in an error, not a recorded
-/// failure, still marks its Git commits failed: never left pending.
+/// failure, still marks the Git commits it had not finished failed: never
+/// left pending. One that finished keeps its own outcome.
 async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<String>> {
     let git: Vec<(apps::Model, i64)> = run
         .legs
@@ -704,13 +705,18 @@ async fn report_ends(deps: &Deps, legs: &[Leg]) {
     }
 }
 
-/// Post deployment `id`'s outcome, or `status` when given, to the commit
-/// its clone resolved. Nothing before the clone.
-async fn report_end(deps: &Deps, app: &apps::Model, id: i64, status: Option<Status>) {
+/// Post deployment `id`'s outcome to the commit its clone resolved;
+/// `unfinished` stands in while the row is still queued or running.
+/// Nothing before the clone.
+async fn report_end(deps: &Deps, app: &apps::Model, id: i64, unfinished: Option<Status>) {
     let Ok(Some(d)) = deployments::Entity::find_by_id(id).one(&deps.db).await else {
         return;
     };
-    if let (Some(sha), Some(status)) = (&d.commit_sha, status.or(Status::parse(&d.status))) {
+    let status = match Status::parse(&d.status) {
+        Some(s) if s.is_finished() => Some(s),
+        s => unfinished.or(s),
+    };
+    if let (Some(sha), Some(status)) = (&d.commit_sha, status) {
         report(deps, app, id, sha, status).await;
     }
 }

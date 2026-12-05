@@ -1130,13 +1130,17 @@ async fn a_push_without_a_full_file_list_deploys() {
         let mut created = push_touching(&["docs/a.md"]);
         created["created"] = serde_json::json!(true);
         signed_push(&server, &created).await;
+        // Gitea and Forgejo flag no new branch: an all-zero before says so.
+        let mut fresh = push_touching(&["docs/a.md"]);
+        fresh["before"] = serde_json::json!("0".repeat(40));
+        signed_push(&server, &fresh).await;
         // GitHub stops listing at 2048 commits and gives no total.
         let one = serde_json::json!({"added": [], "modified": ["docs/a.md"], "removed": []});
         let mut long = push_touching(&[]);
         long["commits"] = serde_json::Value::Array(vec![one; 2048]);
         signed_push(&server, &long).await;
         let statuses: Vec<String> = deploys(&ctx).await.into_iter().map(|d| d.status).collect();
-        assert_eq!(statuses, ["queued"; 6]);
+        assert_eq!(statuses, ["queued"; 7]);
     })
     .await;
 }
