@@ -323,28 +323,12 @@ pub fn register_template_functions(tera: &mut tera::Tera) {
 pub const PUBLIC_PORT_OPEN: &str =
     "The public port is open; only an Admin can change this database.";
 
-/// While a database's public port is open, only an Admin changes anything
-/// that reaches it: a Developer's write under `/apps/{slug}` or its
-/// terminal is refused. Reads, the password reveal and deploys stay open.
-/// A database failure refuses too (fail closed).
-async fn public_port_lock(ctx: &AppContext, method: &Method, path: &str) -> Option<Response> {
-    let mut parts = path.split('/').skip(1);
-    let (Some("apps"), Some(slug), rest) = (parts.next(), parts.next(), parts.next()) else {
-        return None;
-    };
-    let read = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let changes = match rest {
-        Some("terminal") => true,
-        Some("reveal" | "deploy" | "run") | None => false,
-        Some(_) => !read,
-    };
-    if !changes {
-        return None;
-    }
-    match crate::models::apps::Model::find_by_slug(&ctx.db, slug).await {
-        Ok(app) if app.as_ref().is_none_or(|a| a.public_port.is_none()) => None,
-        _ => Some(forbidden_because(PUBLIC_PORT_OPEN)),
-    }
+/// The 403 page when `role` may not act on `app`; see
+/// [`crate::models::apps::Model::locked_for`].
+#[must_use]
+pub fn locked(role: Role, app: &crate::models::apps::Model) -> Option<Response> {
+    app.locked_for(role)
+        .then(|| forbidden_because(PUBLIC_PORT_OPEN))
 }
 
 /// The signed-in member, for handlers behind [`require_member`].
@@ -404,11 +388,6 @@ pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Respon
     }
     if user.role() < required_role(&parts.method, parts.uri.path()) {
         return forbidden();
-    }
-    if user.role() < Role::Admin {
-        if let Some(locked) = public_port_lock(&ctx, &parts.method, parts.uri.path()).await {
-            return locked;
-        }
     }
     let role = user.role();
     parts.extensions.insert(user);

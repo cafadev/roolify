@@ -122,11 +122,15 @@ Set these variables to skip the questions or change the source:
   checks again: a password weakened or a command set later keeps the port
   closed, the deploy log says why, and the old container is removed rather
   than stopped, so a failed deploy cannot start it again with the port.
-  While the port is open, only an Admin can change the database: its
-  settings (image, command, Advanced), volumes, variables (its own, its
-  App's and its environment's, from the panel and the API), terminal,
-  backup restores, delete, move and clone answer a Developer with 403. A
-  Developer can still read it, reveal its password and deploy it.
+  The image must be the kind's official one (`postgres`, `mysql`, `redis`,
+  `mongo`, at any tag), at open, at every deploy and on a rollback, even
+  for an Admin. While the port is open, only an Admin acts on the
+  database at all, whatever the page or API: settings, variables (its own,
+  its App's and its environment's), volumes, deploys and rollbacks, the
+  terminal, backups, the password reveal, delete, move and clone answer a
+  Developer with 403. Once open, the card says so: anyone who has seen the
+  password can now reach the database from the internet, so change it
+  first if you are not sure who has.
   Closing stops and removes the database's container first, then redeploys:
   if that deploy fails, the database stays down, never published. Opening
   or closing restarts the database. A database takes no `ports` in its

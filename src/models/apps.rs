@@ -130,6 +130,15 @@ impl Model {
                     .is_some_and(|c| crate::advanced::screen_compose(c).is_err())
     }
 
+    /// While a database's public port is open, only an Admin acts on it
+    /// at all: settings, variables, volumes, deploys, rollbacks, the
+    /// terminal, the password reveal. Every handler that acts on a
+    /// component asks this.
+    #[must_use]
+    pub fn locked_for(&self, role: super::users::Role) -> bool {
+        self.public_port.is_some() && role < super::users::Role::Admin
+    }
+
     #[must_use]
     pub fn role(&self) -> Role {
         Role::parse(&self.role).unwrap_or(Role::Public)

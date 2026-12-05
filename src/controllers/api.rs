@@ -120,7 +120,14 @@ pub(crate) async fn components(ctx: &AppContext, app: Option<&str>) -> Result<Re
     Ok((StatusCode::OK, json!({"components": rows})))
 }
 
-pub(crate) async fn deploy(ctx: &AppContext, slug: &str, all: bool) -> Result<Reply> {
+/// A 403 reply when `role` may not act on `c`: a database with an open
+/// public port.
+fn locked(role: Role, c: &crate::models::apps::Model) -> Option<Reply> {
+    c.locked_for(role)
+        .then(|| fail(StatusCode::FORBIDDEN, super::session::PUBLIC_PORT_OPEN))
+}
+
+pub(crate) async fn deploy(ctx: &AppContext, role: Role, slug: &str, all: bool) -> Result<Reply> {
     // A component slug wins, so CI calls made before Apps behave as
     // before; `?all=true` deploys the whole App that component is in.
     let component = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await?;
@@ -131,6 +138,13 @@ pub(crate) async fn deploy(ctx: &AppContext, slug: &str, all: bool) -> Result<Re
             .map(|g| g.id),
         (Some(_), false) => None,
     };
+    let reached = match group {
+        Some(g) => crate::models::groups::components(&ctx.db, g).await?,
+        None => component.iter().cloned().collect(),
+    };
+    if let Some(r) = reached.iter().find_map(|c| locked(role, c)) {
+        return Ok(r);
+    }
     if let Some(g) = group {
         let (id, rows) = deploy::enqueue_group(ctx, g).await?;
         return Ok((
@@ -280,10 +294,18 @@ pub(crate) async fn delete_variable(
 
 /// Give component `slug` a domain, or none when `domain` is empty. Caddy
 /// serves it at once, as when saved in the panel.
-pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Result<Reply> {
+pub(crate) async fn set_domain(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    domain: &str,
+) -> Result<Reply> {
     let Some(before) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such component"));
     };
+    if let Some(r) = locked(role, &before) {
+        return Ok(r);
+    }
     let settings = ctx
         .shared_store
         .get::<Settings>()
@@ -387,10 +409,11 @@ async fn deploy_app(
     Path(slug): Path<String>,
     Query(q): Query<DeployQuery>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, true).await {
-        return Ok(r);
-    }
-    Ok(send(deploy(&ctx, &slug, q.all).await?))
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(deploy(&ctx, role, &slug, q.all).await?))
 }
 
 async fn read_deployment(
@@ -487,10 +510,11 @@ async fn put_domain(
     Path(slug): Path<String>,
     Body(d): Body<NewDomain>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, true).await {
-        return Ok(r);
-    }
-    Ok(send(set_domain(&ctx, &slug, &d.domain).await?))
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(set_domain(&ctx, role, &slug, &d.domain).await?))
 }
 
 async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {

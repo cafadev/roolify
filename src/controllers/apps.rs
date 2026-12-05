@@ -373,8 +373,13 @@ async fn show(
 async fn reveal(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    member: Member,
     Path(slug): Path<String>,
 ) -> Result<Response> {
+    // An open port makes the password reachable from the internet.
+    if let Some(r) = super::session::locked(member.0.role(), &app_or_404(&ctx, &slug).await?) {
+        return Ok(r);
+    }
     let mut res = overview(&ctx, &v, &slug, true, None).await?;
     res.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
@@ -668,6 +673,9 @@ async fn update(
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(me.role(), &app) {
+        return Ok(r);
+    }
     let settings = settings(&ctx)?;
     let screen = me.role() < users::Role::Admin;
     // The source never changes on edit, and the form does not post it: an
@@ -770,12 +778,16 @@ fn routing_data(
 /// Save the Routing card and give Caddy the new routes now.
 async fn routing(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
     Form(form): Form<RoutingForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if app.role() != Role::Public {
         return Err(Error::NotFound);
     }
@@ -844,10 +856,14 @@ pub(crate) async fn follow_address(
 /// Replace the webhook secret and show the new one, this once.
 async fn rotate_secret(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if !app.is_git() {
         return Err(Error::NotFound);
     }
@@ -889,12 +905,16 @@ struct FileForm {
 /// Replace a config file's content; it is written on the next deploy.
 async fn save_file(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     Path((slug, id)): Path<(String, i64)>,
     headers: axum::http::HeaderMap,
     Form(form): Form<FileForm>,
 ) -> Result<Response> {
     use crate::models::component_files;
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let file = component_files::Entity::find_by_id(id)
         .one(&ctx.db)
         .await?
@@ -909,6 +929,7 @@ async fn save_file(
 
 async fn add_volume(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
@@ -916,6 +937,9 @@ async fn add_volume(
 ) -> Result<Response> {
     use crate::models::app_volumes;
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let (name, path) = (form.name.trim(), form.mount_path.trim());
     let error = if let Err(e) = app_volumes::validate_name(name) {
         Some(e.to_string())
@@ -960,12 +984,16 @@ async fn add_volume(
 /// Stop mounting a volume. Its data stays in Docker.
 async fn remove_volume(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     Path((slug, name)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response> {
     use crate::models::app_volumes::{Column, Entity};
     use sea_orm::{ColumnTrait, QueryFilter};
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     Entity::delete_many()
         .filter(Column::AppId.eq(app.id))
         .filter(Column::Name.eq(name))
@@ -1020,6 +1048,9 @@ async fn env_upsert(
     Form(form): Form<EnvForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if app.admin_only() {
         if let Err(r) = member.require(users::Role::Admin) {
             return Ok(r);
@@ -1054,6 +1085,9 @@ async fn env_delete(
     member: Member,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if app.admin_only() {
         if let Err(r) = member.require(users::Role::Admin) {
             return Ok(r);
@@ -1076,6 +1110,9 @@ async fn move_app(
     Form(form): Form<MoveForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     // The target environment's variables reach an admin's Compose file.
     let admin_only = match app.group_id {
         Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,

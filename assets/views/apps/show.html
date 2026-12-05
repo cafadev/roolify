@@ -32,6 +32,8 @@
     <span class="k">Public port</span>
     {% if public_port.open %}
     <p class="help">Open on port {{ public_port.open }} of every address of the server{% if public_port.address %}: <code>{{ public_port.address }}</code>{% endif %}. Anyone on the internet can try the password. Use a firewall allowlist so only your own addresses get through.</p>
+    <p class="help" role="alert">Anyone who has seen this password can now reach the database from the internet. Change the password first if you are not sure who has.</p>
+    <p class="help">While it is open, only an Admin can change, deploy, roll back, reveal or open a terminal on this database.</p>
     <form class="form" method="post" action="/apps/{{ app.slug }}/public-port/close">
       {{ csrf_field() | safe }}
       <button class="btn btn-sm" type="submit">Close the port</button>

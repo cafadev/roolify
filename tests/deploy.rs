@@ -2470,6 +2470,7 @@ async fn a_database_publishes_its_public_port_only_while_its_password_is_strong(
     let w = world(healthy_port().await).await;
     set_component(&w.ctx, w.app_id, |a| {
         a.kind = Set("postgres".into());
+        a.image = Set("postgres:17-alpine".into());
         a.public_port = Set(Some(15432));
     })
     .await;
@@ -2488,6 +2489,23 @@ async fn a_database_publishes_its_public_port_only_while_its_password_is_strong(
             udp: false
         }]
     );
+
+    // Another image may serve the port without the password.
+    set_component(&w.ctx, w.app_id, |a| {
+        a.image = Set("bitnami/postgresql:17".into());
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert!(c.advanced.ports.is_empty(), "{:?}", c.advanced.ports);
+    set_component(&w.ctx, w.app_id, |a| {
+        a.image = Set("postgres:17-alpine".into());
+    })
+    .await;
 
     // A weak password, set after the port was opened, keeps it closed.
     let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
@@ -2554,6 +2572,7 @@ async fn a_database_with_a_custom_command_or_entrypoint_publishes_no_port() {
         let w = world(healthy_port().await).await;
         set_component(&w.ctx, w.app_id, |a| {
             a.kind = Set(kind.into());
+            a.image = Set(roolify::models::databases::find(kind).unwrap().image.into());
             a.public_port = Set(Some(15432));
             a.command = Set(command.map(Into::into));
             a.advanced = Set(advanced.map(Into::into));

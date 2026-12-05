@@ -225,12 +225,11 @@ async fn clone_app(
     let new_slug = form.slug.trim();
     let env = environments::find(&ctx.db, g.project_id, form.environment.trim()).await?;
     let members = groups::components(&ctx.db, g.id).await?;
-    if me.role() < crate::models::users::Role::Admin
-        && members.iter().any(|c| c.public_port.is_some())
+    if let Some(r) = members
+        .iter()
+        .find_map(|c| super::session::locked(me.role(), c))
     {
-        return Ok(super::session::forbidden_because(
-            super::session::PUBLIC_PORT_OPEN,
-        ));
+        return Ok(r);
     }
     let slugs: Vec<String> = members
         .iter()
@@ -822,8 +821,19 @@ async fn new_component(
     super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK, None).await
 }
 
-async fn deploy_all(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+async fn deploy_all(
+    State(ctx): State<AppContext>,
+    member: Member,
+    Path(slug): Path<String>,
+) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    if let Some(r) = groups::components(&ctx.db, g.id)
+        .await?
+        .iter()
+        .find_map(|c| super::session::locked(member.0.role(), c))
+    {
+        return Ok(r);
+    }
     deploy::enqueue_group(&ctx, g.id).await?;
     format::redirect(&format!("/groups/{}", g.slug))
 }

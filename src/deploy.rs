@@ -1221,7 +1221,7 @@ async fn swap(
     // password weakened after it was opened keeps it closed.
     // When it stays closed, the old container (which may hold it) is
     // removed, never stopped: a failed deploy must not start it again.
-    let closing = match crate::models::databases::public_port(app, &vars) {
+    let closing = match crate::models::databases::public_port(app, &d.image, &vars) {
         Ok(Some(p)) => {
             log(deps, id, &format!("public port {} open", p.host)).await?;
             advanced.ports.push(p);

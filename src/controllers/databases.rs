@@ -282,7 +282,7 @@ async fn open_public_port(
     } else if let Some(other) = taken {
         Some(format!("That port is already published by {other}."))
     } else {
-        databases::public_port_refusal(&app, &vars)
+        databases::public_port_refusal(&app, &app.image, &vars)
     };
     if let Some(why) = refusal {
         return refused(&ctx, &v, &slug, &why).await;

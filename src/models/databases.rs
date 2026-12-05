@@ -139,6 +139,26 @@ impl Kind {
         env
     }
 
+    /// The official image's repository, as in `postgres`.
+    #[must_use]
+    pub fn repository(&self) -> &'static str {
+        self.image.split_once(':').map_or(self.image, |(r, _)| r)
+    }
+
+    /// Whether `image` is the official image of this kind, at any tag or
+    /// digest. Another registry or a look-alike name is not.
+    #[must_use]
+    pub fn is_official(&self, image: &str) -> bool {
+        let name = image.split('@').next().unwrap_or(image);
+        let name = match name.rsplit_once(':') {
+            Some((repo, tag)) if !tag.contains('/') => repo,
+            _ => name,
+        };
+        let name = name.strip_prefix("docker.io/").unwrap_or(name);
+        let name = name.strip_prefix("library/").unwrap_or(name);
+        name == self.repository()
+    }
+
     /// How an app on the Roolify network connects, with `password` in it.
     #[must_use]
     pub fn url(&self, host: &str, password: &str) -> String {
@@ -164,16 +184,26 @@ pub const PUBLIC_MIN_LEN: usize = 16;
 /// Fewest different characters in it.
 pub const PUBLIC_MIN_DISTINCT: usize = 10;
 
-/// Why a database `app` may not be published on its public port, given its
-/// resolved variables; `None` when it may. Never names the password.
+/// Why a database `app` running `image` may not be published on its public
+/// port, given its resolved variables; `None` when it may. Never names the
+/// password.
 #[must_use]
 pub fn public_port_refusal(
     app: &super::apps::Model,
+    image: &str,
     vars: &std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
     let Some(kind) = find(&app.kind) else {
         return Some("Only a database has a public port.".into());
     };
+    // Another image may serve the port without asking for the password.
+    if !kind.is_official(image) {
+        return Some(format!(
+            "Only the official {} image ({}) may face the internet.",
+            kind.label,
+            kind.repository()
+        ));
+    }
     // Whether a database asks for the password is decided by how it
     // starts: a custom command or entrypoint can start it without one
     // (Redis without --requirepass, Postgres with trust in pg_hba.conf).
@@ -213,12 +243,13 @@ pub fn public_port_refusal(
 /// The reason from [`public_port_refusal`].
 pub fn public_port(
     app: &super::apps::Model,
+    image: &str,
     vars: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<crate::advanced::PortMap>, String> {
     let (Some(host), Some(kind)) = (app.public_port, find(&app.kind)) else {
         return Ok(None);
     };
-    if let Some(why) = public_port_refusal(app, vars) {
+    if let Some(why) = public_port_refusal(app, image, vars) {
         return Err(why);
     }
     Ok(u16::try_from(host)

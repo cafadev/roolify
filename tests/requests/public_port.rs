@@ -503,13 +503,20 @@ async fn a_developer_changes_nothing_of_a_database_while_its_port_is_open() {
                 .await;
             assert_eq!(res.status_code(), 403, "{path}");
         }
-        // Reading and deploying stay open.
+        // Deploys, rollbacks and the password reveal need an Admin too.
+        for path in [
+            "/apps/db/deploy",
+            "/apps/db/reveal",
+            "/deployments/1/rollback",
+        ] {
+            let res = server
+                .post(path)
+                .form(&[("authenticity_token", td.as_str())])
+                .await;
+            assert_eq!(res.status_code(), 403, "{path}");
+        }
+        // Reading stays open.
         server.get("/apps/db").await.assert_status_ok();
-        let res = server
-            .post("/apps/db/deploy")
-            .form(&[("authenticity_token", td.as_str())])
-            .await;
-        assert_ne!(res.status_code(), 403);
         assert_eq!(db(&ctx, "db").await.image, "postgres:17-alpine");
 
         // Closed again, the same changes go through.
@@ -526,6 +533,68 @@ async fn a_developer_changes_nothing_of_a_database_while_its_port_is_open() {
         for (what, status) in developer_changes(&server, &td, &token).await {
             assert!(status < 400, "{what}: {status}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_open_port_never_rolls_back_to_another_image() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db").await;
+        let app = db(&ctx, "db").await;
+        // An earlier deploy ran a look-alike image.
+        let old = deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set("succeeded".into()),
+            image: Set("bitnami/postgresql:17".into()),
+            container_name: Set(Some("roolify-db-0".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        open(&server, &t, "db", "15432", true)
+            .await
+            .assert_status_see_other();
+        let before = deploy_count(&ctx).await;
+        let res = server
+            .post(&format!("/deployments/{}/rollback", old.id))
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("only the official PostgreSQL image may run"));
+        assert_eq!(deploy_count(&ctx).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_open_port_tells_the_admin_who_can_reach_it() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db").await;
+        open(&server, &t, "db", "15432", true)
+            .await
+            .assert_status_see_other();
+        let page = server.get("/apps/db").await.text();
+        assert!(page.contains(
+            "Anyone who has seen this password can now reach the database from the internet. Change the password first if you are not sure who has."
+        ));
+        // A look-alike image is refused before the port opens.
+        server
+            .post("/apps/db/public-port/close")
+            .form(&[("authenticity_token", t.as_str())])
+            .await
+            .assert_status_see_other();
+        let mut row: apps::ActiveModel = db(&ctx, "db").await.into();
+        row.image = Set("bitnami/postgresql:17".into());
+        row.update(&ctx.db).await.unwrap();
+        let res = open(&server, &t, "db", "15432", true).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Only the official PostgreSQL image (postgres)"));
     })
     .await;
 }
