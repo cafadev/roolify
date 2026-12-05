@@ -86,8 +86,12 @@ Set these variables to skip the questions or change the source:
   back in the panel.
 - **Two-factor login.** Any member turns it on in Settings > Security with
   an authenticator app (TOTP) and gets 10 one-time recovery codes. Login
-  then asks for a code after the password. An admin can reset a member's
-  2FA; they set it up again at their next sign-in.
+  then asks for a code after the password. Turning it on ends your other
+  sessions. An admin can reset a member's 2FA: that ends their open
+  sessions, and they set it up again at their next sign-in. Codes and
+  passwords each allow 5 wrong tries per 15 minutes; the count is kept in
+  memory, so a restart clears it. That leaves an attacker who already has
+  the password about a 4% chance of guessing a code in 30 days.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
