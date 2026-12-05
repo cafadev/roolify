@@ -243,7 +243,7 @@ async fn deploy_all(State(ctx): State<AppContext>, Path(slug): Path<String>) -> 
 
 #[derive(serde::Deserialize)]
 struct PreviewsForm {
-    /// Present means on.
+    /// "on", "true" or "1" means on; anything else, or none, off.
     #[serde(default)]
     previews: Option<String>,
 }
@@ -263,7 +263,7 @@ async fn set_previews(
         )
             .into_response());
     }
-    let on = form.previews.is_some();
+    let on = matches!(form.previews.as_deref(), Some("on" | "true" | "1"));
     // Saved first: a pull request event meanwhile finds previews off.
     let mut row: groups::ActiveModel = g.clone().into();
     row.previews = Set(on);

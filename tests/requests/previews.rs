@@ -395,6 +395,23 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
             .await;
         res.assert_status_see_other();
         assert!(group(&ctx, "web").await.unwrap().previews);
+        // Only "on" turns them on: any other value means off.
+        for value in ["off", "false", "0", ""] {
+            server
+                .post("/groups/web/previews")
+                .form(&[("authenticity_token", t.as_str()), ("previews", value)])
+                .await
+                .assert_status_see_other();
+            assert!(!group(&ctx, "web").await.unwrap().previews, "{value}");
+        }
+        for value in ["on", "true", "1"] {
+            server
+                .post("/groups/web/previews")
+                .form(&[("authenticity_token", t.as_str()), ("previews", value)])
+                .await
+                .assert_status_see_other();
+            assert!(group(&ctx, "web").await.unwrap().previews, "{value}");
+        }
         assert_eq!(hook(&server, pr("opened", 12), "s3cret").await.0, 202);
         assert_eq!(hook(&server, pr("opened", 13), "s3cret").await.0, 202);
         let page = server.get("/groups/web").await.text();
