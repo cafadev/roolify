@@ -478,6 +478,7 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
             readonly_rootfs: a.read_only,
             shm_size: a.shm_size,
             memory: a.mem_limit,
+            nano_cpus: a.nano_cpus,
             pids_limit: a.pids_limit,
             cap_add: some_vec(&a.cap_add),
             cap_drop: some_vec(&a.cap_drop),

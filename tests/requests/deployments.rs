@@ -1032,3 +1032,187 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
     })
     .await;
 }
+
+/// Send `body` to web's hook, signed the way GitHub signs.
+async fn signed_push(
+    server: &axum_test::TestServer,
+    body: &serde_json::Value,
+) -> axum_test::TestResponse {
+    let body = body.to_string().into_bytes();
+    let mut req = server.post("/hooks/web").bytes(body.clone().into());
+    for (k, v) in github_headers(&body, "s3cret") {
+        req = req.add_header(k, v);
+    }
+    req.await
+}
+
+fn push_touching(files: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "ref": "refs/heads/main",
+        "after": SHA,
+        "commits": [{"added": [], "modified": files, "removed": []}],
+    })
+}
+
+#[tokio::test]
+#[serial]
+async fn a_push_outside_the_watch_paths_is_recorded_as_skipped() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        let mut a: apps::ActiveModel = git_app(&ctx).await.into();
+        a.watch_paths = Set(Some("services/api/**\nlibs/shared\n*.lock".into()));
+        a.update(&ctx.db).await.unwrap();
+
+        let res = signed_push(&server, &push_touching(&["docs/readme.md", "web/src/a.ts"])).await;
+        assert_eq!(res.status_code(), 202, "{}", res.text());
+        assert!(res.text().contains("skipped"), "{}", res.text());
+        let d = deploys(&ctx).await;
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            (d[0].status.as_str(), d[0].commit_sha.as_deref()),
+            ("skipped", Some(SHA))
+        );
+        assert!(d[0].finished_at.is_some());
+
+        // A glob, a folder named plainly, and a root file pattern each count.
+        for files in [
+            &["services/api/cmd/main.go"][..],
+            &["libs/shared/x.rs"],
+            &["Cargo.lock"],
+        ] {
+            signed_push(&server, &push_touching(files)).await;
+        }
+        // A removed file is a change too.
+        signed_push(
+            &server,
+            &serde_json::json!({"ref": "refs/heads/main", "after": SHA,
+                "commits": [{"removed": ["services/api/old.go"]}]}),
+        )
+        .await;
+        let statuses: Vec<String> = deploys(&ctx).await.into_iter().map(|d| d.status).collect();
+        assert_eq!(
+            statuses,
+            ["skipped", "queued", "queued", "queued", "queued"]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_push_without_a_full_file_list_deploys() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        let mut a: apps::ActiveModel = git_app(&ctx).await.into();
+        a.watch_paths = Set(Some("services/api/**".into()));
+        a.update(&ctx.db).await.unwrap();
+        // No commits at all.
+        signed_push(
+            &server,
+            &serde_json::json!({"ref": "refs/heads/main", "after": SHA}),
+        )
+        .await;
+        // A commit with no file lists.
+        signed_push(
+            &server,
+            &serde_json::json!({"ref": "refs/heads/main", "after": SHA, "commits": [{"id": SHA}]}),
+        )
+        .await;
+        // GitLab lists 20 commits of a longer push: the rest are unknown.
+        let mut gitlab = push_touching(&["docs/a.md"]);
+        gitlab["total_commits_count"] = serde_json::json!(40);
+        signed_push(&server, &gitlab).await;
+        // A force push lists only its new commits, not what it dropped.
+        let mut forced = push_touching(&["docs/a.md"]);
+        forced["forced"] = serde_json::json!(true);
+        signed_push(&server, &forced).await;
+        // A new branch's commits are compared to nothing.
+        let mut created = push_touching(&["docs/a.md"]);
+        created["created"] = serde_json::json!(true);
+        signed_push(&server, &created).await;
+        // Gitea and Forgejo flag no new branch: an all-zero before says so.
+        let mut fresh = push_touching(&["docs/a.md"]);
+        fresh["before"] = serde_json::json!("0".repeat(40));
+        signed_push(&server, &fresh).await;
+        // GitHub stops listing at 2048 commits and gives no total.
+        let one = serde_json::json!({"added": [], "modified": ["docs/a.md"], "removed": []});
+        let mut long = push_touching(&[]);
+        long["commits"] = serde_json::Value::Array(vec![one; 2048]);
+        signed_push(&server, &long).await;
+        let statuses: Vec<String> = deploys(&ctx).await.into_iter().map(|d| d.status).collect();
+        assert_eq!(statuses, ["queued"; 7]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn without_watch_paths_every_push_deploys() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        git_app(&ctx).await;
+        let res = signed_push(&server, &push_touching(&["docs/readme.md"])).await;
+        assert_eq!(res.status_code(), 202);
+        let d = deploys(&ctx).await;
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].status, "queued");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn settings_saves_watch_paths_and_refuses_a_bad_pattern() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::builder::Builder>>(Arc::new(
+                support::fake_builder::FakeBuilder::default(),
+            ));
+        git_app(&ctx).await;
+        let page = server.get("/apps/web/settings").await.text();
+        assert!(page.contains("name=\"watch_paths\""));
+        let base = [
+            ("source", "git"),
+            ("git_url", "git@github.com:acme/web.git"),
+            ("git_branch", "main"),
+            ("port", "3000"),
+        ];
+        let mut bad = base.to_vec();
+        bad.push(("watch_paths", "services/api/**\r\nlibs/[oops"));
+        let res = server
+            .post("/apps/web/settings")
+            .form(&with_token(&t, &bad))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("libs/[oops"), "{}", res.text());
+        // A leading ! would match nothing, and skip every push.
+        let mut negated = base.to_vec();
+        negated.push(("watch_paths", "services/api/**\r\n!docs/**"));
+        let res = server
+            .post("/apps/web/settings")
+            .form(&with_token(&t, &negated))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(
+            res.text().contains("Exclusions are not supported"),
+            "{}",
+            res.text()
+        );
+
+        let mut good = base.to_vec();
+        good.push(("watch_paths", "services/api/**\r\n\r\n libs/shared \r\n"));
+        server
+            .post("/apps/web/settings")
+            .form(&with_token(&t, &good))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(
+            app.watch_paths.as_deref(),
+            Some("services/api/**\nlibs/shared")
+        );
+    })
+    .await;
+}

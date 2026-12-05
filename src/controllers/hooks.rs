@@ -14,6 +14,77 @@ struct Push {
     git_ref: String,
     #[serde(default)]
     after: String,
+    /// All zeros for a new branch, on every host.
+    #[serde(default)]
+    before: String,
+    /// Read loosely, like the counts: what this code cannot read means
+    /// unknown files, never a refused push.
+    #[serde(default)]
+    commits: serde_json::Value,
+    /// GitLab lists at most 20 commits; this counts them all.
+    #[serde(default)]
+    total_commits_count: serde_json::Value,
+    /// Gitea and Forgejo's count.
+    #[serde(default)]
+    total_commits: serde_json::Value,
+    /// A force push lists only its new commits, not what it dropped.
+    #[serde(default)]
+    forced: serde_json::Value,
+    /// A new branch: its commits are compared to nothing.
+    #[serde(default)]
+    created: serde_json::Value,
+}
+
+/// GitHub lists at most this many commits and gives no total.
+const GITHUB_MAX_COMMITS: usize = 2048;
+
+impl Push {
+    /// Every file the push changed, or `None` when the payload does not
+    /// list them all.
+    fn files(&self) -> Option<Vec<&str>> {
+        let new_branch = !self.before.is_empty() && self.before.bytes().all(|b| b == b'0');
+        if new_branch || self.forced.as_bool() == Some(true) || self.created.as_bool() == Some(true)
+        {
+            return None;
+        }
+        let commits = self.commits.as_array().filter(|c| !c.is_empty())?;
+        let total = self
+            .total_commits_count
+            .as_u64()
+            .or(self.total_commits.as_u64());
+        if commits.len() >= GITHUB_MAX_COMMITS || total.is_some_and(|t| t > commits.len() as u64) {
+            return None;
+        }
+        let mut files = Vec::new();
+        for c in commits {
+            let lists: Vec<&serde_json::Value> = ["added", "modified", "removed"]
+                .iter()
+                .filter_map(|k| c.get(k))
+                .collect();
+            if lists.is_empty() {
+                return None;
+            }
+            for f in lists {
+                for name in f.as_array()? {
+                    files.push(name.as_str()?);
+                }
+            }
+        }
+        Some(files)
+    }
+
+    /// Whether the push leaves `app` alone: it has watch paths and the
+    /// payload's full file list touches none of them. Unknown files deploy.
+    fn misses(&self, app: &apps::Model) -> bool {
+        let patterns = app.watch_paths.as_deref().unwrap_or_default();
+        if crate::watch::lines(patterns).next().is_none() {
+            return false;
+        }
+        match (crate::watch::parse(patterns), self.files()) {
+            (Ok(set), Some(files)) => !crate::watch::touches(&set, files),
+            _ => false,
+        }
+    }
 }
 
 /// Equal without leaking where they differ through timing.
@@ -92,6 +163,13 @@ async fn push(
         return Ok(answer(
             StatusCode::ACCEPTED,
             serde_json::json!({"ignored": format!("not a push to {branch}")}),
+        ));
+    }
+    if push.misses(&app) {
+        let id = deploy::record_skipped(&ctx.db, &app, &push.after).await?;
+        return Ok(answer(
+            StatusCode::ACCEPTED,
+            serde_json::json!({"skipped": id, "reason": deploy::SKIPPED_REASON}),
         ));
     }
     let id = deploy::enqueue(&ctx, app.id, Some(push.after)).await?;

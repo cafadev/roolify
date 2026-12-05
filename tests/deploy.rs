@@ -1387,3 +1387,276 @@ async fn a_value_with_quotes_keeps_the_command_whole() {
         ])
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn limit_fields_reach_the_container_and_win_over_advanced() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("mem_limit: 1g\ncpus: 2".into()));
+        a.cpu_limit = Set(Some("0.5".into()));
+        a.mem_limit = Set(Some("256m".into()));
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let adv = w.engine.container("roolify-blog-2").unwrap().advanced;
+    assert_eq!(
+        (adv.nano_cpus, adv.mem_limit),
+        (Some(500_000_000), Some(256 << 20))
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn advanced_limits_apply_when_the_fields_are_empty() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("mem_limit: 1g\ncpus: 2".into()));
+    })
+    .await;
+    deploy_once(&w).await;
+    let adv = w.engine.container("roolify-blog-2").unwrap().advanced;
+    assert_eq!(
+        (adv.nano_cpus, adv.mem_limit),
+        (Some(2_000_000_000), Some(1 << 30))
+    );
+}
+
+type Seen = Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>;
+
+type Hook = Box<dyn Fn() -> tokio::task::JoinHandle<()> + Send>;
+
+/// Runs, and is awaited, on each call to the GitHub stand-in.
+static HOOK: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
+
+/// A GitHub API stand-in that answers `code` and records each call's path,
+/// Authorization header and body.
+async fn github_api(code: u16) -> (String, Seen) {
+    let seen: Seen = Arc::default();
+    let s = seen.clone();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let router = axum::Router::new().fallback(
+        move |uri: axum::http::Uri, headers: axum::http::HeaderMap, body: String| {
+            let s = s.clone();
+            async move {
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let json = serde_json::from_str(&body).unwrap_or_default();
+                s.lock().unwrap().push((uri.path().to_string(), auth, json));
+                let hook = HOOK.lock().unwrap().as_ref().map(|h| h());
+                if let Some(h) = hook {
+                    h.await.unwrap();
+                }
+                axum::http::StatusCode::from_u16(code).unwrap()
+            }
+        },
+    );
+    tokio::spawn(async move { axum::serve(l, router).await });
+    (base, seen)
+}
+
+/// "blog" built from a GitHub repo, the API at `api`, and `token` saved.
+async fn github_world(api: &str, token: Option<&str>) -> (World, FakeBuilder) {
+    let (w, builder) = git_world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.git_url = Set(Some("git@github.com:acme/blog.git".into()));
+    })
+    .await;
+    let mut s = w
+        .ctx
+        .shared_store
+        .get::<roolify::settings::Settings>()
+        .unwrap();
+    s.github_api = api.into();
+    s.panel_domain = Some("panel.example.com".into());
+    w.ctx.shared_store.insert(s);
+    if let Some(t) = token {
+        let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+        roolify::github::save_token(&w.ctx.db, &key, t)
+            .await
+            .unwrap();
+    }
+    (w, builder)
+}
+
+fn states(seen: &Seen) -> Vec<String> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .map(|(_, _, b)| b["state"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_github_deploy_reports_pending_then_success_on_its_commit() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(states(&seen), ["pending", "success"]);
+    let path = format!("/repos/acme/blog/statuses/{}", fake_builder::SHA);
+    for (p, auth, body) in seen.lock().unwrap().iter() {
+        assert_eq!((p.as_str(), auth.as_str()), (path.as_str(), "Bearer ghp_x"));
+        assert_eq!(
+            body["target_url"],
+            format!("https://panel.example.com/deployments/{}", d.id)
+        );
+        assert_eq!(body["context"], "roolify/blog");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_github_deploy_reports_failure() {
+    let (api, seen) = github_api(201).await;
+    let (w, builder) = github_world(&api, Some("ghp_x")).await;
+    builder.fail_build("npm ERR! missing script: build");
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(states(&seen), ["pending", "failure"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn without_a_token_no_status_is_sent() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, None).await;
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_refused_status_call_is_logged_and_never_fails_the_deploy() {
+    let (api, seen) = github_api(500).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(states(&seen), ["pending", "success"]);
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("could not post the GitHub commit status")),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_takes_its_fields_else_its_own_advanced_limits() {
+    let w = world(healthy_port().await).await;
+    let job = sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    set_component(&w.ctx, job.id, |a| {
+        a.advanced = Set(Some("mem_limit: 1g\ncpus: 2".into()));
+        a.cpu_limit = Set(Some("0.25".into()));
+    })
+    .await;
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    let adv = w.engine.jobs().remove(0).advanced;
+    assert_eq!(
+        (adv.nano_cpus, adv.mem_limit),
+        (Some(250_000_000), Some(1 << 30))
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_status_is_never_left_pending_when_the_run_errors() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    // Once the commit is marked pending, every write to deployments fails,
+    // as with a full disk: the run ends in an error, not a recorded failure.
+    let db = w.ctx.db.clone();
+    let blocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let b = blocked.clone();
+    *HOOK.lock().unwrap() = Some(Box::new(move || {
+        if !b.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let db = db.clone();
+            tokio::spawn(async move {
+                use sea_orm::ConnectionTrait;
+                db.execute_unprepared(
+                    "CREATE TRIGGER no_writes BEFORE UPDATE ON deployments \
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+                )
+                .await
+                .unwrap();
+            })
+        } else {
+            tokio::spawn(async {})
+        }
+    }));
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let ran = deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id).await;
+    *HOOK.lock().unwrap() = None;
+    {
+        use sea_orm::ConnectionTrait;
+        w.ctx
+            .db
+            .execute_unprepared("DROP TRIGGER IF EXISTS no_writes")
+            .await
+            .unwrap();
+    }
+    assert!(ran.is_err());
+    assert_eq!(states(&seen), ["pending", "failure"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_that_errors_keeps_the_success_of_a_component_that_switched() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    // "web2" swaps after blog and fails its check; recording that failure
+    // errors, as with a full disk.
+    let web2 = own(&w, "web2", "public", "").await;
+    set_component(&w.ctx, web2.id, |a| {
+        a.git_url = Set(Some("git@github.com:acme/web2.git".into()));
+        a.git_branch = Set(Some("main".into()));
+        a.port = Set(i64::from(dead_port()));
+    })
+    .await;
+    {
+        use sea_orm::ConnectionTrait;
+        w.ctx
+            .db
+            .execute_unprepared(
+                "CREATE TRIGGER no_failures BEFORE UPDATE ON deployments \
+                 WHEN NEW.status = 'failed' BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .await
+            .unwrap();
+    }
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let (gid, _) = deploy::enqueue_group(&w.ctx, group).await.unwrap();
+    let ran = deploy::run_group(&Deps::from_ctx(&w.ctx).unwrap(), gid).await;
+    {
+        use sea_orm::ConnectionTrait;
+        w.ctx
+            .db
+            .execute_unprepared("DROP TRIGGER IF EXISTS no_failures")
+            .await
+            .unwrap();
+    }
+    assert!(ran.is_err());
+    let by = |ctx: &str| -> Vec<String> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, b)| b["context"] == ctx)
+            .map(|(_, _, b)| b["state"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(by("roolify/blog"), ["pending", "success"]);
+    assert_eq!(by("roolify/blog-web2"), ["pending", "failure"]);
+}

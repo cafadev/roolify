@@ -29,6 +29,8 @@ pub struct Settings {
     pub proc_root: PathBuf,
     /// GitHub's "latest release" JSON for self-update.
     pub release_api: String,
+    /// GitHub's API root, for commit statuses.
+    pub github_api: String,
 }
 
 /// Env-templated config yields `""` for an unset variable: treat it as none.
@@ -58,6 +60,7 @@ impl Default for Settings {
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             proc_root: PathBuf::from("/proc"),
             release_api: "https://api.github.com/repos/cafadev/roolify/releases/latest".into(),
+            github_api: "https://api.github.com".into(),
         }
     }
 }

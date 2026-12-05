@@ -502,3 +502,55 @@ async fn settings_edits_a_component_file() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(page.contains("name=\"cpu_limit\"") && page.contains("name=\"mem_limit\""));
+        assert!(page.contains("Wins over cpus and mem_limit in Advanced"));
+
+        let mut bad = BLOG.to_vec();
+        bad.extend([("cpu_limit", "half"), ("mem_limit", "lots")]);
+        let res = server
+            .post("/apps/blog/settings")
+            .form(&form(&t, &bad))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        let text = res.text();
+        assert!(text.contains("CPU is a number of cores"), "{text}");
+        assert!(text.contains("Memory is a size"), "{text}");
+        for huge in ["inf", "1e300g"] {
+            let mut bad = BLOG.to_vec();
+            bad.push(("mem_limit", huge));
+            let res = server
+                .post("/apps/blog/settings")
+                .form(&form(&t, &bad))
+                .await;
+            assert_eq!(res.status_code(), 422, "{huge} was accepted");
+        }
+
+        let mut fields = BLOG.to_vec();
+        fields.extend([("cpu_limit", "0.5"), ("mem_limit", "512m")]);
+        server
+            .post("/apps/blog/settings")
+            .form(&form(&t, &fields))
+            .await
+            .assert_status_see_other();
+        let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
+        assert_eq!(
+            (app.cpu_limit.as_deref(), app.mem_limit.as_deref()),
+            (Some("0.5"), Some("512m"))
+        );
+        let page = server.get("/apps/blog/settings").await.text();
+        assert!(page.contains("value=\"512m\""));
+    })
+    .await;
+}

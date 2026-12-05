@@ -27,7 +27,7 @@
   </form>
   {% endif %}
   {% if status and status.latest %}
-  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% else %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
+  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% elif status.latest.status != "skipped" %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
     <span class="k">Last deploy</span>
     <span class="v">#{{ status.latest.id }}</span>
     <span class="status status-{{ status.latest.status }}">{{ status.latest.status }}</span>

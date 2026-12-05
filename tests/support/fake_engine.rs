@@ -27,6 +27,8 @@ struct State {
     pruned: Vec<String>,
     job_exit: i64,
     job_hang: bool,
+    /// Every job's spec, in order.
+    jobs: Vec<ContainerSpec>,
     restarts: BTreeMap<String, i64>,
     /// Health statuses to report, in order; the last one sticks.
     health: BTreeMap<String, Vec<String>>,
@@ -39,6 +41,10 @@ impl FakeEngine {
     /// Every job exits with `code`.
     pub fn job_exit(&self, code: i64) {
         self.0.lock().unwrap().job_exit = code;
+    }
+    /// The spec of every job run so far.
+    pub fn jobs(&self) -> Vec<ContainerSpec> {
+        self.0.lock().unwrap().jobs.clone()
     }
     /// Every job runs past its timeout.
     pub fn job_hang(&self) {
@@ -238,6 +244,7 @@ impl Engine for FakeEngine {
         on_line: &(dyn Fn(String) + Send + Sync),
     ) -> Result<i64> {
         self.record(format!("run_job {} {}", spec.name, spec.image));
+        self.0.lock().unwrap().jobs.push(spec.clone());
         let (code, hang) = {
             let s = self.0.lock().unwrap();
             (s.job_exit, s.job_hang)

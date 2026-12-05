@@ -153,6 +153,9 @@ fn options_are_kept() {
 #[test]
 fn sizes_parse() {
     assert_eq!(advanced::sizes("1gb"), Some(1_073_741_824));
+    assert_eq!(advanced::sizes("inf"), None);
+    assert_eq!(advanced::sizes("1e300g"), None);
+    assert_eq!(advanced::sizes("nan"), None);
     assert_eq!(advanced::sizes("256m"), Some(268_435_456));
     assert_eq!(advanced::sizes("1G"), Some(1_073_741_824));
     assert_eq!(advanced::sizes("512000"), Some(512_000));

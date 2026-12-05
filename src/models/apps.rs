@@ -187,6 +187,13 @@ pub struct AppForm {
     /// Compose-syntax settings; see `crate::advanced`.
     #[serde(default)]
     pub advanced: String,
+    /// Globs, one per line; see `crate::watch`.
+    #[serde(default)]
+    pub watch_paths: String,
+    #[serde(default)]
+    pub cpu_limit: String,
+    #[serde(default)]
+    pub mem_limit: String,
 }
 
 /// Field name to message, shown next to each field.
@@ -238,6 +245,9 @@ impl Model {
             one_at_a_time: self.one_at_a_time.then(|| "on".into()),
             grace_secs: self.grace_secs.to_string(),
             advanced: self.advanced.clone().unwrap_or_default(),
+            watch_paths: self.watch_paths.clone().unwrap_or_default(),
+            cpu_limit: self.cpu_limit.clone().unwrap_or_default(),
+            mem_limit: self.mem_limit.clone().unwrap_or_default(),
         }
     }
 }
@@ -321,6 +331,29 @@ impl AppForm {
                 errors.insert("grace_secs", "Grace period is 0 to 3600 seconds.".into());
             }
         }
+        let cpu = opt(&self.cpu_limit);
+        if cpu
+            .as_deref()
+            .is_some_and(|c| crate::advanced::nano_cpus(c).is_none())
+        {
+            errors.insert(
+                "cpu_limit",
+                "CPU is a number of cores, such as 0.5 or 2.".into(),
+            );
+        }
+        row.cpu_limit = Set(cpu);
+        // Docker refuses less than 6 MB.
+        let mem = opt(&self.mem_limit);
+        if mem
+            .as_deref()
+            .is_some_and(|m| crate::advanced::sizes(m).is_none_or(|b| b < 6 << 20))
+        {
+            errors.insert(
+                "mem_limit",
+                "Memory is a size of at least 6m, such as 512m or 1g.".into(),
+            );
+        }
+        row.mem_limit = Set(mem);
         if !self.is_reuse() {
             row.image_from = Set(None);
             return;
@@ -387,6 +420,12 @@ impl AppForm {
             if let Err(e) = validate_branch(&branch) {
                 errors.insert("git_branch", e.to_string());
             }
+            let watch = opt(&self.watch_paths.replace("\r\n", "\n"))
+                .map(|w| crate::watch::lines(&w).collect::<Vec<_>>().join("\n"));
+            if let Some(Err(e)) = watch.as_deref().map(crate::watch::parse) {
+                errors.insert("watch_paths", e);
+            }
+            row.watch_paths = Set(watch);
             row.image = Set(String::new());
             row.git_url = Set(Some(url.to_string()));
             row.git_branch = Set(Some(branch));
