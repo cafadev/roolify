@@ -58,6 +58,16 @@ pub struct Tty {
     pub input: std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
 }
 
+/// Whether a container with this network mode lives in the host's or
+/// another container's network namespace, or in none: it cannot join
+/// another network.
+#[must_use]
+pub fn shares_namespace(mode: &str) -> bool {
+    matches!(mode, "host" | "none")
+        || mode.starts_with("container:")
+        || mode.starts_with("service:")
+}
+
 #[async_trait]
 pub trait Engine: Send + Sync {
     async fn ensure_network(&self, name: &str) -> Result<()>;
@@ -76,8 +86,10 @@ pub trait Engine: Send + Sync {
     /// Delete a network no container uses. A missing network is fine.
     async fn remove_network(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
-    /// Every container of Compose project `project`, with its service name,
-    /// read from Compose's own labels.
+    /// Every container of Compose project `project` that can join another
+    /// network, with its service name, read from Compose's own labels.
+    /// Containers in the host's or another container's network namespace
+    /// are left out: Docker refuses to connect them.
     async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>>;
     /// Every name a container on `network` answers to (its name, aliases
     /// and DNS names), with the App slug its `roolify.app` label names.
@@ -347,6 +359,12 @@ impl Engine for DockerEngine {
             .await
             .map_err(message)?
             .into_iter()
+            .filter(|c| {
+                !c.host_config
+                    .as_ref()
+                    .and_then(|h| h.network_mode.as_deref())
+                    .is_some_and(shares_namespace)
+            })
             .filter_map(|c| {
                 let name = c.names?.into_iter().next()?;
                 let service = c.labels?.remove("com.docker.compose.service")?;

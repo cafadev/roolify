@@ -70,6 +70,14 @@ fn named_volumes(doc: &serde_yaml_ng::Value) -> std::collections::BTreeSet<Strin
 
 #[async_trait]
 pub trait Compose: Send + Sync {
+    /// Create the project's containers without starting them, so the
+    /// deploy can join them to Roolify's network before they boot.
+    async fn create(
+        &self,
+        project: &str,
+        dir: &Path,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()>;
     /// `docker compose up -d` for the project in `dir`.
     async fn up(
         &self,
@@ -166,6 +174,21 @@ async fn compose(
 
 #[async_trait]
 impl Compose for CliCompose {
+    async fn create(
+        &self,
+        project: &str,
+        dir: &Path,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()> {
+        compose(
+            project,
+            dir,
+            &["up", "--no-start", "--remove-orphans", "--pull", "missing"],
+            on_line,
+        )
+        .await
+    }
+
     async fn up(
         &self,
         project: &str,

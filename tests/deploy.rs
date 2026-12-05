@@ -930,7 +930,7 @@ const COMPOSE: &str =
 #[serial]
 async fn a_compose_app_runs_up_and_routes_to_its_service() {
     let w = world(healthy_port().await).await;
-    let compose = support::fake_compose::FakeCompose::default();
+    let compose = support::fake_compose::FakeCompose::with_engine(w.engine.clone());
     w.ctx
         .shared_store
         .insert::<Arc<dyn roolify::compose::Compose>>(Arc::new(compose.clone()));
@@ -950,6 +950,20 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
             .insert("com.docker.compose.project".into(), "roolify-blog".into());
         c.labels
             .insert("com.docker.compose.service".into(), svc.into());
+        w.engine.add(c);
+    }
+    // A container in another's network namespace cannot join a network.
+    for (name, mode) in [
+        ("roolify-blog-vpn-1", "container:abc123"),
+        ("roolify-blog-exporter-1", "host"),
+        ("roolify-blog-off-1", "none"),
+    ] {
+        let mut c = spec(name);
+        c.network = mode.into();
+        c.labels
+            .insert("com.docker.compose.project".into(), "roolify-blog".into());
+        c.labels
+            .insert("com.docker.compose.service".into(), name.into());
         w.engine.add(c);
     }
     // Another project's container is never touched.
@@ -977,13 +991,25 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     assert!(calls[0].contains("nginx:alpine"));
     assert!(!calls[0].contains("aliases"), "{calls:?}");
     // Every service's containers join the shared network under
-    // `<slug>-<service>` only, never the bare service name.
-    let mut joined: Vec<String> = w
-        .engine
-        .calls()
-        .into_iter()
+    // `<slug>-<service>` only, never the bare service name, between
+    // creating them and starting them.
+    let calls = w.engine.calls();
+    let at = |p: &str| calls.iter().position(|c| c.starts_with(p));
+    let mut joined: Vec<String> = calls
+        .iter()
         .filter(|c| c.starts_with("connect "))
+        .cloned()
         .collect();
+    let (created, first, last, up) = (
+        at("compose create roolify-blog").expect("compose create"),
+        at("connect ").expect("connect"),
+        calls
+            .iter()
+            .rposition(|c| c.starts_with("connect "))
+            .unwrap(),
+        at("compose up roolify-blog").expect("compose up"),
+    );
+    assert!(created < first && last < up, "{calls:?}");
     joined.sort();
     assert_eq!(
         joined,

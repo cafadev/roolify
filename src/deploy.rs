@@ -1546,17 +1546,24 @@ async fn compose_steps(
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();
     streamed(deps, id, |on| {
-        let (project, dir) = (project.clone(), dir.clone());
-        async move { compose.up(&project, &dir, &*on).await }
+        let (project, dir, compose) = (project.clone(), dir.clone(), compose.clone());
+        async move { compose.create(&project, &dir, &*on).await }
     })
     .await?;
     // Joined here rather than in the override, where Compose would add the
     // bare service name as an alias: two Apps' `web` would answer as one.
+    // Before the start, so a service reaches other Apps as it boots; Compose
+    // recreates for a missing network it expects, never for an extra one.
     for (container, service) in deps.engine.compose_containers(&project).await? {
         deps.engine
             .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)])
             .await?;
     }
+    streamed(deps, id, |on| {
+        let (project, dir) = (project.clone(), dir.clone());
+        async move { compose.up(&project, &dir, &*on).await }
+    })
+    .await?;
 
     *at = Step::Health;
     step(deps, id, Step::Health, "health").await?;

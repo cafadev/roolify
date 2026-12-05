@@ -101,6 +101,10 @@ Set these variables to skip the questions or change the source:
 - **Docker Compose.** Deploy your own compose file; every service joins the
   `roolify` network as `<app>-<service>` only, never by its bare service
   name, so two Apps with a `web` service never answer for each other.
+  Every service, databases included, is reachable from other Apps by that
+  name, so a component name that would clash with it is refused. Services
+  in another's network namespace (`network_mode: host`, `service:x`) stay
+  off the network.
   Inside the App, services reach each other by their bare names on the
   App's own network.
 - **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
