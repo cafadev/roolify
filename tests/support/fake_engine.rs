@@ -27,6 +27,8 @@ struct State {
     pruned: Vec<String>,
     job_exit: i64,
     job_hang: bool,
+    /// Every one-shot container run, in order.
+    jobs: Vec<ContainerSpec>,
     restarts: BTreeMap<String, i64>,
     /// Health statuses to report, in order; the last one sticks.
     health: BTreeMap<String, Vec<String>>,
@@ -88,6 +90,10 @@ impl FakeEngine {
     }
     pub fn container(&self, name: &str) -> Option<ContainerSpec> {
         self.0.lock().unwrap().containers.get(name).cloned()
+    }
+    /// The specs of the one-shot containers run so far.
+    pub fn jobs(&self) -> Vec<ContainerSpec> {
+        self.0.lock().unwrap().jobs.clone()
     }
     pub fn names(&self) -> Vec<String> {
         self.0.lock().unwrap().containers.keys().cloned().collect()
@@ -239,7 +245,8 @@ impl Engine for FakeEngine {
     ) -> Result<i64> {
         self.record(format!("run_job {} {}", spec.name, spec.image));
         let (code, hang) = {
-            let s = self.0.lock().unwrap();
+            let mut s = self.0.lock().unwrap();
+            s.jobs.push(spec.clone());
             (s.job_exit, s.job_hang)
         };
         if hang {

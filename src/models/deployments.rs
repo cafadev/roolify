@@ -35,6 +35,8 @@ pub enum Status {
     Running,
     Succeeded,
     Failed,
+    /// A job run not started because the job's previous run was still going.
+    Skipped,
 }
 
 /// The step a deployment is on, or failed at. Stored as lower-case text.
@@ -60,19 +62,26 @@ impl Status {
             Self::Running => "running",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
+            Self::Skipped => "skipped",
         }
     }
 
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::Queued, Self::Running, Self::Succeeded, Self::Failed]
-            .into_iter()
-            .find(|v| v.as_str() == s)
+        [
+            Self::Queued,
+            Self::Running,
+            Self::Succeeded,
+            Self::Failed,
+            Self::Skipped,
+        ]
+        .into_iter()
+        .find(|v| v.as_str() == s)
     }
 
     #[must_use]
     pub const fn is_finished(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed)
+        matches!(self, Self::Succeeded | Self::Failed | Self::Skipped)
     }
 }
 
@@ -103,6 +112,8 @@ impl Step {
             ],
             "rollback" | "dependent" => &[Self::Start, Self::Health, Self::Switch, Self::Cleanup],
             "compose" => &[Self::Start, Self::Health, Self::Switch],
+            // A job run on its own, by its schedule or from the panel.
+            "schedule" | "manual" => &[Self::Job],
             _ => &[
                 Self::Pull,
                 Self::Start,

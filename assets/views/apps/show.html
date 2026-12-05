@@ -34,6 +34,16 @@
     <span class="foot">{{ status.latest.at }} UTC</span>
   </a>
   {% endif %}
+  {% if job %}
+  <div class="mtile mtile--wide">
+    <span class="k">Schedule</span>
+    {% if job.words %}<span class="v">{{ job.words }}</span>
+    <span class="foot"><code>{{ job.schedule }}</code>{% if job.next %} · Next run {{ job.next }} UTC{% endif %}</span>
+    {% else %}<span class="v">No schedule</span>
+    <span class="foot">Runs only when {{ job.source | default(value="its source") }} deploys.</span>{% endif %}
+  </div>
+  {% endif %}
   {% set gauges_of = "Usage" %}{% set gauges_when = "the app starts" %}{% include "metrics/_gauges.html" %}
 </div>
+{% if job %}<h2 class="label">Last 50 runs</h2>{% set deployments = job.runs %}{% include "apps/_history.html" %}{% endif %}
 {% endblock body %}

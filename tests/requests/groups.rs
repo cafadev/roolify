@@ -533,3 +533,146 @@ async fn app_variables_holding_the_address_follow_a_new_domain() {
     })
     .await;
 }
+
+/// shop's job `nightly`, with shop serving deployment `img:1`.
+async fn nightly(ctx: &AppContext) -> (apps::Model, apps::Model) {
+    let shop = shop(ctx).await;
+    let live = deployments::ActiveModel {
+        app_id: Set(shop.id),
+        status: Set("succeeded".into()),
+        image: Set("img:1".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut s = shop.clone().into_active_model();
+    s.current_deployment_id = Set(Some(live.id));
+    let shop = s.update(&ctx.db).await.unwrap();
+    let job = runs_shop(ctx, &shop, "nightly").await;
+    let mut j = job.into_active_model();
+    j.role = Set("job".into());
+    (shop, j.update(&ctx.db).await.unwrap())
+}
+
+async fn save_schedule(
+    server: &axum_test::TestServer,
+    t: &str,
+    shop: &apps::Model,
+    schedule: &str,
+) -> axum_test::TestResponse {
+    let src = shop.id.to_string();
+    server
+        .post("/apps/shop-nightly/settings")
+        .form(&[
+            ("authenticity_token", t),
+            ("name", "nightly"),
+            ("role", "job"),
+            ("image_from", src.as_str()),
+            ("grace_secs", "30"),
+            ("schedule", schedule),
+        ])
+        .await
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_runs_on_a_schedule_set_in_its_settings() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let (shop, job) = nightly(&ctx).await;
+        let settings = server.get("/apps/shop-nightly/settings").await.text();
+        assert!(settings.contains("name=\"schedule\""));
+
+        save_schedule(&server, &t, &shop, "0 2 * * *")
+            .await
+            .assert_status_see_other();
+        let saved = apps::Entity::find_by_id(job.id).one(&ctx.db).await.unwrap();
+        assert_eq!(saved.unwrap().schedule.as_deref(), Some("0 2 * * *"));
+
+        let page = server.get("/apps/shop-nightly").await.text();
+        assert!(page.contains("At 02:00 (UTC)"), "{page}");
+        let next = roolify::schedule::next_after("0 2 * * *", chrono::Utc::now())
+            .unwrap()
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        assert!(page.contains(&next), "{next} missing");
+        assert!(page.contains("/apps/shop-nightly/run"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_invalid_schedule_is_refused_and_nothing_is_saved() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let (shop, job) = nightly(&ctx).await;
+        save_schedule(&server, &t, &shop, "0 2 * * *")
+            .await
+            .assert_status_see_other();
+        let res = save_schedule(&server, &t, &shop, "61 * * * *").await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Not a valid schedule"));
+        let kept = apps::Entity::find_by_id(job.id).one(&ctx.db).await.unwrap();
+        assert_eq!(kept.unwrap().schedule.as_deref(), Some("0 2 * * *"));
+
+        // Emptied, the job runs only during a deploy again.
+        save_schedule(&server, &t, &shop, " ")
+            .await
+            .assert_status_see_other();
+        let cleared = apps::Entity::find_by_id(job.id).one(&ctx.db).await.unwrap();
+        assert_eq!(cleared.unwrap().schedule, None);
+        let page = server.get("/apps/shop-nightly").await.text();
+        assert!(page.contains("Runs only when shop deploys."), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_runs_now_from_the_panel_and_lists_its_last_50_runs() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let (_, job) = nightly(&ctx).await;
+        let mut ids = Vec::new();
+        for _ in 0..51 {
+            let d = deployments::ActiveModel {
+                app_id: Set(job.id),
+                status: Set("failed".into()),
+                image: Set("img:1".into()),
+                source: Set("schedule".into()),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            ids.push(d.id);
+        }
+        let page = server.get("/apps/shop-nightly").await.text();
+        assert!(page.contains(&format!("href=\"/deployments/{}\"", ids[50])));
+        assert!(page.contains(&format!("href=\"/deployments/{}\"", ids[1])));
+        assert!(!page.contains(&format!("href=\"/deployments/{}\"", ids[0])));
+        // A job run is not a version to roll back to.
+        assert!(!page.contains("Roll back"));
+
+        let res = server
+            .post("/apps/shop-nightly/run")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        res.assert_status_see_other();
+        let run = deployments::Entity::find()
+            .filter(deployments::Column::AppId.eq(job.id))
+            .filter(deployments::Column::Source.eq("manual"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("a run from the panel");
+        assert_eq!(res.header("location"), format!("/deployments/{}", run.id));
+        assert_eq!(run.image, "img:1");
+    })
+    .await;
+}

@@ -50,6 +50,8 @@ pub struct Model {
     /// Compose-syntax settings, checked by `advanced::parse` on save.
     #[sea_orm(column_type = "Text", nullable)]
     pub advanced: Option<String>,
+    /// A job's five-field cron expression, read in UTC.
+    pub schedule: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

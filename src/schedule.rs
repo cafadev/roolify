@@ -1,0 +1,126 @@
+//! Job schedules: five-field cron expressions read in UTC, and the
+//! scheduler that starts each job in its minute. Runs start outside the
+//! deploy queue, so a build in progress never delays them.
+
+use chrono::{DateTime, Timelike, Utc};
+use croner::{
+    parser::{CronParser, Seconds, Year},
+    Cron,
+};
+use loco_rs::{app::AppContext, Result};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+use crate::{
+    deploy::{self, Deps},
+    models::{_entities::apps, apps::Role, FieldError},
+};
+
+/// What the Schedule field says when it cannot read an expression.
+pub const INVALID: &str =
+    "Not a valid schedule. Use five fields in UTC: minute hour day month weekday.";
+
+/// Read a five-field cron expression: minute, hour, day of month, month,
+/// day of week.
+///
+/// # Errors
+/// [`INVALID`] for anything else.
+pub fn parse(expr: &str) -> Result<Cron, FieldError> {
+    CronParser::builder()
+        .seconds(Seconds::Disallowed)
+        .year(Year::Disallowed)
+        .build()
+        .parse(expr.trim())
+        .map_err(|_| FieldError(INVALID))
+}
+
+/// The schedule in words, as in "At 02:00 (UTC)".
+#[must_use]
+pub fn describe(expr: &str) -> Option<String> {
+    parse(expr)
+        .ok()
+        .map(|c| format!("{} (UTC)", c.describe().trim_end_matches('.')))
+}
+
+/// The first time the schedule matches after `now`.
+#[must_use]
+pub fn next_after(expr: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    parse(expr).ok()?.find_next_occurrence(&now, false).ok()
+}
+
+/// Whether the schedule matches the minute `now` falls in.
+#[must_use]
+pub fn due_at(expr: &str, now: DateTime<Utc>) -> bool {
+    let Some(minute) = now.with_second(0).and_then(|t| t.with_nanosecond(0)) else {
+        return false;
+    };
+    parse(expr)
+        .ok()
+        .is_some_and(|c| c.is_time_matching(&minute).unwrap_or(false))
+}
+
+/// Record a run of every job due in `now`'s minute and return the runs to
+/// start. A job whose previous run is still going gets a skipped run.
+/// Only the current minute counts: times missed while the panel was down
+/// are not replayed.
+///
+/// # Errors
+/// Database failure.
+pub async fn tick(deps: &Deps, now: DateTime<Utc>) -> Result<Vec<i64>> {
+    let jobs = apps::Entity::find()
+        .filter(apps::Column::Role.eq(Role::Job.as_str()))
+        .filter(apps::Column::Schedule.is_not_null())
+        .all(&deps.db)
+        .await?;
+    let mut ids = Vec::new();
+    for job in jobs
+        .iter()
+        .filter(|j| j.schedule.as_deref().is_some_and(|s| due_at(s, now)))
+    {
+        match deploy::record_run(&deps.db, job.id, "schedule").await {
+            Ok(Some(id)) => ids.push(id),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(job = job.slug, error = %e, "scheduled run did not start"),
+        }
+    }
+    Ok(ids)
+}
+
+/// Run a recorded run in the background: a long run never holds up the
+/// next one, nor a deploy.
+pub fn start(deps: Deps, id: i64) {
+    tokio::spawn(async move {
+        if let Err(e) = deploy::run(&deps, id).await {
+            tracing::error!(run = id, error = %e, "job run crashed");
+            let _ = deploy::mark_failed(&deps.db, id, &e.to_string()).await;
+        }
+    });
+}
+
+/// Every minute, start the jobs that are due.
+pub fn spawn_scheduler(ctx: AppContext) {
+    tokio::spawn(async move {
+        let mut last = None;
+        loop {
+            let wait = 60 - u64::from(Utc::now().second());
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let now = Utc::now();
+            // A minute is ticked once, even if the sleep wakes twice in it.
+            let minute = now.timestamp().div_euclid(60);
+            if last == Some(minute) {
+                continue;
+            }
+            last = Some(minute);
+            let deps = match Deps::from_ctx(&ctx) {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::warn!(error = %e, "scheduler cannot run jobs");
+                    continue;
+                }
+            };
+            match tick(&deps, now).await {
+                Ok(ids) => ids.into_iter().for_each(|id| start(deps.clone(), id)),
+                Err(e) => tracing::warn!(error = %e, "scheduler tick failed"),
+            }
+        }
+    });
+}

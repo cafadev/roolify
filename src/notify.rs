@@ -1,6 +1,7 @@
-//! Tell the admin about deploys, alerts and failed backups through email,
-//! a webhook, Discord, Telegram or Slack. Delivery never fails the caller:
-//! each channel gets 10 s, and an error is stored on the channel.
+//! Tell the admin about deploys, alerts, failed backups and failed job runs
+//! through email, a webhook, Discord, Telegram or Slack. Delivery never
+//! fails the caller: each channel gets 10 s, and an error is stored on the
+//! channel.
 
 use std::time::Duration;
 
@@ -81,6 +82,8 @@ pub enum Event {
     AlertOpened,
     AlertResolved,
     BackupFailed,
+    /// A job run on its own (scheduled or started from the panel) failed.
+    JobFailed,
     Test,
 }
 
@@ -93,6 +96,7 @@ impl Event {
             Self::AlertOpened => "alert.opened",
             Self::AlertResolved => "alert.resolved",
             Self::BackupFailed => "backup.failed",
+            Self::JobFailed => "job.failed",
             Self::Test => "test",
         }
     }

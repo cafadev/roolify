@@ -1387,3 +1387,179 @@ async fn a_value_with_quotes_keeps_the_command_whole() {
         ])
     );
 }
+
+/// blog's job `migrate`, on `schedule`.
+async fn scheduled_job(w: &World, schedule: Option<&str>) -> apps::Model {
+    let job = sibling(w, "migrate", "job", Some(w.app_id)).await;
+    set_component(&w.ctx, job.id, |a| {
+        a.schedule = Set(schedule.map(Into::into));
+    })
+    .await;
+    app(&w.ctx, job.id).await
+}
+
+fn at(s: &str) -> chrono::DateTime<chrono::Utc> {
+    s.parse().unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_due_job_runs_alone_with_its_sources_live_image_and_the_apps_variables() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    app_var(&w, "DB", "postgres://db").await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:07Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    deploy::run(&deps, ids[0]).await.unwrap();
+
+    let d = deployment(&w.ctx, ids[0]).await;
+    assert_eq!(
+        (
+            d.app_id,
+            d.status.as_str(),
+            d.source.as_str(),
+            d.image.as_str()
+        ),
+        (job.id, "succeeded", "schedule", "img:1"),
+        "{:?}",
+        d.error
+    );
+    assert!(d.finished_at.is_some());
+    let name = format!("roolify-blog-migrate-job-{}", d.id);
+    assert!(w.engine.calls().contains(&format!("run_job {name} img:1")));
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(lines.contains(&format!("job {name} ran")), "{lines:?}");
+    let spec = w.engine.jobs().pop().unwrap();
+    assert!(
+        spec.env.contains(&("DB".into(), "postgres://db".into())),
+        "{:?}",
+        spec.env
+    );
+    // The job ran on its own: blog was not deployed again.
+    assert_eq!(deployments_of(&w.ctx, w.app_id).await.len(), 1);
+    assert_eq!(app(&w.ctx, job.id).await.current_deployment_id, None);
+}
+
+#[tokio::test]
+#[serial]
+async fn missed_times_are_not_replayed_and_an_empty_schedule_never_runs() {
+    let w = world(healthy_port().await).await;
+    scheduled_job(&w, Some("0 2 * * *")).await;
+    let other = sibling(&w, "seed", "job", Some(w.app_id)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    for now in [
+        "2026-12-05T02:01:00Z",
+        "2026-12-05T01:59:59Z",
+        "2026-12-05T14:00:00Z",
+    ] {
+        let ids = roolify::schedule::tick(&deps, at(now)).await.unwrap();
+        assert!(ids.is_empty(), "{now}");
+    }
+    assert!(deployments_of(&w.ctx, other.id).await.is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_is_skipped_and_recorded_while_the_previous_one_is_going() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("* * * * *")).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let first = deploy::record_run(&w.ctx.db, job.id, "schedule")
+        .await
+        .unwrap()
+        .expect("the first run starts");
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs.len(), 2);
+    let skipped = runs.iter().find(|r| r.id != first).unwrap();
+    assert_eq!(skipped.status, "skipped");
+    assert!(skipped.finished_at.is_some());
+    assert!(
+        skipped
+            .error
+            .as_deref()
+            .unwrap()
+            .contains(&format!("run #{first} was still going")),
+        "{:?}",
+        skipped.error
+    );
+    // Once the first run ends, the next time runs.
+    deploy::run(&deps, first).await.unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:01:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_run_reaches_the_channels() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, None).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, true)
+        .await
+        .unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+
+    // A run that works says nothing.
+    let id = deploy::record_run(&w.ctx.db, job.id, "manual")
+        .await
+        .unwrap()
+        .unwrap();
+    deploy::run(&deps, id).await.unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(fake.sent().is_empty());
+
+    w.engine.job_exit(3);
+    let id = deploy::record_run(&w.ctx.db, job.id, "manual")
+        .await
+        .unwrap()
+        .unwrap();
+    deploy::run(&deps, id).await.unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert!(d.error.unwrap().contains("job migrate exited 3"));
+    assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_cut_short_by_a_restart_fails_and_is_not_run_again() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    let id = deploy::record_run(&w.ctx.db, job.id, "schedule")
+        .await
+        .unwrap()
+        .unwrap();
+    let requeued = deploy::recover(&w.ctx).await.unwrap();
+    assert!(!requeued.contains(&id));
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.error.as_deref(), Some("the panel stopped during the run"));
+    // The schedule itself is in the database: the next time still runs.
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-06T02:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+}

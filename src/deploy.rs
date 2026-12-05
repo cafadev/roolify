@@ -392,6 +392,22 @@ pub async fn queue(ctx: &AppContext, id: i64) -> Result<i64> {
 /// Database or queue failure.
 pub async fn recover(ctx: &AppContext) -> Result<Vec<i64>> {
     let open = [Status::Queued.as_str(), Status::Running.as_str()];
+    // A job run is never run again: it may have done half its work. The
+    // job's next scheduled time runs as usual.
+    deployments::Entity::update_many()
+        .col_expr(deployments::Column::Status, Status::Failed.as_str().into())
+        .col_expr(
+            deployments::Column::Error,
+            Some("the panel stopped during the run".to_string()).into(),
+        )
+        .col_expr(
+            deployments::Column::FinishedAt,
+            Some(chrono::Utc::now()).into(),
+        )
+        .filter(deployments::Column::Source.is_in(RUN_SOURCES))
+        .filter(deployments::Column::Status.is_in(open))
+        .exec(&ctx.db)
+        .await?;
     // An App deploy picks up its own unfinished component rows.
     for gd in group_deployments::Entity::find()
         .filter(group_deployments::Column::Status.is_in(open))
@@ -469,12 +485,110 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
         .one(&deps.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if app.role() == Role::Job {
+        return run_alone(deps, d, app).await;
+    }
     let run = plan_component(deps, d, app).await?;
     execute(deps, run, true).await.map(|_| ())
 }
 
 /// How long a job may run before it is killed and the deploy fails.
 pub const JOB_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Where a run of a job on its own comes from: its schedule, or the panel.
+pub const RUN_SOURCES: [&str; 2] = ["schedule", "manual"];
+
+/// Record a run of job `job_id`, from `source`, with the image its source
+/// component serves now. While an earlier run of the job is still going,
+/// the run is recorded as skipped and `None` comes back.
+///
+/// # Errors
+/// Not a job, its source not deployed yet, or a database failure.
+pub async fn record_run(db: &DatabaseConnection, job_id: i64, source: &str) -> Result<Option<i64>> {
+    let job = apps::Entity::find_by_id(job_id)
+        .one(db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let src = job
+        .image_from
+        .filter(|_| job.role() == Role::Job)
+        .ok_or_else(|| Error::BadRequest(format!("{} is not a job.", job.slug)))?;
+    let from = apps::Entity::find_by_id(src)
+        .one(db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let live = match from.current_deployment_id {
+        Some(id) => deployments::Entity::find_by_id(id).one(db).await?,
+        None => None,
+    };
+    let Some(live) = live else {
+        return Err(Error::BadRequest(format!(
+            "Deploy {} first: {} runs its image.",
+            from.slug, job.slug
+        )));
+    };
+    // Check and record together, so two starts never both see no run.
+    let txn = db.begin().await?;
+    let going = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(job.id))
+        .filter(
+            deployments::Column::Status.is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+        )
+        .one(&txn)
+        .await?;
+    let skipped = going.as_ref().map(|g| {
+        (
+            Status::Skipped,
+            format!("skipped: run #{} was still going", g.id),
+        )
+    });
+    let row = deployments::ActiveModel {
+        app_id: Set(job.id),
+        status: Set(skipped
+            .as_ref()
+            .map_or(Status::Queued, |s| s.0)
+            .as_str()
+            .into()),
+        image: Set(live.image),
+        source: Set(source.into()),
+        error: Set(skipped.as_ref().map(|s| s.1.clone())),
+        finished_at: Set(skipped.as_ref().map(|_| chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+    Ok(skipped.is_none().then_some(row.id))
+}
+
+/// A run of a job on its own: one container to the end, with the image
+/// recorded on the run and the App's variables. A failure reaches the
+/// channels; a success says nothing.
+async fn run_alone(deps: &Deps, d: deployments::Model, job: apps::Model) -> Result<()> {
+    let short = job.name.clone().unwrap_or_else(|| job.slug.clone());
+    let mut leg = Leg::new(d, job.clone());
+    begin(deps, &mut leg).await?;
+    let outcome = match run_job(deps, &mut leg, &job, &short).await {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(format!("job {short} exited {code}")),
+        Err(e) => Err(format!("job {short}: {e}")),
+    };
+    let failure = outcome.as_ref().err().cloned();
+    finish(deps, &mut leg, outcome, false).await?;
+    if let Some(e) = failure {
+        let id = leg.d.id;
+        let m = crate::notify::Message {
+            event: crate::notify::Event::JobFailed,
+            title: format!("Run #{id} of job {} failed", job.slug),
+            text: e.chars().take(500).collect(),
+            url: crate::notify::panel_url(&deps.settings).map(|u| format!("{u}/deployments/{id}")),
+        };
+        if let Err(e) = crate::notify::send(&deps.db, &deps.key, deps.notifier.as_ref(), &m).await {
+            tracing::warn!(error = %e, "could not record a job notification");
+        }
+    }
+    Ok(())
+}
 
 /// One deployment on its way through a run.
 struct Leg {

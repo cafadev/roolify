@@ -117,6 +117,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.grace_secs,
         ),
         (
+            "schedule",
+            "Schedule (optional)",
+            "text",
+            "Five fields in UTC: minute hour day month weekday. 0 2 * * * runs every night at 02:00. Empty: it runs only during a deploy.",
+            &form.schedule,
+        ),
+        (
             "advanced",
             "Advanced (Compose syntax, optional)",
             "textarea",
@@ -388,7 +395,30 @@ async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Resu
         .collect();
     data["metric_alerts"] = serde_json::json!(metric_alerts);
     data["here"] = serde_json::json!(true);
+    if app.role() == Role::Job {
+        data["job"] = job_data(&ctx, &app).await?;
+    }
     format::render().view(v, "apps/show.html", data)
+}
+
+/// A job's schedule in words, its next run, its source, and its last 50
+/// runs.
+async fn job_data(ctx: &AppContext, app: &apps::Model) -> Result<serde_json::Value> {
+    let schedule = app.schedule.as_deref();
+    let source = match app.image_from {
+        Some(id) => apps::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
+    let runs = super::deployments::recent(&ctx.db, app.id).await?;
+    Ok(serde_json::json!({
+        "schedule": schedule,
+        "words": schedule.and_then(crate::schedule::describe),
+        "next": schedule
+            .and_then(|s| crate::schedule::next_after(s, chrono::Utc::now()))
+            .map(|t| t.format("%Y-%m-%d %H:%M").to_string()),
+        "source": source.map(|s| s.slug),
+        "runs": super::deployments::history_rows(&runs),
+    }))
 }
 
 async fn environment(
