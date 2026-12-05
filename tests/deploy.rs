@@ -14,11 +14,13 @@ use roolify::{
     },
     proxy::Proxy,
     secrets::SecretKey,
+    servers::Connector,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serial_test::serial;
 use support::{
     fake_builder::{self, FakeBuilder},
+    fake_connector::FakeConnector,
     fake_engine::FakeEngine,
     fake_proxy::FakeProxy,
 };
@@ -784,7 +786,10 @@ async fn a_git_deploy_clones_builds_and_switches() {
         "clone https://example.com/acme/blog.git main - key=false"
     );
     assert_eq!(calls[1], format!("build roolify/blog:{id} blog"));
-    assert!(calls[2].starts_with("prune blog keep="), "{calls:?}");
+    assert!(
+        calls[2].starts_with("prune roolify/blog: keep="),
+        "{calls:?}"
+    );
     assert!(calls[2].contains(&format!("roolify/blog:{id}")));
     let lines: Vec<String> = deployment_logs::since(&w.ctx.db, id, 0)
         .await
@@ -797,6 +802,147 @@ async fn a_git_deploy_clones_builds_and_switches() {
         "build output is logged"
     );
     assert!(lines.iter().any(|l| l.starts_with("==> clone")));
+}
+
+/// "blog" builds on server "builder" and pushes to ghcr.io/acme/web,
+/// whose login is saved. Returns the panel's and the build server's
+/// builders.
+async fn build_server_world(port: u16) -> (World, FakeBuilder, FakeBuilder) {
+    let (w, panel) = git_world(port).await;
+    let connector = FakeConnector::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let key: SecretKey = w.ctx.shared_store.get().unwrap();
+    let server = roolify::models::servers::create(
+        &w.ctx.db,
+        &key,
+        &roolify::models::servers::NewServer {
+            name: "builder".into(),
+            host: "203.0.113.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap();
+    roolify::registry::save(&w.ctx.db, &key, "ghcr.io", "bot", "registry-pass-123")
+        .await
+        .unwrap();
+    let saved = app(&w.ctx, w.app_id)
+        .await
+        .set_build_server(&w.ctx.db, Some(server.id), "ghcr.io/acme/web")
+        .await
+        .unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    let remote = connector.builder(server.id);
+    (w, panel, remote)
+}
+
+async fn log_lines(ctx: &AppContext, id: i64) -> Vec<String> {
+    deployment_logs::since(&ctx.db, id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_build_server_builds_and_pushes_then_the_app_pulls_its_image() {
+    let (w, panel, remote) = build_server_world(healthy_port().await).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let image = format!("ghcr.io/acme/web:blog-{id}");
+    assert_eq!(d.image, image);
+    assert_eq!(
+        remote.calls(),
+        [
+            format!("build {image} blog"),
+            format!("push {image} as bot@ghcr.io"),
+        ],
+        "built and pushed on the build server"
+    );
+    let calls = panel.calls();
+    assert!(calls[0].starts_with("clone "), "cloned on the panel");
+    assert!(!calls.iter().any(|c| c.starts_with("build ")), "{calls:?}");
+    assert!(
+        w.engine.calls().contains(&format!("pull {image} as bot")),
+        "the server it runs on pulls it with the login"
+    );
+    assert_eq!(
+        w.engine
+            .container(&format!("roolify-blog-{id}"))
+            .unwrap()
+            .image,
+        image
+    );
+    let prune = calls.iter().find(|c| c.starts_with("prune ")).unwrap();
+    assert!(
+        prune.starts_with("prune ghcr.io/acme/web:blog- keep="),
+        "only this component's tags are pruned: {prune}"
+    );
+    let lines = log_lines(&w.ctx, id).await;
+    for want in ["==> build", "==> push", "==> pull"] {
+        assert!(
+            lines.iter().any(|l| l.starts_with(want)),
+            "{want}: {lines:?}"
+        );
+    }
+    assert!(
+        !lines.iter().any(|l| l.contains("registry-pass-123")),
+        "the password is never logged"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_push_keeps_the_old_version_and_names_build() {
+    let (w, _, remote) = build_server_world(healthy_port().await).await;
+    remote.fail_push("denied: permission_denied");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(
+        (d.status.as_str(), d.step.as_deref()),
+        ("failed", Some("build"))
+    );
+    assert!(d.error.unwrap().contains("permission_denied"));
+    assert_ne!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    assert!(!w.engine.calls().iter().any(|c| c.starts_with("pull ")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_build_server_that_cannot_be_reached_fails_the_build() {
+    let (w, _, remote) = build_server_world(healthy_port().await).await;
+    let server = app(&w.ctx, w.app_id).await.build_server_id.unwrap();
+    let fake = FakeConnector::default();
+    fake.unreachable(server, "Connection refused");
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(fake));
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    let error = d.error.unwrap();
+    assert!(
+        error.contains("could not reach build server builder"),
+        "{error}"
+    );
+    assert!(remote.calls().is_empty());
 }
 
 #[tokio::test]
@@ -835,7 +981,7 @@ async fn cleanup_keeps_only_the_last_three_built_images() {
     }
     let last = builder.calls().last().cloned().unwrap();
     let keep: Vec<&str> = last
-        .trim_start_matches("prune blog keep=")
+        .trim_start_matches("prune roolify/blog: keep=")
         .split(',')
         .collect();
     assert_eq!(keep.len(), 3, "{last}");
@@ -865,7 +1011,7 @@ async fn cleanup_keeps_the_image_a_lagging_dependent_still_runs() {
     let prune = builder
         .calls()
         .into_iter()
-        .find(|c| c.starts_with("prune blog keep="))
+        .find(|c| c.starts_with("prune roolify/blog: keep="))
         .unwrap();
     assert!(prune.contains("roolify/blog:7"), "{prune}");
 }
