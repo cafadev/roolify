@@ -41,7 +41,7 @@
     <span></span>
     <label class="field"><span>Basic auth user</span>
       <input class="input" name="auth_user" value="{{ routing.auth_user }}" autocomplete="off"{% if routing.errors.auth_user %} aria-invalid="true"{% endif %}>
-      {% if routing.errors.auth_user %}<span class="err">{{ routing.errors.auth_user }}</span>{% else %}<span class="help">Asked before any request reaches the app. Empty turns it off.</span>{% endif %}
+      {% if routing.errors.auth_user %}<span class="err">{{ routing.errors.auth_user }}</span>{% else %}<span class="help">Asked before any request reaches this component through its domain or sslip.io address. Set it on each public component of the App. Ports published on the host (Advanced ports, Compose) skip it. Empty turns it off.</span>{% endif %}
     </label>
     <label class="field"><span>Basic auth password</span>
       <input class="input" type="password" name="auth_password" autocomplete="new-password"{% if routing.has_password %} placeholder="Unchanged"{% endif %}{% if routing.errors.auth_password %} aria-invalid="true"{% endif %}>
