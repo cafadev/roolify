@@ -82,12 +82,22 @@ Set these variables to skip the questions or change the source:
   Docker socket) and show why.
 - **Domains and HTTPS.** Caddy routes each app and gets certificates from
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
+- **Routing options.** A public component's Settings page has a Routing
+  card, applied when you save. Redirect www to the apex domain or the
+  reverse with a permanent redirect that keeps the path and query; both names
+  get certificates. Ask for a username and password before any request
+  reaches the app (stored as a bcrypt hash; the panel's own health checks
+  reach the container directly). Upload a certificate and key to use instead
+  of Let's Encrypt: the panel refuses a key that does not match or an
+  expired certificate, seals the key like env vars, and raises an alert 14
+  days before the certificate expires.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
-  sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes.
+  sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
+  and an alert when an uploaded certificate is 14 days from expiry.
 - **Notifications.** Deploys, alerts and failed backups by email (SMTP),
   webhook, Discord, Telegram or Slack.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
