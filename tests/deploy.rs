@@ -1387,3 +1387,159 @@ async fn a_value_with_quotes_keeps_the_command_whole() {
         ])
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn limit_fields_reach_the_container_and_win_over_advanced() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("mem_limit: 1g\ncpus: 2".into()));
+        a.cpu_limit = Set(Some("0.5".into()));
+        a.mem_limit = Set(Some("256m".into()));
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let adv = w.engine.container("roolify-blog-2").unwrap().advanced;
+    assert_eq!(
+        (adv.nano_cpus, adv.mem_limit),
+        (Some(500_000_000), Some(256 << 20))
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn advanced_limits_apply_when_the_fields_are_empty() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.advanced = Set(Some("mem_limit: 1g\ncpus: 2".into()));
+    })
+    .await;
+    deploy_once(&w).await;
+    let adv = w.engine.container("roolify-blog-2").unwrap().advanced;
+    assert_eq!(
+        (adv.nano_cpus, adv.mem_limit),
+        (Some(2_000_000_000), Some(1 << 30))
+    );
+}
+
+type Seen = Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>;
+
+/// A GitHub API stand-in that answers `code` and records each call's path,
+/// Authorization header and body.
+async fn github_api(code: u16) -> (String, Seen) {
+    let seen: Seen = Arc::default();
+    let s = seen.clone();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let router = axum::Router::new().fallback(
+        move |uri: axum::http::Uri, headers: axum::http::HeaderMap, body: String| {
+            let s = s.clone();
+            async move {
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let json = serde_json::from_str(&body).unwrap_or_default();
+                s.lock().unwrap().push((uri.path().to_string(), auth, json));
+                axum::http::StatusCode::from_u16(code).unwrap()
+            }
+        },
+    );
+    tokio::spawn(async move { axum::serve(l, router).await });
+    (base, seen)
+}
+
+/// "blog" built from a GitHub repo, the API at `api`, and `token` saved.
+async fn github_world(api: &str, token: Option<&str>) -> (World, FakeBuilder) {
+    let (w, builder) = git_world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.git_url = Set(Some("git@github.com:acme/blog.git".into()));
+    })
+    .await;
+    let mut s = w
+        .ctx
+        .shared_store
+        .get::<roolify::settings::Settings>()
+        .unwrap();
+    s.github_api = api.into();
+    s.panel_domain = Some("panel.example.com".into());
+    w.ctx.shared_store.insert(s);
+    if let Some(t) = token {
+        let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+        roolify::github::save_token(&w.ctx.db, &key, t)
+            .await
+            .unwrap();
+    }
+    (w, builder)
+}
+
+fn states(seen: &Seen) -> Vec<String> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .map(|(_, _, b)| b["state"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_github_deploy_reports_pending_then_success_on_its_commit() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(states(&seen), ["pending", "success"]);
+    let path = format!("/repos/acme/blog/statuses/{}", fake_builder::SHA);
+    for (p, auth, body) in seen.lock().unwrap().iter() {
+        assert_eq!((p.as_str(), auth.as_str()), (path.as_str(), "Bearer ghp_x"));
+        assert_eq!(
+            body["target_url"],
+            format!("https://panel.example.com/deployments/{}", d.id)
+        );
+        assert_eq!(body["context"], "roolify/blog");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_github_deploy_reports_failure() {
+    let (api, seen) = github_api(201).await;
+    let (w, builder) = github_world(&api, Some("ghp_x")).await;
+    builder.fail_build("npm ERR! missing script: build");
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(states(&seen), ["pending", "failure"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn without_a_token_no_status_is_sent() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, None).await;
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_refused_status_call_is_logged_and_never_fails_the_deploy() {
+    let (api, seen) = github_api(500).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert_eq!(states(&seen), ["pending", "success"]);
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("could not post the GitHub commit status")),
+        "{lines:?}"
+    );
+}

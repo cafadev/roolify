@@ -123,6 +123,27 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "entrypoint, user, working_dir, healthcheck, depends_on, ports and safe container options such as ulimits or shm_size. Applies on the next deploy.",
             &form.advanced,
         ),
+        (
+            "watch_paths",
+            "Watch paths (optional)",
+            "textarea",
+            "Globs, one per line, such as services/api/** or Cargo.lock. A push deploys only when it changes a file under one; a push whose payload does not list its files always deploys. Empty: every push deploys.",
+            &form.watch_paths,
+        ),
+        (
+            "cpu_limit",
+            "CPU limit (cores, optional)",
+            "text",
+            "Such as 0.5 or 2. Wins over cpus in Advanced.",
+            &form.cpu_limit,
+        ),
+        (
+            "mem_limit",
+            "Memory limit (optional)",
+            "text",
+            "Such as 512m or 1g. Wins over mem_limit in Advanced.",
+            &form.mem_limit,
+        ),
     ];
     let map: serde_json::Map<String, serde_json::Value> = rows
         .iter()
@@ -379,8 +400,21 @@ async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Resu
     data["status"] = serde_json::json!(status);
     data["accents"] = serde_json::json!(accents);
     let now = chrono::Utc::now().timestamp();
-    data["gauges"] =
-        serde_json::json!(crate::metrics::gauges(&ctx.db, Some(app.id), now, None).await?);
+    let mut gauges = crate::metrics::gauges(&ctx.db, Some(app.id), now, None).await?;
+    // Each limit sits in its chart's caption.
+    let (cpus, mem) = crate::deploy::limits(&app);
+    for g in &mut gauges {
+        #[allow(clippy::cast_precision_loss)]
+        let limit = match g.label {
+            "CPU" => cpus.map(|n| format!("{} CPU", n as f64 / 1e9)),
+            "Memory" => mem.map(crate::metrics::memory),
+            _ => None,
+        };
+        if let Some(l) = limit {
+            g.caption = format!("{} · limit {l}", g.caption);
+        }
+    }
+    data["gauges"] = serde_json::json!(gauges);
     let metric_alerts: Vec<_> = crate::alerts::open(&ctx.db)
         .await?
         .into_iter()

@@ -71,6 +71,8 @@ pub struct Advanced {
     pub tmpfs: Vec<String>,
     pub sysctls: Vec<(String, String)>,
     pub mem_limit: Option<i64>,
+    /// Billionths of a CPU, Docker's unit for `cpus`.
+    pub nano_cpus: Option<i64>,
     pub pids_limit: Option<i64>,
     pub stop_signal: Option<String>,
     pub cap_add: Vec<String>,
@@ -160,6 +162,15 @@ pub fn from_service(svc: &Mapping) -> Result<Advanced, String> {
             "ulimits" => a.ulimits = ulimits(v)?,
             "shm_size" => a.shm_size = Some(size_of(k, v)?),
             "mem_limit" => a.mem_limit = Some(size_of(k, v)?),
+            "cpus" => {
+                a.nano_cpus = Some(
+                    text(v)
+                        .map(|s| crate::vars::interpolate(&s, &std::collections::BTreeMap::new()))
+                        .as_deref()
+                        .and_then(nano_cpus)
+                        .ok_or("cpus is a number of cores such as 0.5.")?,
+                );
+            }
             "init" => a.init = v.as_bool(),
             "read_only" => a.read_only = v.as_bool(),
             "tmpfs" => a.tmpfs = strings(v),
@@ -196,6 +207,15 @@ pub fn sizes(s: &str) -> Option<i64> {
     let n: f64 = num.trim().parse().ok()?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     (n >= 0.0).then_some((n * mult as f64) as i64)
+}
+
+/// Billionths of a CPU in a number of cores such as `0.5` or `2`; above
+/// zero, at most 1024.
+#[must_use]
+pub fn nano_cpus(s: &str) -> Option<i64> {
+    let n: f64 = s.trim().parse().ok()?;
+    #[allow(clippy::cast_possible_truncation)]
+    (n > 0.0 && n <= 1024.0).then(|| (n * 1e9).round() as i64)
 }
 
 /// Seconds in a Compose duration such as `5s`, `1m30s` or `500ms`,

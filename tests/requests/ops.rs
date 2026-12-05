@@ -266,3 +266,27 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_overview_shows_the_limits_next_to_the_charts() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let app = apps::ActiveModel {
+            slug: Set("blog".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            cpu_limit: Set(Some("0.5".into())),
+            mem_limit: Set(Some("256m".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        sample(&ctx, Some(app.id), 3.0).await;
+        let page = server.get("/apps/blog").await.text();
+        assert!(page.contains("limit 256 MiB"), "{page}");
+        assert!(page.contains("limit 0.5 CPU"), "{page}");
+    })
+    .await;
+}

@@ -14,6 +14,60 @@ struct Push {
     git_ref: String,
     #[serde(default)]
     after: String,
+    /// Read loosely, like the counts: what this code cannot read means
+    /// unknown files, never a refused push.
+    #[serde(default)]
+    commits: serde_json::Value,
+    /// GitLab lists at most 20 commits; this counts them all.
+    #[serde(default)]
+    total_commits_count: serde_json::Value,
+    /// Gitea and Forgejo's count.
+    #[serde(default)]
+    total_commits: serde_json::Value,
+}
+
+impl Push {
+    /// Every file the push changed, or `None` when the payload does not
+    /// list them all.
+    fn files(&self) -> Option<Vec<&str>> {
+        let commits = self.commits.as_array().filter(|c| !c.is_empty())?;
+        let total = self
+            .total_commits_count
+            .as_u64()
+            .or(self.total_commits.as_u64());
+        if total.is_some_and(|t| t > commits.len() as u64) {
+            return None;
+        }
+        let mut files = Vec::new();
+        for c in commits {
+            let lists: Vec<&serde_json::Value> = ["added", "modified", "removed"]
+                .iter()
+                .filter_map(|k| c.get(k))
+                .collect();
+            if lists.is_empty() {
+                return None;
+            }
+            for f in lists {
+                for name in f.as_array()? {
+                    files.push(name.as_str()?);
+                }
+            }
+        }
+        Some(files)
+    }
+
+    /// Whether the push leaves `app` alone: it has watch paths and the
+    /// payload's full file list touches none of them. Unknown files deploy.
+    fn misses(&self, app: &apps::Model) -> bool {
+        let patterns = app.watch_paths.as_deref().unwrap_or_default();
+        if crate::watch::lines(patterns).next().is_none() {
+            return false;
+        }
+        match (crate::watch::parse(patterns), self.files()) {
+            (Ok(set), Some(files)) => !crate::watch::touches(&set, files),
+            _ => false,
+        }
+    }
 }
 
 /// Equal without leaking where they differ through timing.
@@ -92,6 +146,13 @@ async fn push(
         return Ok(answer(
             StatusCode::ACCEPTED,
             serde_json::json!({"ignored": format!("not a push to {branch}")}),
+        ));
+    }
+    if push.misses(&app) {
+        let id = deploy::record_skipped(&ctx.db, &app, &push.after).await?;
+        return Ok(answer(
+            StatusCode::ACCEPTED,
+            serde_json::json!({"skipped": id, "reason": deploy::SKIPPED_REASON}),
         ));
     }
     let id = deploy::enqueue(&ctx, app.id, Some(push.after)).await?;

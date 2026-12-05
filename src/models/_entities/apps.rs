@@ -50,6 +50,14 @@ pub struct Model {
     /// Compose-syntax settings, checked by `advanced::parse` on save.
     #[sea_orm(column_type = "Text", nullable)]
     pub advanced: Option<String>,
+    /// Globs, one per line: a push deploys only when it changes a file
+    /// under one. Empty: every push deploys.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub watch_paths: Option<String>,
+    /// Cores, as typed ("0.5"). Wins over `cpus` in `advanced`.
+    pub cpu_limit: Option<String>,
+    /// A size, as typed ("512m"). Wins over `mem_limit` in `advanced`.
+    pub mem_limit: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

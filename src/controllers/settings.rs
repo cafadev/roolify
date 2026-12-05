@@ -5,7 +5,7 @@ use loco_rs::prelude::*;
 
 use crate::views::Views;
 
-use crate::settings::Settings;
+use crate::{secrets::SecretKey, settings::Settings};
 
 const NOT_SET: &str = "Not set";
 
@@ -23,6 +23,25 @@ pub async fn view(
     notice: Option<&str>,
     status: axum::http::StatusCode,
 ) -> Result<Response> {
+    page(ctx, v, notice, None, status).await
+}
+
+fn key(ctx: &AppContext) -> Result<SecretKey> {
+    ctx.shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))
+}
+
+async fn page(
+    ctx: &AppContext,
+    v: &Views,
+    notice: Option<&str>,
+    github_notice: Option<&str>,
+    status: axum::http::StatusCode,
+) -> Result<Response> {
+    let github_saved = crate::github::token(&ctx.db, &key(ctx)?)
+        .await
+        .is_ok_and(|t| t.is_some());
     let backups = super::backups::section(ctx, None).await?;
     let s = ctx
         .shared_store
@@ -41,11 +60,42 @@ pub async fn view(
             "acme_email": s.acme_email.as_deref().unwrap_or(NOT_SET),
             "health_timeout_secs": s.health_timeout_secs,
             "version": env!("CARGO_PKG_VERSION"),
+            "github_saved": github_saved,
+            "github_notice": github_notice,
         }),
     )?;
     Ok((status, html).into_response())
 }
 
+#[derive(serde::Deserialize)]
+struct GithubForm {
+    #[serde(default)]
+    github_token: String,
+}
+
+async fn save_github(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Form(f): Form<GithubForm>,
+) -> Result<Response> {
+    let token = f.github_token.trim();
+    if token.is_empty() {
+        let msg = "Paste a token to save.";
+        let status = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
+        return page(&ctx, &v, None, Some(msg), status).await;
+    }
+    crate::github::save_token(&ctx.db, &key(&ctx)?, token).await?;
+    format::redirect("/settings")
+}
+
+async fn delete_github(State(ctx): State<AppContext>) -> Result<Response> {
+    crate::github::delete_token(&ctx.db).await?;
+    format::redirect("/settings")
+}
+
 pub fn routes() -> Routes {
-    Routes::new().add("/settings", get(show))
+    Routes::new()
+        .add("/settings", get(show))
+        .add("/settings/github", post(save_github))
+        .add("/settings/github/delete", post(delete_github))
 }

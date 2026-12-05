@@ -125,6 +125,34 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
     queue(ctx, d.id).await
 }
 
+/// Why a push did not deploy, on its skipped deployment.
+pub const SKIPPED_REASON: &str = "No change under the watch paths.";
+
+/// Record that a push of `commit` did not deploy `app`: a finished
+/// deployment that never ran. Returns its id.
+///
+/// # Errors
+/// Database failure.
+pub async fn record_skipped(
+    db: &DatabaseConnection,
+    app: &apps::Model,
+    commit: &str,
+) -> Result<i64> {
+    let d = deployments::ActiveModel {
+        app_id: Set(app.id),
+        status: Set(Status::Skipped.as_str().into()),
+        image: Set(String::new()),
+        source: Set("git".into()),
+        commit_sha: Set(Some(commit.into())),
+        error: Set(Some(SKIPPED_REASON.into())),
+        finished_at: Set(Some(chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await?;
+    Ok(d.id)
+}
+
 /// A queued deployment of a component with a source of its own: its
 /// image, a build tag for a Git app, or a Compose project.
 async fn new_row<C: ConnectionTrait>(
@@ -632,6 +660,7 @@ async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<St
         let _ = tokio::fs::remove_dir_all(work_dir(deps, leg.d.id)).await;
     }
     let Some((i, msg)) = failed else {
+        report_ends(deps, &legs).await;
         return Ok(None);
     };
     finish(deps, &mut legs[i], Err(msg.clone()), announce_each).await?;
@@ -646,7 +675,62 @@ async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<St
         mark_failed(&deps.db, leg.d.id, &why).await?;
         deps.hub.publish(leg.d.id, LogEvent::Status(Status::Failed));
     }
+    report_ends(deps, &legs).await;
     Ok(Some(msg))
+}
+
+/// Post how each Git build of a run ended to its commit.
+async fn report_ends(deps: &Deps, legs: &[Leg]) {
+    for leg in legs.iter().filter(|l| l.d.source == "git") {
+        // The clone wrote the commit and the run its outcome since.
+        let Ok(Some(d)) = deployments::Entity::find_by_id(leg.d.id)
+            .one(&deps.db)
+            .await
+        else {
+            continue;
+        };
+        if let (Some(sha), Some(status)) = (&d.commit_sha, Status::parse(&d.status)) {
+            report(deps, &leg.app, d.id, sha, status).await;
+        }
+    }
+}
+
+/// Post a commit status for deployment `id` of `app` when its repo is on
+/// GitHub and a token is saved. A failure is logged, never raised.
+async fn report(deps: &Deps, app: &apps::Model, id: i64, sha: &str, status: Status) {
+    let Some(repo) = app.git_url.as_deref().and_then(crate::github::repo_of) else {
+        return;
+    };
+    let (state, description) = match status {
+        Status::Succeeded => ("success", "Deployed"),
+        Status::Failed => ("failure", "Deploy failed"),
+        _ => ("pending", "Deploying"),
+    };
+    let posted = async {
+        let Some(token) = crate::github::token(&deps.db, &deps.key).await? else {
+            return Ok(());
+        };
+        let s = crate::github::Status {
+            repo: &repo,
+            sha,
+            state,
+            context: format!("roolify/{}", app.slug),
+            description,
+            target_url: crate::notify::panel_url(&deps.settings)
+                .map(|u| format!("{u}/deployments/{id}")),
+        };
+        crate::github::post(&deps.settings.github_api, &token, &s).await
+    }
+    .await;
+    if let Err(e) = posted {
+        tracing::warn!(error = %e, deployment = id, "could not post a GitHub commit status");
+        let _ = log(
+            deps,
+            id,
+            &format!("could not post the GitHub commit status ({state}): {e}"),
+        )
+        .await;
+    }
 }
 
 /// Run every job with its source's new image. A failure belongs to the
@@ -693,6 +777,11 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
         extra_networks: vec![(app_net, Vec::new())],
         cmd: command(job, &vars)?,
         one_shot: true,
+        advanced: {
+            let mut a = Advanced::default();
+            apply_limits(job, &mut a);
+            a
+        },
         ..ContainerSpec::default()
     };
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1100,6 +1189,7 @@ async fn build(
     })
     .await?;
     set(deps, id, |r| r.commit_sha = Set(Some(sha.clone()))).await?;
+    report(deps, app, id, &sha, Status::Running).await;
 
     *at = Step::Build;
     step(
@@ -1338,7 +1428,33 @@ fn resolved_advanced(app: &apps::Model, vars: &BTreeMap<String, String>) -> Resu
     if let Some(h) = a.healthcheck.as_mut() {
         resolve(&mut h.test);
     }
+    apply_limits(app, &mut a);
     Ok(a)
+}
+
+/// The CPU (billionths of a core) and memory (bytes) limits a component
+/// runs with: its fields, else the same keys in Advanced.
+#[must_use]
+pub fn limits(app: &apps::Model) -> (Option<i64>, Option<i64>) {
+    let mut a =
+        crate::advanced::parse(app.advanced.as_deref().unwrap_or_default()).unwrap_or_default();
+    apply_limits(app, &mut a);
+    (a.nano_cpus, a.mem_limit)
+}
+
+/// The component's limit fields win over the same keys in Advanced. The
+/// form checked them on save.
+fn apply_limits(app: &apps::Model, a: &mut Advanced) {
+    if let Some(n) = app
+        .cpu_limit
+        .as_deref()
+        .and_then(crate::advanced::nano_cpus)
+    {
+        a.nano_cpus = Some(n);
+    }
+    if let Some(b) = app.mem_limit.as_deref().and_then(crate::advanced::sizes) {
+        a.mem_limit = Some(b);
+    }
 }
 
 /// Where a component's config files are written.

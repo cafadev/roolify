@@ -53,6 +53,8 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 # The service catalog: Coolify ships compose files base64-encoded, and its
 # secrets need random bytes. Both crates are already in the tree.
 base64 = "0.22"
+# Watch paths are globs; already in the tree.
+globset = "0.4"
 getrandom = "0.3"
 # API tokens are stored as SHA-256; already in the tree.
 sha2 = "0.10"
