@@ -420,9 +420,15 @@ pub async fn overview(
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
     data["revealed"] = serde_json::json!(reveal);
-    let address = settings(&ctx)?
-        .public_ip
-        .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
+    let public_ip = settings(&ctx)?.public_ip;
+    let address = public_ip.map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
+    if let Some(kind) = crate::models::databases::find(&app.kind) {
+        data["public_port"] = serde_json::json!({
+            "open": app.public_port,
+            "suggested": kind.port,
+            "address": app.public_port.zip(public_ip).map(|(p, ip)| format!("{ip}:{p}")),
+        });
+    }
     let engine = ctx
         .shared_store
         .get::<std::sync::Arc<dyn crate::engine::Engine>>()
