@@ -150,35 +150,51 @@ async fn call(
     ctx: &AppContext,
     can_write: bool,
     params: &Value,
-) -> Result<std::result::Result<Value, Value>> {
+) -> std::result::Result<Value, Value> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
-        return Ok(Err(
-            json!({"code": -32602, "message": format!("unknown tool: {name}")}),
-        ));
+        return Err(json!({"code": -32602, "message": format!("unknown tool: {name}")}));
     };
     if tool.write && !can_write {
-        return Ok(Ok(text(READ_ONLY.into(), true)));
+        return Ok(text(READ_ONLY.into(), true));
     }
     let args = params
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
     if let Some(missing) = tool.required.iter().find(|k| args.get(**k).is_none()) {
-        return Ok(Ok(text(format!("missing argument: {missing}"), true)));
+        return Ok(text(format!("missing argument: {missing}"), true));
     }
-    let (status, body) = run(ctx, tool, &args).await?;
-    Ok(Ok(if status.is_success() {
+    let typed = |v: &Value, ty: &str| match ty {
+        "integer" => v.is_i64(),
+        "boolean" => v.is_boolean(),
+        _ => v.is_string(),
+    };
+    if let Some((name, ty, _)) = tool
+        .args
+        .iter()
+        .find(|(n, ty, _)| args.get(*n).is_some_and(|v| !typed(v, ty)))
+    {
+        return Err(json!({"code": -32602, "message": format!("{name} must be a {ty}")}));
+    }
+    // An endpoint that fails with an error rather than a status still
+    // answers as tool text, inside the JSON-RPC envelope.
+    let (status, body) = match run(ctx, tool, &args).await {
+        Ok(reply) => reply,
+        Err(Error::BadRequest(msg)) => return Ok(text(msg, true)),
+        Err(e) => return Ok(text(e.to_string(), true)),
+    };
+    Ok(if status.is_success() {
         text(body.to_string(), false)
     } else {
         let msg = body["error"]
             .as_str()
             .map_or_else(|| body.to_string(), str::to_string);
         text(msg, true)
-    }))
+    })
 }
 
 fn answer(id: &Value, outcome: std::result::Result<Value, Value>) -> Response {
@@ -189,11 +205,25 @@ fn answer(id: &Value, outcome: std::result::Result<Value, Value>) -> Response {
     Json(body).into_response()
 }
 
+/// A browser page from another site: its `Origin` names a host other than
+/// the one it calls. Tools without a browser send no `Origin`.
+fn foreign_origin(headers: &HeaderMap) -> bool {
+    let header = |h| headers.get(h).and_then(|v| v.to_str().ok());
+    let Some(origin) = header(axum::http::header::ORIGIN) else {
+        return false;
+    };
+    let origin_host = origin.split_once("://").map(|(_, rest)| rest);
+    origin_host != header(axum::http::header::HOST)
+}
+
 pub async fn rpc(
     State(ctx): State<AppContext>,
     headers: HeaderMap,
     body: String,
 ) -> Result<Response> {
+    if foreign_origin(&headers) {
+        return Ok((StatusCode::FORBIDDEN, "origin not allowed").into_response());
+    }
     let token = match api::authorized(&ctx, &headers, false).await {
         Ok(t) => t,
         Err(r) => return Ok(r),
@@ -204,10 +234,27 @@ pub async fn rpc(
             Err(json!({"code": -32700, "message": "parse error"})),
         ));
     };
-    let (Some(method), Some(id)) = (msg.get("method").and_then(Value::as_str), msg.get("id"))
-    else {
-        // A notification or a response: nothing to answer.
+    if msg.is_array() {
+        return Ok(answer(
+            &Value::Null,
+            Err(
+                json!({"code": -32600, "message": "batches are not supported; send one message per request"}),
+            ),
+        ));
+    }
+    let Some(id) = msg.get("id") else {
+        // A notification: nothing to answer.
         return Ok(StatusCode::ACCEPTED.into_response());
+    };
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        if msg.get("result").is_some() || msg.get("error").is_some() {
+            // A response to a request this server never sends.
+            return Ok(StatusCode::ACCEPTED.into_response());
+        }
+        return Ok(answer(
+            id,
+            Err(json!({"code": -32600, "message": "invalid request: no method"})),
+        ));
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let outcome = match method {
@@ -233,7 +280,7 @@ pub async fn rpc(
                 .collect();
             Ok(json!({"tools": tools}))
         }
-        "tools/call" => call(&ctx, token.can_write(), &params).await?,
+        "tools/call" => call(&ctx, token.can_write(), &params).await,
         other => Err(json!({"code": -32601, "message": format!("method not found: {other}")})),
     };
     Ok(answer(id, outcome))

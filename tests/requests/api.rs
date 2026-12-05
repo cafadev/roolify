@@ -217,10 +217,11 @@ async fn an_app_slug_deploys_every_component() {
 }
 
 /// A component `blog` in an App of its own, with Caddy faked.
-async fn blog(ctx: &loco_rs::app::AppContext) -> apps::Model {
+async fn blog(ctx: &loco_rs::app::AppContext) -> (apps::Model, FakeProxy) {
+    let proxy = FakeProxy::default();
     ctx.shared_store
-        .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(FakeProxy::default()));
-    apps::ActiveModel {
+        .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(proxy.clone()));
+    let app = apps::ActiveModel {
         slug: Set("blog".into()),
         image: Set("img:1".into()),
         port: Set(80),
@@ -228,7 +229,34 @@ async fn blog(ctx: &loco_rs::app::AppContext) -> apps::Model {
     }
     .insert(&ctx.db)
     .await
-    .unwrap()
+    .unwrap();
+    (app, proxy)
+}
+
+#[tokio::test]
+#[serial]
+async fn every_new_route_needs_a_token() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        blog(&ctx).await;
+        let calls = [
+            server.get("/api/components").await,
+            server.get("/api/apps/blog/variables").await,
+            server
+                .put("/api/apps/blog/variables")
+                .json(&json!({"key": "A", "value": "1"}))
+                .await,
+            server.delete("/api/apps/blog/variables/A").await,
+            server
+                .put("/api/apps/blog/domain")
+                .json(&json!({"domain": "blog.example.com"}))
+                .await,
+        ];
+        for c in calls {
+            assert_eq!(c.status_code(), 401, "{}", c.text());
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -236,7 +264,21 @@ async fn blog(ctx: &loco_rs::app::AppContext) -> apps::Model {
 async fn a_script_sets_variables_and_a_domain_and_lists_components() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
-        let app = blog(&ctx).await;
+        let (app, proxy) = blog(&ctx).await;
+        // Running, so Caddy routes it.
+        let live = deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set("running".into()),
+            image: Set("img:1".into()),
+            container_name: Set(Some("roolify-blog-1".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let mut a: apps::ActiveModel = app.clone().into();
+        a.current_deployment_id = Set(Some(live.id));
+        a.update(&ctx.db).await.unwrap();
         let tok = token(&server, &t, "ci").await;
 
         // Variables: set, list (names only), refuse a bad key, delete.
@@ -314,6 +356,74 @@ async fn a_script_sets_variables_and_a_domain_and_lists_components() {
             404
         );
 
+        // The domain reaches Caddy at once, and App variables holding the
+        // old address follow the new one.
+        assert!(proxy
+            .configs()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("blog.example.com"));
+        let key = ctx
+            .shared_store
+            .get::<roolify::secrets::SecretKey>()
+            .unwrap();
+        let g = app.group_id.unwrap();
+        roolify::models::groups::env_upsert(
+            &ctx.db,
+            g,
+            "BLOG_URL",
+            key.seal("https://blog.example.com"),
+        )
+        .await
+        .unwrap();
+        server
+            .put("/api/apps/blog/domain")
+            .authorization_bearer(&tok)
+            .json(&json!({"domain": "www.blog.example.com"}))
+            .await
+            .assert_status_ok();
+        let url = roolify::models::groups::env(&ctx.db, g)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|v| v.key == "BLOG_URL")
+            .unwrap();
+        assert_eq!(
+            key.open(&url.value_sealed).unwrap(),
+            "https://www.blog.example.com"
+        );
+        assert!(proxy
+            .configs()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("www.blog.example.com"));
+
+        // A missing field never clears the domain; only "" does.
+        let typo = server
+            .put("/api/apps/blog/domain")
+            .authorization_bearer(&tok)
+            .json(&json!({"domian": "x.example.com"}))
+            .await;
+        assert_eq!(typo.status_code(), 422, "{}", typo.text());
+        let domain_now = || async {
+            apps::Entity::find_by_id(app.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .domain
+        };
+        assert_eq!(domain_now().await.as_deref(), Some("www.blog.example.com"));
+        server
+            .put("/api/apps/blog/domain")
+            .authorization_bearer(&tok)
+            .json(&json!({"domain": ""}))
+            .await
+            .assert_status_ok();
+        assert_eq!(domain_now().await, None);
+
         // Components, all or one App's.
         let c = server
             .get("/api/components")
@@ -342,6 +452,22 @@ async fn a_viewer_token_only_reads() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         blog(&ctx).await;
+        // A role that is not one of the three is refused, not widened.
+        let odd = server
+            .post("/settings/api/tokens")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "x"),
+                ("role", "Viewer"),
+            ])
+            .await;
+        assert_eq!(odd.status_code(), 422);
+        assert!(!odd.text().contains("rlf_"));
+        assert!(api_tokens::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
         let tok = token_as(&server, &t, "watcher", "viewer").await;
         let rows = api_tokens::Entity::find().all(&ctx.db).await.unwrap();
         assert_eq!(rows[0].role, "viewer");
@@ -551,6 +677,94 @@ async fn a_viewer_token_gets_only_read_tools() {
             .await
             .unwrap()
             .is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn mcp_errors_stay_in_the_envelope() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (app, proxy) = blog(&ctx).await;
+        apps::ActiveModel {
+            slug: Set("migrate".into()),
+            name: Set(Some("migrate".into())),
+            image: Set("img:1".into()),
+            port: Set(0),
+            role: Set("job".into()),
+            group_id: Set(app.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let tok = token(&server, &t, "agent").await;
+        let call = |name: &str, args: Value| {
+            let tok = tok.clone();
+            let server = &server;
+            let params = json!({"name": name, "arguments": args});
+            async move { rpc(server, &tok, "tools/call", params).await }
+        };
+
+        // An endpoint that refuses with an error, not a status, is tool text.
+        let job = call("deploy", json!({"app": "migrate"})).await;
+        assert_eq!(job["id"], 1);
+        assert_eq!(job["result"]["isError"], true, "{job}");
+        assert!(job["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("A job runs"));
+
+        proxy.apply_then_fail_next("caddy said no");
+        let refused = call(
+            "set_domain",
+            json!({"app": "blog", "domain": "blog.example.com"}),
+        )
+        .await;
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert!(refused["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("caddy said no"));
+
+        let bad_id = call("get_deployment", json!({"id": "42"})).await;
+        assert_eq!(bad_id["error"]["code"], -32602, "{bad_id}");
+
+        // Malformed messages get JSON-RPC errors, never silence.
+        let post = |body: Value| {
+            server
+                .post("/api/mcp")
+                .authorization_bearer(&tok)
+                .json(&body)
+        };
+        let batch = post(json!([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])).await;
+        batch.assert_status_ok();
+        assert_eq!(batch.json::<Value>()["error"]["code"], -32600);
+        let no_method = post(json!({"jsonrpc": "2.0", "id": 7})).await;
+        no_method.assert_status_ok();
+        let body: Value = no_method.json();
+        assert_eq!(body["error"]["code"], -32600);
+        assert_eq!(body["id"], 7);
+
+        // A browser page from another site is refused; the panel's own is not.
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+        let foreign = server
+            .post("/api/mcp")
+            .authorization_bearer(&tok)
+            .add_header("host", "panel.example.com")
+            .add_header("origin", "https://evil.example")
+            .json(&ping)
+            .await;
+        assert_eq!(foreign.status_code(), 403);
+        server
+            .post("/api/mcp")
+            .authorization_bearer(&tok)
+            .add_header("host", "panel.example.com")
+            .add_header("origin", "https://panel.example.com")
+            .json(&ping)
+            .await
+            .assert_status_ok();
     })
     .await;
 }

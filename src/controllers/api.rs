@@ -388,10 +388,11 @@ async fn remove_variable(
     Ok(send(delete_variable(&ctx, &slug, q.app, &key).await?))
 }
 
+/// `domain` is required: a typo in the field name must not take a site
+/// offline. `""` removes the domain.
 #[derive(serde::Deserialize)]
 struct NewDomain {
-    #[serde(default)]
-    domain: Option<String>,
+    domain: String,
 }
 
 async fn put_domain(
@@ -403,9 +404,7 @@ async fn put_domain(
     if let Err(r) = authorized(&ctx, &headers, true).await {
         return Ok(r);
     }
-    Ok(send(
-        set_domain(&ctx, &slug, d.domain.as_deref().unwrap_or_default()).await?,
-    ))
+    Ok(send(set_domain(&ctx, &slug, &d.domain).await?))
 }
 
 async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
@@ -456,10 +455,21 @@ async fn create(
         "" => "token",
         n => n,
     };
-    let role = api_tokens::ROLES
-        .into_iter()
-        .find(|r| *r == f.role)
-        .unwrap_or("admin");
+    // No role means admin, the default; any other unknown value is refused
+    // rather than widened.
+    let role = match f.role.as_str() {
+        "" => "admin",
+        r => match api_tokens::ROLES.into_iter().find(|known| *known == r) {
+            Some(known) => known,
+            None => {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Pick admin, developer or viewer.",
+                )
+                    .into_response())
+            }
+        },
+    };
     let (_, token) = api_tokens::issue(&ctx.db, name, role).await?;
     tokens_page(&ctx, &v, Some((name, &token))).await
 }
