@@ -19,7 +19,7 @@
     {% if s.status == "error" and s.last_error %}<p class="notice" role="status">{{ s.last_error }}</p>{% endif %}
     <label class="field"><span>Public key</span><input class="input mono" readonly value="{{ s.public_key }}" onclick="this.select()"></label>
     <span class="foot">Host key: {% if s.host_key %}<code>{{ s.host_key }}</code>, trusted on first use{% else %}recorded on the first connection{% endif %}</span>
-    <span class="foot">{% if s.apps | length > 0 %}Apps: {{ s.apps | join(sep=", ") }}{% else %}No App runs here{% endif %}</span>
+    <span class="foot">{% if s.apps | length > 0 %}Used by: {{ s.apps | join(sep=", ") }}{% else %}No App uses it{% endif %}</span>
     <div class="page-actions">
       <form method="post" action="/settings/servers/{{ s.id }}/check">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Check</button></form>
       {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Forget host key</button></form>{% endif %}

@@ -203,11 +203,7 @@ async fn a_server_an_app_runs_on_cannot_be_deleted() {
         };
         let refused = delete().await;
         assert_eq!(refused.status_code(), 422);
-        assert!(
-            refused.text().contains("shop run there"),
-            "{}",
-            refused.text()
-        );
+        assert!(refused.text().contains("shop use it"), "{}", refused.text());
 
         let mut g: app_groups::ActiveModel = g.into();
         g.server_id = Set(None);

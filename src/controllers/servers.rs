@@ -124,7 +124,7 @@ async fn remove(
     let users = servers::users_of(&ctx.db, id).await?;
     if !users.is_empty() {
         let msg = format!(
-            "{} cannot be deleted: {} run there. Move or delete them first.",
+            "{} cannot be deleted: {} use it. Move or delete them first.",
             s.name,
             users.join(", ")
         );
