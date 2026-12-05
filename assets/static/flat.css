@@ -119,17 +119,17 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
    settings. Bottom: the rest. The active item is marked by its text.
    ============================================================ */
 .shell { display: flex; min-height: 100vh; }
-.rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 232px; padding: 20px 14px; display: flex; flex-direction: column; }
-.rail-top, .rail-end { display: grid; gap: 2px; }
-.rail-mid { flex: 1; min-height: 0; display: flex; margin-block: 16px; }
-.rail-top a, .rail-end a, .rail-end button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); text-align: left; transition: color var(--dur-2); }
+.rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 264px; padding: 44px 24px 40px 44px; display: flex; flex-direction: column; }
+.rail-top, .rail-end { display: grid; gap: 6px; }
+.rail-mid { flex: 1; min-height: 0; display: flex; margin-block: 32px; }
+.rail-top a, .rail-end a, .rail-end button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 0; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); text-align: left; transition: color var(--dur-2); }
 .rail-top a:hover, .rail-end a:hover, .rail-end button:hover { color: var(--ink); }
 .rail-top a.on, .rail-end a.on { color: var(--brand-ink); }
 .rail .ic { width: 18px; height: 18px; }
 .rail .out { margin: 0; }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
 /* The section bar: what can be done with one app, project or setting. */
-.appbar { flex: 1; overflow-y: auto; padding: 20px 10px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.appbar { flex: 1; overflow-y: auto; padding: 20px 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
 .appbar .back { font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-2); }
 .appbar .back::before { content: "\2190\00a0\00a0"; }
 .appbar .back:hover { color: var(--ink); }
@@ -145,7 +145,7 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
 .seg a:hover { color: var(--ink); }
 .seg a[aria-current="true"] { background: color-mix(in srgb, var(--ink) 16%, var(--tile-2)); color: var(--ink); }
 
-.page { flex: 1; min-width: 0; max-width: 1280px; margin-inline: auto; padding: 32px 32px 64px; display: grid; gap: 12px; align-content: start; }
+.page { flex: 1; min-width: 0; max-width: 1280px; margin-inline: auto; padding: 44px 44px 64px 24px; display: grid; gap: 12px; align-content: start; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .page-h .label a:hover { color: var(--ink); }
 .page-title { font: 300 30px/1.1 var(--f-body); letter-spacing: -.02em; margin-top: 6px; }
@@ -158,6 +158,7 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
   .rail { position: static; width: auto; height: auto; padding: 10px 12px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
   .rail-top, .rail-end { display: flex; }
   .rail-end { margin-left: auto; }
+  .rail-top a, .rail-end a, .rail-end button { padding: 10px; }
   .rail .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .rail-mid { order: 3; width: 100%; flex: none; margin: 0; }
   .rail-mid:empty { display: none; }
