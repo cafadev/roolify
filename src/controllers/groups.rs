@@ -57,43 +57,53 @@ pub struct CloneForm {
     pub slug: String,
 }
 
-/// What a clone reports on the copy's page: variables it did not copy
-/// and ones it copied as they were, comma-separated.
-#[derive(Debug, Default, serde::Deserialize)]
+/// What a clone reports on the copy's page until dismissed: variables it
+/// did not copy and ones it copied as they were, by name.
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct CloneReport {
     #[serde(default)]
-    pub unset: String,
+    pub unset: Vec<String>,
     #[serde(default)]
-    pub same: String,
-}
-
-fn labels(list: &str) -> Vec<&str> {
-    list.split(',').filter(|l| !l.is_empty()).collect()
+    pub same: Vec<String>,
 }
 
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
-    Query(report): Query<CloneReport>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
-    show_view(&ctx, &v, &g, Err(&report), StatusCode::OK).await
+    show_view(&ctx, &v, &g, None, StatusCode::OK).await
 }
 
-/// The App page: `Ok` with a clone form sent back with its error, `Err`
-/// with what a clone that made this App reports.
+async fn dismiss_clone_report(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    groups::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(g.id),
+        clone_report: Set(None),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
+    format::redirect(&format!("/groups/{}", g.slug))
+}
+
+/// The App page; `refused` is a clone form sent back with its error.
 async fn show_view(
     ctx: &AppContext,
     v: &Views,
     g: &groups::Model,
-    clone: std::result::Result<(&CloneForm, String), &CloneReport>,
+    refused: Option<(&CloneForm, String)>,
     status: StatusCode,
 ) -> Result<Response> {
-    let (refused, report) = match clone {
-        Ok(r) => (Some(r), None),
-        Err(report) => (None, Some(report)),
-    };
+    let report: CloneReport = g
+        .clone_report
+        .as_deref()
+        .and_then(|r| serde_json::from_str(r).ok())
+        .unwrap_or_default();
     let project = projects::Entity::find_by_id(g.project_id)
         .one(&ctx.db)
         .await?;
@@ -166,8 +176,7 @@ async fn show_view(
         "environment": (envs.len() > 1).then_some(here).flatten(),
         "redeploy": redeploy,
         "clone_targets": targets, "clone": clone_form, "clone_error": clone_error,
-        "clone_unset": report.map(|r| labels(&r.unset)).unwrap_or_default(),
-        "clone_same": report.map(|r| labels(&r.same)).unwrap_or_default(),
+        "clone_unset": report.unset, "clone_same": report.same,
     });
     if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =
         (&mut data, env_view(ctx, g).await?)
@@ -234,7 +243,7 @@ async fn clone_app(
             &ctx,
             &v,
             &g,
-            Ok((&form, why)),
+            Some((&form, why)),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
@@ -278,7 +287,7 @@ async fn clone_app(
                 &ctx,
                 &v,
                 &g,
-                Ok((&form, why)),
+                Some((&form, why)),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
             .await;
@@ -384,7 +393,7 @@ async fn clone_app(
                     &ctx,
                     &v,
                     &g,
-                    Ok((&form, why)),
+                    Some((&form, why)),
                     StatusCode::UNPROCESSABLE_ENTITY,
                 )
                 .await;
@@ -416,7 +425,16 @@ async fn clone_app(
     let copy = groups::ActiveModel {
         project_id: Set(g.project_id),
         environment_id: Set(Some(env.id)),
-        name: Set(g.name.clone()),
+        // "shop (staging)": told apart from the original in lists. A copy
+        // of a copy drops the old suffix.
+        name: Set(format!(
+            "{} ({})",
+            g.name
+                .strip_suffix(')')
+                .and_then(|n| n.rsplit_once(" ("))
+                .map_or(g.name.as_str(), |(n, _)| n),
+            env.name
+        )),
         slug: Set(new_slug.to_string()),
         ..Default::default()
     }
@@ -509,19 +527,19 @@ async fn clone_app(
             .await?;
         }
     }
+    if !unset.is_empty() || !same.is_empty() {
+        let report = serde_json::to_string(&CloneReport { unset, same })
+            .map_err(|e| Error::string(&e.to_string()))?;
+        groups::ActiveModel {
+            id: sea_orm::ActiveValue::Unchanged(copy.id),
+            clone_report: Set(Some(report)),
+            ..Default::default()
+        }
+        .update(&txn)
+        .await?;
+    }
     txn.commit().await?;
-    // Keys are `[A-Z0-9_]` and names `[a-z0-9_-]`: safe in a query.
-    let report: Vec<String> = [("unset", unset), ("same", same)]
-        .into_iter()
-        .filter(|(_, l)| !l.is_empty())
-        .map(|(k, l)| format!("{k}={}", l.join(",")))
-        .collect();
-    let query = if report.is_empty() {
-        String::new()
-    } else {
-        format!("?{}", report.join("&"))
-    };
-    super::navigate(&headers, &format!("/groups/{}{query}", copy.slug))
+    super::navigate(&headers, &format!("/groups/{}", copy.slug))
 }
 
 /// The value of a catalog-generated variable named `k`, fresh, or `None`
@@ -736,6 +754,10 @@ pub fn routes() -> Routes {
         .add("/groups/{slug}", get(show))
         .add("/groups/{slug}/deploy", post(deploy_all))
         .add("/groups/{slug}/clone", post(clone_app))
+        .add(
+            "/groups/{slug}/clone-report/dismiss",
+            post(dismiss_clone_report),
+        )
         .add("/groups/{slug}/env", post(env_upsert))
         .add("/groups/{slug}/env/{key}", delete(env_delete))
         .add("/groups/{slug}/components/new", get(new_component))

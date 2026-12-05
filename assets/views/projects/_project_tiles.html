@@ -9,11 +9,11 @@
     <span class="foot mono">{% if g.single %}{{ g.app.image }}{% else %}{{ g.address | default(value="private") }}{% endif %}</span>
   </a>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">No apps in this project yet.</span></div>
+  <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</span></div>
   {% endfor %}
   {% else %}
   <div class="panel mtile--full">
-    {% if app_groups | length == 0 %}<p class="muted">No apps in this project yet.</p>{% else %}
+    {% if app_groups | length == 0 %}<p class="muted">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</p>{% else %}
     <div class="scroll"><table class="data">
       <thead><tr><th>App</th><th>State</th><th>Address</th><th>Last deploy</th></tr></thead>
       <tbody>

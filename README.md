@@ -170,16 +170,18 @@ shown.
   then its App's, then its own, so the App and the component win. After a
   change, the Apps deployed before it show "Redeploy to apply".
 - **Clone into another environment.** From the App page, copy an App with
-  its components, settings and variables, never its data. The copy gets new
-  volumes, new values for generated secrets (catalog `SERVICE_PASSWORD_*`
-  style variables and database passwords), no domain and so only its sslip
-  address. Variables that spelled out a regenerated password, the
+  its components, settings and variables, never its data. The copy is
+  named after the original and its environment, as `shop (staging)`, and
+  gets new volumes, new values for generated secrets (catalog
+  `SERVICE_PASSWORD_*` style variables and database passwords), no domain
+  and so only its sslip address. Variables that spelled out a regenerated password, the
   original's address or a sibling's name are rewritten to the copy's.
   Variables that name anything else the copy could reach (any name or
   alias on Roolify's Docker network, another App's slug, Compose service,
   domain or sslip host, its database password or generated secrets), or
   the original's domain when the server has no public IP, are not copied:
-  the copy's page lists them to set for the new environment,
+  the copy's page lists them to set for the new environment, until you
+  dismiss the list,
   and lists the ones copied unchanged so you can rotate signing keys. Git
   components keep the deploy key and get a new webhook secret. Nothing
   deploys until you deploy the copy.

@@ -144,6 +144,8 @@ async fn the_project_page_switches_between_environments() {
         let res = add_env(&server, &t, "staging").await;
         res.assert_status_see_other();
         assert_eq!(res.header("location"), "/projects/default?env=staging");
+        let empty = server.get("/projects/default?env=staging").await.text();
+        assert!(empty.contains("No apps in staging yet."), "{empty}");
         let cart = component(&ctx, "cart").await;
         put_in(&ctx, &cart, &staging(&ctx).await).await;
 
@@ -446,14 +448,15 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             ])
             .await;
         res.assert_status_see_other();
-        // MODE is the only value copied as it was.
-        assert_eq!(res.header("location"), "/groups/shop-staging?same=MODE");
+        // The report lives with the copy, not in the URL.
+        assert_eq!(res.header("location"), "/groups/shop-staging");
 
         let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
             .await
             .unwrap()
             .unwrap();
         assert_eq!(copy.environment_id, Some(staging(&ctx).await.id));
+        assert_eq!(copy.name, "shop (staging)");
         let parts = roolify::models::groups::components(&ctx.db, copy.id)
             .await
             .unwrap();
@@ -1136,7 +1139,19 @@ async fn a_clone_maps_container_names_and_drops_its_own_public_bare_service_name
                 "http://roolify-shop-staging-3:80".to_string()
             )]
         );
-        assert!(to.contains("unset=CACHE_HOST"), "{to}");
+        assert_eq!(to, "/groups/shop-staging");
+        let page = server.get(&to).await.text();
+        assert!(page.contains("Set these for the new environment") && page.contains("CACHE_HOST"));
+        // It stays across reloads until dismissed.
+        assert!(server.get(&to).await.text().contains("CACHE_HOST"));
+        server
+            .post("/groups/shop-staging/clone-report/dismiss")
+            .form(&[("authenticity_token", t.as_str())])
+            .await
+            .assert_status_see_other();
+        let after = server.get(&to).await.text();
+        assert!(!after.contains("Set these for the new environment"));
+        assert!(!after.contains("CACHE_HOST"));
     })
     .await;
 }

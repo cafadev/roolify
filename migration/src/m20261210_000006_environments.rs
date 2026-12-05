@@ -6,8 +6,10 @@ pub struct Migration;
 
 /// Every project gets "production" and every existing App lands in it.
 /// No container is touched.
-const BACKFILL: [&str; 3] = [
+const BACKFILL: [&str; 4] = [
     "ALTER TABLE app_groups ADD COLUMN environment_id BIGINT NULL",
+    // What a clone could not copy, shown on the copy's page until dismissed.
+    "ALTER TABLE app_groups ADD COLUMN clone_report TEXT NULL",
     "INSERT INTO environments (created_at, updated_at, project_id, name)
      SELECT CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, id, 'production' FROM projects",
     "UPDATE app_groups SET environment_id =
@@ -57,9 +59,11 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
-        m.get_connection()
-            .execute_unprepared("ALTER TABLE app_groups DROP COLUMN environment_id")
-            .await?;
+        for col in ["environment_id", "clone_report"] {
+            m.get_connection()
+                .execute_unprepared(&format!("ALTER TABLE app_groups DROP COLUMN {col}"))
+                .await?;
+        }
         for t in ["environment_env_vars", "environments"] {
             drop_table(m, t).await?;
         }
