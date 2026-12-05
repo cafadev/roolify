@@ -104,7 +104,9 @@ Set these variables to skip the questions or change the source:
   Dragonfly and ClickHouse, with a volume, generated credentials and the
   image version you pick. KeyDB offers only `latest`: the project has had
   no release since 2023. Dragonfly writes a snapshot every five minutes, so
-  a crash loses up to five minutes of writes. The ClickHouse URL uses the
+  a crash loses up to five minutes of writes. It refuses to start on any
+  `DFLY_*` variable that is not one of its flags, so do not set shared
+  (environment or App-level) variables with that prefix. The ClickHouse URL uses the
   native protocol on port 9000; HTTP clients connect on port 8123.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
