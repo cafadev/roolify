@@ -119,7 +119,7 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
    settings. Bottom: the rest. The active item is marked by its text.
    ============================================================ */
 .shell { display: flex; min-height: 100vh; }
-.rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 264px; padding: 44px 24px 40px 44px; display: flex; flex-direction: column; }
+.rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 296px; padding: 44px 24px 40px 76px; display: flex; flex-direction: column; }
 .rail-top, .rail-end { display: grid; gap: 6px; }
 .rail-mid { flex: 1; min-height: 0; display: flex; margin-block: 32px; }
 .rail-top a, .rail-end a, .rail-end button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 0; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); text-align: left; transition: color var(--dur-2); }
