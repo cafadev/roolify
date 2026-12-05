@@ -160,12 +160,24 @@ async fn a_viewer_cannot_change_the_build_server() {
 #[tokio::test]
 #[serial]
 async fn a_server_something_builds_on_cannot_be_deleted() {
-    request_with_config::<App, _, _>(config(), |_server, ctx| async move {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let id = world(&ctx).await;
         let mut a: apps::ActiveModel = web(&ctx).await.into();
         a.build_server_id = Set(Some(id));
         a.build_image = Set(Some("ghcr.io/acme/web".into()));
         a.update(&ctx.db).await.unwrap();
+        let t = signed_in(&mut server, &ctx).await;
+        let refused = server
+            .post(&format!("/settings/servers/{id}/delete"))
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused.text().contains("web (builds there)"));
+        assert!(servers::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .is_some());
         assert!(
             servers::Entity::delete_by_id(id)
                 .exec(&ctx.db)
