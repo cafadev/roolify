@@ -9,7 +9,7 @@
     <h1 class="page-title">Apps</h1>
     {% if project.description %}<p class="page-sub">{{ project.description }}</p>{% endif %}
   </div>
-  <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not grid %}aria-current="true" {% endif %}href="?">List</a><a {% if grid %}aria-current="true" {% endif %}href="?view=grid">Grid</a></nav><a class="btn" href="/projects/{{ project.slug }}/services/new">New service</a><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new" data-drawer>New app</a></div>
+  <div class="page-actions">{% if environments %}<nav class="seg" aria-label="Environment">{% for e in environments %}<a {% if e.id == environment.id %}aria-current="true" {% endif %}href="?env={{ e.name }}{% if grid %}&view=grid{% endif %}">{{ e.name }}</a>{% endfor %}</nav><a class="btn btn-ghost" href="/projects/{{ project.slug }}/environments/{{ environment.name }}">Variables</a>{% endif %}<nav class="seg" aria-label="View"><a {% if not grid %}aria-current="true" {% endif %}href="?{{ env_q }}">List</a><a {% if grid %}aria-current="true" {% endif %}href="?view=grid{% if env_q %}&{{ env_q }}{% endif %}">Grid</a></nav><a class="btn" href="/projects/{{ project.slug }}/services/new{% if env_q %}?{{ env_q }}{% endif %}">New service</a><a class="btn btn-primary" href="/projects/{{ project.slug }}/apps/new{% if env_q %}?{{ env_q }}{% endif %}" data-drawer>New app</a></div>
 </header>
 {% include "projects/_project_tiles.html" %}
 {% endblock body %}

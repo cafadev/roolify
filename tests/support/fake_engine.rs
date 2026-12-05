@@ -170,6 +170,27 @@ impl Engine for FakeEngine {
         s.containers.remove(name);
         Ok(())
     }
+    async fn network_names(&self, network: &str) -> Result<Vec<(String, Option<String>)>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
+            .values()
+            .flat_map(|c| {
+                let app = c.labels.get("roolify.app").cloned();
+                let mut names = Vec::new();
+                if c.network == network {
+                    names.push(c.name.clone());
+                    names.extend(c.aliases.iter().cloned());
+                }
+                for (n, aliases) in &c.extra_networks {
+                    if n == network {
+                        names.push(c.name.clone());
+                        names.extend(aliases.iter().cloned());
+                    }
+                }
+                names.into_iter().map(move |n| (n, app.clone()))
+            })
+            .collect())
+    }
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
         let s = self.0.lock().unwrap();
         Ok(s.containers

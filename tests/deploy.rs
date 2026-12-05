@@ -1169,6 +1169,50 @@ async fn env_resolves_app_variables() {
     );
 }
 
+/// Seal `v` as a variable of the environment blog's App is in.
+async fn env_var(w: &World, k: &str, v: &str) {
+    use roolify::models::_entities::{app_groups, environment_env_vars};
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let g = app_groups::Entity::find_by_id(app(&w.ctx, w.app_id).await.group_id.unwrap())
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    environment_env_vars::ActiveModel {
+        environment_id: Set(g.environment_id.unwrap()),
+        key: Set(k.into()),
+        value_sealed: Set(key.seal(v)),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn environment_variables_come_first_then_the_apps_then_the_components() {
+    let w = world(healthy_port().await).await;
+    env_var(&w, "API_HOST", "api.example").await;
+    env_var(&w, "TIER", "env").await;
+    env_var(&w, "LEVEL", "env").await;
+    app_var(&w, "TIER", "app").await;
+    app_var(&w, "LEVEL", "app").await;
+    own_var(&w, "LEVEL", "own").await;
+    own_var(&w, "URL", "https://${API_HOST}/v1").await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w.engine.container("roolify-blog-2").unwrap();
+    for (k, v) in [
+        ("API_HOST", "api.example"),
+        ("TIER", "app"),
+        ("LEVEL", "own"),
+        ("URL", "https://api.example/v1"),
+    ] {
+        assert!(c.env.contains(&(k.into(), v.into())), "{k}: {:?}", c.env);
+    }
+}
+
 #[tokio::test]
 #[serial]
 async fn advanced_settings_reach_the_container() {

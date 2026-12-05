@@ -30,10 +30,14 @@ struct Search {
     /// "list" for a table; cards otherwise.
     #[serde(default)]
     view: String,
+    /// The environment the new App lands in; empty for the first.
+    #[serde(default)]
+    env: String,
 }
 
-/// A catalog link that keeps the search: `?view=list&category=ai&q=...`.
-fn catalog_href(list: bool, category: &str, q: &str) -> String {
+/// A catalog link that keeps the search: `?view=list&category=ai&q=...`,
+/// and the environment.
+fn catalog_href(list: bool, category: &str, q: &str, env: &str) -> String {
     let enc: String = q
         .bytes()
         .map(|b| match b {
@@ -47,6 +51,7 @@ fn catalog_href(list: bool, category: &str, q: &str) -> String {
         list.then(|| "view=list".to_string()),
         (!category.is_empty()).then(|| format!("category={category}")),
         (!q.is_empty()).then(|| format!("q={enc}")),
+        (!env.is_empty()).then(|| format!("env={env}")),
     ]
     .into_iter()
     .flatten()
@@ -99,6 +104,13 @@ async fn index(
 ) -> Result<Response> {
     let p = project(&ctx, &slug).await?;
     let all = catalog::list()?;
+    let env = s.env.trim();
+    // Appended to the links into a template or a database.
+    let with_env = |href: String| match env {
+        "" => href,
+        e if href.contains('?') => format!("{href}&env={e}"),
+        e => format!("{href}?env={e}"),
+    };
     let q = s.q.trim().to_lowercase();
     let hit =
         |fields: &[&str]| q.is_empty() || fields.iter().any(|f| f.to_lowercase().contains(&q));
@@ -111,7 +123,7 @@ async fn index(
             serde_json::json!({
                 "name": k.label, "builtin": true, "tested": true,
                 "slogan": "Built in: a data volume, a generated password and backups.",
-                "href": format!("/projects/{}/databases/new?kind={}", p.slug, k.kind),
+                "href": with_env(format!("/projects/{}/databases/new?kind={}", p.slug, k.kind)),
                 "logo": (k.kind == "postgres").then_some("postgresql.svg"),
             })
         })
@@ -136,7 +148,7 @@ async fn index(
         let item = serde_json::json!({
             "name": t.name, "slogan": t.slogan, "tested": t.tested, "logo": t.logo,
             "blocked": t.blocked,
-            "href": format!("/projects/{}/services/new/{}", p.slug, t.name),
+            "href": with_env(format!("/projects/{}/services/new/{}", p.slug, t.name)),
         });
         match sections.iter_mut().find(|s| s.0 == slug) {
             Some(sec) => sec.2.push(item),
@@ -151,7 +163,7 @@ async fn index(
         .map(|sec| {
             serde_json::json!({
                 "slug": sec.0, "label": sec.1, "count": sec.2.len(), "on": sec.0 == picked,
-                "href": catalog_href(s.view == "list", sec.0, s.q.trim()),
+                "href": catalog_href(s.view == "list", sec.0, s.q.trim(), env),
             })
         })
         .collect();
@@ -164,11 +176,11 @@ async fn index(
         &v,
         "services/index.html",
         data!({
-            "project": p, "section": "apps", "q": s.q.trim(), "category": picked,
+            "project": p, "section": "apps", "q": s.q.trim(), "category": picked, "env": env,
             "list": s.view == "list", "chips": chips, "sections": shown, "total": all.len(),
-            "grid_href": catalog_href(false, picked, s.q.trim()),
-            "list_href": catalog_href(true, picked, s.q.trim()),
-            "all_href": catalog_href(s.view == "list", "", s.q.trim()),
+            "grid_href": catalog_href(false, picked, s.q.trim(), env),
+            "list_href": catalog_href(true, picked, s.q.trim(), env),
+            "all_href": catalog_href(s.view == "list", "", s.q.trim(), env),
         }),
     )
 }
@@ -181,6 +193,9 @@ pub struct ServiceForm {
     pub slug: String,
     #[serde(default)]
     pub project_id: String,
+    /// The environment the App lands in, by name; empty for the first.
+    #[serde(default)]
+    pub environment: String,
     /// `image:<service>` fields: the image each component runs.
     #[serde(flatten)]
     pub images: std::collections::HashMap<String, String>,
@@ -237,6 +252,7 @@ async fn new(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path((slug, name)): Path<(String, String)>,
+    Query(s): Query<Search>,
 ) -> Result<Response> {
     let p = project(&ctx, &slug).await?;
     let t = catalog::find(&name)?.ok_or(Error::NotFound)?;
@@ -244,6 +260,7 @@ async fn new(
         slug: t.name.clone(),
         template: t.name.clone(),
         project_id: p.id.to_string(),
+        environment: s.env.trim().into(),
         ..ServiceForm::default()
     };
     form_view(&ctx, &v, &t, &form, &FormErrors::new(), StatusCode::OK).await
@@ -341,9 +358,13 @@ async fn create(
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
     let slug = form.slug.trim();
+    let env = crate::models::environments::find(&ctx.db, project.id, form.environment.trim())
+        .await?
+        .map(|e| e.id);
     let txn = ctx.db.begin().await?;
     let g = app_groups::ActiveModel {
         project_id: Set(project.id),
+        environment_id: Set(env),
         name: Set(slug.to_string()),
         slug: Set(slug.to_string()),
         ..Default::default()

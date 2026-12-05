@@ -12,6 +12,7 @@
 <form class="panel form" method="post" action="/services" hx-post="/services" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
+  {% if form.environment %}<input type="hidden" name="environment" value="{{ form.environment }}">{% endif %}
   <input type="hidden" name="template" value="{{ template.name }}">
   {% if errors.template %}<p class="err">{{ errors.template }}</p>{% endif %}
   <label class="field"><span>App name</span>

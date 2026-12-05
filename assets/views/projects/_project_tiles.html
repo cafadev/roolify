@@ -1,25 +1,25 @@
-<div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles{% if grid %}?view=grid{% endif %}" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
+<div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles{% if grid %}?view=grid{% if env_q %}&{{ env_q }}{% endif %}{% elif env_q %}?{{ env_q }}{% endif %}" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
   {% include "projects/_alerts.html" %}
   {% if grid %}
   {% for g in app_groups %}
   <a class="mtile" href="{{ g.link }}">
     <span class="k">{% if g.single %}App{% else %}App · {{ g.dots | length }} components{% endif %}</span>
-    <span class="name">{{ g.group.name }}</span>
+    <span class="name">{{ g.group.name }}</span>{% if g.redeploy %}<span class="pill" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}
     <span class="dotrow">{% for d in g.dots %}<span class="dot dot-{% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}" title="{{ d.name }}"></span>{% endfor %}</span>
     <span class="foot mono">{% if g.single %}{{ g.app.image }}{% else %}{{ g.address | default(value="private") }}{% endif %}</span>
   </a>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">No apps in this project yet.</span></div>
+  <div class="mtile mtile--wide"><span class="k">Empty</span><span class="muted">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</span></div>
   {% endfor %}
   {% else %}
   <div class="panel mtile--full">
-    {% if app_groups | length == 0 %}<p class="muted">No apps in this project yet.</p>{% else %}
+    {% if app_groups | length == 0 %}<p class="muted">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</p>{% else %}
     <div class="scroll"><table class="data">
       <thead><tr><th>App</th><th>State</th><th>Address</th><th>Last deploy</th></tr></thead>
       <tbody>
         {% for g in app_groups %}
         <tr>
-          <td><a href="{{ g.link }}">{{ g.group.name }}</a></td>
+          <td><a href="{{ g.link }}">{{ g.group.name }}</a>{% if g.redeploy %} <span class="pill" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}</td>
           <td>{% if g.single %}{% set d = g.dots | first %}{% if d.deploying %}<span class="status status-deploying">Deploying</span>{% else %}<span class="status status-{{ d.state }}">{% if d.state == "up" %}Up{% elif d.state == "down" %}Down{% elif d.state == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span>{% endif %}{% else %}<span class="dotrow">{% for d in g.dots %}<span class="dot dot-{% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}" title="{{ d.name }}: {% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}"></span>{% endfor %}</span>{% endif %}</td>
           <td>{% if g.address %}<a class="mono" href="{{ g.address }}">{{ g.address }}</a>{% elif g.single and g.app.role != "public" %}<span class="mono">{{ g.app.slug }}:{{ g.app.port }}</span> <span class="muted">private</span>{% else %}—{% endif %}</td>
           <td>{% if g.latest %}<a href="/deployments/{{ g.latest.id }}">#{{ g.latest.id }}</a> · {{ g.latest.status }}{% else %}—{% endif %}</td>

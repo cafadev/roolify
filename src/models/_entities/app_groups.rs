@@ -15,9 +15,15 @@ pub struct Model {
     pub name: String,
     #[sea_orm(unique)]
     pub slug: String,
+    /// Set on insert by the model: the project's first environment
+    /// unless given.
+    pub environment_id: Option<i64>,
+    /// JSON `{"unset": [...], "same": [...]}`: the variables a clone did
+    /// not copy and the ones it copied as they were, by name.
+    #[serde(skip)]
+    #[sea_orm(column_type = "Text", nullable)]
+    pub clone_report: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}
-
-impl ActiveModelBehavior for ActiveModel {}
