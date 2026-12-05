@@ -1704,3 +1704,422 @@ async fn a_run_that_errors_keeps_the_success_of_a_component_that_switched() {
     assert_eq!(by("roolify/blog"), ["pending", "success"]);
     assert_eq!(by("roolify/blog-web2"), ["pending", "failure"]);
 }
+
+/// blog's job `migrate`, on `schedule`.
+async fn scheduled_job(w: &World, schedule: Option<&str>) -> apps::Model {
+    let job = sibling(w, "migrate", "job", Some(w.app_id)).await;
+    set_component(&w.ctx, job.id, |a| {
+        a.schedule = Set(schedule.map(Into::into));
+    })
+    .await;
+    app(&w.ctx, job.id).await
+}
+
+fn at(s: &str) -> chrono::DateTime<chrono::Utc> {
+    s.parse().unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_due_job_runs_alone_with_its_sources_live_image_and_the_apps_variables() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    app_var(&w, "DB", "postgres://db").await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:07Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    deploy::run(&deps, ids[0]).await.unwrap();
+
+    let d = deployment(&w.ctx, ids[0]).await;
+    assert_eq!(
+        (
+            d.app_id,
+            d.status.as_str(),
+            d.source.as_str(),
+            d.image.as_str()
+        ),
+        (job.id, "succeeded", "schedule", "img:1"),
+        "{:?}",
+        d.error
+    );
+    assert!(d.finished_at.is_some());
+    let name = format!("roolify-blog-migrate-job-{}", d.id);
+    assert!(w.engine.calls().contains(&format!("run_job {name} img:1")));
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(lines.contains(&format!("job {name} ran")), "{lines:?}");
+    let spec = w.engine.jobs().pop().unwrap();
+    assert!(
+        spec.env.contains(&("DB".into(), "postgres://db".into())),
+        "{:?}",
+        spec.env
+    );
+    // The job ran on its own: blog was not deployed again.
+    assert_eq!(deployments_of(&w.ctx, w.app_id).await.len(), 1);
+    assert_eq!(app(&w.ctx, job.id).await.current_deployment_id, None);
+}
+
+#[tokio::test]
+#[serial]
+async fn missed_times_are_not_replayed_and_an_empty_schedule_never_runs() {
+    let w = world(healthy_port().await).await;
+    scheduled_job(&w, Some("0 2 * * *")).await;
+    let other = sibling(&w, "seed", "job", Some(w.app_id)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    for now in [
+        "2026-12-05T02:01:00Z",
+        "2026-12-05T01:59:59Z",
+        "2026-12-05T14:00:00Z",
+    ] {
+        let ids = roolify::schedule::tick(&deps, at(now)).await.unwrap();
+        assert!(ids.is_empty(), "{now}");
+    }
+    assert!(deployments_of(&w.ctx, other.id).await.is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_is_skipped_and_recorded_while_the_previous_one_is_going() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("* * * * *")).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let first = deploy::record_run(&deps, job.id, "schedule")
+        .await
+        .unwrap()
+        .expect("the first run starts");
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs.len(), 2);
+    let skipped = runs.iter().find(|r| r.id != first).unwrap();
+    assert_eq!(skipped.status, "skipped");
+    assert!(skipped.finished_at.is_some());
+    assert!(
+        skipped
+            .error
+            .as_deref()
+            .unwrap()
+            .contains(&format!("run #{first} is still going")),
+        "{:?}",
+        skipped.error
+    );
+    // Once the first run ends, the next time runs.
+    deploy::run(&deps, first).await.unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:01:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_run_reaches_the_channels() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, None).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, true)
+        .await
+        .unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+
+    // A run that works says nothing.
+    let id = deploy::record_run(&deps, job.id, "manual")
+        .await
+        .unwrap()
+        .unwrap();
+    deploy::run(&deps, id).await.unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(fake.sent().is_empty());
+
+    w.engine.job_exit(3);
+    let id = deploy::record_run(&deps, job.id, "manual")
+        .await
+        .unwrap()
+        .unwrap();
+    deploy::run(&deps, id).await.unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert!(d.error.unwrap().contains("job migrate exited 3"));
+    assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_cut_short_by_a_restart_fails_and_is_not_run_again() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let id = deploy::record_run(&deps, job.id, "schedule")
+        .await
+        .unwrap()
+        .unwrap();
+    let requeued = deploy::recover(&w.ctx).await.unwrap();
+    assert!(!requeued.contains(&id));
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.error.as_deref(), Some("the panel stopped during the run"));
+    // Its container goes too, so it never runs beside the next one.
+    assert!(w
+        .engine
+        .calls()
+        .contains(&format!("remove roolify-blog-migrate-job-{id}")));
+    // The schedule itself is in the database: the next time still runs.
+    let ids = roolify::schedule::tick(&deps, at("2026-12-06T02:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_is_skipped_while_the_job_runs_in_a_deploy() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    // The job's container from blog's deploy #9 is still running.
+    w.engine.add(ContainerSpec {
+        name: "roolify-blog-migrate-job-9".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog-migrate".into())]),
+        ..ContainerSpec::default()
+    });
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "skipped");
+    assert!(
+        runs[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("roolify-blog-migrate-job-9 is still running"),
+        "{:?}",
+        runs[0].error
+    );
+}
+
+/// blog's job with a container left from an earlier run.
+async fn job_with_leftover(w: &World) -> apps::Model {
+    let job = scheduled_job(w, Some("0 2 * * *")).await;
+    w.engine.add(ContainerSpec {
+        name: "roolify-blog-migrate-job-9".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog-migrate".into())]),
+        ..ContainerSpec::default()
+    });
+    job
+}
+
+#[tokio::test]
+#[serial]
+async fn a_stopped_leftover_container_does_not_block_the_next_run() {
+    let w = world(healthy_port().await).await;
+    job_with_leftover(&w).await;
+    w.engine.exit("roolify-blog-migrate-job-9");
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn docker_failing_at_a_scheduled_time_records_a_failed_run_and_alerts() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let job = job_with_leftover(&w).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+
+    w.engine.fail_inspect("docker is down");
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "failed");
+    assert!(
+        runs[0].error.as_deref().unwrap().contains("docker is down"),
+        "{:?}",
+        runs[0].error
+    );
+    assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_wedged_docker_does_not_stall_a_tick() {
+    let w = world(healthy_port().await).await;
+    let job = job_with_leftover(&w).await;
+    w.engine.slow_inspect(std::time::Duration::from_secs(60));
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let started = std::time::Instant::now();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs[0].status, "failed");
+    assert!(runs[0].error.as_deref().unwrap().contains("did not answer"));
+}
+
+/// `deps` with a database that fails every query, like a pool timeout:
+/// an empty one, without the panel's tables.
+async fn without_db(deps: &Deps) -> Deps {
+    let mut broken = deps.clone();
+    broken.db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    broken
+}
+
+#[tokio::test]
+#[serial]
+async fn a_minute_the_database_could_not_record_runs_on_the_next_tick() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    assert!(s
+        .step(&without_db(&deps).await, at("2026-12-05T02:00:01Z"))
+        .await
+        .is_empty());
+    let ids = s.step(&deps, at("2026-12-05T02:01:01Z")).await;
+    assert_eq!(ids.len(), 1);
+    assert_eq!(deployments_of(&w.ctx, job.id).await.len(), 1);
+    // Once recorded, the minute is not run again.
+    assert!(s.step(&deps, at("2026-12-05T02:02:01Z")).await.is_empty());
+    assert_eq!(deployments_of(&w.ctx, job.id).await.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_minute_never_recorded_alerts_once_it_leaves_the_catch_up() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    s.step(&without_db(&deps).await, at("2026-12-05T02:00:01Z"))
+        .await;
+    // The database answers again only after six minutes.
+    assert!(s.step(&deps, at("2026-12-05T02:06:01Z")).await.is_empty());
+    assert!(deployments_of(&w.ctx, job.id).await.is_empty());
+    assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
+}
+
+/// A webhook channel whose deliveries the returned fake records.
+async fn channel(w: &World) -> support::fake_notifier::FakeNotifier {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+    fake
+}
+
+#[tokio::test]
+#[serial]
+async fn a_minute_that_keeps_failing_is_reported_once() {
+    use sea_orm::ConnectionTrait;
+    let w = world(healthy_port().await).await;
+    scheduled_job(&w, Some("* * * * *")).await;
+    let fake = channel(&w).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // Runs cannot be recorded, but jobs and channels still read.
+    w.ctx
+        .db
+        .execute_unprepared("ALTER TABLE deployments RENAME TO deployments_away")
+        .await
+        .unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    for minute in 0..=10 {
+        s.step(&deps, at(&format!("2026-12-05T02:{minute:02}:01Z")))
+            .await;
+    }
+    w.ctx
+        .db
+        .execute_unprepared("ALTER TABLE deployments_away RENAME TO deployments")
+        .await
+        .unwrap();
+    // 02:00 to 02:05 left the catch-up while failing: each is told once.
+    let expected: Vec<String> = (0..=5)
+        .map(|m| format!("Job blog-migrate did not run at 2026-12-05 02:{m:02} UTC"))
+        .collect();
+    assert_eq!(fake.titles(), expected);
+}
+
+#[tokio::test]
+#[serial]
+async fn one_jobs_docker_failure_fails_only_its_run_in_that_minute() {
+    let w = world(healthy_port().await).await;
+    let first = scheduled_job(&w, Some("0 2 * * *")).await;
+    let second = sibling(&w, "report", "job", Some(w.app_id)).await;
+    set_component(&w.ctx, second.id, |a| {
+        a.schedule = Set(Some("0 2 * * *".into()));
+    })
+    .await;
+    w.engine.fail_list("blog-report");
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    let ids = s.step(&deps, at("2026-12-05T02:00:01Z")).await;
+    assert_eq!(ids.len(), 1);
+    assert!(s.step(&deps, at("2026-12-05T02:01:01Z")).await.is_empty());
+    let (a, b) = (
+        deployments_of(&w.ctx, first.id).await,
+        deployments_of(&w.ctx, second.id).await,
+    );
+    assert_eq!((a.len(), a[0].status.as_str()), (1, "queued"));
+    assert_eq!((b.len(), b[0].status.as_str()), (1, "failed"));
+    assert!(b[0].error.as_deref().unwrap().contains("docker is down"));
+}

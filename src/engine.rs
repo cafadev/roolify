@@ -402,7 +402,12 @@ impl Engine for DockerEngine {
             ..spec.clone()
         };
         self.remove(&spec.name).await?;
-        self.run(&spec).await?;
+        // A container created but not started must not linger: it would
+        // look like a run still going.
+        if let Err(e) = self.run(&spec).await {
+            let _ = self.remove(&spec.name).await;
+            return Err(e);
+        }
         let waited = tokio::time::timeout(timeout, async {
             let mut wait = self.0.wait_container(&spec.name, None);
             match wait.next().await {

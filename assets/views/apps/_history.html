@@ -1,0 +1,20 @@
+<div class="panel">
+  {% set is_job = app.role == "job" %}
+  {% if deployments | length == 0 %}<p class="muted">{% if is_job %}No runs yet.{% else %}Not deployed yet. Deploy pulls the image and starts it.{% endif %}</p>{% else %}
+  <div class="scroll"><table class="data">
+    <thead><tr><th>{% if is_job %}Run{% else %}Deploy{% endif %}</th><th>Status</th><th>Image</th><th>Started (UTC)</th><th>Duration</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for d in deployments %}
+      <tr>
+        <td><a href="/deployments/{{ d.id }}">#{{ d.id }}</a></td>
+        <td><span class="{{ d.tag }}">{{ d.status }}{% if d.status == "failed" and d.step %} at {{ d.step }}{% endif %}</span></td>
+        <td><code>{{ d.image }}</code>{% if d.commit %} <span class="muted mono">{{ d.commit }}</span>{% endif %}{% if d.source == "rollback" %} <span class="muted">rollback</span>{% elif d.source == "manual" %} <span class="muted">started from the panel</span>{% endif %}</td>
+        <td>{{ d.created_at }}</td>
+        <td>{% if d.duration %}{{ d.duration }}{% else %}—{% endif %}</td>
+        <td class="row-acts">{% if app.current_deployment_id == d.id %}<span class="status status-up">Live</span>{% elif d.status == "succeeded" and not is_job %}<form method="post" action="/deployments/{{ d.id }}/rollback">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Roll back</button></form>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</div>

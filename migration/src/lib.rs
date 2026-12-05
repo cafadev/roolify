@@ -16,6 +16,7 @@ mod m20261205_000001_api_tokens;
 mod m20261206_000001_registries;
 mod m20261207_000001_app_groups;
 mod m20261208_000001_component_advanced;
+mod m20261210_000001_job_schedule;
 mod m20261210_000003_members_roles;
 mod m20261210_000004_two_factor;
 mod m20261210_000005_terminal_sessions;
@@ -43,6 +44,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000001_registries::Migration),
             Box::new(m20261207_000001_app_groups::Migration),
             Box::new(m20261208_000001_component_advanced::Migration),
+            Box::new(m20261210_000001_job_schedule::Migration),
             Box::new(m20261210_000003_members_roles::Migration),
             Box::new(m20261210_000004_two_factor::Migration),
             Box::new(m20261210_000005_terminal_sessions::Migration),

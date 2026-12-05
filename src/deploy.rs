@@ -423,6 +423,38 @@ pub async fn queue(ctx: &AppContext, id: i64) -> Result<i64> {
 /// Database or queue failure.
 pub async fn recover(ctx: &AppContext) -> Result<Vec<i64>> {
     let open = [Status::Queued.as_str(), Status::Running.as_str()];
+    // A job run is never run again: it may have done half its work. Its
+    // container goes, so it never runs beside the next one. The job's
+    // next scheduled time runs as usual.
+    let cut = deployments::Entity::find()
+        .filter(deployments::Column::Source.is_in(RUN_SOURCES))
+        .filter(deployments::Column::Status.is_in(open))
+        .find_also_related(apps::Entity)
+        .all(&ctx.db)
+        .await?;
+    if let Some(engine) = ctx.shared_store.get::<Arc<dyn Engine>>() {
+        for (d, job) in &cut {
+            let Some(job) = job else { continue };
+            let name = job_container(&job.slug, d.id);
+            if let Err(e) = engine.remove(&name).await {
+                tracing::warn!(container = name, error = %e, "could not remove a cut-short run");
+            }
+        }
+    }
+    deployments::Entity::update_many()
+        .col_expr(deployments::Column::Status, Status::Failed.as_str().into())
+        .col_expr(
+            deployments::Column::Error,
+            Some("the panel stopped during the run".to_string()).into(),
+        )
+        .col_expr(
+            deployments::Column::FinishedAt,
+            Some(chrono::Utc::now()).into(),
+        )
+        .filter(deployments::Column::Source.is_in(RUN_SOURCES))
+        .filter(deployments::Column::Status.is_in(open))
+        .exec(&ctx.db)
+        .await?;
     // An App deploy picks up its own unfinished component rows.
     for gd in group_deployments::Entity::find()
         .filter(group_deployments::Column::Status.is_in(open))
@@ -500,12 +532,189 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
         .one(&deps.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if app.role() == Role::Job {
+        return run_alone(deps, d, app).await;
+    }
     let run = plan_component(deps, d, app).await?;
     execute(deps, run, true).await.map(|_| ())
 }
 
 /// How long a job may run before it is killed and the deploy fails.
 pub const JOB_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Where a run of a job on its own comes from: its schedule, or the panel.
+pub const RUN_SOURCES: [&str; 2] = ["schedule", "manual"];
+
+/// Record a run of job `job_id`, from `source`, with the image its source
+/// component serves now. While the job is still going, as an earlier run
+/// or in a deploy of its source, the run is recorded as skipped and `None`
+/// comes back.
+///
+/// # Errors
+/// Not a job, its source not deployed yet, Docker or database failure.
+pub async fn record_run(deps: &Deps, job_id: i64, source: &str) -> Result<Option<i64>> {
+    let db = &deps.db;
+    let job = apps::Entity::find_by_id(job_id)
+        .one(db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let src = job
+        .image_from
+        .filter(|_| job.role() == Role::Job)
+        .ok_or_else(|| Error::BadRequest(format!("{} is not a job.", job.slug)))?;
+    let from = apps::Entity::find_by_id(src)
+        .one(db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let live = match from.current_deployment_id {
+        Some(id) => deployments::Entity::find_by_id(id).one(db).await?,
+        None => None,
+    };
+    let Some(live) = live else {
+        return Err(Error::BadRequest(format!(
+            "Deploy {} first: {} runs its image.",
+            from.slug, job.slug
+        )));
+    };
+    // A deploy-time run of the job has no row of its own: a running
+    // container is the sign. A wedged Docker must not stall the tick.
+    let busy = match tokio::time::timeout(DOCKER_TIMEOUT, running_container(deps, &job.slug)).await
+    {
+        Ok(Ok(busy)) => busy,
+        Ok(Err(e)) => return failed_run(deps, &job, &live.image, source, &e.to_string()).await,
+        Err(_) => {
+            let why = format!("Docker did not answer in {}s", DOCKER_TIMEOUT.as_secs());
+            return failed_run(deps, &job, &live.image, source, &why).await;
+        }
+    };
+    // Two starts in the same instant: the one that loses the write gets
+    // SQLite's busy error. Once more, and it sees the winner's run.
+    match insert_run(db, &job, &live.image, source, busy.as_deref()).await {
+        Err(e) => {
+            tracing::debug!(job = job.slug, error = %e, "recording the run again");
+            insert_run(db, &job, &live.image, source, busy.as_deref()).await
+        }
+        ok => ok,
+    }
+}
+
+/// How long the checks before a run may wait on Docker.
+pub const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A container of job `slug` that is still running, if any. Exited ones
+/// left behind do not count.
+async fn running_container(deps: &Deps, slug: &str) -> Result<Option<String>> {
+    for name in deps.engine.containers_for_app(slug).await? {
+        if deps.engine.is_running(&name).await? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Record a run that could not start as failed, and tell the channels.
+async fn failed_run(
+    deps: &Deps,
+    job: &apps::Model,
+    image: &str,
+    source: &str,
+    why: &str,
+) -> Result<Option<i64>> {
+    let row = deployments::ActiveModel {
+        app_id: Set(job.id),
+        status: Set(Status::Failed.as_str().into()),
+        image: Set(image.into()),
+        source: Set(source.into()),
+        error: Set(Some(format!("could not start: {why}"))),
+        finished_at: Set(Some(chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .insert(&deps.db)
+    .await?;
+    announce_run_failure(deps, job, row.id, why).await;
+    Ok(None)
+}
+
+/// Tell the channels a job's run failed. Never fails the run.
+async fn announce_run_failure(deps: &Deps, job: &apps::Model, id: i64, why: &str) {
+    let m = crate::notify::Message {
+        event: crate::notify::Event::JobFailed,
+        title: format!("Run #{id} of job {} failed", job.slug),
+        text: why.chars().take(500).collect(),
+        url: crate::notify::panel_url(&deps.settings).map(|u| format!("{u}/deployments/{id}")),
+    };
+    if let Err(e) = crate::notify::send(&deps.db, &deps.key, deps.notifier.as_ref(), &m).await {
+        tracing::warn!(error = %e, "could not record a job notification");
+    }
+}
+
+/// Check for a run still going and record this one, together, so two
+/// starts never both see none.
+async fn insert_run(
+    db: &DatabaseConnection,
+    job: &apps::Model,
+    image: &str,
+    source: &str,
+    busy: Option<&str>,
+) -> Result<Option<i64>> {
+    let txn = db.begin().await?;
+    let going = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(job.id))
+        .filter(
+            deployments::Column::Status.is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+        )
+        .one(&txn)
+        .await?;
+    let skipped = match (going, busy) {
+        (Some(g), _) => Some(format!("skipped: run #{} is still going", g.id)),
+        (None, Some(name)) => Some(format!("skipped: {name} is still running")),
+        (None, None) => None,
+    };
+    let status = if skipped.is_some() {
+        Status::Skipped
+    } else {
+        Status::Queued
+    };
+    let row = deployments::ActiveModel {
+        app_id: Set(job.id),
+        status: Set(status.as_str().into()),
+        image: Set(image.into()),
+        source: Set(source.into()),
+        finished_at: Set(skipped.as_ref().map(|_| chrono::Utc::now().into())),
+        error: Set(skipped),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+    Ok((status == Status::Queued).then_some(row.id))
+}
+
+/// The container of job `slug`'s run inside deployment or run `id`.
+#[must_use]
+pub fn job_container(slug: &str, id: i64) -> String {
+    format!("roolify-{slug}-job-{id}")
+}
+
+/// A run of a job on its own: one container to the end, with the image
+/// recorded on the run and the App's variables. A failure reaches the
+/// channels; a success says nothing.
+async fn run_alone(deps: &Deps, d: deployments::Model, job: apps::Model) -> Result<()> {
+    let short = job.name.clone().unwrap_or_else(|| job.slug.clone());
+    let mut leg = Leg::new(d, job.clone());
+    begin(deps, &mut leg).await?;
+    let outcome = match run_job(deps, &mut leg, &job, &short).await {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(format!("job {short} exited {code}")),
+        Err(e) => Err(format!("job {short}: {e}")),
+    };
+    let failure = outcome.as_ref().err().cloned();
+    finish(deps, &mut leg, outcome, false).await?;
+    if let Some(e) = failure {
+        announce_run_failure(deps, &job, leg.d.id, &e).await;
+    }
+    Ok(())
+}
 
 /// One deployment on its way through a run.
 struct Leg {
@@ -794,7 +1003,7 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
     let env = env(deps, job).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
     let spec = ContainerSpec {
-        name: format!("roolify-{}-job-{id}", job.slug),
+        name: job_container(&job.slug, id),
         image: leg.d.image.clone(),
         env,
         labels: [

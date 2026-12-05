@@ -21,14 +21,18 @@ struct State {
     fail_pull: Option<String>,
     fail_run: Option<String>,
     fail_remove: Option<String>,
+    /// Apps whose container list fails.
+    fail_list: Vec<String>,
     fail_inspect: Option<String>,
     slow_inspect: Option<std::time::Duration>,
     /// Images no longer on disk; every other image exists.
     pruned: Vec<String>,
     job_exit: i64,
     job_hang: bool,
-    /// Every job's spec, in order.
+    /// Every one-shot container run, in order.
     jobs: Vec<ContainerSpec>,
+    /// Containers that exist but no longer run.
+    exited: Vec<String>,
     restarts: BTreeMap<String, i64>,
     /// Health statuses to report, in order; the last one sticks.
     health: BTreeMap<String, Vec<String>>,
@@ -96,6 +100,10 @@ impl FakeEngine {
     pub fn fail_inspect(&self, msg: &str) {
         self.0.lock().unwrap().fail_inspect = Some(msg.into());
     }
+    /// Listing `slug`'s containers fails, as when Docker is down.
+    pub fn fail_list(&self, slug: &str) {
+        self.0.lock().unwrap().fail_list.push(slug.into());
+    }
     pub fn fail_remove(&self, msg: &str) {
         self.0.lock().unwrap().fail_remove = Some(msg.into());
     }
@@ -112,6 +120,10 @@ impl FakeEngine {
     }
     pub fn container(&self, name: &str) -> Option<ContainerSpec> {
         self.0.lock().unwrap().containers.get(name).cloned()
+    }
+    /// `name` still exists but has stopped running.
+    pub fn exit(&self, name: &str) {
+        self.0.lock().unwrap().exited.push(name.into());
     }
     pub fn names(&self) -> Vec<String> {
         self.0.lock().unwrap().containers.keys().cloned().collect()
@@ -193,6 +205,9 @@ impl Engine for FakeEngine {
     }
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
         let s = self.0.lock().unwrap();
+        if s.fail_list.iter().any(|f| f == slug) {
+            return Err(Error::string("docker is down"));
+        }
         Ok(s.containers
             .values()
             .filter(|c| c.labels.get("roolify.app").map(String::as_str) == Some(slug))
@@ -209,7 +224,7 @@ impl Engine for FakeEngine {
         if let Some(m) = s.fail_inspect.clone() {
             return Err(Error::string(&m));
         }
-        Ok(s.containers.contains_key(name))
+        Ok(s.containers.contains_key(name) && !s.exited.iter().any(|e| e == name))
     }
     async fn image_of(&self, name: &str) -> Result<Option<String>> {
         Ok(self
@@ -283,9 +298,9 @@ impl Engine for FakeEngine {
         on_line: &(dyn Fn(String) + Send + Sync),
     ) -> Result<i64> {
         self.record(format!("run_job {} {}", spec.name, spec.image));
-        self.0.lock().unwrap().jobs.push(spec.clone());
         let (code, hang) = {
-            let s = self.0.lock().unwrap();
+            let mut s = self.0.lock().unwrap();
+            s.jobs.push(spec.clone());
             (s.job_exit, s.job_hang)
         };
         if hang {

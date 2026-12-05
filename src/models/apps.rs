@@ -209,6 +209,9 @@ pub struct AppForm {
     pub cpu_limit: String,
     #[serde(default)]
     pub mem_limit: String,
+    /// A job's cron expression, read in UTC; empty runs it only in deploys.
+    #[serde(default)]
+    pub schedule: String,
 }
 
 /// Field name to message, shown next to each field.
@@ -264,6 +267,7 @@ impl Model {
             watch_paths: self.watch_paths.clone().unwrap_or_default(),
             cpu_limit: self.cpu_limit.clone().unwrap_or_default(),
             mem_limit: self.mem_limit.clone().unwrap_or_default(),
+            schedule: self.schedule.clone().unwrap_or_default(),
         }
     }
 }
@@ -309,6 +313,12 @@ impl AppForm {
         if role == Some(Some(Role::Job)) && !self.is_reuse() {
             errors.insert("role", "A job runs the image of another component.".into());
         }
+        // Only a job has a schedule; another role drops it.
+        let schedule = opt(&self.schedule).filter(|_| role == Some(Some(Role::Job)));
+        if let Some(Err(e)) = schedule.as_deref().map(crate::schedule::parse) {
+            errors.insert("schedule", e.to_string());
+        }
+        row.schedule = Set(schedule);
         // A component others run must keep an image of its own.
         if let Some(id) = editing {
             if role == Some(Some(Role::Job)) || self.is_reuse() {

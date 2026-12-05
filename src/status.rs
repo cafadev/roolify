@@ -11,6 +11,7 @@ use crate::{
     engine::Engine,
     models::{
         _entities::{apps, deployments},
+        apps::Role,
         deployments::{Status, Step},
     },
 };
@@ -61,13 +62,25 @@ fn step_label(step: Option<&str>) -> Option<&'static str> {
     step.and_then(Step::parse).map(Step::label)
 }
 
-/// "Deploy #4 failed at Pull: <first line of the error>".
+/// "Deploy #4 failed at Pull: <first line of the error>", or "Run #4
+/// failed: ..." for a run of a job on its own.
 fn failure(d: &deployments::Model) -> String {
+    if crate::deploy::RUN_SOURCES.contains(&d.source.as_str()) {
+        let mut why = format!("Run #{} failed", d.id);
+        push_reason(&mut why, d);
+        return why;
+    }
     let mut why = format!("Deploy #{} failed", d.id);
     if let Some(step) = step_label(d.step.as_deref()) {
         why.push_str(" at ");
         why.push_str(step);
     }
+    push_reason(&mut why, d);
+    why
+}
+
+/// ": <first line of the error>", or "." with none.
+fn push_reason(why: &mut String, d: &deployments::Model) {
     let first = d
         .error
         .as_deref()
@@ -79,7 +92,6 @@ fn failure(d: &deployments::Model) -> String {
         }
         None => why.push('.'),
     }
-    why
 }
 
 /// # Errors
@@ -99,7 +111,16 @@ pub async fn states(
     // Docker daemon must not hold the page for bollard's 120 s default.
     let checks = list.iter().map(|app| {
         let mine: Vec<&deployments::Model> = deps.iter().filter(|d| d.app_id == app.id).collect();
-        let running = mine.iter().find(|d| {
+        // A job serves nothing: it is as well as its last finished run, and
+        // a run is not a deploy.
+        let job = app.role() == Role::Job;
+        let last_run = mine.iter().copied().find(|d| {
+            matches!(
+                Status::parse(&d.status),
+                Some(Status::Succeeded | Status::Failed)
+            )
+        });
+        let running = mine.iter().filter(|_| !job).find(|d| {
             matches!(
                 Status::parse(&d.status),
                 Some(Status::Queued | Status::Running)
@@ -124,8 +145,15 @@ pub async fn states(
             at: d.created_at.format("%Y-%m-%d %H:%M").to_string(),
         });
         async move {
-            let (state, why, failed_deploy) = match current {
-                Some(name) => {
+            let (state, why, failed_deploy) = match (job, current) {
+                (true, _) => match last_run {
+                    Some(d) if d.status == Status::Failed.as_str() => {
+                        (AppState::Down, Some(failure(d)), Some(d.id))
+                    }
+                    Some(_) => (AppState::Up, None, None),
+                    None => (AppState::NotDeployed, None, None),
+                },
+                (false, Some(name)) => {
                     match tokio::time::timeout(INSPECT_TIMEOUT, engine.is_running(&name)).await {
                         Ok(Ok(true)) => (AppState::Up, None, None),
                         Ok(Ok(false)) => (
@@ -137,7 +165,7 @@ pub async fn states(
                     }
                 }
                 // Nothing was ever switched in: down once a deploy has failed.
-                None => match last_failed {
+                (false, None) => match last_failed {
                     Some(d) => (AppState::Down, Some(failure(d)), Some(d.id)),
                     None => (AppState::NotDeployed, None, None),
                 },
@@ -180,6 +208,7 @@ pub async fn summary(db: &DatabaseConnection, states: &HashMap<i64, AppStatus>) 
         .filter(sea_orm::sea_query::Expr::cust(
             "date(created_at) = date('now')",
         ))
+        .filter(deployments::Column::Source.is_not_in(crate::deploy::RUN_SOURCES))
         .count(db)
         .await?;
     Ok(Summary {

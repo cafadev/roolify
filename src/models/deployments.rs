@@ -35,7 +35,8 @@ pub enum Status {
     Running,
     Succeeded,
     Failed,
-    /// A push that changed nothing under the watch paths: never ran.
+    /// Never ran: a push that changed nothing under the watch paths, or a
+    /// job run not started because the job's previous run was still going.
     Skipped,
 }
 
@@ -112,6 +113,8 @@ impl Step {
             ],
             "rollback" | "dependent" => &[Self::Start, Self::Health, Self::Switch, Self::Cleanup],
             "compose" => &[Self::Start, Self::Health, Self::Switch],
+            // A job run on its own, by its schedule or from the panel.
+            "schedule" | "manual" => &[Self::Job],
             _ => &[
                 Self::Pull,
                 Self::Start,
