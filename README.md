@@ -463,7 +463,8 @@ API shows each token's owner.
 A token has a role, and acts with the lower of its role and its owner's.
 Admin and Developer tokens read and change; a Viewer token, or any token of
 a Viewer, only reads, and any change answers `403`. A token whose owner was
-removed answers `401`, and resetting a member's 2FA revokes their tokens.
+removed answers `401`, and resetting a member's 2FA revokes their tokens
+(tokens with no owner, made before roles existed, are not touched).
 Tokens made before roles existed are Admin tokens. The variables of an App
 that runs an admin's unscreened Compose file answer `403` to a token that
 is not Admin, as in the panel.

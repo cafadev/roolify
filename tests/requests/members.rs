@@ -614,6 +614,14 @@ async fn the_member_row_shows_2fa_and_the_reset_button() {
         let page = server.get("/settings/members").await.text();
         let reset = format!("/settings/members/{}/two-factor/reset", dev.pid);
         assert!(page.contains(&reset), "reset button in the member row");
+        // The reset revokes the member's tokens: the confirm says so, like Remove.
+        assert!(
+            page.contains(
+                "Reset two-factor login for dev@example.com? Their sessions end and their API \
+                 tokens stop working; they set it up again at their next sign-in."
+            ),
+            "{page}"
+        );
         assert_eq!(page.matches("2FA on").count(), 1, "only dev has 2FA");
     })
     .await;
