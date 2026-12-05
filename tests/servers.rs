@@ -239,3 +239,139 @@ async fn the_recorded_host_key_shows_and_can_be_forgotten() {
     assert_eq!(connector.calls(), ["forget 3"]);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A stand-in for `ssh` that logs in after a second: it creates the Docker
+/// socket path it was asked to forward, writes `lines` lines to stderr like
+/// a master reporting refused channels, marks that it got past them, and
+/// stays up. Each start is counted in `<root>/spawned`.
+fn fake_ssh(root: &Path, lines: u32, exit_with: Option<&str>) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = root.join("fake-ssh");
+    let body = match exit_with {
+        Some(msg) => format!("sleep 0.3\necho '{msg}' >&2\nexit 255\n"),
+        None => format!(
+            "sleep 1\n: > \"$sock\"\ni=0\nwhile [ $i -lt {lines} ]; do echo \"channel $i: open failed: connect failed: Connection refused\" >&2; i=$((i+1)); done\n: > \"$dir/drained\"\nexec sleep 60\n"
+        ),
+    };
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *docker.sock:*) sock=\"${{a%%:*}}\";; esac; done\ndir=$(dirname \"$sock\")\necho x >> \"{}/spawned\"\n{body}",
+            root.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+fn connector_with(root: &Path, ssh: std::path::PathBuf) -> roolify::servers::SshConnector {
+    let mut c = roolify::servers::SshConnector::new(root.join("servers"), root.join("known_hosts"));
+    c.ssh = ssh;
+    c
+}
+
+fn temp_root() -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("roolify-ssh-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[tokio::test]
+async fn a_caller_that_stops_waiting_leaves_the_login_to_finish_and_be_kept() {
+    let root = temp_root();
+    let c = connector_with(&root, fake_ssh(&root, 0, None));
+    let s = server(5);
+    // A page gives up long before the login ends.
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        c.connect(&s, "PRIVATE"),
+    )
+    .await;
+    assert!(cut.is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+    assert!(root.join("servers/5/docker.sock").exists());
+    assert!(!root.join("servers/5/key").exists(), "key left on disk");
+    // The next caller finds the login done: no second ssh.
+    tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        c.connect(&s, "PRIVATE"),
+    )
+    .await
+    .expect("the kept tunnel answers at once")
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("spawned")).unwrap(),
+        "x\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_failed_login_says_why_and_leaves_no_key() {
+    let root = temp_root();
+    let c = connector_with(
+        &root,
+        fake_ssh(
+            &root,
+            0,
+            Some("deploy@203.0.113.7: Permission denied (publickey)."),
+        ),
+    );
+    let err = c
+        .connect(&server(6), "PRIVATE")
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("Permission denied (publickey)"), "{err}");
+    assert!(!root.join("servers/6/key").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn the_masters_stderr_is_read_for_its_whole_life() {
+    let root = temp_root();
+    // Far more than a pipe holds: an unread stderr would stall ssh.
+    let c = connector_with(&root, fake_ssh(&root, 4000, None));
+    c.connect(&server(7), "PRIVATE").await.unwrap();
+    let drained = root.join("servers/7/drained");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !drained.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(drained.exists(), "ssh blocked writing to stderr");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+#[serial]
+async fn the_servers_migration_rolls_back_and_runs_again() {
+    use migration::{Migrator, MigratorTrait};
+    let (ctx, _, _) = world().await;
+    use sea_orm::{ConnectionTrait, Statement};
+    let has_column = || async {
+        ctx.db
+            .query_one_raw(Statement::from_string(
+                ctx.db.get_database_backend(),
+                "SELECT COUNT(*) AS n FROM pragma_table_info('app_groups') WHERE name = 'server_id'",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "n")
+            .unwrap()
+    };
+    // Down to and including this one; any later ones come back with it.
+    let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+    let at = applied
+        .iter()
+        .position(|m| m.name() == "m20261211_000001_servers")
+        .unwrap();
+    let steps = u32::try_from(applied.len() - at).unwrap();
+    Migrator::down(&ctx.db, Some(steps)).await.unwrap();
+    assert_eq!(has_column().await, 0);
+    Migrator::up(&ctx.db, None).await.unwrap();
+    assert_eq!(has_column().await, 1);
+    assert!(servers::all(&ctx.db).await.unwrap().is_empty());
+}

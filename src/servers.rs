@@ -174,12 +174,18 @@ struct Tunnel {
     target: (String, i32, String),
 }
 
+/// One server's connection, behind its own lock: a slow login holds up
+/// only that server.
+type Slot = Arc<tokio::sync::Mutex<Option<Tunnel>>>;
+
 /// Reaches servers with the system `ssh`.
 pub struct SshConnector {
     /// One directory per server under it, mode 0700.
     pub root: PathBuf,
     pub known_hosts: PathBuf,
-    tunnels: tokio::sync::Mutex<HashMap<i64, Tunnel>>,
+    /// The `ssh` program; tests point it at a stand-in.
+    pub ssh: PathBuf,
+    tunnels: std::sync::Mutex<HashMap<i64, Slot>>,
 }
 
 impl SshConnector {
@@ -188,12 +194,22 @@ impl SshConnector {
         Self {
             root,
             known_hosts,
-            tunnels: tokio::sync::Mutex::default(),
+            ssh: PathBuf::from("ssh"),
+            tunnels: std::sync::Mutex::default(),
         }
     }
 
     fn dir(&self, id: i64) -> PathBuf {
         self.root.join(id.to_string())
+    }
+
+    fn slot(&self, id: i64) -> Slot {
+        self.tunnels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id)
+            .or_default()
+            .clone()
     }
 
     fn remote(&self, server: &servers::Model) -> Result<Remote> {
@@ -223,9 +239,20 @@ impl SshConnector {
 /// How long `ssh` gets to log in and open its forwards.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The private key on disk for as long as this lives, however the login
+/// ends: done, failed, or cut short.
+struct KeyFile(PathBuf);
+
+impl Drop for KeyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Start the master `ssh` and wait until its Docker socket is there. The
 /// key is on disk only while `ssh` logs in.
 async fn open_tunnel(
+    ssh: &Path,
     server: &servers::Model,
     dir: &Path,
     known_hosts: &Path,
@@ -237,35 +264,46 @@ async fn open_tunnel(
     for f in ["key", "ctl", "docker.sock", "caddy.sock"] {
         let _ = tokio::fs::remove_file(dir.join(f)).await;
     }
-    let key = dir.join("key");
     let mut f = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&key)
+        .open(dir.join("key"))
         .await?;
+    let _key = KeyFile(dir.join("key"));
     tokio::io::AsyncWriteExt::write_all(&mut f, private_key.as_bytes()).await?;
     drop(f);
-    let spawned = Command::new("ssh")
+    let mut child = Command::new(ssh)
         .args(tunnel_args(server, dir, known_hosts))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .spawn();
-    let out = match spawned {
-        Ok(child) => wait_for_forward(child, &dir.join("docker.sock")).await,
-        Err(e) => Err(Error::string(&format!("could not run ssh: {e}"))),
-    };
-    let _ = tokio::fs::remove_file(&key).await;
-    out
+        .spawn()
+        .map_err(|e| Error::string(&format!("could not run ssh: {e}")))?;
+    wait_for_forward(&mut child, &dir.join("docker.sock")).await?;
+    // Read for as long as ssh runs: a pipe nobody reads fills up, and
+    // ssh would then block on its next line.
+    if let Some(err) = child.stderr.take() {
+        tokio::spawn(drain(server.id, err));
+    }
+    Ok(child)
 }
 
-async fn wait_for_forward(mut child: Child, sock: &Path) -> Result<Child> {
+/// Hand each line the master writes to the debug log until it exits.
+async fn drain(server: i64, err: tokio::process::ChildStderr) {
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = tokio::io::BufReader::new(err).lines();
+    while let Ok(Some(l)) = lines.next_line().await {
+        tracing::debug!(server, "ssh: {l}");
+    }
+}
+
+async fn wait_for_forward(child: &mut Child, sock: &Path) -> Result<()> {
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     loop {
         if tokio::fs::try_exists(sock).await.unwrap_or(false) {
-            return Ok(child);
+            return Ok(());
         }
         if let Ok(Some(status)) = child.try_wait() {
             let mut err = String::new();
@@ -293,24 +331,36 @@ async fn wait_for_forward(mut child: Child, sock: &Path) -> Result<Child> {
 impl Connector for SshConnector {
     async fn connect(&self, server: &servers::Model, private_key: &str) -> Result<Remote> {
         let target = (server.host.clone(), server.port, server.user.clone());
-        // ponytail: one lock for every server, so one slow login delays
-        // the others; per-server locks if many servers connect at once.
-        let mut tunnels = self.tunnels.lock().await;
-        let live = tunnels
-            .get_mut(&server.id)
-            .is_some_and(|t| t.target == target && matches!(t.child.try_wait(), Ok(None)));
-        if !live {
-            // Dropping the old one kills its ssh.
-            tunnels.remove(&server.id);
-            let child =
-                open_tunnel(server, &self.dir(server.id), &self.known_hosts, private_key).await?;
-            tunnels.insert(server.id, Tunnel { child, target });
-        }
+        let slot = self.slot(server.id);
+        let (ssh, dir, known_hosts) = (
+            self.ssh.clone(),
+            self.dir(server.id),
+            self.known_hosts.clone(),
+        );
+        let (s, key) = (server.clone(), private_key.to_string());
+        // The login runs on its own task: a caller that stops waiting
+        // (a page's 2 s status check) leaves it to finish and be kept.
+        tokio::spawn(async move {
+            let mut tunnel = slot.lock().await;
+            let live = tunnel
+                .as_mut()
+                .is_some_and(|t| t.target == target && matches!(t.child.try_wait(), Ok(None)));
+            if !live {
+                // Dropping the old one kills its ssh.
+                *tunnel = None;
+                let child = open_tunnel(&ssh, &s, &dir, &known_hosts, &key).await?;
+                *tunnel = Some(Tunnel { child, target });
+            }
+            Ok::<(), Error>(())
+        })
+        .await
+        .map_err(|e| Error::string(&format!("the SSH login stopped: {e}")))??;
         self.remote(server)
     }
 
     async fn forget(&self, server_id: i64) {
-        self.tunnels.lock().await.remove(&server_id);
+        // Waits for a login in progress, then closes it.
+        self.slot(server_id).lock().await.take();
     }
 }
 
