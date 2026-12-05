@@ -1,0 +1,109 @@
+//! Invites: an admin names an email and a role; the link sets the person's
+//! password. The link holds `inv_` plus 64 hex characters, stored as SHA-256
+//! only, and works once within 7 days.
+
+use chrono::{Duration, Utc};
+use loco_rs::model::ModelError;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, TransactionTrait,
+};
+
+pub use super::_entities::invites::{ActiveModel, Column, Entity, Model};
+use super::{
+    api_tokens::hash,
+    users::{self, RegisterParams, Role},
+};
+
+pub const VALID_DAYS: i64 = 7;
+
+/// A new invite for `email`, replacing any earlier one for it; the clear
+/// token is returned this once.
+///
+/// # Errors
+/// Database failure.
+pub async fn create(
+    db: &DatabaseConnection,
+    email: &str,
+    role: Role,
+) -> Result<(Model, String), DbErr> {
+    let token = format!(
+        "inv_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let txn = db.begin().await?;
+    Entity::delete_many()
+        .filter(Column::Email.eq(email))
+        .exec(&txn)
+        .await?;
+    let row = ActiveModel {
+        email: Set(email.to_string()),
+        role: Set(role.as_str().to_string()),
+        token_hash: Set(hash(&token)),
+        expires_at: Set((Utc::now() + Duration::days(VALID_DAYS)).into()),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+    Ok((row, token))
+}
+
+/// Invites whose link still works, oldest first.
+///
+/// # Errors
+/// Database failure.
+pub async fn pending(db: &DatabaseConnection) -> Result<Vec<Model>, DbErr> {
+    Entity::find()
+        .filter(Column::ExpiresAt.gt(Utc::now()))
+        .order_by_asc(Column::Id)
+        .all(db)
+        .await
+}
+
+/// The invite behind `token` when its link still works.
+///
+/// # Errors
+/// Database failure.
+pub async fn find_valid<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    token: &str,
+) -> Result<Option<Model>, DbErr> {
+    Ok(Entity::find()
+        .filter(Column::TokenHash.eq(hash(token)))
+        .one(db)
+        .await?
+        .filter(|i| i.expires_at > Utc::now()))
+}
+
+/// Turns the invite into a member with the invite's role and spends it.
+/// `Ok(None)` when the link is expired, used, or the email is already taken.
+///
+/// # Errors
+/// Database failure, or a name the user model refuses.
+pub async fn accept(
+    db: &DatabaseConnection,
+    token: &str,
+    name: &str,
+    password: &str,
+) -> Result<Option<users::Model>, ModelError> {
+    let txn = db.begin().await?;
+    let Some(invite) = find_valid(&txn, token).await? else {
+        return Ok(None);
+    };
+    let params = RegisterParams {
+        email: invite.email.clone(),
+        password: password.to_string(),
+        name: name.to_string(),
+    };
+    let role = Role::parse(&invite.role).unwrap_or(Role::Viewer);
+    let user = match users::Model::create_member(&txn, &params, role).await {
+        Ok(u) => u,
+        Err(ModelError::EntityAlreadyExists) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Entity::delete_by_id(invite.id).exec(&txn).await?;
+    txn.commit().await?;
+    Ok(Some(user))
+}

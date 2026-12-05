@@ -8,18 +8,25 @@ use sha2::{Digest, Sha256};
 
 pub use super::_entities::api_tokens::{ActiveModel, Column, Entity, Model};
 
-fn hash(token: &str) -> String {
+/// The SHA-256 of a token, in hex: what the database keeps.
+#[must_use]
+pub fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
 }
 
-/// A new token named `name`; the clear token is returned this once.
+/// A new token named `name`, owned by user `owner`; the clear token is
+/// returned this once.
 ///
 /// # Errors
 /// Database failure.
-pub async fn issue(db: &DatabaseConnection, name: &str) -> Result<(Model, String), DbErr> {
+pub async fn issue(
+    db: &DatabaseConnection,
+    name: &str,
+    owner: i64,
+) -> Result<(Model, String), DbErr> {
     let token = format!(
         "rlf_{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -28,6 +35,7 @@ pub async fn issue(db: &DatabaseConnection, name: &str) -> Result<(Model, String
     let row = ActiveModel {
         name: Set(name.to_string()),
         token_hash: Set(hash(&token)),
+        user_id: Set(Some(owner)),
         ..Default::default()
     }
     .insert(db)
