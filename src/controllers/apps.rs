@@ -588,6 +588,9 @@ async fn settings_view(
     data["compose_error"] = serde_json::json!(errors.get("compose"));
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
     data["routing"] = routing_data(app, None, &FormErrors::new());
+    if app.is_git() {
+        data["build"] = build_data(ctx, app, None, None).await?;
+    }
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
         .iter()
@@ -807,6 +810,79 @@ async fn routing(
             .await
         }
         Err(Err(db)) => Err(db.into()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BuildServerForm {
+    #[serde(default)]
+    server_id: String,
+    #[serde(default)]
+    build_image: String,
+}
+
+/// The Build server card: the servers to pick from and the repository,
+/// as saved or as typed when refused.
+async fn build_data(
+    ctx: &AppContext,
+    app: &apps::Model,
+    typed: Option<&BuildServerForm>,
+    error: Option<&str>,
+) -> Result<serde_json::Value> {
+    let picked = typed.map_or(app.build_server_id, |f| f.server_id.trim().parse().ok());
+    let servers: Vec<_> = crate::models::servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "selected": Some(s.id) == picked}))
+        .collect();
+    let image = typed.map_or_else(
+        || app.build_image.clone().unwrap_or_default(),
+        |f| f.build_image.clone(),
+    );
+    Ok(serde_json::json!({"servers": servers, "image": image, "error": error}))
+}
+
+/// Save where a Git component builds. Applies on the next deploy.
+async fn build_server(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<BuildServerForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let server_id = match form.server_id.trim() {
+        "" => Ok(None),
+        id => id
+            .parse()
+            .map(Some)
+            .map_err(|_| "Pick one of the servers.".to_string()),
+    };
+    let saved = match server_id {
+        Ok(id) => app.set_build_server(&ctx.db, id, &form.build_image).await?,
+        Err(e) => Err(e),
+    };
+    match saved {
+        Ok(_) => super::navigate(
+            &headers,
+            &format!("/apps/{}/settings#build-server", app.slug),
+        ),
+        Err(why) => {
+            let build = build_data(&ctx, &app, Some(&form), Some(&why)).await?;
+            settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({ "build": build }),
+            )
+            .await
+        }
     }
 }
 
@@ -1117,6 +1193,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/routing", post(routing))
+        .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
         .add("/apps/{slug}/files/{id}", post(save_file))

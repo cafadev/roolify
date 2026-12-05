@@ -1,5 +1,6 @@
 mod api;
 mod apps;
+mod build_server;
 mod cli;
 mod deployments;
 mod environments;

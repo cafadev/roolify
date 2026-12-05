@@ -393,6 +393,25 @@ Settings > Registries: the registry host (`ghcr.io`), a username and a
 token that can read packages. A deploy sends the login only to the
 registry its image comes from. Compose apps do not use these logins yet.
 
+### Build on a build server
+
+A Git component can build on one of your servers instead of where it runs,
+so a 512 MB panel deploys Git apps without building them. In the
+component's Settings > Build server, pick the server and an image
+repository such as `ghcr.io/acme/web` (no tag). The repository's registry
+needs a login in Settings > Registries with push rights.
+
+A deploy then clones on the panel, builds on the build server (it only
+needs Docker; Railpack plans on the panel), tags the image
+`<repository>:<component>-<deployment>`, pushes it, and the server the
+component runs on pulls it with the same login. The push logs in through a
+throwaway Docker config on the panel, so the password never lands on the
+build server. The build server keeps its build cache under 2 GB and drops
+the pushed tag; the server that runs the component keeps the last three
+tags for rollbacks. Pushed images stay in the registry: Roolify does not
+delete them there. A server something builds on cannot be deleted until
+those components build elsewhere.
+
 CI enforces a RAM gate (`scripts/ram-gate.sh`): with five apps registered,
 the panel must idle within 40 MiB and Caddy within 24 MiB.
 
