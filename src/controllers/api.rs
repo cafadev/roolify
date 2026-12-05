@@ -26,7 +26,7 @@ use crate::{
 
 /// A JSON answer: its status and body. REST sends it as is; MCP turns it
 /// into tool text.
-pub(crate) type Reply = (StatusCode, Value);
+pub type Reply = (StatusCode, Value);
 
 /// What a viewer token hears when it tries to change something.
 pub(crate) const READ_ONLY: &str = "this token can only read";
@@ -43,14 +43,16 @@ fn send((status, body): Reply) -> Response {
 pub(crate) const INTERNAL: &str = "internal error";
 
 /// The answer to a call that returned an error rather than a status, for
-/// REST and MCP alike. A refusal (`BadRequest`) keeps its words as a 400.
+/// REST and MCP alike. A refusal (`BadRequest`) keeps its words as a 400,
+/// a record gone mid-call (`NotFound`) is a 404.
 /// Anything else is the panel's own failure: its text can name tables,
 /// paths or Docker and Caddy internals, so it goes to the log and the
 /// caller gets [`INTERNAL`]. The log line carries the error only, never
 /// the request, whose body can hold a variable's value.
-pub(crate) fn answer(result: Result<Reply>) -> Reply {
+pub fn answer(result: Result<Reply>) -> Reply {
     result.unwrap_or_else(|e| match e {
         Error::BadRequest(msg) => fail(StatusCode::BAD_REQUEST, msg),
+        Error::NotFound => fail(StatusCode::NOT_FOUND, "not found"),
         e => {
             tracing::error!(error = %e, "api call failed");
             fail(StatusCode::INTERNAL_SERVER_ERROR, INTERNAL)

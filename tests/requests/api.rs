@@ -914,3 +914,53 @@ async fn an_internal_failure_never_reaches_the_caller() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_failure_the_caller_can_fix_keeps_its_words() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (blog, _) = blog(&ctx).await;
+        let lib = apps::ActiveModel {
+            slug: Set("lib".into()),
+            image: Set("img:lib".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // A component of `blog` runs the image of a component outside it.
+        apps::ActiveModel {
+            slug: Set("blog-w".into()),
+            name: Set(Some("w".into())),
+            image: Set(String::new()),
+            port: Set(0),
+            role: Set("worker".into()),
+            group_id: Set(blog.group_id),
+            image_from: Set(Some(lib.id)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let tok = token(&server, &t, "ci").await;
+        let res = server
+            .post("/api/apps/blog/deploy?all=true")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(res.status_code(), 400);
+        assert_eq!(
+            res.json::<Value>(),
+            json!({"error": "blog-w runs the image of a missing component"})
+        );
+    })
+    .await;
+}
+
+#[test]
+fn a_vanished_record_answers_404() {
+    let (status, body) = roolify::controllers::api::answer(Err(loco_rs::Error::NotFound));
+    assert_eq!(status, 404);
+    assert_eq!(body, json!({"error": "not found"}));
+}
