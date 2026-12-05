@@ -1012,52 +1012,57 @@ async fn redis_checks_its_password_and_keeps_an_append_only_file() {
 #[tokio::test]
 #[serial]
 async fn keydb_and_dragonfly_require_their_password_and_keep_data() {
-    for (kind, var, needles) in [
-        (
-            "keydb",
-            "KEYDB_PASSWORD",
-            [
-                "keydb-server",
-                "--requirepass \"$KEYDB_PASSWORD\"",
-                "--appendonly yes",
-            ],
-        ),
-        (
-            "dragonfly",
-            "DRAGONFLY_PASSWORD",
-            [
-                "dragonfly",
-                "--requirepass \"$DRAGONFLY_PASSWORD\"",
-                "--snapshot_cron",
-            ],
-        ),
-    ] {
+    // Deploy `kind` with the variables a new database of it starts with.
+    async fn deployed(kind: &str) -> roolify::engine::ContainerSpec {
         let w = world(healthy_port().await).await;
         let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
         let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
         a.kind = Set(kind.into());
         a.update(&w.ctx.db).await.unwrap();
-        env_vars::ActiveModel {
-            app_id: Set(w.app_id),
-            key: Set(var.into()),
-            value_sealed: Set(key.seal("s3cr3t-pw")),
-            ..Default::default()
+        let db = roolify::models::databases::find(kind).unwrap();
+        for (k, v) in db.env("s3cr3t-pw") {
+            env_vars::ActiveModel {
+                app_id: Set(w.app_id),
+                key: Set(k),
+                value_sealed: Set(key.seal(&v)),
+                ..Default::default()
+            }
+            .insert(&w.ctx.db)
+            .await
+            .unwrap();
         }
-        .insert(&w.ctx.db)
-        .await
-        .unwrap();
         let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
         deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
             .await
             .unwrap();
-        let c = w.engine.container(&format!("roolify-blog-{id}")).unwrap();
-        let cmd = c.cmd.unwrap().join(" ");
-        assert!(needles.iter().all(|n| cmd.contains(n)), "{kind}: {cmd}");
-        assert!(cmd.contains("--dir /data"), "{kind}: {cmd}");
-        // The password reaches the server through its environment only.
-        assert!(!cmd.contains("s3cr3t-pw"), "{kind}: {cmd}");
-        assert!(c.env.contains(&(var.into(), "s3cr3t-pw".into())), "{kind}");
+        w.engine.container(&format!("roolify-blog-{id}")).unwrap()
     }
+    let has = |c: &roolify::engine::ContainerSpec, k: &str, v: &str| {
+        c.env.contains(&(k.to_string(), v.to_string()))
+    };
+
+    let keydb = deployed("keydb").await;
+    let cmd = keydb.cmd.clone().unwrap().join(" ");
+    for n in [
+        "keydb-server",
+        "--requirepass \"$KEYDB_PASSWORD\"",
+        "--appendonly yes",
+        "--dir /data",
+    ] {
+        assert!(cmd.contains(n), "{cmd}");
+    }
+    // The password reaches the server through its environment only.
+    assert!(!cmd.contains("s3cr3t-pw"), "{cmd}");
+    assert!(has(&keydb, "KEYDB_PASSWORD", "s3cr3t-pw"));
+
+    // Dragonfly reads its flags from DFLY_<flag> variables: the image's own
+    // command runs, and nothing reaches argv.
+    let dfly = deployed("dragonfly").await;
+    assert_eq!(dfly.cmd, None);
+    assert!(has(&dfly, "DFLY_requirepass", "s3cr3t-pw"));
+    // One snapshot file, overwritten every five minutes, not one per run.
+    assert!(has(&dfly, "DFLY_dbfilename", "dump"), "{:?}", dfly.env);
+    assert!(has(&dfly, "DFLY_snapshot_cron", "*/5 * * * *"));
 }
 
 #[tokio::test]

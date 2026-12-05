@@ -94,7 +94,8 @@ pub const KINDS: [Kind; 8] = [
             "exec keydb-server --requirepass \"$KEYDB_PASSWORD\" --appendonly yes --dir /data",
         ),
     },
-    // Dragonfly keeps no append-only file: a snapshot every five minutes.
+    // Dragonfly reads any flag from a DFLY_<flag> variable, so the image's
+    // own command runs and the password never reaches argv.
     Kind {
         kind: "dragonfly",
         label: "Dragonfly",
@@ -102,10 +103,8 @@ pub const KINDS: [Kind; 8] = [
         tags: &["v2.1.0", "v1.40.2"],
         port: 6379,
         data_path: "/data",
-        password_var: "DRAGONFLY_PASSWORD",
-        command: Some(
-            "exec dragonfly --logtostderr --requirepass \"$DRAGONFLY_PASSWORD\" --dir /data --snapshot_cron '*/5 * * * *'",
-        ),
+        password_var: "DFLY_requirepass",
+        command: None,
     },
 ];
 
@@ -126,8 +125,16 @@ impl Kind {
     #[must_use]
     pub fn env(&self, password: &str) -> Vec<(String, String)> {
         let mut env = vec![(self.password_var.to_string(), password.to_string())];
-        if self.kind == "mongodb" {
-            env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "root".into()));
+        match self.kind {
+            "mongodb" => env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "root".into())),
+            // No append-only file: one snapshot every five minutes, under a
+            // fixed name so each overwrites the last (the default name has
+            // a timestamp and fills the disk).
+            "dragonfly" => env.extend([
+                ("DFLY_dbfilename".into(), "dump".into()),
+                ("DFLY_snapshot_cron".into(), "*/5 * * * *".into()),
+            ]),
+            _ => {}
         }
         env
     }

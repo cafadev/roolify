@@ -1258,7 +1258,7 @@ async fn mariadb_clickhouse_keydb_and_dragonfly_are_one_click_databases() {
                 "docker.dragonflydb.io/dragonflydb/dragonfly:v2.1.0",
                 6379,
                 "/data",
-                "DRAGONFLY_PASSWORD",
+                "DFLY_requirepass",
                 "redis://default:{pw}@dfly:6379",
             ),
         ];
