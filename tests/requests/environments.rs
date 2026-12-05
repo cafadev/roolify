@@ -1213,3 +1213,37 @@ async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_clone_without_a_domain_drops_its_redirect_and_certificate() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging").await.assert_status_see_other();
+        let mut w: apps::ActiveModel = component(&ctx, "shop").await.into();
+        w.domain = Set(Some("shop.example.com".into()));
+        w.domain_redirect = Set(Some("www_to_apex".into()));
+        w.tls_cert = Set(Some("-----BEGIN CERTIFICATE-----".into()));
+        w.tls_key = Set(Some(vec![1, 2, 3]));
+        w.tls_not_after = Set(Some(4_102_444_800));
+        w.basic_auth_user = Set(Some("team".into()));
+        w.update(&ctx.db).await.unwrap();
+        clone_shop(&server, &t).await;
+        let copy = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("shop-staging"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(copy.domain, None);
+        assert_eq!(copy.domain_redirect, None);
+        assert_eq!(
+            (copy.tls_cert, copy.tls_key, copy.tls_not_after),
+            (None, None, None)
+        );
+        // Basic auth keeps guarding the copy.
+        assert_eq!(copy.basic_auth_user.as_deref(), Some("team"));
+    })
+    .await;
+}

@@ -493,6 +493,11 @@ async fn clone_app(
         row.slug = Set(s.clone());
         row.group_id = Set(Some(copy.id));
         row.domain = Set(None);
+        // No domain: no redirect, and no certificate for one.
+        row.domain_redirect = Set(None);
+        row.tls_cert = Set(None);
+        row.tls_key = Set(None);
+        row.tls_not_after = Set(None);
         row.current_deployment_id = Set(None);
         row.image_from = Set(None);
         row.webhook_secret = Set(c
