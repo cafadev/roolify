@@ -1,0 +1,54 @@
+{% extends "layout.html" %}
+{% block title %}Log drains · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Log drains</h1>
+  <p class="page-sub">While a drain exists, every line an App container on this server prints is sent to it within about 10 seconds, tagged with the App, the container and the stream. Logs are best effort: Docker keeps the originals, a batch a drain refuses is not retried, and after a panel restart sending starts from then.</p></div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  {% for row in drains %}{% set d = row.d %}
+  <div class="mtile mtile--wide{% if d.last_error %} mtile--down{% endif %}">
+    <span class="k">{% if d.kind == "newrelic" %}New Relic{% elif d.kind == "axiom" %}Axiom{% else %}Custom{% endif %}</span>
+    <span class="name">{{ d.name }}</span>
+    <span class="foot">{% if d.last_error %}Last try failed: {{ d.last_error }}{% elif d.last_sent_at %}Last sent {{ row.sent }} UTC{% else %}Nothing sent yet{% endif %}</span>
+    <div class="acts">
+      <form method="post" action="/settings/log-drains/{{ d.id }}/test">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send a test</button></form>
+      <form method="post" action="/settings/log-drains/{{ d.id }}/delete" hx-post="/settings/log-drains/{{ d.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the drain {{ d.name }}?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
+    </div>
+  </div>
+  {% else %}
+  <div class="mtile mtile--wide"><span class="k">Drains</span><span class="v">None yet</span><span class="foot">No log line leaves this server until you add one.</span></div>
+  {% endfor %}
+  <form class="mtile mtile--full form drain" method="post" action="/settings/log-drains">
+    <span class="k">Add a drain</span>
+    {{ csrf_field() | safe }}
+    <div class="cols">
+      <label class="field"><span>Kind</span>
+        <select class="input" name="kind">
+          <option value="axiom">Axiom</option>
+          <option value="newrelic">New Relic</option>
+          <option value="custom">Custom HTTP endpoint</option>
+        </select>
+      </label>
+      <label class="field"><span>Name</span><input class="input" name="name" placeholder="Production logs"></label>
+    </div>
+    <div class="cols k-axiom">
+      <label class="field"><span>Dataset</span><input class="input" name="dataset" placeholder="my-dataset"></label>
+      <label class="field"><span>API token</span><input class="input" type="password" name="token" autocomplete="new-password" placeholder="xaat-…"></label>
+    </div>
+    <div class="cols k-newrelic">
+      <label class="field"><span>License key</span><input class="input" type="password" name="license_key" autocomplete="new-password"></label>
+      <label class="field"><span>Region</span><select class="input" name="region"><option value="us">US</option><option value="eu">EU</option></select></label>
+    </div>
+    <div class="cols k-custom">
+      <label class="field"><span>URL</span><input class="input" name="url" type="url" autocomplete="off" placeholder="https://"></label>
+      <label class="field"><span>Authorization header (optional)</span><input class="input" type="password" name="authorization" autocomplete="new-password" placeholder="Bearer …"></label>
+    </div>
+    <p class="help">A custom endpoint gets a JSON array of <code>{"time", "message", "app", "container", "stream"}</code> objects per post.</p>
+    <button class="btn btn-primary" type="submit">Add drain</button>
+  </form>
+</div>
+{% endblock body %}
