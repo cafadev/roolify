@@ -327,12 +327,56 @@ async fn clone_app(
         }
         own_vars.push(vars);
     }
+    // Commands, Advanced blocks, Compose files and config files follow the
+    // copy too. A text is never cut: one still reaching outside the copy
+    // stops the clone, naming where.
+    let mut texts = Vec::new();
+    for c in &members {
+        let name = c.name.as_deref().unwrap_or(&c.slug);
+        let files = component_files::Entity::find()
+            .filter(component_files::Column::AppId.eq(c.id))
+            .all(&ctx.db)
+            .await?;
+        let check = |text: &str, place: String| match rw.apply_text(text) {
+            Ok(new) => Ok(new.unwrap_or_else(|| text.to_string())),
+            Err(reach) => Err(format!("{reach} in {place}: edit it or clone by hand.")),
+        };
+        let field = |text: &Option<String>, what: &str| {
+            text.as_deref()
+                .map(|t| check(t, format!("{what} of {name}")))
+                .transpose()
+        };
+        let checked = (|| {
+            let command = field(&c.command, "the command")?;
+            let advanced = field(&c.advanced, "the Advanced settings")?;
+            let compose = field(&c.compose, "the Compose file")?;
+            let mut out = Vec::new();
+            for f in files {
+                let content = check(&f.content, format!("{} of {name}", f.path))?;
+                out.push((f.path, content));
+            }
+            Ok::<_, String>((command, advanced, compose, out))
+        })();
+        match checked {
+            Ok(t) => texts.push(t),
+            Err(why) => {
+                return show_view(
+                    &ctx,
+                    &v,
+                    &g,
+                    Ok((&form, why)),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                )
+                .await;
+            }
+        }
+    }
     // What the copy stores, if anything; the person sets the dropped ones
     // and may rotate the ones copied as they were.
     let (mut unset, mut same) = (Vec::new(), Vec::new());
-    let mut value = |label: String, old: String, new: Option<String>| match new {
+    let mut value = |label: String, k: &str, old: String, new: Option<String>| match new {
         Some(n) => Some(n),
-        None => match rw.apply(&old) {
+        None => match rw.apply_var(k, &old) {
             crate::clone::Value::Same => {
                 same.push(label);
                 Some(old)
@@ -356,7 +400,7 @@ async fn clone_app(
     .insert(&txn)
     .await?;
     for (label, k, old, new) in shared_vars {
-        let Some(v) = value(label, old, new) else {
+        let Some(v) = value(label, &k, old, new) else {
             continue;
         };
         group_env_vars::ActiveModel {
@@ -369,8 +413,13 @@ async fn clone_app(
         .await?;
     }
     let mut ids = std::collections::HashMap::new();
-    for ((c, s), vars) in members.iter().zip(&slugs).zip(own_vars) {
+    for (((c, s), vars), (command, advanced, compose, files)) in
+        members.iter().zip(&slugs).zip(own_vars).zip(texts)
+    {
         let mut row: app_rows::ActiveModel = c.clone().into();
+        row.command = Set(command);
+        row.advanced = Set(advanced);
+        row.compose = Set(compose);
         row.id = sea_orm::ActiveValue::NotSet;
         row.created_at = sea_orm::ActiveValue::NotSet;
         row.updated_at = sea_orm::ActiveValue::NotSet;
@@ -386,7 +435,7 @@ async fn clone_app(
         let new = row.insert(&txn).await?;
         ids.insert(c.id, new.id);
         for (label, k, old, fresh) in vars {
-            let Some(v) = value(label, old, fresh) else {
+            let Some(v) = value(label, &k, old, fresh) else {
                 continue;
             };
             env_vars::ActiveModel {
@@ -413,15 +462,11 @@ async fn clone_app(
             .insert(&txn)
             .await?;
         }
-        for f in component_files::Entity::find()
-            .filter(component_files::Column::AppId.eq(c.id))
-            .all(&txn)
-            .await?
-        {
+        for (path, content) in files {
             component_files::ActiveModel {
                 app_id: Set(new.id),
-                path: Set(f.path),
-                content: Set(f.content),
+                path: Set(path),
+                content: Set(content),
                 ..Default::default()
             }
             .insert(&txn)
@@ -475,7 +520,8 @@ fn compose_services(c: &app_rows::Model) -> Vec<String> {
 /// Teach `rw` every other name the copy of App `group_id` could reach, so
 /// a value naming one is dropped. From Docker: every name and alias on the
 /// shared network; those of a component of the App (`mine`, old slug to
-/// new) map to the copy's when they follow its slug, the rest are outside.
+/// new) map to the copy's when they follow its slug, other Apps' are
+/// outside.
 /// From the panel: every other App's slug, Compose service hosts, domain,
 /// sslip host, database password and generated secrets. Values the panel
 /// key cannot open are skipped.
@@ -491,11 +537,18 @@ async fn outside(
         let ours = owner
             .as_deref()
             .and_then(|o| mine.iter().find(|(old, _)| *old == o));
-        match ours.and_then(|(old, new)| Some((name.strip_prefix(old)?, new))) {
-            Some((rest, new)) if rest.is_empty() || rest.starts_with('-') => {
-                rw.sibling(&name, &format!("{new}{rest}"));
-            }
-            _ => rw.outside_host(&name),
+        let Some((old, new)) = ours else {
+            rw.outside_host(&name);
+            continue;
+        };
+        // A name of the App after its slug maps to the copy's. Its other
+        // names (a container name, Compose's bare service alias) come back
+        // the same for the copy and are left alone.
+        if let Some(rest) = name
+            .strip_prefix(old)
+            .filter(|r| r.is_empty() || r.starts_with('-'))
+        {
+            rw.sibling(&name, &format!("{new}{rest}"));
         }
     }
     let key = shared::<SecretKey>(ctx, "secret key")?;

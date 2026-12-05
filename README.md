@@ -183,8 +183,13 @@ shown.
   and lists the ones copied unchanged so you can rotate signing keys. Git
   components keep the deploy key and get a new webhook secret. Nothing
   deploys until you deploy the copy.
-  Not detected: container IP addresses, the server's public IP with a
-  published port, and services outside Roolify.
+  A bare word such as `redis` counts as an address only under a key that
+  names one (`*_HOST`, `*_URL`, `*_DSN`, `*_ADDR`...). Commands, Advanced
+  settings, Compose files and config files get the same rewrite; if one
+  still names something outside the copy, the clone is refused and says
+  where, so you edit it or clone by hand. Not detected: container IP
+  addresses, the server's public IP with a published port, and services
+  outside Roolify.
 - **Moving an App to another project** moves all its components and puts
   it in that project's first environment.
 

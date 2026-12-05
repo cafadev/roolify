@@ -913,3 +913,128 @@ async fn a_clone_points_siblings_at_the_copys_compose_services() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_clone_is_refused_when_a_text_reaches_outside_it() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging").await.assert_status_see_other();
+        apps::ActiveModel {
+            slug: Set("billing".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        apps::ActiveModel {
+            slug: Set("shop".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            compose: Set(Some(
+                "services:\n  web:\n    image: app\n    environment:\n      DATABASE_URL: postgres://u:pw@billing-db:5432/b\n"
+                    .into(),
+            )),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let res = server
+            .post("/groups/shop/clone")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("environment", "staging"),
+                ("slug", "shop-staging"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(
+            res.text().contains("billing-db in the Compose file of shop"),
+            "{}",
+            res.text()
+        );
+        assert!(roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
+            .await
+            .unwrap()
+            .is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_rewrites_its_own_names_in_files_commands_and_compose() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let e = engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging").await.assert_status_see_other();
+        let shop = component(&ctx, "shop").await;
+        let mut s: apps::ActiveModel = shop.clone().into();
+        s.command = Set(Some("wait-for shop-db:5432 -- serve".into()));
+        let shop = s.update(&ctx.db).await.unwrap();
+        apps::ActiveModel {
+            slug: Set("shop-db".into()),
+            name: Set(Some("db".into())),
+            image: Set("postgres".into()),
+            port: Set(5432),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        apps::ActiveModel {
+            slug: Set("shop-stack".into()),
+            name: Set(Some("stack".into())),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(80),
+            compose: Set(Some(
+                "services:\n  cache:\n    image: redis\n    command: redis-server --replicaof shop-db 6379\n".into(),
+            )),
+            compose_service: Set(Some("cache".into())),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // The original's routed Compose service, with Compose's bare alias.
+        on_network(&e, "shop-stack-cache-1", Some("shop-stack"), &["shop-stack-cache", "cache"]);
+        roolify::models::_entities::component_files::ActiveModel {
+            app_id: Set(shop.id),
+            path: Set("/etc/app.yml".into()),
+            content: Set("database:\n  host: shop-db\n".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        clone_shop(&server, &t).await;
+        let web = apps::Model::find_by_slug(&ctx.db, "shop-staging").await.unwrap().unwrap();
+        assert_eq!(web.command.as_deref(), Some("wait-for shop-staging-db:5432 -- serve"));
+        let stack = apps::Model::find_by_slug(&ctx.db, "shop-staging-stack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(stack
+            .compose
+            .unwrap()
+            .contains("--replicaof shop-staging-db 6379"));
+        let file = roolify::models::_entities::component_files::Entity::find()
+            .filter(roolify::models::_entities::component_files::Column::AppId.eq(web.id))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(file.content, "database:\n  host: shop-staging-db\n");
+    })
+    .await;
+}
