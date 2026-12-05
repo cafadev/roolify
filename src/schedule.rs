@@ -59,9 +59,9 @@ pub fn due_at(expr: &str, now: DateTime<Utc>) -> bool {
 }
 
 /// Record a run of every job due in `now`'s minute and return the runs to
-/// start. A job whose previous run is still going gets a skipped run.
-/// Only the current minute counts: times missed while the panel was down
-/// are not replayed.
+/// start. A job still going gets a skipped run. Only the minutes the
+/// running panel ticks count: times missed while it was down are not
+/// replayed.
 ///
 /// # Errors
 /// Database failure.
@@ -76,7 +76,7 @@ pub async fn tick(deps: &Deps, now: DateTime<Utc>) -> Result<Vec<i64>> {
         .iter()
         .filter(|j| j.schedule.as_deref().is_some_and(|s| due_at(s, now)))
     {
-        match deploy::record_run(&deps.db, job.id, "schedule").await {
+        match deploy::record_run(deps, job.id, "schedule").await {
             Ok(Some(id)) => ids.push(id),
             Ok(None) => {}
             Err(e) => tracing::warn!(job = job.slug, error = %e, "scheduled run did not start"),
@@ -96,20 +96,36 @@ pub fn start(deps: Deps, id: i64) {
     });
 }
 
-/// Every minute, start the jobs that are due.
+/// The minutes to tick after ticking `last`'s minute, up to `now`'s: one
+/// as a rule, more when a tick overran its minute, at most an hour.
+#[must_use]
+pub fn minutes_to_tick(last: DateTime<Utc>, now: DateTime<Utc>) -> Vec<DateTime<Utc>> {
+    let (last, now) = (
+        last.timestamp().div_euclid(60),
+        now.timestamp().div_euclid(60),
+    );
+    // ponytail: an hour of catch-up at most; a longer stall is an outage.
+    ((last + 1).max(now - 59)..=now)
+        .filter_map(|m| DateTime::from_timestamp(m * 60, 0))
+        .collect()
+}
+
+/// Every minute, start the jobs that are due. The minute the panel starts
+/// in is not ticked: its time may already be past.
 pub fn spawn_scheduler(ctx: AppContext) {
     tokio::spawn(async move {
-        let mut last = None;
+        let mut last = Utc::now();
         loop {
-            let wait = 60 - u64::from(Utc::now().second());
+            // Wake at the start of the minute after the last one ticked.
+            let next = (last.timestamp().div_euclid(60) + 1) * 60;
+            let wait = u64::try_from(next - Utc::now().timestamp()).unwrap_or(0);
             tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
             let now = Utc::now();
-            // A minute is ticked once, even if the sleep wakes twice in it.
-            let minute = now.timestamp().div_euclid(60);
-            if last == Some(minute) {
+            let minutes = minutes_to_tick(last, now);
+            let Some(newest) = minutes.last().copied() else {
                 continue;
-            }
-            last = Some(minute);
+            };
+            last = newest;
             let deps = match Deps::from_ctx(&ctx) {
                 Ok(d) => d,
                 Err(e) => {
@@ -117,9 +133,11 @@ pub fn spawn_scheduler(ctx: AppContext) {
                     continue;
                 }
             };
-            match tick(&deps, now).await {
-                Ok(ids) => ids.into_iter().for_each(|id| start(deps.clone(), id)),
-                Err(e) => tracing::warn!(error = %e, "scheduler tick failed"),
+            for minute in minutes {
+                match tick(&deps, minute).await {
+                    Ok(ids) => ids.into_iter().for_each(|id| start(deps.clone(), id)),
+                    Err(e) => tracing::warn!(error = %e, "scheduler tick failed"),
+                }
             }
         }
     });

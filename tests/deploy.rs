@@ -1472,7 +1472,7 @@ async fn a_run_is_skipped_and_recorded_while_the_previous_one_is_going() {
     let w = world(healthy_port().await).await;
     let job = scheduled_job(&w, Some("* * * * *")).await;
     let deps = Deps::from_ctx(&w.ctx).unwrap();
-    let first = deploy::record_run(&w.ctx.db, job.id, "schedule")
+    let first = deploy::record_run(&deps, job.id, "schedule")
         .await
         .unwrap()
         .expect("the first run starts");
@@ -1490,7 +1490,7 @@ async fn a_run_is_skipped_and_recorded_while_the_previous_one_is_going() {
             .error
             .as_deref()
             .unwrap()
-            .contains(&format!("run #{first} was still going")),
+            .contains(&format!("run #{first} is still going")),
         "{:?}",
         skipped.error
     );
@@ -1522,7 +1522,7 @@ async fn a_failed_run_reaches_the_channels() {
     let deps = Deps::from_ctx(&w.ctx).unwrap();
 
     // A run that works says nothing.
-    let id = deploy::record_run(&w.ctx.db, job.id, "manual")
+    let id = deploy::record_run(&deps, job.id, "manual")
         .await
         .unwrap()
         .unwrap();
@@ -1531,7 +1531,7 @@ async fn a_failed_run_reaches_the_channels() {
     assert!(fake.sent().is_empty());
 
     w.engine.job_exit(3);
-    let id = deploy::record_run(&w.ctx.db, job.id, "manual")
+    let id = deploy::record_run(&deps, job.id, "manual")
         .await
         .unwrap()
         .unwrap();
@@ -1547,7 +1547,8 @@ async fn a_failed_run_reaches_the_channels() {
 async fn a_run_cut_short_by_a_restart_fails_and_is_not_run_again() {
     let w = world(healthy_port().await).await;
     let job = scheduled_job(&w, Some("0 2 * * *")).await;
-    let id = deploy::record_run(&w.ctx.db, job.id, "schedule")
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let id = deploy::record_run(&deps, job.id, "schedule")
         .await
         .unwrap()
         .unwrap();
@@ -1556,10 +1557,44 @@ async fn a_run_cut_short_by_a_restart_fails_and_is_not_run_again() {
     let d = deployment(&w.ctx, id).await;
     assert_eq!(d.status, "failed");
     assert_eq!(d.error.as_deref(), Some("the panel stopped during the run"));
+    // Its container goes too, so it never runs beside the next one.
+    assert!(w
+        .engine
+        .calls()
+        .contains(&format!("remove roolify-blog-migrate-job-{id}")));
     // The schedule itself is in the database: the next time still runs.
-    let deps = Deps::from_ctx(&w.ctx).unwrap();
     let ids = roolify::schedule::tick(&deps, at("2026-12-06T02:00:00Z"))
         .await
         .unwrap();
     assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_run_is_skipped_while_the_job_runs_in_a_deploy() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    // The job's container from blog's deploy #9 is still running.
+    w.engine.add(ContainerSpec {
+        name: "roolify-blog-migrate-job-9".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "blog-migrate".into())]),
+        ..ContainerSpec::default()
+    });
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let ids = roolify::schedule::tick(&deps, at("2026-12-05T02:00:00Z"))
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+    let runs = deployments_of(&w.ctx, job.id).await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, "skipped");
+    assert!(
+        runs[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("roolify-blog-migrate-job-9 is still running"),
+        "{:?}",
+        runs[0].error
+    );
 }

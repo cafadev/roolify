@@ -128,8 +128,10 @@ calling it by name may reach either the old or the new container.
   the last 50 runs with their logs, and a Run now button. A run starts within
   a minute of its time, outside the deploy queue, so a build never delays
   it. While the previous run is still going, the next one is skipped and
-  the skip recorded. Times missed while the panel was down are not run
-  later, and a run the panel's restart cut short is marked failed, not run
+  the skip recorded, also while the job runs in a deploy of its source.
+  Times missed while the panel was down are not run later: a restart or
+  update at 02:00 skips that night's `0 2 * * *` run. A run the panel's
+  restart cut short is marked failed and its container removed, not run
   again. A run that fails reaches the notification channels. A run gets the
   same 10 minutes as a job in a deploy. An empty schedule keeps the job to
   deploys only.

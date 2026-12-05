@@ -222,7 +222,7 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .dot-up { background: var(--ok); }
 .dot-down { background: var(--bad); }
 .dot-deploying { background: var(--brand); }
-.status-not-deployed, .status-unknown { --c: var(--ink-3); }
+.status-not-deployed, .status-unknown, .status-skipped { --c: var(--ink-3); }
 
 /* ============================================================
    Controls

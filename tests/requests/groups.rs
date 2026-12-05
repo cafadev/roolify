@@ -676,3 +676,49 @@ async fn a_job_runs_now_from_the_panel_and_lists_its_last_50_runs() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn run_now_explains_why_a_job_did_not_start() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let (shop, job) = nightly(&ctx).await;
+        let run_now = || async {
+            server
+                .post("/apps/shop-nightly/run")
+                .form(&[("authenticity_token", t.as_str())])
+                .await
+        };
+
+        // A run still going: the skip is recorded and said, in its own style.
+        let going = deployments::ActiveModel {
+            app_id: Set(job.id),
+            status: Set("running".into()),
+            image: Set("img:1".into()),
+            source: Set("schedule".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let res = run_now().await;
+        assert_eq!(res.status_code(), 422);
+        let page = res.text();
+        assert!(
+            page.contains(&format!("run #{} is still going", going.id)),
+            "{page}"
+        );
+        assert!(page.contains("status status-skipped"), "{page}");
+
+        // Its source was never deployed: the job page says so.
+        let mut s = shop.into_active_model();
+        s.current_deployment_id = Set(None);
+        s.update(&ctx.db).await.unwrap();
+        let res = run_now().await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Deploy shop first"), "{}", res.text());
+        assert!(res.text().contains("<html"));
+    })
+    .await;
+}

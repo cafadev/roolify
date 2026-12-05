@@ -61,3 +61,22 @@ fn a_job_is_due_only_in_its_own_minute() {
     assert!(!schedule::due_at("0 2 * * *", at("2026-12-05T01:59:00Z")));
     assert!(!schedule::due_at("not cron", at("2026-12-05T02:00:00Z")));
 }
+
+#[test]
+fn a_tick_that_overran_catches_up_the_minutes_it_missed() {
+    let minutes = |last, now| {
+        schedule::minutes_to_tick(at(last), at(now))
+            .into_iter()
+            .map(|t| t.format("%H:%M").to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        minutes("2026-12-05T02:00:30Z", "2026-12-05T02:02:10Z"),
+        ["02:01", "02:02"]
+    );
+    assert!(minutes("2026-12-05T02:00:30Z", "2026-12-05T02:00:59Z").is_empty());
+    // A long stall catches up an hour at most.
+    let caught = minutes("2026-12-05T02:00:00Z", "2026-12-05T05:00:00Z");
+    assert_eq!(caught.len(), 60);
+    assert_eq!(caught.last().map(String::as_str), Some("05:00"));
+}

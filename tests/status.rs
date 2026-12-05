@@ -354,3 +354,67 @@ async fn alerts_say_why() {
     assert!(!s.serving);
     assert_eq!(s.why, None);
 }
+
+async fn run(ctx: &AppContext, app_id: i64, status: &str) -> i64 {
+    deployments::ActiveModel {
+        app_id: Set(app_id),
+        status: Set(status.into()),
+        image: Set("img".into()),
+        source: Set("schedule".into()),
+        error: Set((status == "failed").then(|| "job nightly exited 1".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+    .id
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_reads_from_its_last_finished_run_and_runs_are_not_deploys() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let engine = FakeEngine::default();
+    let job = apps::ActiveModel {
+        slug: Set("nightly".into()),
+        image: Set(String::new()),
+        port: Set(0),
+        role: Set("job".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+    .id;
+    let id = state_of(ctx, &engine, "nightly").await;
+    assert_eq!(id.state, AppState::NotDeployed);
+
+    let failed = run(ctx, job, "failed").await;
+    let s = state_of(ctx, &engine, "nightly").await;
+    assert_eq!(s.state, AppState::Down);
+    assert_eq!(
+        s.why,
+        Some(format!("Run #{failed} failed: job nightly exited 1"))
+    );
+
+    // The next run worked: the job is fine again.
+    run(ctx, job, "succeeded").await;
+    run(ctx, job, "skipped").await;
+    let busy = run(ctx, job, "running").await;
+    let s = state_of(ctx, &engine, "nightly").await;
+    assert_eq!((s.state, s.why, s.deploying), (AppState::Up, None, None));
+    assert_eq!(s.latest.map(|l| l.id), Some(busy));
+
+    let list = apps::Entity::find().all(&ctx.db).await.unwrap();
+    let states = status::states(&ctx.db, &engine as &dyn Engine, &list)
+        .await
+        .unwrap();
+    assert_eq!(
+        status::summary(&ctx.db, &states)
+            .await
+            .unwrap()
+            .deploys_today,
+        0
+    );
+}

@@ -52,6 +52,7 @@ fn tag_class(status: &str) -> &'static str {
     match status {
         "succeeded" => "status status-succeeded",
         "failed" => "status status-failed",
+        "skipped" => "status status-skipped",
         "running" => "status status-running",
         _ => "status status-queued",
     }
@@ -463,23 +464,34 @@ async fn rollback(
     super::navigate(&headers, &format!("/deployments/{}", back.id))
 }
 
-/// Start a job now, the way its schedule does. While its previous run is
-/// still going, the skip is recorded and the job's page shows it.
+/// Start a job now, the way its schedule does. When it cannot start, the
+/// job's page says why: a run still going (the skip is recorded), or a
+/// source never deployed.
 async fn run_now(
     State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
-    match deploy::record_run(&ctx.db, app.id, "manual").await? {
-        Some(id) => {
-            crate::schedule::start(Deps::from_ctx(&ctx)?, id);
-            super::navigate(&headers, &format!("/deployments/{id}"))
+    let deps = Deps::from_ctx(&ctx)?;
+    let notice = match deploy::record_run(&deps, app.id, "manual").await {
+        Ok(Some(id)) => {
+            crate::schedule::start(deps, id);
+            return super::navigate(&headers, &format!("/deployments/{id}"));
         }
-        None => super::navigate(&headers, &format!("/apps/{slug}")),
-    }
+        Ok(None) => recent(&ctx.db, app.id)
+            .await?
+            .into_iter()
+            .next()
+            .and_then(|d| d.error)
+            .unwrap_or_default(),
+        Err(Error::BadRequest(why)) => why,
+        Err(e) => return Err(e),
+    };
+    super::apps::overview(&ctx, &v, &slug, false, Some(&notice)).await
 }
 
 pub fn routes() -> Routes {

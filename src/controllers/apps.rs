@@ -323,7 +323,7 @@ async fn show(
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    overview(&ctx, &v, &slug, false).await
+    overview(&ctx, &v, &slug, false, None).await
 }
 
 /// Show a database's connection URL with its password, this once.
@@ -332,7 +332,7 @@ async fn reveal(
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let mut res = overview(&ctx, &v, &slug, true).await?;
+    let mut res = overview(&ctx, &v, &slug, true, None).await?;
     res.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),
@@ -362,7 +362,17 @@ async fn connection(ctx: &AppContext, app: &apps::Model, reveal: bool) -> Result
     Ok(Some(kind.url(&app.slug, &password)))
 }
 
-async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Result<Response> {
+/// An app's Overview; with a notice, it says why an action did not happen.
+///
+/// # Errors
+/// Not found, database or template failure.
+pub async fn overview(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    reveal: bool,
+    notice: Option<&str>,
+) -> Result<Response> {
     let ctx = ctx.clone();
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
@@ -395,10 +405,17 @@ async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Resu
         .collect();
     data["metric_alerts"] = serde_json::json!(metric_alerts);
     data["here"] = serde_json::json!(true);
+    data["notice"] = serde_json::json!(notice);
     if app.role() == Role::Job {
         data["job"] = job_data(&ctx, &app).await?;
     }
-    format::render().view(v, "apps/show.html", data)
+    let html = format::render().view(v, "apps/show.html", data)?;
+    let status = if notice.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, html).into_response())
 }
 
 /// A job's schedule in words, its next run, its source, and its last 50
