@@ -327,12 +327,23 @@ async fn clone_app(
         }
         own_vars.push(vars);
     }
+    // A Compose App's public service also answers by its bare name on the
+    // shared network, for the original and the copy alike: outside its own
+    // Compose file, that name could reach either.
+    let mut plain = rw.clone();
+    for c in members.iter().filter(|c| c.kind == "compose") {
+        if let Some(svc) = &c.compose_service {
+            plain.outside_host(svc);
+        }
+    }
+    let rw_for = |c: &app_rows::Model| if c.kind == "compose" { &rw } else { &plain };
     // Commands, Advanced blocks, Compose files and config files follow the
     // copy too. A text is never cut: one still reaching outside the copy
     // stops the clone, naming where.
     let mut texts = Vec::new();
     for c in &members {
         let name = c.name.as_deref().unwrap_or(&c.slug);
+        let rw = rw_for(c);
         let files = component_files::Entity::find()
             .filter(component_files::Column::AppId.eq(c.id))
             .all(&ctx.db)
@@ -349,7 +360,16 @@ async fn clone_app(
         let checked = (|| {
             let command = field(&c.command, "the command")?;
             let advanced = field(&c.advanced, "the Advanced settings")?;
-            let compose = field(&c.compose, "the Compose file")?;
+            let compose = c
+                .compose
+                .as_deref()
+                .map(|t| match rw.apply_compose(t) {
+                    Ok(new) => Ok(new.unwrap_or_else(|| t.to_string())),
+                    Err(reach) => Err(format!(
+                        "{reach} in the Compose file of {name}: edit it or clone by hand."
+                    )),
+                })
+                .transpose()?;
             let mut out = Vec::new();
             for f in files {
                 let content = check(&f.content, format!("{} of {name}", f.path))?;
@@ -374,20 +394,23 @@ async fn clone_app(
     // What the copy stores, if anything; the person sets the dropped ones
     // and may rotate the ones copied as they were.
     let (mut unset, mut same) = (Vec::new(), Vec::new());
-    let mut value = |label: String, k: &str, old: String, new: Option<String>| match new {
-        Some(n) => Some(n),
-        None => match rw.apply_var(k, &old) {
-            crate::clone::Value::Same => {
-                same.push(label);
-                Some(old)
+    let mut value =
+        |r: &crate::clone::Rewrite, label: String, k: &str, old: String, new: Option<String>| {
+            match new {
+                Some(n) => Some(n),
+                None => match r.apply_var(k, &old) {
+                    crate::clone::Value::Same => {
+                        same.push(label);
+                        Some(old)
+                    }
+                    crate::clone::Value::Changed(v) => Some(v),
+                    crate::clone::Value::Dropped => {
+                        unset.push(label);
+                        None
+                    }
+                },
             }
-            crate::clone::Value::Changed(v) => Some(v),
-            crate::clone::Value::Dropped => {
-                unset.push(label);
-                None
-            }
-        },
-    };
+        };
 
     let txn = ctx.db.begin().await?;
     let copy = groups::ActiveModel {
@@ -400,7 +423,8 @@ async fn clone_app(
     .insert(&txn)
     .await?;
     for (label, k, old, new) in shared_vars {
-        let Some(v) = value(label, &k, old, new) else {
+        // App variables reach every component.
+        let Some(v) = value(&plain, label, &k, old, new) else {
             continue;
         };
         group_env_vars::ActiveModel {
@@ -435,7 +459,7 @@ async fn clone_app(
         let new = row.insert(&txn).await?;
         ids.insert(c.id, new.id);
         for (label, k, old, fresh) in vars {
-            let Some(v) = value(label, &k, old, fresh) else {
+            let Some(v) = value(rw_for(c), label, &k, old, fresh) else {
                 continue;
             };
             env_vars::ActiveModel {
@@ -544,11 +568,15 @@ async fn outside(
         // A name of the App after its slug maps to the copy's. Its other
         // names (a container name, Compose's bare service alias) come back
         // the same for the copy and are left alone.
-        if let Some(rest) = name
-            .strip_prefix(old)
-            .filter(|r| r.is_empty() || r.starts_with('-'))
-        {
+        let follows = |prefix: &str| {
+            name.strip_prefix(prefix)
+                .filter(|r| r.is_empty() || r.starts_with('-'))
+                .map(str::to_string)
+        };
+        if let Some(rest) = follows(old) {
             rw.sibling(&name, &format!("{new}{rest}"));
+        } else if let Some(rest) = follows(&format!("roolify-{old}")) {
+            rw.sibling(&name, &format!("roolify-{new}{rest}"));
         }
     }
     let key = shared::<SecretKey>(ctx, "secret key")?;

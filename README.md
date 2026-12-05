@@ -185,9 +185,13 @@ shown.
   deploys until you deploy the copy.
   A bare word such as `redis` counts as an address only under a key that
   names one (`*_HOST`, `*_URL`, `*_DSN`, `*_ADDR`...). Commands, Advanced
-  settings, Compose files and config files get the same rewrite; if one
-  still names something outside the copy, the clone is refused and says
-  where, so you edit it or clone by hand. Not detected: container IP
+  settings, config files and, in Compose files, `environment`, `command`,
+  `entrypoint`, `healthcheck.test`, `extra_hosts` and `links` get the same
+  rewrite; if one still names something outside the copy, the clone is
+  refused and says where, so you edit it or clone by hand. A Compose App's
+  public service also answers by its bare name on the shared network, for
+  the original and the copy alike, so only its `<app>-<service>` name
+  follows the copy. Not detected: container IP
   addresses, the server's public IP with a published port, and services
   outside Roolify.
 - **Moving an App to another project** moves all its components and puts

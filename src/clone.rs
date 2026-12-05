@@ -53,7 +53,7 @@ pub enum Value {
     Dropped,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Rewrite {
     secrets: Vec<(Regex, String)>,
     /// A host of the original and the copy's, or `None` when the copy has
@@ -149,11 +149,109 @@ impl Rewrite {
     /// `CACHE_DRIVER` it is a word, and only secrets apply to it.
     #[must_use]
     pub fn apply_var(&self, key: &str, value: &str) -> Value {
+        Self::outcome(value, self.var(key, value))
+    }
+
+    fn var(&self, key: &str, value: &str) -> Result<String, String> {
         let word = !value.is_empty()
             && value
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-        Self::outcome(value, self.rewrite(value, !word || address_key(key)))
+        self.rewrite(value, !word || address_key(key))
+    }
+
+    /// A Compose file, read only where a value can hold an address:
+    /// `environment` (map or list), `command`, `entrypoint`,
+    /// `healthcheck.test`, `extra_hosts`, `links` and `external_links`.
+    /// Service keys, `image`, `depends_on`, networks and labels are names
+    /// inside the project, not addresses. A file that is not YAML is read
+    /// as free text.
+    ///
+    /// # Errors
+    /// What a value still reaches, as `apply_text`.
+    pub fn apply_compose(&self, text: &str) -> Result<Option<String>, String> {
+        use serde_yaml_ng::Value as Y;
+        let Ok(mut doc) = serde_yaml_ng::from_str::<Y>(text) else {
+            return self.apply_text(text);
+        };
+        let mut changed = false;
+        let services = doc.get_mut("services").and_then(Y::as_mapping_mut);
+        for svc in services
+            .into_iter()
+            .flat_map(|m| m.values_mut())
+            .filter_map(Y::as_mapping_mut)
+        {
+            for field in [
+                "command",
+                "entrypoint",
+                "extra_hosts",
+                "links",
+                "external_links",
+            ] {
+                if let Some(v) = svc.get_mut(field) {
+                    self.scan(v, &mut changed)?;
+                }
+            }
+            if let Some(t) = svc.get_mut("healthcheck").and_then(|h| h.get_mut("test")) {
+                self.scan(t, &mut changed)?;
+            }
+            match svc.get_mut("environment") {
+                Some(Y::Mapping(m)) => {
+                    for (k, v) in m.iter_mut() {
+                        if let Y::String(s) = v {
+                            let new = self.var(k.as_str().unwrap_or(""), s)?;
+                            changed |= new != *s;
+                            *s = new;
+                        }
+                    }
+                }
+                Some(Y::Sequence(list)) => {
+                    for item in list {
+                        let Y::String(s) = item else { continue };
+                        let Some((k, val)) = s.split_once('=') else {
+                            continue;
+                        };
+                        let new = format!("{k}={}", self.var(k, val)?);
+                        changed |= new != *s;
+                        *s = new;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        serde_yaml_ng::to_string(&doc)
+            .map(Some)
+            .map_err(|e| format!("a value that could not be written back ({e})"))
+    }
+
+    /// Rewrite every string in `v`, map keys included.
+    fn scan(&self, v: &mut serde_yaml_ng::Value, changed: &mut bool) -> Result<(), String> {
+        use serde_yaml_ng::Value as Y;
+        match v {
+            Y::String(s) => {
+                let new = self.rewrite(s, true)?;
+                *changed |= new != *s;
+                *s = new;
+            }
+            Y::Sequence(list) => {
+                for i in list {
+                    self.scan(i, changed)?;
+                }
+            }
+            Y::Mapping(m) => {
+                let old = std::mem::take(m);
+                for (mut k, mut val) in old {
+                    self.scan(&mut k, changed)?;
+                    self.scan(&mut val, changed)?;
+                    m.insert(k, val);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// A config file, command, Advanced block or Compose file: `Ok(None)`
@@ -342,6 +440,31 @@ mod tests {
             r.apply_text("pw: prod-secret-1"),
             Err("a credential of another App".into())
         );
+    }
+
+    #[test]
+    fn a_compose_file_is_read_only_where_it_can_hold_an_address() {
+        let mut r = Rewrite::default();
+        r.sibling("shop-db", "shop-staging-db");
+        for name in ["web", "postgres", "db", "billing-db"] {
+            r.outside_host(name);
+        }
+        let ok = "services:\n  web:\n    image: postgres:16\n    depends_on: [db]\n    networks: [web]\n    labels: {web: billing-db}\n";
+        assert_eq!(r.apply_compose(ok), Ok(None));
+        let own = "services:\n  web:\n    image: app\n    environment:\n      DB_HOST: shop-db\n      MODE: web\n    command: wait-for shop-db:5432\n";
+        let out = r.apply_compose(own).unwrap().unwrap();
+        assert!(out.contains("DB_HOST: shop-staging-db"), "{out}");
+        assert!(out.contains("wait-for shop-staging-db:5432"), "{out}");
+        for bad in [
+            "services:\n  web:\n    environment:\n      DATABASE_URL: postgres://u:p@billing-db:5432/b\n",
+            "services:\n  web:\n    environment:\n      - DATABASE_URL=postgres://u:p@billing-db:5432/b\n",
+            "services:\n  web:\n    entrypoint: [wait-for, billing-db]\n",
+            "services:\n  web:\n    healthcheck:\n      test: [CMD, pg_isready, -h, billing-db]\n",
+            "services:\n  web:\n    extra_hosts: [\"billing-db:10.0.0.2\"]\n",
+            "services:\n  web:\n    external_links: [billing-db]\n",
+        ] {
+            assert_eq!(r.apply_compose(bad), Err("billing-db".into()), "{bad}");
+        }
     }
 
     #[test]

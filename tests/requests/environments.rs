@@ -1038,3 +1038,105 @@ async fn a_clone_rewrites_its_own_names_in_files_commands_and_compose() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn compose_apps_sharing_service_names_and_images_still_clone() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let e = engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging").await.assert_status_see_other();
+        let compose = |extra: &str| {
+            format!("services:\n  web:\n    image: postgres:16\n    depends_on: [db]\n{extra}  db:\n    image: postgres:16\n")
+        };
+        for slug in ["other", "shop"] {
+            apps::ActiveModel {
+                slug: Set(slug.into()),
+                kind: Set("compose".into()),
+                image: Set(String::new()),
+                port: Set(80),
+                compose: Set(Some(compose(""))),
+                compose_service: Set(Some("web".into())),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            // Both public services answer as `web` on the shared network.
+            on_network(&e, &format!("{slug}-web-1"), Some(slug), &[&format!("{slug}-web"), "web"]);
+        }
+        component(&ctx, "postgres").await;
+        clone_shop(&server, &t).await;
+
+        // An address field naming another App still refuses.
+        let mut shop: apps::ActiveModel = apps::Model::find_by_slug(&ctx.db, "shop")
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        shop.compose = Set(Some(compose(
+            "    environment:\n      DATABASE_URL: postgres://u:p@billing-db:5432/b\n",
+        )));
+        shop.update(&ctx.db).await.unwrap();
+        on_network(&e, "billing-db-1", Some("billing"), &["billing-db"]);
+        let res = server
+            .post("/groups/shop/clone")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("environment", "staging"),
+                ("slug", "shop-two"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("billing-db in the Compose file of shop"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_maps_container_names_and_drops_its_own_public_bare_service_name() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let e = engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        let shop = component(&ctx, "shop").await;
+        apps::ActiveModel {
+            slug: Set("shop-stack".into()),
+            name: Set(Some("stack".into())),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(80),
+            compose: Set(Some("services:\n  cache:\n    image: redis\n".into())),
+            compose_service: Set(Some("cache".into())),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        on_network(&e, "roolify-shop-3", Some("shop"), &["shop"]);
+        // `cache` answers on the shared network for the original and the
+        // copy alike.
+        on_network(
+            &e,
+            "shop-stack-cache-1",
+            Some("shop-stack"),
+            &["shop-stack-cache", "cache"],
+        );
+        shared_var(&ctx, &shop, "DIRECT_URL", "http://roolify-shop-3:80").await;
+        shared_var(&ctx, &shop, "CACHE_HOST", "cache").await;
+        let to = clone_shop(&server, &t).await;
+        assert_eq!(
+            copied(&ctx).await,
+            [(
+                "DIRECT_URL".to_string(),
+                "http://roolify-shop-staging-3:80".to_string()
+            )]
+        );
+        assert!(to.contains("unset=CACHE_HOST"), "{to}");
+    })
+    .await;
+}
