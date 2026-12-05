@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use sea_orm::QueryOrder;
 
@@ -17,6 +17,7 @@ use crate::{
         apps::{validate_slug, AppForm, DATABASE_KINDS},
         databases, env_vars, environments, groups,
     },
+    preview,
     secrets::SecretKey,
     settings::Settings,
     views::Views,
@@ -148,6 +149,11 @@ async fn show_view(
         })
         .collect();
     let history = history(ctx, g.id, &members).await?;
+    let previews = previews(ctx, g, &settings).await?;
+    let preview_parent = match g.preview_of {
+        Some(id) => groups::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
     let mem: i64 = members
         .iter()
         .filter_map(|c| usage.get(&c.id))
@@ -189,6 +195,8 @@ async fn show_view(
     let mut data = serde_json::json!({
         "group": g, "project": project, "components": components, "history": history,
         "summary": summary,
+        "previews": previews, "preview_parent": preview_parent,
+        "preview_max": preview::MAX_RUNNING,
         "env_error": null, "env_key": "",
         "environment": (envs.len() > 1).then_some(here).flatten(),
         "redeploy": redeploy,
@@ -673,6 +681,31 @@ async fn outside(
     Ok(())
 }
 
+/// An App's open previews: pull request, branch, status and address.
+async fn previews(
+    ctx: &AppContext,
+    g: &groups::Model,
+    settings: &Settings,
+) -> Result<Vec<serde_json::Value>> {
+    let mut out = Vec::new();
+    for p in preview::of(&ctx.db, g.id).await? {
+        let status = if p.preview_closing {
+            "closing".to_string()
+        } else {
+            preview::last_run(&ctx.db, p.id)
+                .await?
+                .map_or_else(|| "waiting".to_string(), |r| r.status)
+        };
+        let members = groups::components(&ctx.db, p.id).await?;
+        out.push(serde_json::json!({
+            "slug": p.slug, "number": p.preview_number, "status": status,
+            "branch": members.iter().find(|c| c.git_url.is_some()).and_then(|c| c.git_branch.clone()),
+            "link": members.iter().find_map(|c| super::projects::address(c, settings)),
+        }));
+    }
+    Ok(out)
+}
+
 /// The last ten App deploys with the component deploys each made.
 async fn history(
     ctx: &AppContext,
@@ -787,6 +820,66 @@ async fn deploy_all(State(ctx): State<AppContext>, Path(slug): Path<String>) -> 
     format::redirect(&format!("/groups/{}", g.slug))
 }
 
+#[derive(serde::Deserialize)]
+struct PreviewsForm {
+    /// "on", "true" or "1" means on; anything else, or none, off.
+    #[serde(default)]
+    previews: Option<String>,
+}
+
+/// Turn pull request previews on or off. Off removes the open ones.
+async fn set_previews(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<PreviewsForm>,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    if g.preview_of.is_some() {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A preview has no previews.",
+        )
+            .into_response());
+    }
+    let on = matches!(form.previews.as_deref(), Some("on" | "true" | "1"));
+    // Saved first: a pull request event meanwhile finds previews off.
+    let mut row: groups::ActiveModel = g.clone().into();
+    row.previews = Set(on);
+    row.update(&ctx.db).await?;
+    if !on {
+        for p in preview::of(&ctx.db, g.id).await? {
+            preview::retire(&ctx, &p).await?;
+        }
+    }
+    super::navigate(&headers, &format!("/groups/{}", g.slug))
+}
+
+/// Remove a preview by hand, then let a waiting one start.
+async fn delete_preview(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    let Some(parent) = g.preview_of else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Only a preview is removed here: delete an App's components from their Settings.",
+        )
+            .into_response());
+    };
+    preview::retire(&ctx, &g).await?;
+    let to = groups::Entity::find_by_id(parent)
+        .one(&ctx.db)
+        .await?
+        .map_or_else(
+            || "/projects".to_string(),
+            |p| format!("/groups/{}", p.slug),
+        );
+    super::navigate(&headers, &to)
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/groups/{slug}", get(show))
@@ -796,6 +889,8 @@ pub fn routes() -> Routes {
             "/groups/{slug}/clone-report/dismiss",
             post(dismiss_clone_report),
         )
+        .add("/groups/{slug}/previews", post(set_previews))
+        .add("/groups/{slug}/delete", post(delete_preview))
         .add("/groups/{slug}/env", post(env_upsert))
         .add("/groups/{slug}/env/{key}", delete(env_delete))
         .add("/groups/{slug}/components/new", get(new_component))

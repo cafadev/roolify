@@ -45,6 +45,35 @@
       </tbody>
     </table></div>
   </div>
+  {% if preview_parent %}
+  <section class="mtile mtile--full">
+    <span class="k">Preview</span>
+    <p>Preview of <a href="/groups/{{ preview_parent.slug }}">{{ preview_parent.name }}</a> for pull request #{{ group.preview_number }}. It goes away when the pull request closes or merges.</p>
+    <form method="post" action="/groups/{{ group.slug }}/delete" hx-post="/groups/{{ group.slug }}/delete" hx-confirm="Remove the preview {{ group.slug }}, its containers and its volumes?">{{ csrf_field() | safe }}<button class="btn btn-danger" type="submit">Remove preview</button></form>
+  </section>
+  {% else %}
+  <section class="mtile mtile--full">
+    <span class="k">Pull request previews</span>
+    <p class="help"><strong>Previews run the pull request's code with a copy of this App's variables</strong>, jobs included. A variable that points outside the App, like a <span class="mono">DATABASE_URL</span> for an external database, lets a pull request's migrations run against that database. Point such variables at a component of the App before turning previews on.</p>
+    {% if group.previews %}
+    <p class="muted">Each pull request into the branch a Git component deploys runs as a copy of this App at <span class="mono">{{ group.slug }}-pr-&lt;number&gt;</span>, with the App's variables and empty volumes of its own. {{ preview_max }} run at once; the next one waits. A failed preview keeps its turn until its pull request closes or you remove it.</p>
+    <form method="post" action="/groups/{{ group.slug }}/previews" hx-post="/groups/{{ group.slug }}/previews"{% if previews | length > 0 %} hx-confirm="Turn previews off? This removes {{ previews | length }} open preview(s), their containers and their volumes."{% endif %}>{{ csrf_field() | safe }}<button class="btn" type="submit">Turn previews off</button></form>
+    {% if previews | length == 0 %}<p class="muted">No open pull request yet.</p>{% else %}
+    <ul class="rows">
+      {% for p in previews %}
+      <li><span class="status status-{% if p.status == "succeeded" %}up{% elif p.status == "failed" %}down{% elif p.status == "waiting" or p.status == "closing" %}not-deployed{% else %}deploying{% endif %}">{{ p.status }}</span><a href="/groups/{{ p.slug }}">#{{ p.number }}</a>{% if p.branch %} <span class="mono">{{ p.branch }}</span>{% endif %}
+        {% if p.status == "waiting" %}<span class="faint">Waiting: {{ preview_max }} previews already run</span>{% elif p.status == "closing" %}<span class="faint">Removed when its deploy ends</span>{% endif %}
+        {% if p.link %}<a class="mono" href="{{ p.link }}">{{ p.link }}</a>{% endif %}
+        <form method="post" action="/groups/{{ p.slug }}/delete" hx-post="/groups/{{ p.slug }}/delete" hx-confirm="Remove the preview of #{{ p.number }}, its containers and its volumes?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% else %}
+    <p class="muted">Off. Turned on, each pull request gets a copy of this App built from its branch, removed when the pull request closes. The Git component's webhook must also send pull request events.</p>
+    <form method="post" action="/groups/{{ group.slug }}/previews"><input type="hidden" name="previews" value="on">{{ csrf_field() | safe }}<button class="btn" type="submit">Turn previews on</button></form>
+    {% endif %}
+  </section>
+  {% endif %}
   {% include "apps/_env_list.html" %}
   {% if clone_targets %}
   <form class="panel form mtile--full" id="clone" method="post" action="/groups/{{ group.slug }}/clone" hx-post="/groups/{{ group.slug }}/clone" hx-target="main" hx-select="main" hx-swap="outerHTML">

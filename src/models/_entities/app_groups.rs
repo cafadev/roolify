@@ -23,6 +23,15 @@ pub struct Model {
     #[serde(skip)]
     #[sea_orm(column_type = "Text", nullable)]
     pub clone_report: Option<String>,
+    /// Pull requests open a preview of this App.
+    pub previews: bool,
+    /// Set on a preview: the App it copies.
+    pub preview_of: Option<i64>,
+    /// Set on a preview: its pull request's number.
+    pub preview_number: Option<i64>,
+    /// Set on a preview whose pull request closed during its deploy: the
+    /// deploy removes it when it ends.
+    pub preview_closing: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

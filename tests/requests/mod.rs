@@ -9,6 +9,7 @@ mod fakes;
 mod groups;
 mod members;
 mod ops;
+mod previews;
 mod projects;
 mod registries;
 mod routing;

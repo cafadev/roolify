@@ -23,6 +23,7 @@ pub mod loghub;
 pub mod metrics;
 pub mod models;
 pub mod notify;
+pub mod preview;
 pub mod proxy;
 pub mod registry;
 pub mod routing;
