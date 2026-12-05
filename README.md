@@ -322,7 +322,7 @@ existed are Admin tokens.
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable |
-| `PUT` | `/api/apps/{slug}/domain` | Serve a component on `{"domain"}` now; `""` removes it |
+| `PUT` | `/api/apps/{slug}/domain` | Serve a component on `{"domain"}` now; the field is required and `""` removes it |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
@@ -370,7 +370,9 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 deploy, read a deploy's status and logs, and set variables and domains. It
 speaks MCP over Streamable HTTP and takes the same token. Each tool calls
 one endpoint above, and an API error comes back as the tool's text. A Viewer
-token only sees the read tools.
+token only sees the read tools. Send one JSON-RPC message per request:
+batches answer `-32600`. The server answers with JSON and opens no event
+stream, and it refuses a browser request whose `Origin` is another site.
 
 | Tool | Endpoint |
 | --- | --- |
