@@ -859,13 +859,32 @@ async fn move_app(
         .one(&ctx.db)
         .await?
         .ok_or_else(|| Error::BadRequest("Pick a project.".into()))?;
-    apps::ActiveModel {
-        id: sea_orm::ActiveValue::Unchanged(app.id),
-        project_id: sea_orm::ActiveValue::Set(target.id),
-        ..Default::default()
+    // The whole App moves, into the target's first environment, so it
+    // shows there and takes that environment's variables.
+    let env = crate::models::environments::default_for(&ctx.db, target.id).await?;
+    let txn = ctx.db.begin().await?;
+    if let Some(group_id) = app.group_id {
+        crate::models::groups::ActiveModel {
+            id: sea_orm::ActiveValue::Unchanged(group_id),
+            project_id: sea_orm::ActiveValue::Set(target.id),
+            environment_id: sea_orm::ActiveValue::Set(Some(env.id)),
+            ..Default::default()
+        }
+        .update(&txn)
+        .await?;
     }
-    .update(&ctx.db)
-    .await?;
+    apps::Entity::update_many()
+        .col_expr(
+            apps::Column::ProjectId,
+            sea_orm::sea_query::Expr::value(target.id),
+        )
+        .filter(match app.group_id {
+            Some(g) => apps::Column::GroupId.eq(g),
+            None => apps::Column::Id.eq(app.id),
+        })
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
     super::navigate(&headers, &format!("/apps/{}", app.slug))
 }
 

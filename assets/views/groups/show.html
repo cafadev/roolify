@@ -17,6 +17,8 @@
     <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}<button class="btn btn-primary" type="submit">Deploy all</button></form>
   </div>
 </header>
+{% if clone_unset %}<div class="notice" role="alert"><p>Set these for the new environment. They pointed at the original's address or at another App, so they were not copied:</p><p>{% for k in clone_unset %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
+{% if clone_same %}<div class="notice" role="status"><p>Copied unchanged. Rotate any secret among them, such as a signing key, so this environment cannot mint what the original accepts:</p><p>{% for k in clone_same %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
 {% if redeploy %}<p class="notice" role="status">The variables of {% if environment %}{{ environment.name }}{% else %}this environment{% endif %} changed since this App's last deploy. Deploy all to apply them.</p>{% endif %}
 <div class="grid">
   <div class="stats stats--plain mtile--full">

@@ -3,8 +3,6 @@
 
 use std::collections::HashSet;
 
-use chrono::SubsecRound;
-
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -155,9 +153,9 @@ pub async fn env_remove(db: &DatabaseConnection, env_id: i64, key: &str) -> Resu
 async fn changed(db: &DatabaseConnection, env_id: i64) -> Result<(), DbErr> {
     ActiveModel {
         id: sea_orm::ActiveValue::Unchanged(env_id),
-        // Whole seconds, like a deploy's `created_at`: a deploy in the
-        // same second as the change reads the new values.
-        vars_changed_at: Set(Some(chrono::Utc::now().trunc_subsecs(0).into())),
+        // Full precision: a deploy stamped in the same second (whole
+        // seconds in SQLite) counts as older, so it is flagged.
+        vars_changed_at: Set(Some(chrono::Utc::now().into())),
         ..Default::default()
     }
     .update(db)

@@ -173,9 +173,16 @@ shown.
   its components, settings and variables, never its data. The copy gets new
   volumes, new values for generated secrets (catalog `SERVICE_PASSWORD_*`
   style variables and database passwords), no domain and so only its sslip
-  address. Variables that spelled out the original's password or address
-  are rewritten to the copy's. Git components keep the deploy key and get a
-  new webhook secret. Nothing deploys until you deploy the copy.
+  address. Variables that spelled out a regenerated password, the
+  original's address or a sibling's name are rewritten to the copy's.
+  Variables that reach another App (its name as a host, or its database
+  password) or the original's domain when the server has no public IP are
+  not copied: the copy's page lists them to set for the new environment,
+  and lists the ones copied unchanged so you can rotate signing keys. Git
+  components keep the deploy key and get a new webhook secret. Nothing
+  deploys until you deploy the copy.
+- **Moving an App to another project** moves all its components and puts
+  it in that project's first environment.
 
 ## Architecture
 

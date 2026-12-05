@@ -446,7 +446,8 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             ])
             .await;
         res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/groups/shop-staging");
+        // MODE is the only value copied as it was.
+        assert_eq!(res.header("location"), "/groups/shop-staging?same=MODE");
 
         let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
             .await
@@ -564,6 +565,187 @@ async fn a_clone_needs_another_environment_and_a_free_name() {
             app_groups::Entity::find().all(&ctx.db).await.unwrap().len(),
             2
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_drops_what_reaches_outside_it_and_lists_what_it_kept() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        // No public IP: the copy has no address to give a URL variable.
+        let mut settings = ctx.shared_store.get::<Settings>().unwrap();
+        settings.public_ip = None;
+        ctx.shared_store.insert(settings);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        // A one-click database that is an App of its own.
+        let billing = apps::ActiveModel {
+            slug: Set("billing-db".into()),
+            kind: Set("postgres".into()),
+            image: Set("postgres:17-alpine".into()),
+            port: Set(5432),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let pw = "fedcba9876543210fedcba9876543210";
+        env_vars::ActiveModel {
+            app_id: Set(billing.id),
+            key: Set("POSTGRES_PASSWORD".into()),
+            value_sealed: Set(seal(&ctx, pw)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let web = component(&ctx, "shop").await;
+        let mut w: apps::ActiveModel = web.clone().into();
+        w.domain = Set(Some("shop.example.com".into()));
+        let web = w.update(&ctx.db).await.unwrap();
+        for (k, v) in [
+            (
+                "DATABASE_URL",
+                format!("postgres://postgres:{pw}@billing-db:5432/b"),
+            ),
+            ("APP_URL", "https://shop.example.com".to_string()),
+            ("SECRET_KEY_BASE", "a-signing-secret".to_string()),
+        ] {
+            group_env_vars::ActiveModel {
+                group_id: Set(web.group_id.unwrap()),
+                key: Set(k.into()),
+                value_sealed: Set(seal(&ctx, &v)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        let res = server
+            .post("/groups/shop/clone")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("environment", "staging"),
+                ("slug", "shop-staging"),
+            ])
+            .await;
+        res.assert_status_see_other();
+        let to = res.header("location").to_str().unwrap().to_string();
+        let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
+            .await
+            .unwrap()
+            .unwrap();
+        let keys: Vec<String> = group_env_vars::Entity::find()
+            .filter(group_env_vars::Column::GroupId.eq(copy.id))
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+        // Not copied, so staging's own value applies once set.
+        assert_eq!(keys, ["SECRET_KEY_BASE"]);
+        let page = server.get(&to).await.text();
+        assert!(page.contains("Set these for the new environment"), "{page}");
+        assert!(page.contains("DATABASE_URL") && page.contains("APP_URL"));
+        assert!(page.contains("Copied unchanged") && page.contains("SECRET_KEY_BASE"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn moving_an_app_to_another_project_takes_its_components_and_environment() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/projects")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "Other"),
+                ("slug", "other"),
+            ])
+            .await
+            .assert_status_see_other();
+        let other = roolify::models::projects::Model::find_by_slug(&ctx.db, "other")
+            .await
+            .unwrap()
+            .unwrap();
+        let shop = component(&ctx, "shop").await;
+        apps::ActiveModel {
+            slug: Set("shop-w".into()),
+            name: Set(Some("w".into())),
+            image: Set("img".into()),
+            port: Set(0),
+            role: Set("worker".into()),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let id = other.id.to_string();
+        server
+            .post("/apps/shop/project")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("project_id", id.as_str()),
+            ])
+            .await
+            .assert_status_see_other();
+        let g = group_of(&ctx, &shop).await;
+        assert_eq!(g.project_id, other.id);
+        let env = environments::default_for(&ctx.db, other.id).await.unwrap();
+        assert_eq!(g.environment_id, Some(env.id));
+        for c in roolify::models::groups::components(&ctx.db, g.id)
+            .await
+            .unwrap()
+        {
+            assert_eq!(c.project_id, other.id, "{}", c.slug);
+        }
+        assert!(server
+            .get("/projects/other")
+            .await
+            .text()
+            .contains(">shop<"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_change_in_the_same_second_as_a_deploy_still_asks_for_a_redeploy() {
+    use chrono::SubsecRound;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = component(&ctx, "shop").await;
+        deployments::ActiveModel {
+            app_id: Set(shop.id),
+            status: Set("succeeded".into()),
+            image: Set("img:1".into()),
+            created_at: Set(chrono::Utc::now().trunc_subsecs(0).into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        server
+            .post("/projects/default/environments/production/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "K"),
+                ("value", "v"),
+            ])
+            .await
+            .assert_status_ok();
+        let page = server.get("/projects/default").await.text();
+        assert!(page.contains("Redeploy to apply"));
     })
     .await;
 }

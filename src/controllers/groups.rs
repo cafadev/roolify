@@ -57,23 +57,43 @@ pub struct CloneForm {
     pub slug: String,
 }
 
+/// What a clone reports on the copy's page: variables it did not copy
+/// and ones it copied as they were, comma-separated.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct CloneReport {
+    #[serde(default)]
+    pub unset: String,
+    #[serde(default)]
+    pub same: String,
+}
+
+fn labels(list: &str) -> Vec<&str> {
+    list.split(',').filter(|l| !l.is_empty()).collect()
+}
+
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Query(report): Query<CloneReport>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
-    show_view(&ctx, &v, &g, None, StatusCode::OK).await
+    show_view(&ctx, &v, &g, Err(&report), StatusCode::OK).await
 }
 
-/// The App page; `refused` is a clone form sent back with its error.
+/// The App page: `Ok` with a clone form sent back with its error, `Err`
+/// with what a clone that made this App reports.
 async fn show_view(
     ctx: &AppContext,
     v: &Views,
     g: &groups::Model,
-    refused: Option<(&CloneForm, String)>,
+    clone: std::result::Result<(&CloneForm, String), &CloneReport>,
     status: StatusCode,
 ) -> Result<Response> {
+    let (refused, report) = match clone {
+        Ok(r) => (Some(r), None),
+        Err(report) => (None, Some(report)),
+    };
     let project = projects::Entity::find_by_id(g.project_id)
         .one(&ctx.db)
         .await?;
@@ -146,6 +166,8 @@ async fn show_view(
         "environment": (envs.len() > 1).then_some(here).flatten(),
         "redeploy": redeploy,
         "clone_targets": targets, "clone": clone_form, "clone_error": clone_error,
+        "clone_unset": report.map(|r| labels(&r.unset)).unwrap_or_default(),
+        "clone_same": report.map(|r| labels(&r.same)).unwrap_or_default(),
     });
     if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =
         (&mut data, env_view(ctx, g).await?)
@@ -212,7 +234,7 @@ async fn clone_app(
             &ctx,
             &v,
             &g,
-            Some((&form, why)),
+            Ok((&form, why)),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
@@ -224,76 +246,77 @@ async fn clone_app(
         key.open(sealed)
             .map_err(|_| Error::string("an env var could not be decrypted"))
     };
-    // Old value to new: regenerated secrets and the original's addresses,
-    // so a variable that spells them out follows the copy.
-    let mut swaps: Vec<(String, String)> = Vec::new();
+    // How the copy's variables differ: regenerated secrets and the
+    // original's hosts follow the copy; anything reaching outside it is
+    // dropped.
+    let mut rw = crate::clone::Rewrite::default();
     for (c, s) in members.iter().zip(&slugs) {
-        let Some(ip) = ip else { break };
-        let host = crate::proxy::sslip_host(Some(s), ip);
+        rw.sibling(&c.slug, s);
+        let host = ip.map(|ip| crate::proxy::sslip_host(Some(s), ip));
         if let Some(d) = &c.domain {
-            swaps.push((format!("https://{d}"), format!("http://{host}")));
-            swaps.push((d.clone(), host.clone()));
+            rw.address(d, host.as_deref());
         }
-        swaps.push((crate::proxy::sslip_host(Some(&c.slug), ip), host));
+        if let Some(ip) = ip {
+            rw.address(
+                &crate::proxy::sslip_host(Some(&c.slug), ip),
+                host.as_deref(),
+            );
+        }
     }
-    let mut fresh = |k: &str, kind: Option<&str>, old: &str| -> Option<String> {
+    outside(&ctx, &mut rw, g.id, env.id).await?;
+    let fresh = |rw: &mut crate::clone::Rewrite, k: &str, kind: Option<&str>, old: &str| {
         let db_password = kind
             .and_then(databases::find)
             .is_some_and(|d| d.password_var == k);
         let new = if db_password {
             Some(databases::new_password())
         } else {
-            crate::catalog::secrets(k)
-                .into_iter()
-                .find(|(name, _)| name == k)
-                .map(|(_, v)| v)
+            generated(k)
         }?;
-        // Short values are too likely to appear by chance elsewhere.
-        if old.len() >= 8 {
-            swaps.push((old.to_string(), new.clone()));
+        // A database password is a whole value just replaced; a catalog
+        // secret too short is likely to appear by chance elsewhere.
+        if db_password || old.len() >= 8 {
+            rw.secret(old, &new);
         }
         Some(new)
     };
-    // Open every value first, so each swap applies everywhere.
+    // Open every value first, so each regenerated secret applies everywhere.
     let mut shared_vars = Vec::new();
     for r in groups::env(&ctx.db, g.id).await? {
         let old = open(&r.value_sealed)?;
-        let new = fresh(&r.key, None, &old);
-        shared_vars.push((r.key, old, new));
+        let new = fresh(&mut rw, &r.key, None, &old);
+        shared_vars.push((r.key.clone(), r.key, old, new));
     }
     let mut own_vars = Vec::new();
     for c in &members {
         let kind = DATABASE_KINDS
             .contains(&c.kind.as_str())
             .then_some(c.kind.as_str());
+        let name = c.name.as_deref().unwrap_or(&c.slug);
         let mut vars = Vec::new();
         for r in env_vars::for_app(&ctx.db, c.id).await? {
             let old = open(&r.value_sealed)?;
-            let new = fresh(&r.key, kind, &old);
-            vars.push((r.key, old, new));
+            let new = fresh(&mut rw, &r.key, kind, &old);
+            vars.push((format!("{name}.{}", r.key), r.key, old, new));
         }
         own_vars.push(vars);
     }
-    // A sibling named by its slug, as in `postgres://u:p@shop-db:5432`,
-    // becomes the copy's sibling.
-    let hosts: Vec<(regex::Regex, String)> = members
-        .iter()
-        .zip(&slugs)
-        .map(|(c, s)| {
-            let re = format!(r"(^|@|//){}(:|/|$)", regex::escape(&c.slug));
-            (
-                regex::Regex::new(&re).expect("escaped slug"),
-                format!("${{1}}{s}${{2}}"),
-            )
-        })
-        .collect();
-    let value = |old: String, new: Option<String>| {
-        new.unwrap_or_else(|| {
-            let v = swaps.iter().fold(old, |v, (a, b)| v.replace(a, b));
-            hosts.iter().fold(v, |v, (re, to)| {
-                re.replace_all(&v, to.as_str()).into_owned()
-            })
-        })
+    // What the copy stores, if anything; the person sets the dropped ones
+    // and may rotate the ones copied as they were.
+    let (mut unset, mut same) = (Vec::new(), Vec::new());
+    let mut value = |label: String, old: String, new: Option<String>| match new {
+        Some(n) => Some(n),
+        None => match rw.apply(&old) {
+            crate::clone::Value::Same => {
+                same.push(label);
+                Some(old)
+            }
+            crate::clone::Value::Changed(v) => Some(v),
+            crate::clone::Value::Dropped => {
+                unset.push(label);
+                None
+            }
+        },
     };
 
     let txn = ctx.db.begin().await?;
@@ -306,11 +329,14 @@ async fn clone_app(
     }
     .insert(&txn)
     .await?;
-    for (k, old, new) in shared_vars {
+    for (label, k, old, new) in shared_vars {
+        let Some(v) = value(label, old, new) else {
+            continue;
+        };
         group_env_vars::ActiveModel {
             group_id: Set(copy.id),
             key: Set(k),
-            value_sealed: Set(key.seal(&value(old, new))),
+            value_sealed: Set(key.seal(&v)),
             ..Default::default()
         }
         .insert(&txn)
@@ -333,11 +359,14 @@ async fn clone_app(
             .map(|_| key.seal(&super::apps::new_secret())));
         let new = row.insert(&txn).await?;
         ids.insert(c.id, new.id);
-        for (k, old, fresh) in vars {
+        for (label, k, old, fresh) in vars {
+            let Some(v) = value(label, old, fresh) else {
+                continue;
+            };
             env_vars::ActiveModel {
                 app_id: Set(new.id),
                 key: Set(k),
-                value_sealed: Set(key.seal(&value(old, fresh))),
+                value_sealed: Set(key.seal(&v)),
                 ..Default::default()
             }
             .insert(&txn)
@@ -386,7 +415,77 @@ async fn clone_app(
         }
     }
     txn.commit().await?;
-    super::navigate(&headers, &format!("/groups/{}", copy.slug))
+    // Keys are `[A-Z0-9_]` and names `[a-z0-9_-]`: safe in a query.
+    let report: Vec<String> = [("unset", unset), ("same", same)]
+        .into_iter()
+        .filter(|(_, l)| !l.is_empty())
+        .map(|(k, l)| format!("{k}={}", l.join(",")))
+        .collect();
+    let query = if report.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", report.join("&"))
+    };
+    super::navigate(&headers, &format!("/groups/{}{query}", copy.slug))
+}
+
+/// The value of a catalog-generated variable named `k`, fresh, or `None`
+/// when `k` is not one.
+fn generated(k: &str) -> Option<String> {
+    crate::catalog::secrets(k)
+        .into_iter()
+        .find(|(name, _)| name == k)
+        .map(|(_, v)| v)
+}
+
+/// Teach `rw` what the copy of App `group_id` must not reach: every other
+/// App outside environment `env_id`, by its slug, its database password
+/// and its generated secrets. Values the panel key cannot open are skipped.
+async fn outside(
+    ctx: &AppContext,
+    rw: &mut crate::clone::Rewrite,
+    group_id: i64,
+    env_id: i64,
+) -> Result<()> {
+    let key = shared::<SecretKey>(ctx, "secret key")?;
+    let mut mine: Vec<i64> = groups::Entity::find()
+        .filter(groups::Column::EnvironmentId.eq(env_id))
+        .all(&ctx.db)
+        .await?
+        .iter()
+        .map(|g| g.id)
+        .collect();
+    mine.push(group_id);
+    let others = app_rows::Entity::find()
+        .filter(app_rows::Column::GroupId.is_not_in(mine))
+        .all(&ctx.db)
+        .await?;
+    for a in &others {
+        rw.outside_host(&a.slug);
+        if let Some(db) = databases::find(&a.kind) {
+            for r in env_vars::for_app(&ctx.db, a.id).await? {
+                if r.key == db.password_var {
+                    if let Ok(v) = key.open(&r.value_sealed) {
+                        rw.outside_secret(&v);
+                    }
+                }
+            }
+        }
+    }
+    let groups: std::collections::BTreeSet<i64> =
+        others.iter().filter_map(|a| a.group_id).collect();
+    for r in group_env_vars::Entity::find()
+        .filter(group_env_vars::Column::GroupId.is_in(groups))
+        .all(&ctx.db)
+        .await?
+    {
+        if generated(&r.key).is_some() {
+            if let Ok(v) = key.open(&r.value_sealed) {
+                rw.outside_secret(&v);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The last ten App deploys with the component deploys each made.
