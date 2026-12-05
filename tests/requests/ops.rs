@@ -227,6 +227,73 @@ async fn channels_are_added_tested_and_deleted_without_showing_secrets() {
 
 #[tokio::test]
 #[serial]
+async fn push_and_teams_channels_are_added_without_showing_secrets() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let page = server.get("/settings/alerts").await.text();
+        for kind in ["teams", "pushover", "ntfy", "gotify"] {
+            assert!(
+                page.contains(&format!("<option value=\"{kind}\">")),
+                "{kind}"
+            );
+        }
+        let teams_url = "https://x.webhook.office.com/webhookb2/SECRET-PATH";
+        let gotify_token = "GOTIFY-SECRET-TOKEN";
+        for form in [
+            vec![("kind", "teams"), ("name", "Teams ops"), ("url", teams_url)],
+            vec![
+                ("kind", "gotify"),
+                ("name", "Home Gotify"),
+                ("server", "http://gotify.lan"),
+                ("app_token", gotify_token),
+            ],
+            vec![
+                ("kind", "ntfy"),
+                ("name", "Phone"),
+                ("topic", "roolify-ops"),
+            ],
+        ] {
+            let mut form = form;
+            form.push(("authenticity_token", t.as_str()));
+            server
+                .post("/settings/channels")
+                .form(&form)
+                .await
+                .assert_status_see_other();
+        }
+        let page = server.get("/settings/alerts").await.text();
+        for shown in ["Teams ops", "Home Gotify", "Phone"] {
+            assert!(page.contains(shown), "{shown}");
+        }
+        for hidden in [teams_url, "SECRET", "gotify.lan", "roolify-ops"] {
+            assert!(!page.contains(hidden), "{hidden}");
+        }
+        let kinds: Vec<_> = roolify::notify::list(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.kind)
+            .collect();
+        assert_eq!(kinds, ["teams", "gotify", "ntfy"]);
+
+        let bad = server
+            .post("/settings/channels")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("kind", "pushover"),
+                ("name", "Pushover"),
+                ("app_token", "short"),
+                ("user_key", "short"),
+            ])
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("30 letters and digits"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
     use axum::{routing::get, Router};
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
