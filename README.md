@@ -97,6 +97,13 @@ Set these variables to skip the questions or change the source:
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
+- **Members and roles.** An admin invites people by email from Settings >
+  Members as Admin, Developer or Viewer; the invite link (valid 7 days, used
+  once) sets their password. It goes out through the first email channel in
+  Settings > Alerts; without one, the page shows the link to copy. A Viewer
+  reads every App page, a Developer also deploys and edits Apps, and only an
+  Admin opens Settings, Members and Update. Removing a member ends their
+  sessions and revokes their API tokens; the last admin cannot be removed.
 
 ## Apps and components
 
@@ -305,7 +312,8 @@ To move the panel to a new server:
 ## API
 
 Create a token in Settings > API. The token is shown once and can be
-revoked. Every call sends it as `Authorization: Bearer <token>`.
+revoked. Every call sends it as `Authorization: Bearer <token>`. A token acts
+with its owner's role: a Viewer's token reads, a deploy needs a Developer's.
 
 | Method | Path | Does |
 | --- | --- | --- |
