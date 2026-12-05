@@ -178,3 +178,102 @@ async fn each_transition_is_sent_once_even_after_a_failed_send() {
         .unwrap();
     assert_eq!(fake.sent().len(), 2);
 }
+
+#[tokio::test]
+#[serial]
+async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
+    use roolify::{
+        models::_entities::apps,
+        notify::{self, ChannelConfig},
+    };
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let db = ctx.db.clone();
+    let now = 1_000_000;
+    let day = 86_400;
+    let app = |slug: &str, not_after: i64| apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img".into()),
+        port: Set(80),
+        tls_not_after: Set(Some(not_after)),
+        ..Default::default()
+    };
+    let shop = app("shop", now + 10 * day).insert(&db).await.unwrap();
+    let blog = app("blog", now + 15 * day).insert(&db).await.unwrap();
+
+    let opened = alerts::evaluate(&db, now).await.unwrap();
+    assert_eq!(
+        opened,
+        vec![Transition {
+            opened: true,
+            app_id: Some(shop.id),
+            metric: "cert".into(),
+            value: 10.0,
+            threshold: 14.0,
+        }]
+    );
+    assert!(alerts::evaluate(&db, now + 15).await.unwrap().is_empty());
+    // Out of the way of the clock moving below.
+    apps::Entity::delete_by_id(blog.id).exec(&db).await.unwrap();
+    // Out of the way of the clock moving below.
+    apps::Entity::delete_by_id(blog.id).exec(&db).await.unwrap();
+    let open = alerts::open(&db).await.unwrap();
+    assert_eq!(open[0].title, "shop: TLS certificate expires in 10 days");
+    assert_eq!(open[0].href, "/apps/shop/settings#routing");
+
+    // It reaches the channels like any alert.
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    notify::create(
+        &db,
+        &key,
+        "ops",
+        &ChannelConfig::Webhook {
+            url: "https://a.example.com".into(),
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let fake = support::fake_notifier::FakeNotifier::default();
+    alerts::deliver(&db, &roolify::settings::Settings::default(), &key, &fake)
+        .await
+        .unwrap();
+    assert_eq!(fake.sent(), vec![("webhook".into(), "alert.opened".into())]);
+
+    // The days left follow the clock.
+    assert!(alerts::evaluate(&db, now + 3 * day)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        alerts::open(&db).await.unwrap()[0].title,
+        "shop: TLS certificate expires in 7 days"
+    );
+    // Expiring is news: the channels hear it once more.
+    let expired = alerts::evaluate(&db, now + 11 * day).await.unwrap();
+    assert_eq!(expired.len(), 1);
+    assert!(expired[0].opened && expired[0].value < 0.0);
+    let open = alerts::open(&db).await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].title, "shop: TLS certificate expired");
+    alerts::deliver(&db, &roolify::settings::Settings::default(), &key, &fake)
+        .await
+        .unwrap();
+    assert_eq!(fake.sent().len(), 2, "{:?}", fake.sent());
+    assert!(alerts::evaluate(&db, now + 12 * day)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // A new certificate resolves it.
+    let mut row: apps::ActiveModel = shop.into();
+    row.tls_not_after = Set(Some(now + 90 * day));
+    row.update(&db).await.unwrap();
+    let done = alerts::evaluate(&db, now + 12 * day + 30).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert!(!done[0].opened);
+    assert!(alerts::open(&db).await.unwrap().is_empty());
+}

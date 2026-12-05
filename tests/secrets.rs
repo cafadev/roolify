@@ -61,3 +61,14 @@ fn reloading_the_same_file_opens_old_values() {
         "v"
     );
 }
+
+#[test]
+fn load_never_creates_a_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secret.key");
+    assert!(SecretKey::load(&path).is_err());
+    assert!(!path.exists(), "a read path must not write a new key");
+    let made = SecretKey::load_or_create(&path).unwrap();
+    let loaded = SecretKey::load(&path).unwrap();
+    assert_eq!(loaded.open(&made.seal("x")).unwrap(), "x");
+}

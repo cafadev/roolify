@@ -19,6 +19,7 @@ mod m20261208_000001_component_advanced;
 mod m20261210_000003_members_roles;
 mod m20261210_000004_two_factor;
 mod m20261210_000005_terminal_sessions;
+mod m20261210_000007_routing_options;
 mod m20261210_000008_api_token_role;
 mod m20261210_000010_deploy_controls;
 pub struct Migrator;
@@ -44,6 +45,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000003_members_roles::Migration),
             Box::new(m20261210_000004_two_factor::Migration),
             Box::new(m20261210_000005_terminal_sessions::Migration),
+            Box::new(m20261210_000007_routing_options::Migration),
             Box::new(m20261210_000008_api_token_role::Migration),
             Box::new(m20261210_000010_deploy_controls::Migration),
             // inject-above (do not remove this comment)

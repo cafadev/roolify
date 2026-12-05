@@ -20,11 +20,15 @@ fn config_shape() {
             host: "panel.example.com".into(),
             upstream: Upstream::Unix("/run/roolify/web.sock".into()),
             tls: true,
+            auth: None,
+            cert: None,
         },
         Site {
             host: "blog.203-0-113-7.sslip.io".into(),
             upstream: Upstream::Dial("roolify-blog-7:3000".into()),
             tls: false,
+            auth: None,
+            cert: None,
         },
     ];
     let cfg = build_config(
@@ -81,6 +85,8 @@ fn no_tls_site_means_nothing_listens_on_443() {
         host: "203-0-113-7.sslip.io".into(),
         upstream: Upstream::Dial("x:1".into()),
         tls: false,
+        auth: None,
+        cert: None,
     };
     let cfg = build_config(&[site], None, Path::new("/s"));
     assert!(cfg["apps"]["http"]["servers"].get("https").is_none());
@@ -92,11 +98,15 @@ fn config_is_deterministic_whatever_the_input_order() {
         host: "a.example.com".into(),
         upstream: Upstream::Dial("x:1".into()),
         tls: true,
+        auth: None,
+        cert: None,
     };
     let b = Site {
         host: "b.example.com".into(),
         upstream: Upstream::Dial("y:1".into()),
         tls: true,
+        auth: None,
+        cert: None,
     };
     let p = Path::new("/s");
     assert_eq!(
@@ -277,4 +287,157 @@ async fn only_public_components_get_a_route() {
         hosts(sites(db, &settings).await.unwrap()),
         ["203-0-113-7.sslip.io"]
     );
+}
+
+fn https_routes(cfg: &serde_json::Value) -> Vec<serde_json::Value> {
+    cfg["apps"]["http"]["servers"]["https"]["routes"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_redirect_site_answers_301_keeping_path_and_query() {
+    use roolify::proxy::BasicAuth;
+    let site = Site {
+        host: "www.example.com".into(),
+        upstream: Upstream::Redirect("https://example.com".into()),
+        tls: true,
+        // A redirect never asks for a password: the target does.
+        auth: Some(BasicAuth {
+            user: "u".into(),
+            hash: "$2b$10$x".into(),
+        }),
+        cert: None,
+    };
+    let routes = https_routes(&build_config(&[site], None, Path::new("/s")));
+    assert_eq!(routes[0]["match"][0]["host"], json!(["www.example.com"]));
+    assert_eq!(
+        routes[0]["handle"],
+        json!([{
+            "handler": "static_response",
+            "status_code": 301,
+            "headers": {"Location": ["https://example.com{http.request.uri}"]},
+        }])
+    );
+}
+
+#[test]
+fn basic_auth_runs_before_the_proxy() {
+    use roolify::proxy::BasicAuth;
+    let site = Site {
+        host: "example.com".into(),
+        upstream: Upstream::Dial("shop-1:80".into()),
+        tls: true,
+        auth: Some(BasicAuth {
+            user: "staff".into(),
+            hash: "$2b$10$hash".into(),
+        }),
+        cert: None,
+    };
+    let routes = https_routes(&build_config(&[site], None, Path::new("/s")));
+    let handle = routes[0]["handle"].as_array().unwrap();
+    assert_eq!(
+        handle[0],
+        json!({
+            "handler": "authentication",
+            "providers": {"http_basic": {
+                "accounts": [{"username": "staff", "password": "$2b$10$hash"}],
+                "hash": {"algorithm": "bcrypt"},
+            }},
+        })
+    );
+    assert_eq!(handle[1]["handler"], "reverse_proxy");
+}
+
+#[test]
+fn uploaded_certificates_are_loaded_even_without_acme() {
+    use roolify::proxy::Cert;
+    let site = Site {
+        host: "example.com".into(),
+        upstream: Upstream::Dial("shop-1:80".into()),
+        tls: true,
+        auth: None,
+        cert: Some(Cert {
+            pem: "CERT".into(),
+            key: "KEY".into(),
+        }),
+    };
+    // The key never shows in a debug print.
+    assert!(!format!("{site:?}").contains("KEY"));
+    let cfg = build_config(&[site], None, Path::new("/s"));
+    assert_eq!(
+        cfg["apps"]["tls"],
+        json!({"certificates": {"load_pem": [{"certificate": "CERT", "key": "KEY"}]}})
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn sites_carry_the_redirect_auth_and_uploaded_certificate() {
+    use loco_rs::testing::prelude::*;
+    use roolify::{
+        app::App,
+        models::_entities::{apps, deployments},
+        proxy::{sites, BasicAuth},
+        secrets::SecretKey,
+        settings::Settings,
+    };
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let dir = tempfile::tempdir().unwrap();
+    let key = SecretKey::load_or_create(&dir.path().join("secret.key")).unwrap();
+    let shop = apps::ActiveModel {
+        slug: Set("shop".into()),
+        image: Set("img".into()),
+        port: Set(80),
+        domain: Set(Some("shop.example.com".into())),
+        domain_redirect: Set(Some("www_to_apex".into())),
+        basic_auth_user: Set(Some("staff".into())),
+        basic_auth_hash: Set(Some("$2b$10$hash".into())),
+        tls_cert: Set(Some("CERT".into())),
+        tls_key: Set(Some(key.seal("KEY"))),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(shop.id),
+        status: Set("succeeded".into()),
+        image: Set("img".into()),
+        container_name: Set(Some("roolify-shop-1".into())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = shop.into();
+    a.current_deployment_id = Set(Some(d.id));
+    a.update(db).await.unwrap();
+    let settings = Settings {
+        public_ip: Some("203.0.113.7".parse().unwrap()),
+        data_dir: dir.path().into(),
+        ..Settings::default()
+    };
+    let got = sites(db, &settings).await.unwrap();
+    let site = |h: &str| got.iter().find(|s| s.host == h).unwrap().clone();
+    let auth = Some(BasicAuth {
+        user: "staff".into(),
+        hash: "$2b$10$hash".into(),
+    });
+    // The password guards every address of the app, the sslip one too.
+    assert_eq!(site("shop.203-0-113-7.sslip.io").auth, auth);
+    let apex = site("shop.example.com");
+    assert_eq!(apex.auth, auth);
+    let cert = apex.cert.unwrap();
+    assert_eq!((cert.pem.as_str(), cert.key.as_str()), ("CERT", "KEY"));
+    let www = site("www.shop.example.com");
+    assert_eq!(
+        www.upstream,
+        Upstream::Redirect("https://shop.example.com".into())
+    );
+    assert!(www.tls, "both names get a certificate");
 }
