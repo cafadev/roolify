@@ -206,3 +206,48 @@ fn a_compose_file_is_screened_service_by_service() {
                 db:\n    image: postgres:16\nvolumes:\n  data: {}\n";
     advanced::screen_compose(fine).expect("a plain stack passes");
 }
+
+/// Files Compose runs with host access although a plain reading skips them:
+/// a tag hides a value, a long form hides a path.
+const BYPASSES: [&str; 6] = [
+    "services:\n  x:\n    image: a\n    volumes: [ !x \"/:/host\" ]\n",
+    "services:\n  x:\n    image: a\n    env_file: !x /etc/roolify/roolify.env\n",
+    "services:\n  x:\n    image: a\n    env_file: [{path: /etc/roolify/roolify.env, required: false}]\n",
+    "services:\n  x:\n    image: a\n    cap_add: !x [SYS_ADMIN]\n",
+    "services:\n  x:\n    image: a\n    security_opt: !x [\"apparmor=unconfined\"]\n",
+    "services:\n  x:\n    image: a\n    build: {context: ., dockerfile: /etc/roolify/roolify.env}\n",
+];
+
+#[test]
+fn a_compose_file_cannot_hide_a_value_from_the_screen() {
+    for file in BYPASSES {
+        assert!(advanced::screen_compose(file).is_err(), "{file}");
+    }
+}
+
+/// Any refused file stays refused when one of its values carries a tag.
+#[test]
+fn a_tag_never_turns_a_refused_file_into_an_accepted_one() {
+    let refused = [
+        "services:\n  x:\n    image: a\n    privileged: true\n",
+        "services:\n  x:\n    image: a\n    volumes: ['/:/host']\n",
+        "services:\n  x:\n    image: a\n    env_file: /etc/roolify/roolify.env\n",
+        "services:\n  x:\n    image: a\n    cap_add: [SYS_ADMIN]\n",
+        "services:\n  x:\n    image: a\n    security_opt: ['apparmor=unconfined']\n",
+        "services:\n  x:\n    image: a\n    network_mode: host\n",
+        "services:\n  x:\n    image: a\n    pid: host\n",
+        "services:\n  x:\n    image: a\n    build: {context: /}\n",
+    ];
+    for file in refused {
+        assert!(advanced::screen_compose(file).is_err(), "{file}");
+        // Tag the value after the last key: `key: value` -> `key: !x value`.
+        let (head, value) = file.trim_end().rsplit_once(": ").unwrap();
+        for tag in ["!x", "!override", "!reset"] {
+            let tagged = format!("{head}: {tag} {value}\n");
+            assert!(advanced::screen_compose(&tagged).is_err(), "{tagged}");
+        }
+    }
+    // A tag on a key is refused too.
+    let key = "services:\n  x:\n    image: a\n    !x volumes: ['./d:/d']\n";
+    assert!(advanced::screen_compose(key).is_err(), "{key}");
+}

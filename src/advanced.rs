@@ -216,6 +216,36 @@ fn own_path(p: &str) -> bool {
     !p.starts_with('/') && !p.starts_with('~') && !p.split(['/', '\\']).any(|c| c == "..")
 }
 
+/// Whether a YAML tag appears anywhere: Compose reads `!x value` as the
+/// plain value, while every check here would skip it.
+fn has_tag(v: &Value) -> bool {
+    match v {
+        Value::Tagged(_) => true,
+        Value::Sequence(items) => items.iter().any(has_tag),
+        Value::Mapping(m) => m.iter().any(|(k, v)| has_tag(k) || has_tag(v)),
+        _ => false,
+    }
+}
+
+fn scalar(v: &Value) -> bool {
+    matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_))
+}
+
+/// Keys whose value Compose takes as a string or a list of strings; any
+/// other shape is refused rather than skipped.
+const STRING_KEYS: [&str; 10] = [
+    "cap_add",
+    "cap_drop",
+    "security_opt",
+    "tmpfs",
+    "network_mode",
+    "pid",
+    "ipc",
+    "user",
+    "working_dir",
+    "dns",
+];
+
 fn has_var(v: &Value) -> bool {
     match v {
         Value::String(s) => s.contains('$'),
@@ -229,9 +259,18 @@ fn has_var(v: &Value) -> bool {
 /// Every bind source must be an allowed host file or a path in the app's
 /// folder; named volumes pass.
 fn own_binds(v: &Value) -> Result<(), String> {
-    for entry in v.as_sequence().into_iter().flatten() {
+    let Value::Sequence(entries) = v else {
+        return Err("volumes must be a list.".into());
+    };
+    for entry in entries {
         let source = match entry {
             Value::Mapping(m) => {
+                if ["type", "source"].iter().any(|k| {
+                    m.get(Value::String((*k).into()))
+                        .is_some_and(|v| !scalar(v))
+                }) {
+                    return Err("A volume's type and source must be plain text.".into());
+                }
                 let get = |k: &str| m.get(Value::String(k.into())).and_then(text);
                 if get("type").is_some_and(|t| t != "bind" && t != "volume") {
                     return Err(format!("Mounts {}.", get("type").unwrap_or_default()));
@@ -239,7 +278,9 @@ fn own_binds(v: &Value) -> Result<(), String> {
                 get("source").unwrap_or_default()
             }
             other => {
-                let s = text(other).unwrap_or_default();
+                let Some(s) = text(other) else {
+                    return Err("Each volume must be text or a mapping.".into());
+                };
                 if s.contains(':') {
                     s.split(':').next().unwrap_or_default().to_string()
                 } else {
@@ -260,6 +301,16 @@ fn own_binds(v: &Value) -> Result<(), String> {
 }
 
 fn screen_service(svc: &Mapping) -> Result<(), String> {
+    for key in STRING_KEYS {
+        if let Some(v) = svc.get(Value::String(key.into())) {
+            let ok = scalar(v)
+                || v.as_sequence()
+                    .is_some_and(|items| items.iter().all(scalar));
+            if !ok {
+                return Err(format!("{key} must be text or a list of text."));
+            }
+        }
+    }
     let a = from_service(svc)?;
     for (k, v) in svc {
         let key = k.as_str().unwrap_or_default();
@@ -284,8 +335,28 @@ fn screen_service(svc: &Mapping) -> Result<(), String> {
         own_binds(v)?;
     }
     if let Some(f) = get("env_file") {
-        if let Some(bad) = strings(f).into_iter().find(|p| !own_path(p)) {
-            return Err(format!("Reads {bad} from the server."));
+        let entries = match f {
+            Value::Sequence(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for e in entries {
+            // Short form `path`, or long form `{path: ..., required: ...}`.
+            let path = match e {
+                Value::Mapping(m) => m.get(Value::String("path".into())).and_then(|p| {
+                    if scalar(p) {
+                        text(p)
+                    } else {
+                        None
+                    }
+                }),
+                other if scalar(other) => text(other),
+                _ => None,
+            };
+            match path {
+                Some(p) if own_path(&p) => {}
+                Some(p) => return Err(format!("Reads {p} from the server.")),
+                None => return Err("env_file must name files in the app's folder.".into()),
+            }
         }
     }
     match get("build") {
@@ -296,12 +367,16 @@ fn screen_service(svc: &Mapping) -> Result<(), String> {
                 if !["context", "dockerfile", "args", "target"].contains(&k) {
                     return Err(format!("Builds with {k}, which only an admin may run."));
                 }
-                if k == "context" && !text(v).is_some_and(|p| own_path(&p)) {
-                    return Err("Builds from outside the app's folder.".into());
+                if k == "args" {
+                    continue;
+                }
+                // context, dockerfile and target: plain text inside the folder.
+                if !scalar(v) || !text(v).is_some_and(|p| own_path(&p)) {
+                    return Err(format!("Builds with a {k} outside the app's folder."));
                 }
             }
         }
-        Some(v) if !text(v).is_some_and(|p| own_path(&p)) => {
+        Some(v) if !scalar(v) || !text(v).is_some_and(|p| own_path(&p)) => {
             return Err("Builds from outside the app's folder.".into());
         }
         Some(_) => {}
@@ -319,6 +394,10 @@ fn screen_service(svc: &Mapping) -> Result<(), String> {
 pub fn screen_compose(yaml: &str) -> Result<(), String> {
     let mut doc: Value =
         serde_yaml_ng::from_str(yaml).map_err(|e| format!("Not valid YAML: {e}"))?;
+    // Fail closed: a check that cannot read a value must not skip it.
+    if has_tag(&doc) {
+        return Err("YAML tags such as !override are for admins only.".into());
+    }
     // Compose applies `<<:` merges, so judge what Compose will see.
     doc.apply_merge()
         .map_err(|e| format!("Not valid YAML: {e}"))?;
