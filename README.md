@@ -184,7 +184,10 @@ Set these variables to skip the questions or change the source:
   who joins with the invite's role. Anyone else is refused, so a provider
   never creates a member on its own. 2FA, the reset hold and the 5-tries
   lockout apply as with a password. The client secret is sealed and never
-  shown back.
+  shown back. A provider can sign in any member whose email it verifies,
+  Admins included, even members who never use it: turn on 2FA for Admins
+  and list each provider's allowed email domains (with one domain, Google's
+  account picker shows only that Workspace).
 - **JSON API and MCP server.** List apps, trigger a deploy, read its status
   and logs, set variables and domains, from a script or an AI agent.
 - **Environments.** Keep production and staging apart inside one project,

@@ -19,7 +19,7 @@ use roolify::{
     secrets::SecretKey,
     sso::{self, Config, Identity, IdentityProvider, Provider},
 };
-use sea_orm::{EntityTrait, PaginatorTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
 use serial_test::serial;
 
 use super::support::config;
@@ -433,6 +433,184 @@ async fn only_admins_reach_sign_in_settings() {
             .await;
         assert_eq!(res.status_code(), 403);
         assert!(sso::configured(&ctx.db).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+async fn provider(ctx: &AppContext, p: Provider, domains: &[&str]) {
+    let key = ctx.shared_store.get::<SecretKey>().unwrap();
+    let c = Config {
+        client_id: "cid".into(),
+        client_secret: "shh-client-secret".into(),
+        allowed_domains: domains.iter().map(|d| (*d).to_string()).collect(),
+        ..Config::default()
+    };
+    sso::save(&ctx.db, &key, p, &c).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn an_email_outside_the_allowed_domains_is_refused() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        provider(&ctx, Provider::Github, &["company.com"]).await;
+        member(&ctx, "ceo@elsewhere.com", Role::Admin).await;
+        let fake = FakeIdp::install(&ctx, "ceo@elsewhere.com");
+        let state = start(&server).await;
+        let res = back(&server, &state).await;
+        assert_eq!(res.status_code(), 403);
+        assert!(res.text().contains("not allowed"));
+        assert_eq!(server.get("/projects").await.header("location"), "/login");
+
+        // A listed domain gets in; the match is on the whole domain.
+        member(&ctx, "dev@company.com", Role::Developer).await;
+        fake.answer(Ok(Some(Identity {
+            email: "dev@company.com".into(),
+            name: None,
+        })));
+        let state = start(&server).await;
+        let res = back(&server, &state).await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/projects");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn google_is_told_the_one_allowed_domain() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        provider(&ctx, Provider::Google, &["company.com"]).await;
+        let res = server.get("/login/sso/google").await;
+        res.assert_status_see_other();
+        assert!(res
+            .header("location")
+            .to_str()
+            .unwrap()
+            .contains("&hd=company.com"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_flow_started_for_one_provider_is_refused_on_another() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        github(&ctx).await;
+        provider(&ctx, Provider::Google, &[]).await;
+        member(&ctx, "dev@example.com", Role::Developer).await;
+        let fake = FakeIdp::install(&ctx, "dev@example.com");
+        let res = server.get("/login/sso/google").await;
+        let url = reqwest::Url::parse(res.header("location").to_str().unwrap()).unwrap();
+        let state = url
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.to_string())
+            .unwrap();
+        assert_eq!(back(&server, &state).await.status_code(), 400);
+        assert_eq!(fake.calls(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_member_whose_2fa_was_reset_is_held_on_setup() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        github(&ctx).await;
+        let user = member(&ctx, "dev@example.com", Role::Developer).await;
+        two_factors::reset(&ctx.db, user.id).await.unwrap();
+        FakeIdp::install(&ctx, "dev@example.com");
+        let state = start(&server).await;
+        let res = back(&server, &state).await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/settings/security");
+        let res = server.get("/projects").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/settings/security");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_expired_invite_lets_nobody_in() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        github(&ctx).await;
+        let (row, _, _) = invites::create(&ctx.db, "new@example.com", Role::Admin)
+            .await
+            .unwrap();
+        let mut a: invite_rows::ActiveModel = row.into();
+        a.expires_at = Set((chrono::Utc::now() - chrono::Duration::minutes(1)).into());
+        a.update(&ctx.db).await.unwrap();
+        FakeIdp::install(&ctx, "new@example.com");
+        let state = start(&server).await;
+        assert_eq!(back(&server, &state).await.status_code(), 403);
+        assert_eq!(user_rows::Entity::find().count(&ctx.db).await.unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_very_long_provider_name_is_cut_not_a_500() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        github(&ctx).await;
+        invites::create(&ctx.db, "new@example.com", Role::Viewer)
+            .await
+            .unwrap();
+        let fake = FakeIdp::install(&ctx, "new@example.com");
+        fake.answer(Ok(Some(Identity {
+            email: "new@example.com".into(),
+            name: Some("é".repeat(5000)),
+        })));
+        let state = start(&server).await;
+        back(&server, &state).await.assert_status_see_other();
+        let user = Model::find_by_email(&ctx.db, "new@example.com")
+            .await
+            .unwrap();
+        assert_eq!(user.name.chars().count(), 64);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn admins_limit_a_provider_to_domains_and_are_warned() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = super::support::signed_in(&mut server, &ctx).await;
+        let html = server.get("/settings/sign-in").await.text();
+        assert!(html.contains("can sign in any member whose email it verifies, Admins included"));
+        server
+            .post("/settings/sign-in/github")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("client_id", "cid"),
+                ("client_secret", "s"),
+                ("allowed_domains", "Company.com, other.org"),
+            ])
+            .await
+            .assert_status_see_other();
+        let key = ctx.shared_store.get::<SecretKey>().unwrap();
+        let c = sso::load(&ctx.db, &key, Provider::Github)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.allowed_domains, vec!["company.com", "other.org"]);
+        assert!(server
+            .get("/settings/sign-in")
+            .await
+            .text()
+            .contains("company.com, other.org"));
+        let res = server
+            .post("/settings/sign-in/github")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("client_id", "cid"),
+                ("client_secret", ""),
+                ("allowed_domains", "not a domain!"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
     })
     .await;
 }

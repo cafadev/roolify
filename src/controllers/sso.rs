@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use loco_rs::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::session::{after_first_factor, page, LOCKED};
 use crate::{
@@ -15,26 +15,16 @@ use crate::{
     models::{invites, users},
     secrets::SecretKey,
     settings::Settings,
-    sso::{self, Config, IdentityProvider, Provider},
+    sso::{self, Config, Flow, IdentityProvider, Provider},
     views::Views,
 };
 
 /// Session key holding the flow between the start and the callback.
 const FLOW: &str = "sso_flow";
-/// How long a member has to finish at the provider.
-const FLOW_SECS: i64 = 10 * 60;
 const EXPIRED: &str = "This sign-in expired. Start again.";
 const NOT_A_MEMBER: &str =
     "No member of this panel has that email. Ask an admin of this panel for an invite.";
 const NO_PANEL_URL: &str = "Set a panel domain or public IP first: the provider sends members back to the panel's address.";
-
-#[derive(Serialize, Deserialize)]
-struct Flow {
-    provider: String,
-    state: String,
-    verifier: String,
-    at: i64,
-}
 
 fn key(ctx: &AppContext) -> Result<SecretKey> {
     ctx.shared_store
@@ -81,14 +71,6 @@ struct CallbackQuery {
     error: Option<String>,
 }
 
-/// Whether `flow` belongs to this callback: same provider, same state, and
-/// started within the last ten minutes.
-fn flow_matches(flow: &Flow, slug: &str, state: Option<&str>, now: i64) -> bool {
-    flow.provider == slug
-        && state.is_some_and(|s| s == flow.state)
-        && (0..FLOW_SECS).contains(&(now - flow.at))
-}
-
 async fn callback(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -107,7 +89,7 @@ async fn callback(
         return not_found();
     };
     let now = chrono::Utc::now().timestamp();
-    let Some(flow) = flow.filter(|f| flow_matches(f, &slug, q.state.as_deref(), now)) else {
+    let Some(flow) = flow.filter(|f| f.matches(&slug, q.state.as_deref(), now)) else {
         let res = refuse(StatusCode::BAD_REQUEST, EXPIRED.into()).await?;
         return Ok((session, res).into_response());
     };
@@ -140,6 +122,13 @@ async fn callback(
             return Ok((session, refuse(StatusCode::BAD_GATEWAY, failed).await?).into_response());
         }
     };
+    if !c.allows(&who.email) {
+        let msg = format!(
+            "Your email's domain is not allowed to sign in with {}.",
+            p.label()
+        );
+        return Ok((session, refuse(StatusCode::FORBIDDEN, msg).await?).into_response());
+    }
     let lockout = ctx.shared_store.get::<Lockout>().unwrap_or_default();
     if lockout.attempt(&who.email).is_err() {
         let res = refuse(StatusCode::TOO_MANY_REQUESTS, LOCKED.into()).await?;
@@ -161,7 +150,11 @@ async fn callback(
     after_first_factor(&ctx, session, &user).await
 }
 
-/// The provider's name for the person, else their email's local part.
+/// Longest member name taken from a provider.
+const NAME_CHARS: usize = 64;
+
+/// The provider's name for the person, else their email's local part, cut
+/// to [`NAME_CHARS`].
 fn display_name(who: &sso::Identity) -> String {
     let long_enough = |n: &str| n.chars().count() >= 2;
     who.name
@@ -170,7 +163,9 @@ fn display_name(who: &sso::Identity) -> String {
         .filter(|n| long_enough(n))
         .or_else(|| who.email.split('@').next().filter(|n| long_enough(n)))
         .unwrap_or(&who.email)
-        .to_string()
+        .chars()
+        .take(NAME_CHARS)
+        .collect()
 }
 
 async fn settings_page(
@@ -192,6 +187,7 @@ async fn settings_page(
             "authorize_url": c.as_ref().map(|c| c.authorize_url.clone()),
             "token_url": c.as_ref().map(|c| c.token_url.clone()),
             "userinfo_url": c.as_ref().map(|c| c.userinfo_url.clone()),
+            "allowed_domains": c.as_ref().map(|c| c.allowed_domains.join(", ")),
             "callback": callback_url(ctx, p),
         }));
     }
@@ -216,6 +212,7 @@ struct ProviderForm {
     authorize_url: String,
     token_url: String,
     userinfo_url: String,
+    allowed_domains: String,
 }
 
 /// The client to save, or why not. A blank secret keeps the saved one.
@@ -232,6 +229,7 @@ fn validate(p: Provider, f: ProviderForm, saved: Option<Config>) -> Result<Confi
     let mut c = Config {
         client_id,
         client_secret,
+        allowed_domains: sso::parse_domains(&f.allowed_domains)?,
         ..Config::default()
     };
     if p == Provider::Oidc {
