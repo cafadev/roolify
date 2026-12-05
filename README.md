@@ -203,6 +203,8 @@ Set these variables to skip the questions or change the source:
 - **Environments.** Keep production and staging apart inside one project,
   with variables shared by every App in one, and clone an App from one into
   another. See [Environments](#environments).
+- **Remote servers.** Run an App on another machine over SSH, with its own
+  Caddy. See [Remote servers](#remote-servers).
 
 ## Apps and components
 
@@ -326,6 +328,39 @@ shown.
 - **Moving an App to another project** moves all its components and its
   previews and puts them in that project's first environment. An App that
   runs an admin's unscreened Compose file needs an Admin to move it.
+
+## Remote servers
+
+Apps can run on other machines than the panel's. An App with no server
+runs on the panel host, as before.
+
+1. Install Docker on the server. The SSH user must reach
+   `/var/run/docker.sock` and `/run/roolify`; root does.
+2. In Settings > Servers (Admin only), add it with its name, host, SSH
+   port (22) and user (root). The panel makes an ed25519 key for it,
+   stores the private half encrypted, and shows the public key. Add that
+   line to the user's `~/.ssh/authorized_keys` on the server.
+3. Click Check. The panel logs in, asks Docker for its version, starts
+   the `roolify` network and a Caddy container on the server (ports 80
+   and 443), and records the result and the time. The host key the server
+   showed on that first login is trusted from then on and shown on the
+   page; after rebuilding a server, Forget host key and Check again.
+4. Pick the server when you create an App, or on the App page before its
+   first deploy. A deployed App stays where it runs: moving it would
+   leave its containers and volumes behind.
+
+The panel keeps one `ssh` connection per server and reaches the server's
+Docker and Caddy through it, so nothing on the server listens beyond SSH,
+80 and 443. Deploys pull, build (Git Apps build on their server), start,
+check and switch there; the server's Caddy routes the App's domain and
+its sslip.io host, which uses the server's IP when its host is an IPv4
+address (with a host name, give the App a domain). Terminal, status and
+scheduled jobs follow the App to its server. Clones and previews run on
+the original App's server.
+
+Not on a server yet: Compose Apps and components with config files (the
+panel refuses to place them there), backups (refused for an App on a
+server) and per-App metrics. A server an App runs on cannot be deleted.
 
 ## Architecture
 
