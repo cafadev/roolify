@@ -127,6 +127,7 @@ async fn login_checks_the_token_and_stores_it_in_a_private_file() {
 async fn apps_and_logs_print_what_the_panel_knows() {
     let (ctx, url, token) = panel().await;
     let c = client(&url, &token);
+    assert!(client::connect(&url, &token).await.is_ok());
 
     let mut out = Vec::new();
     c.apps(&mut out).await.unwrap();
@@ -277,12 +278,12 @@ async fn deploy_wait_gives_up_after_the_timeout() {
     assert!(err.contains("still queued"), "{err}");
 }
 
-#[tokio::test]
-#[serial]
-async fn a_redirect_is_an_error_and_login_sends_no_token_to_it() {
-    let (_ctx, _url, token) = panel().await;
-    // What Caddy's :80 answers for a panel that has a domain.
-    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// A server answering every request with `status`, `location` and `body`;
+/// it records each `Authorization` header it receives.
+async fn stub(status: u16, location: &'static str, body: &'static str) -> (String, Seen) {
+    let seen = Seen::default();
     let log = seen.clone();
     let router = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
         let log = log.clone();
@@ -291,42 +292,62 @@ async fn a_redirect_is_an_error_and_login_sends_no_token_to_it() {
                 log.lock().unwrap().push(v.to_str().unwrap().to_string());
             }
             (
-                axum::http::StatusCode::PERMANENT_REDIRECT,
-                [("location", "https://panel.example.com/api/apps")],
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                [("location", location)],
+                body,
             )
         }
     });
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, router).await });
+    (url, seen)
+}
+
+#[tokio::test]
+#[serial]
+async fn a_redirect_is_an_error_and_no_token_goes_to_it() {
+    // What Caddy's :80 answers for a panel that has a domain.
+    let (url, seen) = stub(308, "https://panel.example.com/api/apps", "").await;
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
-    let err = client::login(&url, &token, &path).await.unwrap_err();
+    let err = client::login(&url, "rlf_x", &path).await.unwrap_err();
     assert!(err.contains("https://panel.example.com"), "{err}");
     assert!(!path.exists());
-    assert!(seen.lock().unwrap().is_empty(), "login sent the token");
+
+    // The CI path (ROOLIFY_URL and ROOLIFY_TOKEN, no login) checks too.
+    let Err(err) = client::connect(&url, "rlf_x").await else {
+        panic!("connected to a redirect");
+    };
+    assert!(err.contains("moved to https://panel.example.com"), "{err}");
+    assert!(seen.lock().unwrap().is_empty(), "the token was sent");
 
     let mut out = Vec::new();
-    let err = client(&url, &token).apps(&mut out).await.unwrap_err();
+    let err = client(&url, "rlf_x").apps(&mut out).await.unwrap_err();
     assert!(err.contains("moved to https://panel.example.com"), "{err}");
 }
 
 #[tokio::test]
 #[serial]
 async fn a_url_that_is_not_a_panel_is_an_error() {
-    for body in ["", "<html>It works!</html>"] {
-        let router = axum::Router::new().fallback(move || async move { body });
-        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(l, router).await });
+    // A real panel answers 401 to a call without a token; this answers 200.
+    for body in ["", "<html>It works!</html>", r#"{"apps":[]}"#] {
+        let (url, seen) = stub(200, "", body).await;
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         let err = client::login(&url, "rlf_x", &path).await.unwrap_err();
         assert!(err.contains("Roolify panel"), "{err}");
         assert!(!path.exists());
-
+        let Err(err) = client::connect(&url, "rlf_x").await else {
+            panic!("connected to {body:?}");
+        };
+        assert!(err.contains("Roolify panel"), "{err}");
+        assert!(seen.lock().unwrap().is_empty(), "the token was sent");
+    }
+    for body in ["", "<html>It works!</html>"] {
+        let (url, _) = stub(200, "", body).await;
         let c = client(&url, "rlf_x");
         let mut out = Vec::new();
         let err = c.apps(&mut out).await.unwrap_err();

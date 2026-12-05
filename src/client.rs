@@ -85,7 +85,7 @@ async fn run(cmd: Cmd) -> Result<()> {
             println!("Logged in to {}", url.trim_end_matches('/'));
             Ok(())
         }
-        Cmd::Apps => configured()?.apps(&mut out).await,
+        Cmd::Apps => configured().await?.apps(&mut out).await,
         Cmd::Deploy {
             app,
             all,
@@ -93,7 +93,10 @@ async fn run(cmd: Cmd) -> Result<()> {
             timeout,
         } => {
             let wait = wait.then(|| Duration::from_secs(timeout));
-            let (_, failed) = configured()?.deploy(&app, all, wait, &mut out).await?;
+            let (_, failed) = configured()
+                .await?
+                .deploy(&app, all, wait, &mut out)
+                .await?;
             match failed.first() {
                 None => Ok(()),
                 Some(first) => {
@@ -105,7 +108,7 @@ async fn run(cmd: Cmd) -> Result<()> {
                 }
             }
         }
-        Cmd::Logs { deployment } => configured()?.logs(deployment, &mut out).await,
+        Cmd::Logs { deployment } => configured().await?.logs(deployment, &mut out).await,
     }
 }
 
@@ -141,16 +144,34 @@ fn read_token() -> Result<String> {
     Ok(token)
 }
 
-fn configured() -> Result<Client> {
+async fn configured() -> Result<Client> {
     let cfg = match (std::env::var("ROOLIFY_URL"), std::env::var("ROOLIFY_TOKEN")) {
         (Ok(url), Ok(token)) => Config { url, token },
         _ => load(&config_path()).map_err(|e| format!("{e}; run `roolify login <url>` first"))?,
     };
-    Ok(Client {
-        url: cfg.url,
-        token: cfg.token,
+    connect(&cfg.url, &cfg.token).await
+}
+
+/// A client for the panel at `url`, once a call without the token showed
+/// it is one: an `http://` URL that redirects to `https://`, or a server
+/// that is not a panel, fails before the token crosses the network.
+///
+/// # Errors
+/// The URL is not reachable, redirects, or is not a Roolify panel.
+pub async fn connect(url: &str, token: &str) -> Result<Client> {
+    let c = Client {
+        url: url.trim_end_matches('/').to_string(),
+        token: token.into(),
         poll: Duration::from_secs(2),
-    })
+    };
+    // A panel answers a call without a token with 401 and a JSON error.
+    match c
+        .raw(reqwest::Method::GET, &["api", "apps"], None, false)
+        .await?
+    {
+        (reqwest::StatusCode::UNAUTHORIZED, Some(j)) if j["error"].is_string() => Ok(c),
+        _ => Err(c.not_panel()),
+    }
 }
 
 /// # Errors
@@ -166,21 +187,7 @@ pub fn load(path: &Path) -> Result<Config> {
 /// # Errors
 /// A bad URL, a refused token, or a file that cannot be written.
 pub async fn login(url: &str, token: &str, path: &Path) -> Result<()> {
-    let url = url.trim_end_matches('/').to_string();
-    let c = Client {
-        url,
-        token: token.into(),
-        poll: Duration::ZERO,
-    };
-    // Ask once without the token: an http:// URL that redirects to https://
-    // must fail before the token crosses the network in clear.
-    match c
-        .send(reqwest::Method::GET, &["api", "apps"], None, false)
-        .await
-    {
-        Err(e) if e.starts_with("the panel moved") => return Err(e),
-        _ => {}
-    }
+    let c = connect(url, token).await?;
     c.list().await?;
     let body = serde_json::to_vec_pretty(&Config {
         url: c.url,
@@ -229,7 +236,7 @@ impl Client {
     /// Calls `segments` under the panel URL; a non-2xx answer is an error
     /// carrying the panel's message.
     async fn call(&self, method: reqwest::Method, segments: &[&str]) -> Result<Value> {
-        self.send(method, segments, None, true).await
+        self.send(method, segments, None).await
     }
 
     async fn send(
@@ -237,8 +244,29 @@ impl Client {
         method: reqwest::Method,
         segments: &[&str],
         query: Option<&str>,
-        with_token: bool,
     ) -> Result<Value> {
+        let (status, json) = self.raw(method, segments, query, true).await?;
+        if status.is_success() {
+            return json.ok_or_else(|| self.not_panel());
+        }
+        let json = json.unwrap_or(Value::Null);
+        let msg = json["error"].as_str().unwrap_or("no message").to_string();
+        Err(match status.as_u16() {
+            401 => format!("the panel refused the token: {msg}"),
+            403 => format!("this token can't do that: {msg}"),
+            code => format!("HTTP {code}: {msg}"),
+        })
+    }
+
+    /// The status and JSON body (`None` when the body is not JSON) of a
+    /// call; a redirect is an error, never followed.
+    async fn raw(
+        &self,
+        method: reqwest::Method,
+        segments: &[&str],
+        query: Option<&str>,
+        with_token: bool,
+    ) -> Result<(reqwest::StatusCode, Option<Value>)> {
         let mut url =
             reqwest::Url::parse(&self.url).map_err(|e| format!("bad URL {}: {e}", self.url))?;
         if !matches!(url.scheme(), "http" | "https") {
@@ -273,17 +301,7 @@ impl Client {
             ));
         }
         let body = res.bytes().await.map_err(|e| e.without_url().to_string())?;
-        let json = serde_json::from_slice::<Value>(&body);
-        if status.is_success() {
-            return json.map_err(|_| self.not_panel());
-        }
-        let json = json.unwrap_or(Value::Null);
-        let msg = json["error"].as_str().unwrap_or("no message").to_string();
-        Err(match status.as_u16() {
-            401 => format!("the panel refused the token: {msg}"),
-            403 => format!("this token can't do that: {msg}"),
-            code => format!("HTTP {code}: {msg}"),
-        })
+        Ok((status, serde_json::from_slice(&body).ok()))
     }
 
     fn not_panel(&self) -> String {
@@ -339,7 +357,6 @@ impl Client {
                 reqwest::Method::POST,
                 &["api", "apps", app, "deploy"],
                 all.then_some("all=true"),
-                true,
             )
             .await?;
         let (id, ids) = if let Some(id) = body["deployment"]["id"].as_i64() {
