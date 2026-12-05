@@ -10,6 +10,7 @@ use roolify::notify::{ChannelConfig, Message, Notifier};
 #[derive(Default)]
 struct State {
     sent: Vec<(String, String)>,
+    titles: Vec<String>,
     delay: Option<std::time::Duration>,
     fail: Option<String>,
 }
@@ -21,6 +22,10 @@ impl FakeNotifier {
     /// `(channel kind, event)` per delivery, in order.
     pub fn sent(&self) -> Vec<(String, String)> {
         self.0.lock().unwrap().sent.clone()
+    }
+    /// The title of each delivery, in order.
+    pub fn titles(&self) -> Vec<String> {
+        self.0.lock().unwrap().titles.clone()
     }
     pub fn slow(&self, d: std::time::Duration) {
         self.0.lock().unwrap().delay = Some(d);
@@ -42,6 +47,7 @@ impl Notifier for FakeNotifier {
             return Err(Error::string(&e));
         }
         s.sent.push((c.kind().into(), m.event.as_str().into()));
+        s.titles.push(m.title.clone());
         Ok(())
     }
 }

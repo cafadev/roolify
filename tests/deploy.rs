@@ -1733,3 +1733,76 @@ async fn a_minute_never_recorded_alerts_once_it_leaves_the_catch_up() {
     assert!(deployments_of(&w.ctx, job.id).await.is_empty());
     assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
 }
+
+/// A webhook channel whose deliveries the returned fake records.
+async fn channel(w: &World) -> support::fake_notifier::FakeNotifier {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+    fake
+}
+
+#[tokio::test]
+#[serial]
+async fn a_minute_that_keeps_failing_is_reported_once() {
+    use sea_orm::ConnectionTrait;
+    let w = world(healthy_port().await).await;
+    scheduled_job(&w, Some("* * * * *")).await;
+    let fake = channel(&w).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // Runs cannot be recorded, but jobs and channels still read.
+    w.ctx
+        .db
+        .execute_unprepared("ALTER TABLE deployments RENAME TO deployments_away")
+        .await
+        .unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    for minute in 0..=10 {
+        s.step(&deps, at(&format!("2026-12-05T02:{minute:02}:01Z")))
+            .await;
+    }
+    w.ctx
+        .db
+        .execute_unprepared("ALTER TABLE deployments_away RENAME TO deployments")
+        .await
+        .unwrap();
+    // 02:00 to 02:05 left the catch-up while failing: each is told once.
+    let expected: Vec<String> = (0..=5)
+        .map(|m| format!("Job blog-migrate did not run at 2026-12-05 02:{m:02} UTC"))
+        .collect();
+    assert_eq!(fake.titles(), expected);
+}
+
+#[tokio::test]
+#[serial]
+async fn one_jobs_docker_failure_fails_only_its_run_in_that_minute() {
+    let w = world(healthy_port().await).await;
+    let first = scheduled_job(&w, Some("0 2 * * *")).await;
+    let second = sibling(&w, "report", "job", Some(w.app_id)).await;
+    set_component(&w.ctx, second.id, |a| {
+        a.schedule = Set(Some("0 2 * * *".into()));
+    })
+    .await;
+    w.engine.fail_list("blog-report");
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    let ids = s.step(&deps, at("2026-12-05T02:00:01Z")).await;
+    assert_eq!(ids.len(), 1);
+    assert!(s.step(&deps, at("2026-12-05T02:01:01Z")).await.is_empty());
+    let (a, b) = (
+        deployments_of(&w.ctx, first.id).await,
+        deployments_of(&w.ctx, second.id).await,
+    );
+    assert_eq!((a.len(), a[0].status.as_str()), (1, "queued"));
+    assert_eq!((b.len(), b[0].status.as_str()), (1, "failed"));
+    assert!(b[0].error.as_deref().unwrap().contains("docker is down"));
+}

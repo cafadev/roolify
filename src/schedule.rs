@@ -97,6 +97,7 @@ async fn tick_into(
         .filter(|j| !done.contains(&j.id) && j.schedule.as_deref().is_some_and(|s| due_at(s, now)))
         .collect();
     for job in &due {
+        // Docker failures come back as a failed run, never as an error.
         match deploy::record_run(deps, job.id, "schedule").await {
             Ok(Some(id)) => runs.push(id),
             Ok(None) => {}
@@ -145,8 +146,10 @@ impl Scheduler {
         let missed: Vec<DateTime<Utc>> = ((last + 1).max(current - 1440)..=current - CATCH_UP)
             .filter_map(|m| DateTime::from_timestamp(m * 60, 0))
             .collect();
-        if !missed.is_empty() {
+        if let Some(&latest) = missed.last() {
             report_missed(deps, &missed, &self.done).await;
+            // Reported once: those minutes are over, recorded or not.
+            self.last = latest;
             self.done.clear();
         }
         let mut runs = Vec::new();

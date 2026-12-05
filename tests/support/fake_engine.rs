@@ -21,6 +21,8 @@ struct State {
     fail_pull: Option<String>,
     fail_run: Option<String>,
     fail_remove: Option<String>,
+    /// Apps whose container list fails.
+    fail_list: Vec<String>,
     fail_inspect: Option<String>,
     slow_inspect: Option<std::time::Duration>,
     /// Images no longer on disk; every other image exists.
@@ -75,6 +77,10 @@ impl FakeEngine {
     }
     pub fn fail_inspect(&self, msg: &str) {
         self.0.lock().unwrap().fail_inspect = Some(msg.into());
+    }
+    /// Listing `slug`'s containers fails, as when Docker is down.
+    pub fn fail_list(&self, slug: &str) {
+        self.0.lock().unwrap().fail_list.push(slug.into());
     }
     pub fn fail_remove(&self, msg: &str) {
         self.0.lock().unwrap().fail_remove = Some(msg.into());
@@ -160,6 +166,9 @@ impl Engine for FakeEngine {
     }
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
         let s = self.0.lock().unwrap();
+        if s.fail_list.iter().any(|f| f == slug) {
+            return Err(Error::string("docker is down"));
+        }
         Ok(s.containers
             .values()
             .filter(|c| c.labels.get("roolify.app").map(String::as_str) == Some(slug))
