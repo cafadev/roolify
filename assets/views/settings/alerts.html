@@ -50,6 +50,10 @@
           <option value="discord">Discord</option>
           <option value="telegram">Telegram</option>
           <option value="slack">Slack</option>
+          <option value="teams">Microsoft Teams</option>
+          <option value="pushover">Pushover</option>
+          <option value="ntfy">ntfy</option>
+          <option value="gotify">Gotify</option>
         </select>
       </label>
       <label class="field"><span>Name</span><input class="input" name="name" placeholder="Ops chat"></label>
@@ -60,6 +64,13 @@
     <div class="cols k-telegram">
       <label class="field"><span>Bot token</span><input class="input" name="token" autocomplete="off" placeholder="123456:ABC-def"></label>
       <label class="field"><span>Chat ID</span><input class="input" name="chat_id" placeholder="-1001234567890"></label>
+    </div>
+    <div class="cols k-push">
+      <label class="field k-server"><span>Server URL</span><input class="input" name="server" type="url" autocomplete="off" placeholder="https://ntfy.sh"></label>
+      <label class="field k-topic"><span>Topic</span><input class="input" name="topic" autocomplete="off" placeholder="roolify-alerts"></label>
+      <label class="field k-access"><span>Access token (optional)</span><input class="input" name="access_token" autocomplete="off" placeholder="tk_..."></label>
+      <label class="field k-apptoken"><span>App token</span><input class="input" name="app_token" autocomplete="off"></label>
+      <label class="field k-userkey"><span>User key</span><input class="input" name="user_key" autocomplete="off"></label>
     </div>
     <div class="cols k-email">
       <label class="field"><span>SMTP host</span><input class="input" name="host" placeholder="smtp.example.com"></label>
