@@ -176,6 +176,9 @@ pub struct AppForm {
     /// The App to add this component to; empty makes a new App.
     #[serde(default)]
     pub group: String,
+    /// A new App's server, by id; empty for the panel host.
+    #[serde(default)]
+    pub server: String,
     /// The environment a new App lands in, by name; empty for the
     /// project's first.
     #[serde(default)]
@@ -253,6 +256,7 @@ impl Model {
             compose_service: self.compose_service.clone().unwrap_or_default(),
             project_id: self.project_id.to_string(),
             group: String::new(),
+            server: String::new(),
             environment: String::new(),
             name: self.name.clone().unwrap_or_default(),
             role: self.role.clone(),

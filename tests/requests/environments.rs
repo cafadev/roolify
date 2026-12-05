@@ -1517,3 +1517,59 @@ async fn a_clone_drops_a_jobs_schedule() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
+    use roolify::{models::servers, servers::Connector};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let local = engine(&ctx);
+        let connector = super::fakes::fake_connector::FakeConnector::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        let key: SecretKey = ctx.shared_store.get().unwrap();
+        let s = servers::create(
+            &ctx.db,
+            &key,
+            &servers::NewServer {
+                name: "edge".into(),
+                host: "198.51.100.9".into(),
+                port: 22,
+                user: "root".into(),
+            },
+            "k",
+            "ssh-ed25519 AAAA",
+        )
+        .await
+        .unwrap();
+        let shop = component(&ctx, "shop").await;
+        let mut g: app_groups::ActiveModel = group_of(&ctx, &shop).await.into();
+        g.server_id = Set(Some(s.id));
+        g.update(&ctx.db).await.unwrap();
+        // Only the server's Docker knows this name; the panel's knows another.
+        on_network(
+            &connector.engine(s.id),
+            "roolify-cache-1",
+            None,
+            &["edge-cache"],
+        );
+        on_network(&local, "roolify-other-1", None, &["panel-cache"]);
+        shared_var(&ctx, &shop, "REDIS_URL", "redis://edge-cache:6379").await;
+        shared_var(&ctx, &shop, "MODE", "live").await;
+        clone_shop(&server, &t).await;
+        assert_eq!(
+            copied(&ctx).await,
+            [("MODE".to_string(), "live".to_string())]
+        );
+        let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(copy.server_id, Some(s.id));
+    })
+    .await;
+}

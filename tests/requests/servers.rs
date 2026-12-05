@@ -231,3 +231,143 @@ fn servers_are_for_admins_only() {
         assert_eq!(required_role(&m, "/settings/servers/3/check"), Role::Admin);
     }
 }
+
+async fn app_on(ctx: &loco_rs::app::AppContext, slug: &str) -> (apps::Model, app_groups::Model) {
+    let c = apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let g = app_groups::Entity::find_by_id(c.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    (c, g)
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_picks_its_server_before_its_first_deploy() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let s = add_server(&ctx).await;
+        let (c, g) = app_on(&ctx, "shop").await;
+        let move_to = |to: String| {
+            server
+                .post("/groups/shop/server")
+                .form(&[("authenticity_token", t.clone()), ("server", to)])
+        };
+        move_to(s.id.to_string()).await.assert_status_see_other();
+        let after = app_groups::Entity::find_by_id(g.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.server_id, Some(s.id));
+        let page = server.get("/groups/shop").await.text();
+        assert!(page.contains("Runs on <strong>edge</strong>"), "{page}");
+
+        assert_eq!(move_to("999".into()).await.status_code(), 422);
+
+        // Deployed: it stays where it runs.
+        let mut a: apps::ActiveModel = c.into();
+        let d = roolify::models::_entities::deployments::ActiveModel {
+            app_id: Set(*a.id.as_ref()),
+            status: Set("succeeded".into()),
+            image: Set("img:1".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        a.current_deployment_id = Set(Some(d.id));
+        a.update(&ctx.db).await.unwrap();
+        let refused = move_to(String::new()).await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused
+            .text()
+            .contains("moves only before its first deploy"));
+        let page = server.get("/groups/shop").await.text();
+        assert!(
+            page.contains("Deployed Apps stay on their server"),
+            "{page}"
+        );
+
+        // A Compose component never goes to a server.
+        apps::ActiveModel {
+            slug: Set("stack".into()),
+            kind: Set("compose".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            compose: Set(Some("services:\n  web:\n    image: nginx\n".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let refused = server
+            .post("/groups/stack/server")
+            .form(&[
+                ("authenticity_token", t.clone()),
+                ("server", s.id.to_string()),
+            ])
+            .await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused
+            .text()
+            .contains("Compose Apps run on the panel host only"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_new_app_can_start_on_a_server_but_not_as_compose() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let s = add_server(&ctx).await;
+        let page = server.get("/apps/new").await.text();
+        assert!(page.contains("edge · 198.51.100.9"), "{page}");
+        let sid = s.id.to_string();
+        server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "web"),
+                ("source", "image"),
+                ("image", "nginx:1"),
+                ("port", "80"),
+                ("server", sid.as_str()),
+            ])
+            .await
+            .assert_status_see_other();
+        let g = roolify::models::groups::find_by_slug(&ctx.db, "web")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(g.server_id, Some(s.id));
+
+        let refused = server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "stack"),
+                ("source", "compose"),
+                ("compose", "services:\n  web:\n    image: nginx\n"),
+                ("server", sid.as_str()),
+            ])
+            .await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused
+            .text()
+            .contains("Compose Apps run on the panel host only"));
+    })
+    .await;
+}

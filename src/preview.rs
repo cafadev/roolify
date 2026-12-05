@@ -265,6 +265,8 @@ async fn copy(
         slug: Set(slug.to_string()),
         preview_of: Set(Some(app.id)),
         preview_number: Set(Some(pr.number)),
+        // On its App's server.
+        server_id: Set(app.server_id),
         ..Default::default()
     }
     .insert(&txn)

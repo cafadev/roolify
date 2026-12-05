@@ -114,6 +114,18 @@ async fn show_view(
     refused: Option<(&CloneForm, String)>,
     status: StatusCode,
 ) -> Result<Response> {
+    show_view_with(ctx, v, g, refused, status, serde_json::json!({})).await
+}
+
+/// The App page with `extra` merged into its data.
+async fn show_view_with(
+    ctx: &AppContext,
+    v: &Views,
+    g: &groups::Model,
+    refused: Option<(&CloneForm, String)>,
+    status: StatusCode,
+    extra: serde_json::Value,
+) -> Result<Response> {
     let report: CloneReport = g
         .clone_report
         .as_deref()
@@ -205,6 +217,28 @@ async fn show_view(
     {
         d.extend(e);
     }
+    let servers = crate::models::servers::all(&ctx.db).await?;
+    let server = servers.iter().find(|s| Some(s.id) == g.server_id);
+    let movable = members.iter().all(|c| c.current_deployment_id.is_none());
+    if let serde_json::Value::Object(d) = &mut data {
+        d.insert(
+            "servers".into(),
+            serde_json::json!(servers
+                .iter()
+                .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
+                .collect::<Vec<_>>()),
+        );
+        d.insert(
+            "server".into(),
+            serde_json::json!(
+                server.map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
+            ),
+        );
+        d.insert("server_movable".into(), serde_json::json!(movable));
+        if let serde_json::Value::Object(e) = extra {
+            d.extend(e);
+        }
+    }
     let html = format::render().view(v, "groups/show.html", data)?;
     Ok((status, html).into_response())
 }
@@ -273,7 +307,18 @@ async fn clone_app(
     };
 
     let key = shared::<SecretKey>(&ctx, "secret key")?;
-    let ip = shared::<Settings>(&ctx, "settings")?.public_ip;
+    // The copy runs on the original's server: that is the network and the
+    // sslip addresses it could reach.
+    let deps = deploy::Deps::from_ctx(&ctx)?;
+    let server = match g.server_id {
+        Some(id) => {
+            crate::models::servers::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
+    };
+    let ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
     let open = |sealed: &[u8]| {
         key.open(sealed)
             .map_err(|_| Error::string("an env var could not be decrypted"))
@@ -299,8 +344,15 @@ async fn clone_app(
             rw.sibling(&format!("{}-{svc}", c.slug), &format!("{s}-{svc}"));
         }
     }
-    let engine: Arc<dyn Engine> = shared(&ctx, "engine")?;
-    let names = match engine.network_names(deploy::NETWORK).await {
+    let names = match async {
+        deps.on(server)
+            .await?
+            .engine
+            .network_names(deploy::NETWORK)
+            .await
+    }
+    .await
+    {
         Ok(n) => n,
         Err(e) => {
             let why = format!(
@@ -321,7 +373,9 @@ async fn clone_app(
         .zip(&slugs)
         .map(|(c, s)| (c.slug.as_str(), s.as_str()))
         .collect();
-    outside(&ctx, &mut rw, g.id, &mine, names, ip).await?;
+    // Other Apps answer at the panel's sslip hosts or their server's.
+    let ips: Vec<_> = ip.into_iter().chain(deps.settings.public_ip).collect();
+    outside(&ctx, &mut rw, g.id, &mine, names, &ips).await?;
     let fresh = |rw: &mut crate::clone::Rewrite, k: &str, kind: Option<&str>, old: &str| {
         let db_password = kind
             .and_then(databases::find)
@@ -454,6 +508,7 @@ async fn clone_app(
     let copy = groups::ActiveModel {
         project_id: Set(g.project_id),
         environment_id: Set(Some(env.id)),
+        server_id: Set(g.server_id),
         // "shop (staging)": told apart from the original in lists. A copy
         // of a copy drops the old suffix.
         name: Set(format!(
@@ -610,7 +665,7 @@ async fn outside(
     group_id: i64,
     mine: &[(&str, &str)],
     names: Vec<(String, Option<String>)>,
-    ip: Option<std::net::Ipv4Addr>,
+    ips: &[std::net::Ipv4Addr],
 ) -> Result<()> {
     for (name, owner) in names {
         let ours = owner
@@ -651,8 +706,8 @@ async fn outside(
         if let Some(d) = &a.domain {
             rw.outside_address(d);
         }
-        if let Some(ip) = ip {
-            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), ip));
+        for ip in ips {
+            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), *ip));
         }
         if let Some(db) = databases::find(&a.kind) {
             for r in env_vars::for_app(&ctx.db, a.id).await? {
@@ -826,6 +881,35 @@ struct PreviewsForm {
     previews: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct ServerForm {
+    /// A server's id, or empty for the panel host.
+    #[serde(default)]
+    server: String,
+}
+
+/// Run the App on another server, before its first deploy.
+async fn set_server(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<ServerForm>,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    let server = match form.server.trim() {
+        "" => None,
+        id => Some(id.parse().unwrap_or(0)),
+    };
+    match crate::models::servers::place_app(&ctx.db, &g, server).await? {
+        Ok(()) => super::navigate(&headers, &format!("/groups/{}", g.slug)),
+        Err(why) => {
+            let data = serde_json::json!({"server_error": why});
+            show_view_with(&ctx, &v, &g, None, StatusCode::UNPROCESSABLE_ENTITY, data).await
+        }
+    }
+}
+
 /// Turn pull request previews on or off. Off removes the open ones.
 async fn set_previews(
     State(ctx): State<AppContext>,
@@ -898,6 +982,7 @@ pub fn routes() -> Routes {
             post(dismiss_clone_report),
         )
         .add("/groups/{slug}/previews", post(set_previews))
+        .add("/groups/{slug}/server", post(set_server))
         .add("/groups/{slug}/delete", post(delete_preview))
         .add("/groups/{slug}/env", post(env_upsert))
         .add("/groups/{slug}/env/{key}", delete(env_delete))

@@ -150,3 +150,66 @@ impl Model {
         self.host.parse().ok()
     }
 }
+
+/// Put App `g` on `server` (`None`: the panel host), or say why not: a
+/// preview follows its App, a deployed App stays where it runs (moving it
+/// would leave its containers and data behind), and a server takes no
+/// Compose component or config file.
+///
+/// # Errors
+/// Database failure. The outer `Ok(Err(why))` is a refusal to show.
+pub async fn place_app<C: ConnectionTrait>(
+    db: &C,
+    g: &app_groups::Model,
+    server: Option<i64>,
+) -> Result<Result<(), String>, DbErr> {
+    use super::_entities::{apps, component_files};
+    if g.server_id == server {
+        return Ok(Ok(()));
+    }
+    if g.preview_of.is_some() {
+        return Ok(Err("A preview runs on its App's server.".into()));
+    }
+    if let Some(id) = server {
+        if Entity::find_by_id(id).one(db).await?.is_none() {
+            return Ok(Err("Pick a server from the list.".into()));
+        }
+    }
+    let members = apps::Entity::find()
+        .filter(apps::Column::GroupId.eq(g.id))
+        .all(db)
+        .await?;
+    let live: Vec<&str> = members
+        .iter()
+        .filter(|c| c.current_deployment_id.is_some())
+        .map(|c| c.name.as_deref().unwrap_or(&c.slug))
+        .collect();
+    if !live.is_empty() {
+        return Ok(Err(format!(
+            "An App moves only before its first deploy: {} already run where it is.",
+            live.join(", ")
+        )));
+    }
+    if server.is_some() {
+        if members.iter().any(|c| c.kind == "compose") {
+            return Ok(Err(crate::deploy::REMOTE_COMPOSE.into()));
+        }
+        let ids: Vec<i64> = members.iter().map(|c| c.id).collect();
+        if component_files::Entity::find()
+            .filter(component_files::Column::AppId.is_in(ids))
+            .one(db)
+            .await?
+            .is_some()
+        {
+            return Ok(Err(crate::deploy::REMOTE_FILES.into()));
+        }
+    }
+    app_groups::ActiveModel {
+        id: Unchanged(g.id),
+        server_id: Set(server),
+        ..Default::default()
+    }
+    .update(db)
+    .await?;
+    Ok(Ok(()))
+}
