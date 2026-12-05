@@ -198,8 +198,8 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
         tls_not_after: Set(Some(not_after)),
         ..Default::default()
     };
-    let shop = app("shop", now + 10 * day + 5).insert(&db).await.unwrap();
-    app("blog", now + 15 * day).insert(&db).await.unwrap();
+    let shop = app("shop", now + 10 * day).insert(&db).await.unwrap();
+    let blog = app("blog", now + 15 * day).insert(&db).await.unwrap();
 
     let opened = alerts::evaluate(&db, now).await.unwrap();
     assert_eq!(
@@ -213,6 +213,10 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
         }]
     );
     assert!(alerts::evaluate(&db, now + 15).await.unwrap().is_empty());
+    // Out of the way of the clock moving below.
+    apps::Entity::delete_by_id(blog.id).exec(&db).await.unwrap();
+    // Out of the way of the clock moving below.
+    apps::Entity::delete_by_id(blog.id).exec(&db).await.unwrap();
     let open = alerts::open(&db).await.unwrap();
     assert_eq!(open[0].title, "shop: TLS certificate expires in 10 days");
     assert_eq!(open[0].href, "/apps/shop/settings#routing");
@@ -239,11 +243,36 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
         .unwrap();
     assert_eq!(fake.sent(), vec![("webhook".into(), "alert.opened".into())]);
 
+    // The days left follow the clock.
+    assert!(alerts::evaluate(&db, now + 3 * day)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        alerts::open(&db).await.unwrap()[0].title,
+        "shop: TLS certificate expires in 7 days"
+    );
+    // Expiring is news: the channels hear it once more.
+    let expired = alerts::evaluate(&db, now + 11 * day).await.unwrap();
+    assert_eq!(expired.len(), 1);
+    assert!(expired[0].opened && expired[0].value < 0.0);
+    let open = alerts::open(&db).await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].title, "shop: TLS certificate expired");
+    alerts::deliver(&db, &roolify::settings::Settings::default(), &key, &fake)
+        .await
+        .unwrap();
+    assert_eq!(fake.sent().len(), 2, "{:?}", fake.sent());
+    assert!(alerts::evaluate(&db, now + 12 * day)
+        .await
+        .unwrap()
+        .is_empty());
+
     // A new certificate resolves it.
     let mut row: apps::ActiveModel = shop.into();
     row.tls_not_after = Set(Some(now + 90 * day));
     row.update(&db).await.unwrap();
-    let done = alerts::evaluate(&db, now + 30).await.unwrap();
+    let done = alerts::evaluate(&db, now + 12 * day + 30).await.unwrap();
     assert_eq!(done.len(), 1);
     assert!(!done[0].opened);
     assert!(alerts::open(&db).await.unwrap().is_empty());

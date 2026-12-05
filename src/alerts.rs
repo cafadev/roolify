@@ -165,11 +165,28 @@ async fn certificates(
         .collect();
     let threshold = days_left(now + warn * 86_400, now);
     for (app_id, days) in &expiring {
-        if open
+        match open
             .iter()
-            .any(|a| a.metric == CERT && a.app_id == Some(*app_id))
+            .find(|a| a.metric == CERT && a.app_id == Some(*app_id))
         {
-            continue;
+            // Expiring is news: close the warning quietly and open anew.
+            Some(a) if a.value >= 0.0 && *days < 0.0 => {
+                let mut row: alerts::ActiveModel = a.clone().into();
+                row.resolved_at = Set(Some(at(now)));
+                row.resolved_value = Set(Some(*days));
+                row.resolve_sent = Set(true);
+                row.update(db).await?;
+            }
+            // The days left follow the clock.
+            Some(a) => {
+                if (a.value - days).abs() > 0.5 {
+                    let mut row: alerts::ActiveModel = a.clone().into();
+                    row.value = Set(*days);
+                    row.update(db).await?;
+                }
+                continue;
+            }
+            None => {}
         }
         alerts::ActiveModel {
             app_id: Set(Some(*app_id)),
@@ -216,10 +233,16 @@ fn cert_title(who: &str, days: f64) -> String {
     }
 }
 
-/// Whole days from `now` to `t`, rounded down; negative once past.
+/// Days from `now` to `t`, counting a started day; negative once past.
 fn days_left(t: i64, now: i64) -> f64 {
+    let secs = t - now;
+    let days = if secs > 0 {
+        (secs + 86_399) / 86_400
+    } else {
+        secs / 86_400 - 1
+    };
     #[allow(clippy::cast_precision_loss)]
-    let days = (t - now).div_euclid(86_400) as f64;
+    let days = days as f64;
     days
 }
 
