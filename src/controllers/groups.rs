@@ -33,11 +33,8 @@ async fn guard_vars(
     g: &groups::Model,
     member: &Member,
 ) -> Result<Option<Response>> {
-    let admin_only = groups::components(&ctx.db, g.id)
+    Ok(groups::admin_only(&ctx.db, g.id)
         .await?
-        .iter()
-        .any(crate::models::apps::Model::admin_only);
-    Ok(admin_only
         .then(|| member.require(crate::models::users::Role::Admin).err())
         .flatten())
 }

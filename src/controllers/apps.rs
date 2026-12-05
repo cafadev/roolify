@@ -1065,10 +1065,21 @@ pub struct MoveForm {
 async fn move_app(
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
+    member: Member,
     headers: axum::http::HeaderMap,
     Form(form): Form<MoveForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    // The target environment's variables reach an admin's Compose file.
+    let admin_only = match app.group_id {
+        Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
+        None => app.admin_only(),
+    };
+    if admin_only {
+        if let Err(r) = member.require(users::Role::Admin) {
+            return Ok(r);
+        }
+    }
     let target = project_rows::Entity::find_by_id(form.project_id)
         .one(&ctx.db)
         .await?
