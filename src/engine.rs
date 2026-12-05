@@ -15,7 +15,8 @@ use bollard::{
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
+        StopContainerOptionsBuilder,
     },
     Docker,
 };
@@ -70,6 +71,10 @@ pub trait Engine: Send + Sync {
     async fn run(&self, spec: &ContainerSpec) -> Result<()>;
     async fn ip(&self, name: &str, network: &str) -> Result<Ipv4Addr>;
     async fn remove(&self, name: &str) -> Result<()>;
+    /// Delete a named volume and its data. A missing volume is fine.
+    async fn remove_volume(&self, name: &str) -> Result<()>;
+    /// Delete a network no container uses. A missing network is fine.
+    async fn remove_network(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
     /// Every name a container on `network` answers to (its name, aliases
     /// and DNS names), with the App slug its `roolify.app` label names.
@@ -288,6 +293,21 @@ impl Engine for DockerEngine {
             out.extend(names.into_iter().map(|n| (n, app.clone())));
         }
         Ok(out)
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<()> {
+        let opts = RemoveVolumeOptionsBuilder::default().force(true).build();
+        match self.0.remove_volume(name, Some(opts)).await {
+            Err(e) if !not_found(&e) => Err(message(e)),
+            _ => Ok(()),
+        }
+    }
+
+    async fn remove_network(&self, name: &str) -> Result<()> {
+        match self.0.remove_network(name).await {
+            Err(e) if !not_found(&e) => Err(message(e)),
+            _ => Ok(()),
+        }
     }
 
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {

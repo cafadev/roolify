@@ -79,8 +79,8 @@ pub trait Compose: Send + Sync {
         dir: &Path,
         on_line: &(dyn Fn(String) + Send + Sync),
     ) -> Result<()>;
-    /// `docker compose down`, keeping volumes.
-    async fn down(&self, project: &str, dir: &Path) -> Result<()>;
+    /// `docker compose down`, keeping volumes unless `volumes`.
+    async fn down(&self, project: &str, dir: &Path, volumes: bool) -> Result<()>;
 }
 
 /// The service names a Compose file declares.
@@ -196,7 +196,12 @@ impl Compose for CliCompose {
         .await
     }
 
-    async fn down(&self, project: &str, dir: &Path) -> Result<()> {
-        compose(project, dir, &["down", "--remove-orphans"], &|_| {}).await
+    async fn down(&self, project: &str, dir: &Path, volumes: bool) -> Result<()> {
+        let args: &[&str] = if volumes {
+            &["down", "--remove-orphans", "--volumes"]
+        } else {
+            &["down", "--remove-orphans"]
+        };
+        compose(project, dir, args, &|_| {}).await
     }
 }

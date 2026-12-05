@@ -39,8 +39,9 @@ impl Compose for FakeCompose {
         on_line("Container started".into());
         Ok(())
     }
-    async fn down(&self, project: &str, _dir: &Path) -> Result<()> {
-        self.0.lock().unwrap().push(format!("down {project}"));
+    async fn down(&self, project: &str, _dir: &Path, volumes: bool) -> Result<()> {
+        let flag = if volumes { " --volumes" } else { "" };
+        self.0.lock().unwrap().push(format!("down {project}{flag}"));
         Ok(())
     }
 }
