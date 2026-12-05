@@ -146,6 +146,10 @@ impl Engine for FakeEngine {
         s.containers.remove(name);
         Ok(())
     }
+    async fn remove_volume(&self, name: &str) -> Result<()> {
+        self.record(format!("remove_volume {name}"));
+        Ok(())
+    }
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
         let s = self.0.lock().unwrap();
         Ok(s.containers

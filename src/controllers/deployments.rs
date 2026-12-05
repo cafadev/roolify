@@ -320,7 +320,7 @@ async fn delete_app(
         // Never deployed: no files, and nothing running to take down.
         if dir.exists() {
             deps.compose
-                .down(&format!("roolify-{}", app.slug), &dir)
+                .down(&format!("roolify-{}", app.slug), &dir, false)
                 .await?;
             let _ = tokio::fs::remove_dir_all(&dir).await;
         }
