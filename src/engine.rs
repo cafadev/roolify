@@ -464,7 +464,8 @@ impl Engine for DockerEngine {
             attach_stderr: Some(true),
             tty: Some(true),
             console_size: Some(vec![usize::from(rows), usize::from(cols)]),
-            env: Some(vec!["TERM=xterm-256color".into()]),
+            // An empty BASH_ENV: `bash -c` sources no file before its command.
+            env: Some(vec!["TERM=xterm-256color".into(), "BASH_ENV=".into()]),
             cmd: Some(cmd.iter().map(ToString::to_string).collect()),
             ..Default::default()
         };

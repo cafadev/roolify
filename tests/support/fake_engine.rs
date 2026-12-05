@@ -34,6 +34,8 @@ struct State {
     commands: Option<Vec<String>>,
     /// A TTY's process exits right after it starts.
     tty_exits: bool,
+    /// What a TTY prints first instead of the PID line `42`.
+    tty_first_line: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -63,6 +65,10 @@ impl FakeEngine {
     /// Only these commands exist inside containers.
     pub fn set_commands(&self, commands: &[&str]) {
         self.0.lock().unwrap().commands = Some(commands.iter().map(|c| (*c).to_string()).collect());
+    }
+    /// Every TTY prints `line` first instead of its PID.
+    pub fn set_tty_first_line(&self, line: &str) {
+        self.0.lock().unwrap().tty_first_line = Some(line.into());
     }
     /// Every TTY process exits right after printing its PID.
     pub fn tty_exits(&self) {
@@ -277,7 +283,15 @@ impl Engine for FakeEngine {
         use tokio::io::AsyncReadExt;
         self.record(format!("exec_tty {name} {} {cols}x{rows}", cmd.join(" ")));
         let (typed, echo) = tokio::io::duplex(4096);
-        let pid = futures_util::stream::once(async { Ok(b"42\r\n".to_vec()) });
+        let first = self
+            .0
+            .lock()
+            .unwrap()
+            .tty_first_line
+            .clone()
+            .unwrap_or_else(|| "42".into());
+        let pid =
+            futures_util::stream::once(async move { Ok(format!("{first}\r\n").into_bytes()) });
         if self.0.lock().unwrap().tty_exits {
             return Ok(Tty {
                 id: format!("exec-{name}"),

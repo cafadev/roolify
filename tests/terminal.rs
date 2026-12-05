@@ -30,9 +30,9 @@ async fn the_shell_is_bash_when_the_image_has_it() {
     let engine = FakeEngine::default();
     let shell = open_shell(&engine, "roolify-web-1", 120, 40).await.unwrap();
     assert!(shell.is_some());
-    assert!(engine
-        .calls()
-        .contains(&"exec_tty roolify-web-1 bash -c echo $$; exec bash 120x40".to_string()));
+    assert!(engine.calls().contains(
+        &"exec_tty roolify-web-1 bash -c unset BASH_ENV ENV; echo $$; exec bash 120x40".to_string()
+    ));
 }
 
 #[tokio::test]
@@ -43,9 +43,9 @@ async fn the_shell_falls_back_to_sh() {
         .await
         .unwrap()
         .unwrap();
-    assert!(engine
-        .calls()
-        .contains(&"exec_tty roolify-web-1 sh -c echo $$; exec sh 80x24".to_string()));
+    assert!(engine.calls().contains(
+        &"exec_tty roolify-web-1 sh -c unset BASH_ENV ENV; echo $$; exec sh 80x24".to_string()
+    ));
 }
 
 #[tokio::test]
@@ -180,6 +180,43 @@ async fn a_browser_that_stopped_reading_does_not_hold_the_session() {
     .await;
     assert_eq!(end, End::Idle);
     assert!(engine.calls().contains(&HANG_UP.into()));
+}
+
+/// A first line that is not a usable PID reaches the browser, and the
+/// session still works; ending it signals nothing.
+async fn without_a_pid(first_line: &str) {
+    let engine = FakeEngine::default();
+    engine.set_tty_first_line(first_line);
+    let shell = sh(&engine).await;
+    let mut out = Vec::new();
+    let input = stream::iter([Input::Keys(b"ls\r".to_vec())]).chain(stream::pending());
+    let end = ends(pump(
+        &engine,
+        shell,
+        input,
+        &mut out,
+        Duration::from_millis(200),
+    ))
+    .await;
+    assert_eq!(end, End::Idle);
+    let shown = text(&out);
+    assert!(shown.starts_with(&format!("{first_line}\r\n")), "{shown:?}");
+    assert!(shown.contains("ls\r"), "{shown:?}");
+    assert!(!engine.calls().iter().any(|c| c.contains("kill")));
+}
+
+#[tokio::test]
+async fn pid_1_is_never_signalled() {
+    // A startup file printing a number must not get the container's main
+    // process hung up.
+    without_a_pid("1").await;
+    without_a_pid("0").await;
+}
+
+#[tokio::test]
+async fn a_first_line_that_is_no_pid_reaches_the_browser() {
+    without_a_pid("welcome").await;
+    without_a_pid("").await;
 }
 
 #[test]

@@ -22,8 +22,8 @@ pub const IDLE: Duration = Duration::from_secs(15 * 60);
 /// Largest browser message, in bytes: a paste comes as one.
 pub const MAX_MESSAGE: usize = 1 << 20;
 /// Browser messages waiting for the shell to read them; with
-/// [`MAX_MESSAGE`], at most 8 MiB per session.
-const QUEUED: usize = 8;
+/// [`MAX_MESSAGE`], at most 2 MiB per session.
+const QUEUED: usize = 2;
 /// How long the browser gets to take the closing notice.
 const NOTICE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The shells tried, in order.
@@ -126,7 +126,9 @@ async fn first_line(tty: &mut Tty) -> (Option<u32>, Vec<u8>) {
     };
     let pid = std::str::from_utf8(&seen[..end])
         .ok()
-        .and_then(|l| l.trim().parse().ok());
+        .and_then(|l| l.trim().parse().ok())
+        // Never the container's main process, whatever printed this.
+        .filter(|pid: &u32| *pid > 1);
     match pid {
         Some(pid) => (Some(pid), seen.split_off(end + 1)),
         None => (None, seen),
@@ -156,10 +158,16 @@ pub async fn open_shell(
             continue;
         }
         // The wrapper prints the shell's PID, then becomes the shell: same PID.
-        let wrapper = format!("echo $$; exec {program}");
+        // No startup file runs first to print something else; the engine
+        // also starts the exec with BASH_ENV empty for the wrapper itself.
+        let wrapper = format!("unset BASH_ENV ENV; echo $$; exec {program}");
         let mut tty = engine
             .exec_tty(name, &[program, "-c", &wrapper], cols, rows)
             .await?;
+        // ponytail: if the PID line never comes, the exec is dropped without
+        // a PID to hang up, and a shell that did start stays until it exits
+        // on its own. The wrapper echoes first thing, so this needs a broken
+        // image; end the exec by its host PID if it ever shows up.
         let (pid, rest) = tokio::time::timeout(PROBE_TIMEOUT, first_line(&mut tty))
             .await
             .map_err(too_long)?;
