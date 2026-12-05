@@ -71,6 +71,8 @@ bcrypt = { version = "0.17", default-features = false, features = ["std", "alloc
 # Uploaded certificates: PEM parsing and the key-matches-certificate check,
 # with the aws-lc-rs provider lettre already builds.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+# Job schedules: five-field cron, next run and a description in words.
+croner = "5"
 
 [[bin]]
 name = "roolify"

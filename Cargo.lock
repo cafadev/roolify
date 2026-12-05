@@ -1150,6 +1150,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "croner"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecc2cf2521b1ad228da5c87b135855eb146b4aed7a2da389afc682c540e5d515"
+dependencies = [
+ "chrono",
+ "jiff 1.1.0",
+ "serde",
+]
+
+[[package]]
 name = "crossbeam-channel"
 version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3771,6 +3782,7 @@ dependencies = [
  "bollard",
  "chrono",
  "clap",
+ "croner",
  "futures-util",
  "getrandom 0.3.4",
  "globset",

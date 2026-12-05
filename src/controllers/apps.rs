@@ -119,6 +119,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.grace_secs,
         ),
         (
+            "schedule",
+            "Schedule (optional)",
+            "text",
+            "Five fields in UTC: minute hour day month weekday. 0 2 * * * runs every night at 02:00. Empty: it runs only during a deploy.",
+            &form.schedule,
+        ),
+        (
             "advanced",
             "Advanced (Compose syntax, optional)",
             "textarea",
@@ -344,12 +351,22 @@ pub async fn page(
     Ok((app, data))
 }
 
+/// Where an action that redirects to an app's page leaves its notice for
+/// that page, shown once.
+pub const NOTICE: &str = "notice";
+
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    session: Session,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    overview(&ctx, &v, &slug, false).await
+    let notice: Option<String> = session.get(NOTICE);
+    let page = overview(&ctx, &v, &slug, false, notice.as_deref()).await?;
+    if notice.is_none() {
+        return Ok(page);
+    }
+    Ok((session.remove(NOTICE), page).into_response())
 }
 
 /// Show a database's connection URL with its password, this once.
@@ -358,7 +375,7 @@ async fn reveal(
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    let mut res = overview(&ctx, &v, &slug, true).await?;
+    let mut res = overview(&ctx, &v, &slug, true, None).await?;
     res.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),
@@ -388,7 +405,17 @@ async fn connection(ctx: &AppContext, app: &apps::Model, reveal: bool) -> Result
     Ok(Some(kind.url(&app.slug, &password)))
 }
 
-async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Result<Response> {
+/// An app's Overview; with a notice, it says why an action did not happen.
+///
+/// # Errors
+/// Not found, database or template failure.
+pub async fn overview(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    reveal: bool,
+    notice: Option<&str>,
+) -> Result<Response> {
     let ctx = ctx.clone();
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
@@ -434,7 +461,31 @@ async fn overview(ctx: &AppContext, v: &Views, slug: &str, reveal: bool) -> Resu
         .collect();
     data["metric_alerts"] = serde_json::json!(metric_alerts);
     data["here"] = serde_json::json!(true);
+    data["notice"] = serde_json::json!(notice);
+    if app.role() == Role::Job {
+        data["job"] = job_data(&ctx, &app).await?;
+    }
     format::render().view(v, "apps/show.html", data)
+}
+
+/// A job's schedule in words, its next run, its source, and its last 50
+/// runs.
+async fn job_data(ctx: &AppContext, app: &apps::Model) -> Result<serde_json::Value> {
+    let schedule = app.schedule.as_deref();
+    let source = match app.image_from {
+        Some(id) => apps::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
+    let runs = super::deployments::recent(&ctx.db, app.id).await?;
+    Ok(serde_json::json!({
+        "schedule": schedule,
+        "words": schedule.and_then(crate::schedule::describe),
+        "next": schedule
+            .and_then(|s| crate::schedule::next_after(s, chrono::Utc::now()))
+            .map(|t| t.format("%Y-%m-%d %H:%M").to_string()),
+        "source": source.map(|s| s.slug),
+        "runs": super::deployments::history_rows(&runs),
+    }))
 }
 
 async fn environment(
@@ -613,6 +664,12 @@ async fn update(
     let app = app_or_404(&ctx, &slug).await?;
     let settings = settings(&ctx)?;
     let screen = me.role() < users::Role::Admin;
+    // The source never changes on edit, and the form does not post it: an
+    // error page must show the same source fields as the stored component.
+    let form = AppForm {
+        source: app.form().source,
+        ..form
+    };
     match form
         .validate_edit(&ctx.db, settings.panel_domain.as_deref(), &app, screen)
         .await

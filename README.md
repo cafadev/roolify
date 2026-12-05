@@ -128,8 +128,8 @@ Set these variables to skip the questions or change the source:
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
   sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
   and an alert when an uploaded certificate is 14 days from expiry.
-- **Notifications.** Deploys, alerts and failed backups by email (SMTP),
-  webhook, Discord, Telegram or Slack.
+- **Notifications.** Deploys, alerts, failed backups and failed job runs by
+  email (SMTP), webhook, Discord, Telegram or Slack.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
   dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
   the panel database. Apps restore from the panel; the panel itself restores
@@ -181,6 +181,23 @@ calling it by name may reach either the old or the new container.
 - **Jobs.** A job runs the image of the component it serves, to the end,
   before that component switches. Use it for migrations. A failed job keeps
   the old version serving.
+- **Scheduled jobs.** A job's Settings take a schedule: five cron fields
+  read in UTC (`0 2 * * *` runs every night at 02:00). The job then also
+  runs on its own at those times, with the image its source serves now and
+  the App's variables. Its page shows the schedule in words, the next run,
+  the last 50 runs with their logs, and a Run now button. A run starts within
+  a minute of its time, outside the deploy queue, so a build never delays
+  it. While the previous run is still going, the next one is skipped and
+  the skip recorded, also while the job runs in a deploy of its source.
+  A tick that runs late, or a minute the database could not record,
+  catches up within 5 minutes; past that, the channels hear that the job
+  did not run. Times
+  missed while the panel was down are not run later: a restart or
+  update at 02:00 skips that night's `0 2 * * *` run. A run the panel's
+  restart cut short is marked failed and its container removed, not run
+  again. A run that fails reaches the notification channels. A run gets the
+  same 10 minutes as a job in a deploy. An empty schedule keeps the job to
+  deploys only.
 - **One at a time.** For anything that must never run twice at once, such
   as a scheduler. The old container stops before the new one starts.
   Databases and components with volumes always work this way.

@@ -52,6 +52,7 @@ fn tag_class(status: &str) -> &'static str {
     match status {
         "succeeded" => "status status-succeeded",
         "failed" => "status status-failed",
+        "skipped" => "status status-skipped",
         "running" => "status status-running",
         _ => "status status-queued",
     }
@@ -348,8 +349,26 @@ fn duration(secs: i64) -> String {
     }
 }
 
+/// An app's last 50 deploys (a job's runs), newest first.
+///
+/// # Errors
+/// Database failure.
+pub async fn recent(
+    db: &sea_orm::DatabaseConnection,
+    app_id: i64,
+) -> Result<Vec<deployments::Model>> {
+    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
+    Ok(deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(app_id))
+        .order_by_desc(deployments::Column::Id)
+        .limit(50)
+        .all(db)
+        .await?)
+}
+
 /// An app's deploys, newest first, as the history table shows them.
-fn history_rows(rows: &[deployments::Model]) -> Vec<serde_json::Value> {
+#[must_use]
+pub fn history_rows(rows: &[deployments::Model]) -> Vec<serde_json::Value> {
     rows.iter()
         .map(|d| {
             let took = d
@@ -382,16 +401,10 @@ async fn deployments_view(
     slug: &str,
     notice: Option<&str>,
 ) -> Result<Response> {
-    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
     let ctx = ctx.clone();
     let (app, mut data) = super::apps::page(&ctx, slug, "deployments").await?;
     data["notice"] = serde_json::json!(notice);
-    let rows = deployments::Entity::find()
-        .filter(deployments::Column::AppId.eq(app.id))
-        .order_by_desc(deployments::Column::Id)
-        .limit(50)
-        .all(&ctx.db)
-        .await?;
+    let rows = recent(&ctx.db, app.id).await?;
     let running = rows
         .iter()
         .find(|d| Status::parse(&d.status).is_some_and(|s| !s.is_finished()));
@@ -424,7 +437,11 @@ async fn rollback(
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
-    if d.status != Status::Succeeded.as_str() || app.current_deployment_id == Some(d.id) {
+    // A job run leaves nothing behind to go back to.
+    if d.status != Status::Succeeded.as_str()
+        || app.current_deployment_id == Some(d.id)
+        || app.role() == crate::models::apps::Role::Job
+    {
         let why = "Only an earlier successful deploy can be rolled back to.";
         return deployments_view(&ctx, &v, &app.slug, Some(why)).await;
     }
@@ -447,9 +464,42 @@ async fn rollback(
     super::navigate(&headers, &format!("/deployments/{}", back.id))
 }
 
+/// Start a job now, the way its schedule does, and go back to the job's
+/// page. When it cannot start, that page says why once: a run still going
+/// (the skip is recorded), or a source never deployed.
+async fn run_now(
+    State(ctx): State<AppContext>,
+    session: Session,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let app = App::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let deps = Deps::from_ctx(&ctx)?;
+    let notice = match deploy::record_run(&deps, app.id, "manual").await {
+        Ok(Some(id)) => {
+            crate::schedule::start(deps, id);
+            // The job page lists the run; a reload there starts nothing.
+            return super::navigate(&headers, &format!("/apps/{slug}"));
+        }
+        Ok(None) => recent(&ctx.db, app.id)
+            .await?
+            .into_iter()
+            .next()
+            .and_then(|d| d.error)
+            .unwrap_or_default(),
+        Err(Error::BadRequest(why)) => why,
+        Err(e) => return Err(e),
+    };
+    let back = super::navigate(&headers, &format!("/apps/{slug}"))?;
+    Ok((session.insert(super::apps::NOTICE, &notice)?, back).into_response())
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/apps/{slug}/deploy", post(deploy))
+        .add("/apps/{slug}/run", post(run_now))
         .add("/apps/{slug}/deployments", get(app_deployments))
         .add("/deployments/{id}/rollback", post(rollback))
         .add("/apps/{slug}/delete", post(delete_app))

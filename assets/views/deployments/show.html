@@ -1,12 +1,12 @@
 {% extends "layout.html" %}
-{% block title %}Deploy #{{ d.id }} · {{ app.slug }} · Roolify{% endblock title %}
+{% block title %}{% if d.source in ["schedule", "manual"] %}Run{% else %}Deploy{% endif %} #{{ d.id }} · {{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div>
     <p class="label"><a href="/apps/{{ app.slug }}">{{ app.slug }}</a> / <a href="/apps/{{ app.slug }}/deployments">Deployments</a></p>
-    <h1 class="page-title">Deploy #{{ d.id }}</h1>
+    <h1 class="page-title">{% if d.source in ["schedule", "manual"] %}Run{% else %}Deploy{% endif %} #{{ d.id }}</h1>
     <p class="page-sub"><code>{{ d.image }}</code></p>
   </div>
   <span id="status" class="{{ tag }}">{{ d.status }}</span>

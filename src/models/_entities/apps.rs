@@ -73,6 +73,8 @@ pub struct Model {
     pub tls_key: Option<Vec<u8>>,
     /// When the uploaded certificate expires, in Unix seconds.
     pub tls_not_after: Option<i64>,
+    /// A job's five-field cron expression, read in UTC.
+    pub schedule: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
