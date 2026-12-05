@@ -196,3 +196,253 @@ async fn a_slow_or_broken_channel_is_recorded_not_raised() {
         .unwrap();
     assert_eq!(row.last_error.as_deref(), Some("HTTP 500"));
 }
+
+#[test]
+fn push_services_build_their_own_payloads() {
+    let m = msg(Event::DeployFailed);
+    let pushover = ChannelConfig::Pushover {
+        token: "a".repeat(30),
+        user: "u".repeat(30),
+    };
+    assert_eq!(
+        notify::http_request(&pushover, &m),
+        Some((
+            "https://api.pushover.net/1/messages.json".into(),
+            json!({"token": "a".repeat(30), "user": "u".repeat(30), "title": "Deploy #4 of blog failed", "message": "health check failed", "url": "https://panel.example.com/deployments/4"})
+        ))
+    );
+    assert_eq!(notify::auth_header(&pushover), None);
+
+    let ntfy = ChannelConfig::Ntfy {
+        server: "https://ntfy.example.com/".into(),
+        topic: "ops".into(),
+        token: "tk_secret".into(),
+    };
+    assert_eq!(
+        notify::http_request(&ntfy, &m),
+        Some((
+            "https://ntfy.example.com/".into(),
+            json!({"topic": "ops", "title": "Deploy #4 of blog failed", "message": "health check failed", "click": "https://panel.example.com/deployments/4"})
+        ))
+    );
+    assert_eq!(
+        notify::auth_header(&ntfy),
+        Some(("authorization", "Bearer tk_secret".into()))
+    );
+    let open = ChannelConfig::Ntfy {
+        server: "https://ntfy.sh/".into(),
+        topic: "ops".into(),
+        token: String::new(),
+    };
+    assert_eq!(notify::auth_header(&open), None);
+
+    let gotify = ChannelConfig::Gotify {
+        server: "http://gotify.lan/sub/".into(),
+        token: "AbCdEf".into(),
+    };
+    let (url, body) = notify::http_request(&gotify, &m).unwrap();
+    assert_eq!(url, "http://gotify.lan/sub/message");
+    assert!(!url.contains("AbCdEf"), "the token stays out of the URL");
+    assert_eq!(
+        body,
+        json!({"title": "Deploy #4 of blog failed", "message": "health check failed\nhttps://panel.example.com/deployments/4", "priority": 5})
+    );
+    assert_eq!(
+        notify::auth_header(&gotify),
+        Some(("x-gotify-key", "AbCdEf".into()))
+    );
+}
+
+#[test]
+fn teams_gets_an_adaptive_card() {
+    let m = msg(Event::AlertOpened);
+    let teams = ChannelConfig::Teams {
+        url: "https://prod.westus.logic.azure.com/workflows/x".into(),
+    };
+    let (url, body) = notify::http_request(&teams, &m).unwrap();
+    assert_eq!(url, "https://prod.westus.logic.azure.com/workflows/x");
+    let att = &body["attachments"][0];
+    assert_eq!(body["type"], "message");
+    assert_eq!(
+        att["contentType"],
+        "application/vnd.microsoft.card.adaptive"
+    );
+    let card = &att["content"];
+    assert_eq!(card["type"], "AdaptiveCard");
+    assert_eq!(card["body"][0]["text"], "Deploy #4 of blog failed");
+    assert_eq!(card["body"][1]["text"], "health check failed");
+    assert_eq!(card["actions"][0]["type"], "Action.OpenUrl");
+    assert_eq!(
+        card["actions"][0]["url"],
+        "https://panel.example.com/deployments/4"
+    );
+
+    let mut bare = m;
+    bare.url = None;
+    let body = notify::http_request(&teams, &bare).unwrap().1;
+    assert_eq!(body["attachments"][0]["content"]["actions"], json!([]));
+}
+
+#[test]
+fn pushover_without_a_panel_link_sends_no_url() {
+    let mut m = msg(Event::DeployFailed);
+    m.url = None;
+    m.text = "x".repeat(2000);
+    let pushover = ChannelConfig::Pushover {
+        token: "a".repeat(30),
+        user: "u".repeat(30),
+    };
+    let body = notify::http_request(&pushover, &m).unwrap().1;
+    assert!(body.get("url").is_none());
+    assert!(body["message"].as_str().unwrap().chars().count() <= 1024);
+}
+
+fn form(kind: &str, fields: &[(&str, &str)]) -> notify::ChannelForm {
+    let mut f = notify::ChannelForm {
+        kind: kind.into(),
+        name: "Phone".into(),
+        ..Default::default()
+    };
+    for (k, v) in fields {
+        let slot = match *k {
+            "url" => &mut f.url,
+            "server" => &mut f.server,
+            "topic" => &mut f.topic,
+            "app_token" => &mut f.app_token,
+            "user_key" => &mut f.user_key,
+            "access_token" => &mut f.access_token,
+            other => panic!("unknown field {other}"),
+        };
+        *slot = (*v).into();
+    }
+    f
+}
+
+#[test]
+fn the_form_checks_each_new_kind() {
+    let key = "a1".repeat(15);
+    let user = "u2".repeat(15);
+    let ok = form("pushover", &[("app_token", &key), ("user_key", &user)])
+        .parse()
+        .unwrap();
+    assert_eq!(
+        ok,
+        (
+            "Phone".into(),
+            ChannelConfig::Pushover {
+                token: key.clone(),
+                user: user.clone()
+            }
+        )
+    );
+    let bad = form("pushover", &[("app_token", "short"), ("user_key", &user)]).parse();
+    assert!(bad.unwrap_err().0.contains("30 letters and digits"));
+
+    let (_, c) = form("ntfy", &[("topic", "roolify-alerts")])
+        .parse()
+        .unwrap();
+    assert_eq!(
+        c,
+        ChannelConfig::Ntfy {
+            server: "https://ntfy.sh/".into(),
+            topic: "roolify-alerts".into(),
+            token: String::new()
+        }
+    );
+    let (_, c) = form(
+        "ntfy",
+        &[
+            ("server", "http://ntfy.lan"),
+            ("topic", "ops"),
+            ("access_token", " tk_x "),
+        ],
+    )
+    .parse()
+    .unwrap();
+    assert_eq!(
+        c,
+        ChannelConfig::Ntfy {
+            server: "http://ntfy.lan/".into(),
+            topic: "ops".into(),
+            token: "tk_x".into()
+        }
+    );
+    for topic in ["", "has space", "a/b", &"t".repeat(65)] {
+        let e = form("ntfy", &[("topic", topic)]).parse().unwrap_err();
+        assert!(e.0.contains("topic"), "{topic}: {}", e.0);
+    }
+
+    let (_, c) = form(
+        "gotify",
+        &[
+            ("server", "https://push.example.com"),
+            ("app_token", "AbC.d"),
+        ],
+    )
+    .parse()
+    .unwrap();
+    assert_eq!(
+        c,
+        ChannelConfig::Gotify {
+            server: "https://push.example.com/".into(),
+            token: "AbC.d".into()
+        }
+    );
+    let e = form("gotify", &[("server", "https://push.example.com")])
+        .parse()
+        .unwrap_err();
+    assert!(e.0.contains("app token"));
+    let e = form("gotify", &[("server", "ftp://x"), ("app_token", "t")])
+        .parse()
+        .unwrap_err();
+    assert!(e.0.contains("https://"));
+
+    let (_, c) = form("teams", &[("url", "https://x.webhook.office.com/y")])
+        .parse()
+        .unwrap();
+    assert_eq!(c.kind(), "teams");
+    let e = form("teams", &[("url", "http://x.webhook.office.com/y")])
+        .parse()
+        .unwrap_err();
+    assert!(e.0.contains("must start with https://"));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_send_never_stores_the_url_or_token() {
+    let w = world().await;
+    // A port nobody listens on: the send fails without leaving the host.
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let base = format!("http://127.0.0.1:{port}");
+    let configs = [
+        ChannelConfig::Teams {
+            url: format!("{base}/workflows/SECRETPATH?sig=SECRETSIG"),
+        },
+        ChannelConfig::Gotify {
+            server: format!("{base}/"),
+            token: "SECRETTOKEN".into(),
+        },
+    ];
+    for c in &configs {
+        let row = notify::create(&w.ctx.db, &w.key, "x", c, false)
+            .await
+            .unwrap();
+        let err = notify::send_one(
+            &w.ctx.db,
+            &w.key,
+            &notify::LiveNotifier,
+            &row,
+            &msg(Event::Test),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
+        .expect("the send fails");
+        for secret in ["SECRET", &base, "127.0.0.1"] {
+            assert!(!err.contains(secret), "{}: {err}", c.kind());
+        }
+    }
+}

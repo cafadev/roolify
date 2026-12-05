@@ -1,7 +1,7 @@
 //! Tell the admin about deploys, alerts, failed backups and failed job runs
-//! through email, a webhook, Discord, Telegram or Slack. Delivery never
-//! fails the caller: each channel gets 10 s, and an error is stored on the
-//! channel.
+//! through email, a webhook, Discord, Telegram, Slack, Teams, Pushover, ntfy
+//! or Gotify. Delivery never fails the caller: each channel gets 10 s, and an
+//! error is stored on the channel.
 
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use crate::{models::_entities::notify_channels, models::FieldError, secrets::Sec
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 const DISCORD_MAX: usize = 2000;
+const PUSHOVER_MAX: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,6 +45,25 @@ pub enum ChannelConfig {
         token: String,
         chat_id: String,
     },
+    Teams {
+        url: String,
+    },
+    Pushover {
+        token: String,
+        user: String,
+    },
+    Ntfy {
+        /// Ends with `/`.
+        server: String,
+        topic: String,
+        /// Empty for a topic without access control.
+        token: String,
+    },
+    Gotify {
+        /// Ends with `/`.
+        server: String,
+        token: String,
+    },
     Email {
         host: String,
         port: u16,
@@ -70,6 +90,10 @@ impl ChannelConfig {
             Self::Slack { .. } => "slack",
             Self::Discord { .. } => "discord",
             Self::Telegram { .. } => "telegram",
+            Self::Teams { .. } => "teams",
+            Self::Pushover { .. } => "pushover",
+            Self::Ntfy { .. } => "ntfy",
+            Self::Gotify { .. } => "gotify",
             Self::Email { .. } => "email",
         }
     }
@@ -141,7 +165,72 @@ pub fn http_request(c: &ChannelConfig, m: &Message) -> Option<(String, serde_jso
             format!("https://api.telegram.org/bot{token}/sendMessage"),
             json!({"chat_id": chat_id, "text": m.lines(), "disable_web_page_preview": true}),
         )),
+        ChannelConfig::Teams { url } => {
+            let actions: Vec<_> = m
+                .url
+                .iter()
+                .map(|u| json!({"type": "Action.OpenUrl", "title": "Open in Roolify", "url": u}))
+                .collect();
+            let card = json!({
+                "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                "type": "AdaptiveCard",
+                "version": "1.4",
+                "body": [
+                    {"type": "TextBlock", "text": m.title, "weight": "Bolder", "wrap": true},
+                    {"type": "TextBlock", "text": m.text, "wrap": true},
+                ],
+                "actions": actions,
+            });
+            Some((
+                url.clone(),
+                json!({"type": "message", "attachments": [
+                    {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}
+                ]}),
+            ))
+        }
+        ChannelConfig::Pushover { token, user } => {
+            let mut body = json!({
+                "token": token,
+                "user": user,
+                "title": m.title,
+                "message": m.text.chars().take(PUSHOVER_MAX).collect::<String>(),
+            });
+            if let Some(u) = &m.url {
+                body["url"] = json!(u);
+            }
+            Some(("https://api.pushover.net/1/messages.json".into(), body))
+        }
+        ChannelConfig::Ntfy { server, topic, .. } => {
+            let mut body = json!({"topic": topic, "title": m.title, "message": m.text});
+            if let Some(u) = &m.url {
+                body["click"] = json!(u);
+            }
+            Some((server.clone(), body))
+        }
+        ChannelConfig::Gotify { server, .. } => {
+            let mut text = m.text.clone();
+            if let Some(u) = &m.url {
+                text.push('\n');
+                text.push_str(u);
+            }
+            Some((
+                format!("{server}message"),
+                json!({"title": m.title, "message": text, "priority": 5}),
+            ))
+        }
         ChannelConfig::Email { .. } => None,
+    }
+}
+
+/// The header that carries a channel's token, so it stays out of the URL.
+#[must_use]
+pub fn auth_header(c: &ChannelConfig) -> Option<(&'static str, String)> {
+    match c {
+        ChannelConfig::Ntfy { token, .. } if !token.is_empty() => {
+            Some(("authorization", format!("Bearer {token}")))
+        }
+        ChannelConfig::Gotify { token, .. } => Some(("x-gotify-key", token.clone())),
+        _ => None,
     }
 }
 
@@ -161,11 +250,15 @@ impl Notifier for LiveNotifier {
     async fn deliver(&self, c: &ChannelConfig, m: &Message) -> Result<()> {
         if let Some((url, body)) = http_request(c, m) {
             // reqwest errors carry the URL, which may hold a token.
-            let res = crate::http::client()?
+            let mut req = crate::http::client()?
                 .post(url)
                 .timeout(TIMEOUT)
                 .header("content-type", "application/json")
-                .body(body.to_string())
+                .body(body.to_string());
+            if let Some((name, value)) = auth_header(c) {
+                req = req.header(name, value);
+            }
+            let res = req
                 .send()
                 .await
                 .map_err(|e| Error::string(&e.without_url().to_string()))?;
@@ -425,6 +518,11 @@ pub struct ChannelForm {
     pub password: String,
     pub from: String,
     pub to: String,
+    pub server: String,
+    pub topic: String,
+    pub app_token: String,
+    pub user_key: String,
+    pub access_token: String,
     pub deploy_success: Option<String>,
 }
 
@@ -436,6 +534,16 @@ fn web_url(raw: &str, allow_http: bool) -> Result<String, FieldError> {
         _ if allow_http => Err(FieldError("The URL must start with https:// or http://.")),
         _ => Err(FieldError("The URL must start with https://.")),
     }
+}
+
+/// A self-hosted push server, `http` allowed, always ending with `/` so
+/// paths join onto it.
+fn server_url(raw: &str) -> Result<String, FieldError> {
+    let mut u = web_url(raw, true)?;
+    if !u.ends_with('/') {
+        u.push('/');
+    }
+    Ok(u)
 }
 
 impl ChannelForm {
@@ -456,6 +564,53 @@ impl ChannelForm {
             "discord" => ChannelConfig::Discord {
                 url: web_url(&self.url, false)?,
             },
+            "teams" => ChannelConfig::Teams {
+                url: web_url(&self.url, false)?,
+            },
+            "pushover" => {
+                let key = |s: &str| s.len() == 30 && s.chars().all(|c| c.is_ascii_alphanumeric());
+                let (token, user) = (self.app_token.trim(), self.user_key.trim());
+                if !key(token) || !key(user) {
+                    return Err(FieldError(
+                        "The Pushover app token and user key are 30 letters and digits.",
+                    ));
+                }
+                ChannelConfig::Pushover {
+                    token: token.into(),
+                    user: user.into(),
+                }
+            }
+            "ntfy" => {
+                let server = match self.server.trim() {
+                    "" => "https://ntfy.sh/".into(),
+                    s => server_url(s)?,
+                };
+                let topic = self.topic.trim();
+                if topic.is_empty()
+                    || topic.len() > 64
+                    || !topic
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err(FieldError("The topic is up to 64 letters, digits, - or _."));
+                }
+                ChannelConfig::Ntfy {
+                    server,
+                    topic: topic.into(),
+                    token: self.access_token.trim().into(),
+                }
+            }
+            "gotify" => {
+                let server = server_url(&self.server)?;
+                let token = self.app_token.trim();
+                if token.is_empty() {
+                    return Err(FieldError("Enter the Gotify app token."));
+                }
+                ChannelConfig::Gotify {
+                    server,
+                    token: token.into(),
+                }
+            }
             "telegram" => {
                 let token = self.token.trim();
                 let ok = token.split_once(':').is_some_and(|(id, rest)| {
