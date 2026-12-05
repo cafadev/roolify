@@ -208,7 +208,24 @@ async fn a_server_an_app_runs_on_cannot_be_deleted() {
         let mut g: app_groups::ActiveModel = g.into();
         g.server_id = Set(None);
         g.update(&ctx.db).await.unwrap();
+        // The host key SSH recorded goes with the server: a new machine at
+        // that address later is trusted on first use again.
+        let known = ctx
+            .shared_store
+            .get::<roolify::settings::Settings>()
+            .unwrap()
+            .data_dir
+            .join("known_hosts");
+        std::fs::create_dir_all(known.parent().unwrap()).unwrap();
+        let (_, host_key) = roolify::builder::CliBuilder::local(known.clone())
+            .keygen("host")
+            .await
+            .unwrap();
+        std::fs::write(&known, format!("198.51.100.9 {host_key}\n")).unwrap();
+        assert!(roolify::servers::host_key(&known, &s).await.is_some());
         delete().await.assert_status_see_other();
+        assert_eq!(roolify::servers::host_key(&known, &s).await, None);
+        let _ = std::fs::remove_file(&known);
         assert!(servers::Entity::find()
             .all(&ctx.db)
             .await

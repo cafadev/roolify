@@ -133,6 +133,18 @@ async fn remove(
     let deps = Deps::from_ctx(&ctx)?;
     deps.connector.forget(id).await;
     servers::Entity::delete_by_id(id).exec(&ctx.db).await?;
+    // Its host key goes too, unless another server is the same address:
+    // a new machine there later is trusted on first use again.
+    let shared = servers::all(&ctx.db)
+        .await?
+        .iter()
+        .any(|o| o.host == s.host && o.port == s.port);
+    if !shared {
+        let known_hosts = deps.settings.data_dir.join("known_hosts");
+        if let Err(e) = crate::servers::forget_host_key(&deps, &known_hosts, &s).await {
+            tracing::warn!(server = s.name, error = %e, "could not forget the host key");
+        }
+    }
     let _ = tokio::fs::remove_dir_all(deps.settings.data_dir.join("servers").join(id.to_string()))
         .await;
     format::redirect("/settings/servers")
