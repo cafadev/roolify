@@ -334,10 +334,15 @@ pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Re
     }
     Ok((
         StatusCode::OK,
-        json!({"component": {
-            "slug": after.slug, "domain": after.domain,
-            "url": crate::proxy::app_url(&after, &settings),
-        }}),
+        json!({
+            "component": {
+                "slug": after.slug, "domain": after.domain,
+                "url": crate::proxy::app_url(&after, &settings),
+            },
+            // What the domain change did to the redirect and the uploaded
+            // certificate, as the form says it.
+            "notices": crate::models::apps::routing_notices(&before, &after),
+        }),
     ))
 }
 
