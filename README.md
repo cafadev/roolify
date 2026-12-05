@@ -97,6 +97,9 @@ Set these variables to skip the questions or change the source:
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
+- **Environments.** Keep production and staging apart inside one project,
+  with variables shared by every App in one, and clone an App from one into
+  another. See [Environments](#environments).
 
 ## Apps and components
 
@@ -151,6 +154,28 @@ A typical App: `web` (public, from Git), `worker` (worker, image of web,
 command `bin/worker`), `scheduler` (worker, image of web, one at a time),
 `migrate` (job, image of web, command `bin/migrate`). Roolify's own example
 is Orkestrr, a Django and Rust app with Celery, deployed this way.
+
+## Environments
+
+A project starts with one environment, `production`, and every App lands
+in it; with only one, the project page looks as it always did. Add more,
+such as `staging`, under the project's Settings. Names follow the App name
+rules and are unique in their project. The project page then switches
+between them, and New app, New service and new databases land in the one
+shown.
+
+- **Environment variables.** Set once per environment, under Settings or
+  Variables on the project page. Every App in it receives them, sealed like
+  App variables. A component resolves the environment's variables first,
+  then its App's, then its own, so the App and the component win. After a
+  change, the Apps deployed before it show "Redeploy to apply".
+- **Clone into another environment.** From the App page, copy an App with
+  its components, settings and variables, never its data. The copy gets new
+  volumes, new values for generated secrets (catalog `SERVICE_PASSWORD_*`
+  style variables and database passwords), no domain and so only its sslip
+  address. Variables that spelled out the original's password or address
+  are rewritten to the copy's. Git components keep the deploy key and get a
+  new webhook secret. Nothing deploys until you deploy the copy.
 
 ## Architecture
 
