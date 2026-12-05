@@ -564,3 +564,55 @@ async fn a_tunnelled_component_has_no_public_route_and_keeps_its_password() {
     );
     assert!(apex.cert.is_none(), "Cloudflare serves the certificate");
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_tunnelled_component_without_a_domain_has_no_route() {
+    use loco_rs::testing::prelude::*;
+    use roolify::{
+        app::App,
+        models::_entities::{apps, deployments},
+        proxy::sites,
+        settings::Settings,
+    };
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    // The domain was cleared after the tunnel went on: still no way around
+    // Cloudflare until an Admin turns the tunnel off.
+    let shop = apps::ActiveModel {
+        slug: Set("shop".into()),
+        image: Set("img".into()),
+        port: Set(80),
+        tunnel_token: Set(Some(vec![1, 2, 3])),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(shop.id),
+        status: Set("succeeded".into()),
+        image: Set("img".into()),
+        container_name: Set(Some("roolify-shop-1".into())),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = shop.into();
+    a.current_deployment_id = Set(Some(d.id));
+    a.update(db).await.unwrap();
+    let settings = Settings {
+        public_ip: Some("203.0.113.7".parse().unwrap()),
+        ..Settings::default()
+    };
+    let hosts: Vec<String> = sites(db, &settings)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| s.host)
+        .collect();
+    assert_eq!(hosts, ["203-0-113-7.sslip.io"]);
+}

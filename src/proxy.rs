@@ -280,7 +280,9 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
             .map(|(user, hash)| BasicAuth { user, hash });
         // A tunnelled domain has no public route at all: going around
         // Cloudflare would skip its Access rules and firewall.
-        let tunnel = app.tunnel_token.is_some() && app.domain.is_some();
+        // Only an Admin turning the tunnel off brings a public route back,
+        // even when the domain is cleared.
+        let tunnel = app.tunnel_token.is_some();
         if let (Some(ip), false) = (settings.public_ip, tunnel) {
             sites.push(Site {
                 host: sslip_host(Some(&app.slug), ip),

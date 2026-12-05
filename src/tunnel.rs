@@ -1,22 +1,29 @@
 //! Cloudflare Tunnel: a `cloudflared` container per public component dials
 //! out to Cloudflare and hands each request to Caddy's tunnel port, so the
 //! domain works with no port open on the host. See `crate::proxy`.
+//!
+//! `cloudflared` takes its routes from the Cloudflare dashboard, so it sits
+//! on its own network with Caddy only: a hostname added there cannot reach
+//! an App or a database directly.
 
 use std::collections::BTreeMap;
 
 use loco_rs::Result;
 
 use crate::{
-    deploy::NETWORK,
+    boot::CADDY_NAME,
     engine::{ContainerSpec, Engine},
 };
 
 pub const IMAGE: &str = "cloudflare/cloudflared:2026.12.0";
+/// The network `cloudflared` and Caddy share.
+pub const NETWORK: &str = "roolify-tunnel";
 
-/// `roolify-tunnel-<slug>`.
+/// `roolify_tunnel_<slug>`. No slug has an underscore, so no deployment,
+/// job run or Compose service can have this name.
 #[must_use]
 pub fn container_name(slug: &str) -> String {
-    format!("roolify-tunnel-{slug}")
+    format!("roolify_tunnel_{slug}")
 }
 
 /// The token in what was pasted: the token alone, or the install command
@@ -60,19 +67,38 @@ pub fn spec(slug: &str, token: &str) -> ContainerSpec {
     }
 }
 
-/// Start `slug`'s `cloudflared` with `token`, replacing a running one, or
-/// remove it when there is no token.
+/// Start `slug`'s `cloudflared` with `token`, replacing the one running
+/// with `old`, or remove it when there is no token. Whatever can fail runs
+/// before the old one goes; when the new one still does not start, the old
+/// one is started again.
 ///
 /// # Errors
 /// Docker failure.
-pub async fn apply(engine: &dyn Engine, slug: &str, token: Option<&str>) -> Result<()> {
+pub async fn apply(
+    engine: &dyn Engine,
+    slug: &str,
+    token: Option<&str>,
+    old: Option<&str>,
+) -> Result<()> {
+    let name = container_name(slug);
+    let Some(token) = token else {
+        return engine.remove(&name).await;
+    };
+    if !engine.image_exists(IMAGE).await? {
+        engine.pull(IMAGE, None, &|_| {}).await?;
+    }
+    // Caddy made before the network existed joins it here.
+    engine.ensure_network(NETWORK).await?;
+    engine.connect(CADDY_NAME, NETWORK, &[]).await?;
     // Removed first: a running container keeps its old token.
-    engine.remove(&container_name(slug)).await?;
-    if let Some(t) = token {
-        if !engine.image_exists(IMAGE).await? {
-            engine.pull(IMAGE, None, &|_| {}).await?;
+    engine.remove(&name).await?;
+    if let Err(e) = engine.run(&spec(slug, token)).await {
+        if let Some(old) = old {
+            if let Err(again) = engine.run(&spec(slug, old)).await {
+                tracing::warn!(app = slug, error = %again, "could not restart the previous tunnel");
+            }
         }
-        engine.run(&spec(slug, t)).await?;
+        return Err(e);
     }
     Ok(())
 }

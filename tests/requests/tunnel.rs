@@ -22,7 +22,7 @@ use super::{
     support::{config, signed_in},
 };
 
-const NAME: &str = "roolify-tunnel-shop";
+const NAME: &str = "roolify_tunnel_shop";
 
 fn token(tunnel: &str) -> String {
     base64::engine::general_purpose::STANDARD
@@ -113,6 +113,11 @@ async fn an_admin_turns_the_tunnel_on_and_the_domain_moves_to_the_tunnel_port() 
         assert_eq!(res.header("location"), "/apps/shop/settings#tunnel");
 
         let c = engine.container(NAME).expect("cloudflared runs");
+        // Caddy is on the tunnel's network, even when it was created
+        // before the network existed.
+        let calls = engine.calls();
+        assert!(calls.contains(&"ensure_network roolify-tunnel".to_string()));
+        assert!(calls.contains(&"connect roolify-caddy roolify-tunnel ".to_string()));
         assert_eq!(c.env, vec![("TUNNEL_TOKEN".to_string(), one.clone())]);
         // Sealed at rest, never shown back.
         let sealed = shop(&ctx).await.tunnel_token.expect("saved");
@@ -243,6 +248,151 @@ async fn deleting_the_component_removes_its_tunnel() {
             .assert_status_see_other();
         assert!(engine.container(NAME).is_none());
         assert!(engine.container("roolify-shop-1").is_none());
+    })
+    .await;
+}
+
+async fn tunnel_on(server: &axum_test::TestServer, t: &str, engine: &FakeEngine) {
+    save(server, t, &token("one"))
+        .await
+        .assert_status_see_other();
+    assert!(engine.container(NAME).is_some());
+}
+
+fn running_token(engine: &FakeEngine) -> Option<String> {
+    engine.container(NAME).map(|c| c.env[0].1.clone())
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_pull_keeps_the_running_tunnel() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, _proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        tunnel_on(&server, &t, &engine).await;
+        engine.prune_image(roolify::tunnel::IMAGE);
+        engine.fail_pull("registry down");
+        let res = save(&server, &t, &token("two")).await;
+        assert_eq!(res.status_code(), 422);
+        assert_eq!(running_token(&engine), Some(token("one")));
+        let sealed = shop(&ctx).await.tunnel_token.unwrap();
+        assert_eq!(key(&ctx).open(&sealed).unwrap(), token("one"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_start_keeps_the_domain_private_and_the_card_says_so() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        tunnel_on(&server, &t, &engine).await;
+        engine.fail_run("no space left on device");
+        let res = save(&server, &t, &token("two")).await;
+        assert_eq!(res.status_code(), 422);
+        // The old token stays: turning the tunnel off on a failure would
+        // put the domain back on the public ports.
+        let sealed = shop(&ctx).await.tunnel_token.unwrap();
+        assert_eq!(key(&ctx).open(&sealed).unwrap(), token("one"));
+        assert_eq!(hosts(&proxy, "tunnel"), ["shop.example.com"]);
+        let page = server.get("/apps/shop/settings").await.text();
+        assert!(page.contains("cloudflared is not running"), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn published_ports_and_a_tunnel_exclude_each_other() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, _proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        let edit = |advanced: &'static str| {
+            vec![
+                ("authenticity_token", t.clone()),
+                ("slug", "shop".to_string()),
+                ("image", "img".to_string()),
+                ("port", "80".to_string()),
+                ("domain", "shop.example.com".to_string()),
+                ("advanced", advanced.to_string()),
+            ]
+        };
+        server
+            .post("/apps/shop/settings")
+            .form(&edit("ports: ['8080:80']"))
+            .await
+            .assert_status_see_other();
+        let res = save(&server, &t, &token("one")).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("go around the tunnel"));
+        assert!(engine.container(NAME).is_none());
+
+        server
+            .post("/apps/shop/settings")
+            .form(&edit(""))
+            .await
+            .assert_status_see_other();
+        tunnel_on(&server, &t, &engine).await;
+        let res = server
+            .post("/apps/shop/settings")
+            .form(&edit("ports: ['8080:80']"))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("go around the tunnel"));
+        assert_eq!(shop(&ctx).await.advanced, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_preview_cannot_have_a_tunnel() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        use roolify::models::_entities::app_groups;
+        let (engine, _proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        let group = |slug: &str, preview_of: Option<i64>| app_groups::ActiveModel {
+            project_id: Set(roolify::models::projects::DEFAULT_ID),
+            name: Set(slug.into()),
+            slug: Set(slug.into()),
+            previews: Set(false),
+            preview_of: Set(preview_of),
+            preview_number: Set(preview_of.map(|_| 5)),
+            preview_closing: Set(false),
+            ..Default::default()
+        };
+        let web = group("web", None).insert(&ctx.db).await.unwrap();
+        let pr = group("web-pr-5", Some(web.id))
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        let mut a: apps::ActiveModel = shop(&ctx).await.into();
+        a.group_id = Set(Some(pr.id));
+        a.update(&ctx.db).await.unwrap();
+        let res = save(&server, &t, &token("one")).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("A preview cannot have a tunnel"));
+        assert!(engine.container(NAME).is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_tunnel_that_cannot_be_removed_keeps_the_component() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, _proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        tunnel_on(&server, &t, &engine).await;
+        engine.fail_remove("daemon busy");
+        let res = server
+            .post("/apps/shop/delete")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert!(res.status_code().is_server_error());
+        // Nothing is left holding the token with no row pointing at it.
+        assert!(shop(&ctx).await.tunnel_token.is_some());
     })
     .await;
 }

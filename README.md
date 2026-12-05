@@ -134,17 +134,23 @@ Set these variables to skip the questions or change the source:
   add a public hostname: the hostname is the component's domain, the
   service is `http://roolify-caddy:8080`. An Admin pastes the tunnel's token
   (or the install command that holds it) on the component's Settings page.
-  The panel seals the token, runs `roolify-tunnel-<slug>`
-  (`cloudflare/cloudflared:2026.12.0`, token in its environment only) and
-  serves the domain on Caddy's port 8080, which is not published. While the
-  tunnel is on, the domain and its redirect's other name have no route on
-  ports 80 and 443 and the component has no `sslip.io` address, so nobody
-  goes around Cloudflare's Access rules or firewall; Cloudflare serves the
-  certificate. Basic auth and the redirect still apply. An empty token turns
-  the tunnel off and removes the container. A redeploy keeps the tunnel;
-  deleting the component removes it. Clones and previews never copy the
-  token. Developers can see the card but not change it. Other containers on
-  the `roolify` network can still reach port 8080 directly.
+  The panel seals the token, runs `roolify_tunnel_<slug>`
+  (`cloudflare/cloudflared:2026.12.0`, token in its environment only) on the
+  `roolify-tunnel` network, which only Caddy also joins, and serves the
+  domain on Caddy's port 8080, which is not published. A hostname added in
+  Cloudflare therefore reaches Caddy and nothing else: no App or database
+  directly. While the tunnel is on, the component has no route on ports 80
+  and 443 and no `sslip.io` address, even if its domain is cleared, and
+  Advanced cannot publish its ports, so nobody goes around Cloudflare's
+  Access rules or firewall; Cloudflare serves the certificate. Basic auth
+  and the redirect still apply. A Compose file's own `ports:` are not
+  checked; leave them out of a tunnelled component. An empty token turns the
+  tunnel off and removes the container. A token change that Docker cannot
+  start puts the previous tunnel back, and the card says when `cloudflared`
+  is not running. A redeploy keeps the tunnel; deleting the component
+  removes it first. Clones and previews never copy the token, and a preview
+  cannot have one. Developers can see the card but not change it. Other
+  containers on the `roolify` network can still reach port 8080 directly.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
 - **Two-factor login.** Any member turns it on in Settings > Security with
