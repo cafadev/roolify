@@ -323,6 +323,24 @@ curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/deployments/42
 ```
 
+### CLI
+
+The `roolify` binary is also a client for that API, from any machine:
+
+```sh
+roolify login https://panel.example.com   # asks for the token; saves both
+roolify apps                              # slug, kind, domain, current deployment
+roolify deploy blog --wait                # prints the logs until the deploy ends
+roolify logs 42                           # status and logs of deployment 42
+```
+
+`login` checks the token, then writes the URL and token to
+`~/.config/roolify/config.json` (or `$XDG_CONFIG_HOME/roolify/`), readable
+by you only. It reads the token from `ROOLIFY_TOKEN` or stdin when set,
+else prompts. In CI, skip `login`: with `ROOLIFY_URL` and `ROOLIFY_TOKEN`
+set, a deploy is one command, and `deploy --wait` exits non-zero when the
+deploy fails. Every command exits non-zero when the call fails.
+
 ## Development
 
 Roolify is a [Loco](https://loco.rs) app. Read `AGENTS.md` and
