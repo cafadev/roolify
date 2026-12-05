@@ -92,7 +92,10 @@ Set these variables to skip the questions or change the source:
   with a copy of the App's variables. A variable pointing outside the App,
   like a `DATABASE_URL` for an external or managed database, lets a pull
   request's migrations run against that database. Point such variables at
-  a component of the App before turning previews on.
+  a component of the App before turning previews on. An App that runs an
+  admin's unscreened Compose file (host paths, fixed names or ports) needs
+  an Admin to turn previews on, since a preview runs that file a second
+  time; until one does, pull requests open no preview of it.
 - **Image deploys.** Pull and run any Docker image, public or from a
   private registry with a login saved in Settings > Registries.
 - **Apps with components.** Several containers in one App, on the App's
@@ -135,7 +138,8 @@ Set these variables to skip the questions or change the source:
   an authenticator app (TOTP) and gets 10 one-time recovery codes. Login
   then asks for a code after the password. Turning it on ends your other
   sessions. An admin can reset a member's 2FA: that ends their open
-  sessions, and they set it up again at their next sign-in. Codes and
+  sessions, revokes their API tokens, and they set it up again at their
+  next sign-in. Codes and
   passwords each allow 5 wrong tries per 15 minutes; the count is kept in
   memory, so a restart clears it. That leaves an attacker who already has
   the password about a 4% chance of guessing a code in 30 days.
@@ -264,7 +268,10 @@ shown.
   Variables on the project page. Every App in it receives them, sealed like
   App variables. A component resolves the environment's variables first,
   then its App's, then its own, so the App and the component win. After a
-  change, the Apps deployed before it show "Redeploy to apply".
+  change, the Apps deployed before it show "Redeploy to apply" until a
+  deploy of their services succeeds; a skipped push or a job run does not
+  count. When an App in the environment runs an admin's unscreened Compose
+  file, only an Admin changes its environment variables.
 - **Clone into another environment.** From the App page, copy an App with
   its components, settings and variables, never its data. The copy is
   named after the original and its environment, as `shop (staging)`, and
@@ -279,8 +286,9 @@ shown.
   the copy's page lists them to set for the new environment, until you
   dismiss the list,
   and lists the ones copied unchanged so you can rotate signing keys. Git
-  components keep the deploy key and get a new webhook secret. Nothing
-  deploys until you deploy the copy.
+  components keep the deploy key and get a new webhook secret. A job's
+  cron schedule is not copied: set it again on the copy if it should run
+  there. Nothing deploys until you deploy the copy.
   A bare word such as `redis` counts as an address only under a key that
   names one (`*_HOST`, `*_URL`, `*_DSN`, `*_ADDR`...). Commands, Advanced
   settings, config files and, in Compose files, `environment`, `command`,
@@ -292,8 +300,9 @@ shown.
   follows the copy. Not detected: container IP
   addresses, the server's public IP with a published port, and services
   outside Roolify.
-- **Moving an App to another project** moves all its components and puts
-  it in that project's first environment.
+- **Moving an App to another project** moves all its components and its
+  previews and puts them in that project's first environment. An App that
+  runs an admin's unscreened Compose file needs an Admin to move it.
 
 ## Architecture
 
@@ -448,12 +457,17 @@ To move the panel to a new server:
 ## API
 
 Create a token in Settings > API. The token is shown once and can be
-revoked. Every call sends it as `Authorization: Bearer <token>`. A token acts
-with its owner's role: a Viewer's token reads, a deploy needs a Developer's.
+revoked. Every call sends it as `Authorization: Bearer <token>`. Settings >
+API shows each token's owner.
 
-A token has a role. Admin and Developer tokens read and change; a Viewer
-token only reads, and any change answers `403`. Tokens made before roles
-existed are Admin tokens.
+A token has a role, and acts with the lower of its role and its owner's.
+Admin and Developer tokens read and change; a Viewer token, or any token of
+a Viewer, only reads, and any change answers `403`. A token whose owner was
+removed answers `401`, and resetting a member's 2FA revokes their tokens
+(tokens with no owner, made before roles existed, are not touched).
+Tokens made before roles existed are Admin tokens. The variables of an App
+that runs an admin's unscreened Compose file answer `403` to a token that
+is not Admin, as in the panel.
 
 | Method | Path | Does |
 | --- | --- | --- |
@@ -465,7 +479,7 @@ existed are Admin tokens.
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
-| `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it |
+| `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
