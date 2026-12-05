@@ -387,3 +387,87 @@ impl AsyncWrite for ChildStream {
         Pin::new(&mut self.get_mut().w).poll_shutdown(cx)
     }
 }
+
+/// Connect afresh, ask Docker its version, then start the network and
+/// Caddy and load its routes. Returns the Docker version.
+///
+/// # Errors
+/// What failed, in words for the server page.
+pub async fn check(deps: &Deps, server: &servers::Model) -> Result<String> {
+    deps.connector.forget(server.id).await;
+    let on = deps.on(Some(server.clone())).await?;
+    let version = on
+        .engine
+        .version()
+        .await
+        .map_err(|e| Error::string(&format!("Docker did not answer: {e}")))?;
+    crate::boot::ensure_remote_runtime(&on).await?;
+    Ok(version)
+}
+
+/// How `known_hosts` names the server: `host`, or `[host]:port` off 22.
+fn known_name(server: &servers::Model) -> String {
+    if server.port == 22 {
+        server.host.clone()
+    } else {
+        format!("[{}]:{}", server.host, server.port)
+    }
+}
+
+/// The fingerprint of the host key SSH recorded for the server on first
+/// use, as `ED25519 SHA256:...`, or `None` before the first connection.
+pub async fn host_key(known_hosts: &Path, server: &servers::Model) -> Option<String> {
+    if !tokio::fs::try_exists(known_hosts).await.unwrap_or(false) {
+        return None;
+    }
+    let out = Command::new("ssh-keygen")
+        .args(["-l", "-F", &known_name(server), "-f"])
+        .arg(known_hosts)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let found: Vec<String> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            let at = words.iter().position(|w| w.starts_with("SHA256:"))?;
+            Some(words[at.saturating_sub(1)..=at].join(" "))
+        })
+        .collect();
+    (!found.is_empty()).then(|| found.join(", "))
+}
+
+/// Drop the server's recorded host key, so the next connection trusts the
+/// key it is shown (a rebuilt server), and close the connection.
+///
+/// # Errors
+/// `ssh-keygen` could not run or failed.
+pub async fn forget_host_key(
+    deps: &Deps,
+    known_hosts: &Path,
+    server: &servers::Model,
+) -> Result<()> {
+    deps.connector.forget(server.id).await;
+    if !tokio::fs::try_exists(known_hosts).await.unwrap_or(false) {
+        return Ok(());
+    }
+    let out = Command::new("ssh-keygen")
+        .args(["-R", &known_name(server), "-f"])
+        .arg(known_hosts)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| Error::string(&format!("could not run ssh-keygen: {e}")))?;
+    let _ = tokio::fs::remove_file(known_hosts.with_extension("old")).await;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(Error::string(&format!(
+            "ssh-keygen: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}

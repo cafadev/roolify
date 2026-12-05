@@ -207,3 +207,35 @@ async fn an_app_on_a_server_gets_that_servers_docker_with_its_opened_key() {
         "{err}"
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn the_recorded_host_key_shows_and_can_be_forgotten() {
+    use roolify::builder::{Builder, CliBuilder};
+    let (ctx, connector, _) = world().await;
+    let tmp = std::env::temp_dir().join(format!("roolify-kh-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let known = tmp.join("known_hosts");
+    let (_, public) = CliBuilder::local(known.clone())
+        .keygen("host")
+        .await
+        .unwrap();
+    let mut s = server(3);
+    assert_eq!(roolify::servers::host_key(&known, &s).await, None);
+    // As ssh writes it for a port other than 22.
+    std::fs::write(&known, format!("[203.0.113.7]:2222 {public}\n")).unwrap();
+    let fp = roolify::servers::host_key(&known, &s).await.unwrap();
+    assert!(fp.starts_with("ED25519 SHA256:"), "{fp}");
+    // Port 22 is another entry.
+    s.port = 22;
+    assert_eq!(roolify::servers::host_key(&known, &s).await, None);
+    s.port = 2222;
+
+    let deps = Deps::from_ctx(&ctx).unwrap();
+    roolify::servers::forget_host_key(&deps, &known, &s)
+        .await
+        .unwrap();
+    assert_eq!(roolify::servers::host_key(&known, &s).await, None);
+    assert_eq!(connector.calls(), ["forget 3"]);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

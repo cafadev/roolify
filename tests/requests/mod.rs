@@ -13,6 +13,7 @@ mod previews;
 mod projects;
 mod registries;
 mod routing;
+mod servers;
 mod services;
 mod session;
 mod settings;
