@@ -20,7 +20,7 @@ use crate::{
     advanced::Advanced,
     builder::{Builder, KEEP_IMAGES},
     engine::{ContainerSpec, Engine},
-    localhttp::{self, Target},
+    localhttp,
     loghub::{LogEvent, LogHub},
     models::{
         _entities::{
@@ -86,6 +86,20 @@ impl Deps {
         })
     }
 
+    /// Rebuild and load the config of the Caddy these deps reach.
+    ///
+    /// # Errors
+    /// Database failure or Caddy refusing the config.
+    pub async fn sync_proxy<C: ConnectionTrait>(&self, db: &C) -> Result<()> {
+        proxy::sync(
+            db,
+            &self.settings,
+            self.proxy.as_ref(),
+            self.server.as_ref(),
+        )
+        .await
+    }
+
     /// The server a component runs on: its App's, or `None` for the panel
     /// host (also for a component with no App).
     ///
@@ -119,6 +133,16 @@ impl Deps {
     /// already aimed at another server.
     pub async fn for_app(&self, app: &apps::Model) -> Result<Self> {
         let server = Self::server_of(&self.db, app).await?;
+        self.on(server).await
+    }
+
+    /// These deps aimed at `server`, `None` being the panel host. See
+    /// [`Self::for_app`].
+    ///
+    /// # Errors
+    /// The server cannot be reached, or these deps are already aimed at
+    /// another server.
+    pub async fn on(&self, server: Option<crate::models::servers::Model>) -> Result<Self> {
         if server.as_ref().map(|s| s.id) == self.server.as_ref().map(|s| s.id) {
             return Ok(self.clone());
         }
@@ -406,6 +430,24 @@ pub async fn run_group(deps: &Deps, id: i64) -> Result<()> {
             .collect(),
         |l| &l.app,
     );
+    // Every component of an App runs on the App's server.
+    let deps = match legs.first() {
+        Some(l) => match deps.for_app(&l.app).await {
+            Ok(d) => d,
+            Err(e) => {
+                let msg = e.to_string();
+                for l in &legs {
+                    mark_failed(&deps.db, l.d.id, &msg).await?;
+                    deps.hub.publish(l.d.id, LogEvent::Status(Status::Failed));
+                }
+                set_group(deps, id, Status::Failed, Some(msg.clone())).await?;
+                announce_group(deps, gd.group_id, id, Status::Failed, Some(msg)).await;
+                return Ok(());
+            }
+        },
+        None => deps.clone(),
+    };
+    let deps = &deps;
     let sources: Vec<i64> = legs.iter().map(|l| l.app.id).collect();
     let jobs = groups::components(&deps.db, gd.group_id)
         .await?
@@ -598,6 +640,17 @@ pub async fn run(deps: &Deps, id: i64) -> Result<()> {
         .one(&deps.db)
         .await?
         .ok_or(Error::NotFound)?;
+    let deps = &match deps.for_app(&app).await {
+        Ok(d) => d,
+        Err(e) => {
+            // Recorded like any failed deploy, so nobody waits on it.
+            let _ = log(deps, id, &format!("error: {e}")).await;
+            mark_failed(&deps.db, id, &e.to_string()).await?;
+            deps.hub.publish(id, LogEvent::Status(Status::Failed));
+            announce(deps, &app, id, Status::Failed).await;
+            return Ok(());
+        }
+    };
     if app.role() == Role::Job {
         return run_alone(deps, d, app).await;
     }
@@ -644,8 +697,9 @@ pub async fn record_run(deps: &Deps, job_id: i64, source: &str) -> Result<Option
     };
     // A deploy-time run of the job has no row of its own: a running
     // container is the sign. A wedged Docker must not stall the tick.
-    let busy = match tokio::time::timeout(DOCKER_TIMEOUT, running_container(deps, &job.slug)).await
-    {
+    // On the job's server; reaching it counts against the same wait.
+    let check = async { running_container(&deps.for_app(&job).await?, &job.slug).await };
+    let busy = match tokio::time::timeout(DOCKER_TIMEOUT, check).await {
         Ok(Ok(busy)) => busy,
         Ok(Err(e)) => return failed_run(deps, &job, &live.image, source, &e.to_string()).await,
         Err(_) => {
@@ -1199,7 +1253,7 @@ async fn fail(
     if at == Step::Switch {
         // Caddy may have applied the config even though the call failed:
         // load it again from what the database committed.
-        if let Err(e) = proxy::sync(&deps.db, &deps.settings, deps.proxy.as_ref()).await {
+        if let Err(e) = deps.sync_proxy(&deps.db).await {
             let _ = log(
                 deps,
                 id,
@@ -1556,6 +1610,14 @@ async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result
     Ok(())
 }
 
+/// Why a Compose App cannot run on a server: its files live on the panel.
+pub const REMOTE_COMPOSE: &str =
+    "Compose Apps run on the panel host only: a server cannot read their files yet.";
+
+/// Why config files cannot reach a component on a server.
+pub const REMOTE_FILES: &str =
+    "Config files work on the panel host only: a server cannot mount them yet.";
+
 /// Where a Compose app's files live; `compose down` needs them later.
 #[must_use]
 pub fn compose_dir(settings: &Settings, slug: &str) -> std::path::PathBuf {
@@ -1576,7 +1638,7 @@ async fn switch(deps: &Deps, app: &apps::Model, id: i64) -> Result<()> {
     // Caddy routes only public components: reloading it for the others
     // changes nothing and only risks a hiccup for live traffic.
     if app.role() == Role::Public {
-        proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+        deps.sync_proxy(&txn).await?;
     }
     txn.commit().await?;
     Ok(())
@@ -1591,6 +1653,9 @@ async fn compose_steps(
     at: &mut Step,
 ) -> Result<()> {
     use crate::compose::{env_file, override_file, ENV, FILE, OVERRIDE};
+    if deps.server.is_some() {
+        return Err(Error::string(REMOTE_COMPOSE));
+    }
     let id = d.id;
     let text = app
         .compose
@@ -1794,6 +1859,9 @@ async fn write_files(
     if files.is_empty() {
         return Ok(Vec::new());
     }
+    if deps.server.is_some() {
+        return Err(Error::string(REMOTE_FILES));
+    }
     let dir = std::path::absolute(files_dir(&deps.settings, &app.slug))?;
     tokio::fs::create_dir_all(&dir).await?;
     let mut binds = Vec::with_capacity(files.len());
@@ -1859,12 +1927,11 @@ async fn health(deps: &Deps, app: &apps::Model, name: &str) -> Result<()> {
     loop {
         let ok = match &app.health_path {
             Some(path) => {
-                let res = localhttp::request(
-                    &Target::Tcp(addr),
+                let res = localhttp::request_over(
+                    || deps.dialer.dial(addr),
                     hyper::Method::GET,
                     path,
                     &app.slug,
-                    None,
                     Duration::from_secs(1),
                 )
                 .await;
@@ -1873,11 +1940,9 @@ async fn health(deps: &Deps, app: &apps::Model, name: &str) -> Result<()> {
                 }
                 res.is_ok_and(|(s, _)| s.as_u16() < 500)
             }
-            None => {
-                tokio::time::timeout(Duration::from_secs(1), tokio::net::TcpStream::connect(addr))
-                    .await
-                    .is_ok_and(|r| r.is_ok())
-            }
+            None => tokio::time::timeout(Duration::from_secs(1), deps.dialer.dial(addr))
+                .await
+                .is_ok_and(|r| r.is_ok()),
         };
         if ok {
             return Ok(());

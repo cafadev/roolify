@@ -683,11 +683,12 @@ async fn update(
                 follow_address(&ctx, &app, &saved, &settings).await?;
             }
             if saved.domain != app.domain || saved.role != app.role {
-                let proxy = ctx
-                    .shared_store
-                    .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
-                    .ok_or_else(|| Error::string("proxy missing"))?;
-                crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+                // The Caddy of the server the App runs on.
+                crate::deploy::Deps::from_ctx(&ctx)?
+                    .for_app(&saved)
+                    .await?
+                    .sync_proxy(&ctx.db)
+                    .await?;
             }
             let notices = apps::routing_notices(&app, &saved);
             if !notices.is_empty() {
@@ -785,11 +786,12 @@ async fn routing(
     {
         Ok(row) => {
             row.update(&ctx.db).await?;
-            let proxy = ctx
-                .shared_store
-                .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
-                .ok_or_else(|| Error::string("proxy missing"))?;
-            crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+            // The Caddy of the server the App runs on.
+            crate::deploy::Deps::from_ctx(&ctx)?
+                .for_app(&app)
+                .await?
+                .sync_proxy(&ctx.db)
+                .await?;
             super::navigate(&headers, &format!("/apps/{}/settings#routing", app.slug))
         }
         Err(Ok(errors)) => {
