@@ -223,3 +223,34 @@ async fn an_empty_dump_is_a_failed_backup() {
     assert!(b.error.unwrap().contains("dump came out empty"));
     assert!(keys(&w.op).await.is_empty());
 }
+
+#[tokio::test]
+#[serial]
+async fn mariadb_backs_up_as_a_dump_and_clickhouse_as_its_volume() {
+    let w = world().await;
+    let maria = live(&w.ctx, "maria", "mariadb").await;
+    let b = backup::run(&w.ctx, &job(&w.ctx, Some(maria.id), 2).await)
+        .await
+        .unwrap();
+    assert_eq!(b.status, "done", "{:?}", b.error);
+    assert_eq!(w.dumper.calls()[0], "dump_db roolify-maria-1 mariadb");
+    let click = live(&w.ctx, "click", "clickhouse").await;
+    app_volumes::ActiveModel {
+        app_id: Set(click.id),
+        name: Set("data".into()),
+        mount_path: Set("/var/lib/clickhouse".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let b = backup::run(&w.ctx, &job(&w.ctx, Some(click.id), 2).await)
+        .await
+        .unwrap();
+    assert_eq!(b.status, "done", "{:?}", b.error);
+    assert!(
+        w.dumper.calls()[1].starts_with("dump_volume "),
+        "{:?}",
+        w.dumper.calls()
+    );
+}
