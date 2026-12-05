@@ -1220,7 +1220,9 @@ async fn a_clone_without_a_domain_drops_its_redirect_and_certificate() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         engine(&ctx);
         let t = signed_in(&mut server, &ctx).await;
-        add_env(&server, &t, "staging").await.assert_status_see_other();
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
         let mut w: apps::ActiveModel = component(&ctx, "shop").await.into();
         w.domain = Set(Some("shop.example.com".into()));
         w.domain_redirect = Set(Some("www_to_apex".into()));
