@@ -129,7 +129,9 @@ calling it by name may reach either the old or the new container.
   a minute of its time, outside the deploy queue, so a build never delays
   it. While the previous run is still going, the next one is skipped and
   the skip recorded, also while the job runs in a deploy of its source.
-  A tick that runs late catches up the last 5 minutes at most. Times
+  A tick that runs late, or a minute the database could not record,
+  catches up within 5 minutes; past that, the channels hear that the job
+  did not run. Times
   missed while the panel was down are not run later: a restart or
   update at 02:00 skips that night's `0 2 * * *` run. A run the panel's
   restart cut short is marked failed and its container removed, not run

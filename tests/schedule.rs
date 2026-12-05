@@ -37,6 +37,10 @@ fn a_schedule_reads_in_words() {
     let words = schedule::describe("0 2 * * *").unwrap();
     assert!(words.contains("02:00"), "{words}");
     assert!(words.contains("UTC"), "{words}");
+    assert_eq!(
+        schedule::describe("*/2 * * * *").as_deref(),
+        Some("Every 2 minutes (UTC)")
+    );
 }
 
 #[test]

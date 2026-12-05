@@ -611,6 +611,12 @@ async fn update(
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
     let settings = settings(&ctx)?;
+    // The source never changes on edit, and the form does not post it: an
+    // error page must show the same source fields as the stored component.
+    let form = AppForm {
+        source: app.form().source,
+        ..form
+    };
     match form
         .validate_edit(&ctx.db, settings.panel_domain.as_deref(), &app)
         .await

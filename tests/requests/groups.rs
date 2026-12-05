@@ -616,6 +616,9 @@ async fn an_invalid_schedule_is_refused_and_nothing_is_saved() {
         let res = save_schedule(&server, &t, &shop, "61 * * * *").await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("Not a valid schedule"));
+        // The page keeps the image the job runs, ready to save again.
+        assert!(res.text().contains("name=\"image_from\""), "{}", res.text());
+        assert!(!res.text().contains("name=\"image\""));
         let kept = apps::Entity::find_by_id(job.id).one(&ctx.db).await.unwrap();
         assert_eq!(kept.unwrap().schedule.as_deref(), Some("0 2 * * *"));
 
@@ -658,6 +661,8 @@ async fn a_job_runs_now_from_the_panel_and_lists_its_last_50_runs() {
         assert!(!page.contains(&format!("href=\"/deployments/{}\"", ids[0])));
         // A job run is not a version to roll back to.
         assert!(!page.contains("Roll back"));
+        // The last run failed: the alert opens it as a run.
+        assert!(page.contains(&format!("Open run #{}", ids[50])), "{page}");
 
         let res = server
             .post("/apps/shop-nightly/run")
@@ -671,8 +676,12 @@ async fn a_job_runs_now_from_the_panel_and_lists_its_last_50_runs() {
             .await
             .unwrap()
             .expect("a run from the panel");
-        assert_eq!(res.header("location"), format!("/deployments/{}", run.id));
+        // Back to the job page, so a reload does not start it again.
+        assert_eq!(res.header("location"), "/apps/shop-nightly");
         assert_eq!(run.image, "img:1");
+        let log = server.get(&format!("/deployments/{}", run.id)).await.text();
+        assert!(log.contains(&format!("Run #{}", run.id)), "{log}");
+        assert!(!log.contains(&format!("Deploy #{}", run.id)));
     })
     .await;
 }

@@ -1679,3 +1679,57 @@ async fn a_wedged_docker_does_not_stall_a_tick() {
     assert_eq!(runs[0].status, "failed");
     assert!(runs[0].error.as_deref().unwrap().contains("did not answer"));
 }
+
+/// `deps` with a database that fails every query, like a pool timeout:
+/// an empty one, without the panel's tables.
+async fn without_db(deps: &Deps) -> Deps {
+    let mut broken = deps.clone();
+    broken.db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    broken
+}
+
+#[tokio::test]
+#[serial]
+async fn a_minute_the_database_could_not_record_runs_on_the_next_tick() {
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    assert!(s
+        .step(&without_db(&deps).await, at("2026-12-05T02:00:01Z"))
+        .await
+        .is_empty());
+    let ids = s.step(&deps, at("2026-12-05T02:01:01Z")).await;
+    assert_eq!(ids.len(), 1);
+    assert_eq!(deployments_of(&w.ctx, job.id).await.len(), 1);
+    // Once recorded, the minute is not run again.
+    assert!(s.step(&deps, at("2026-12-05T02:02:01Z")).await.is_empty());
+    assert_eq!(deployments_of(&w.ctx, job.id).await.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_minute_never_recorded_alerts_once_it_leaves_the_catch_up() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    let w = world(healthy_port().await).await;
+    let job = scheduled_job(&w, Some("0 2 * * *")).await;
+    let fake = support::fake_notifier::FakeNotifier::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let hook = ChannelConfig::Webhook {
+        url: "https://ops.example.com/in".into(),
+    };
+    notify::create(&w.ctx.db, &key, "ops", &hook, false)
+        .await
+        .unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut s = roolify::schedule::Scheduler::new(at("2026-12-05T01:59:30Z"));
+    s.step(&without_db(&deps).await, at("2026-12-05T02:00:01Z"))
+        .await;
+    // The database answers again only after six minutes.
+    assert!(s.step(&deps, at("2026-12-05T02:06:01Z")).await.is_empty());
+    assert!(deployments_of(&w.ctx, job.id).await.is_empty());
+    assert_eq!(fake.sent(), vec![("webhook".into(), "job.failed".into())]);
+}

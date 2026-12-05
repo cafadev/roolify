@@ -480,7 +480,8 @@ async fn run_now(
     let notice = match deploy::record_run(&deps, app.id, "manual").await {
         Ok(Some(id)) => {
             crate::schedule::start(deps, id);
-            return super::navigate(&headers, &format!("/deployments/{id}"));
+            // The job page lists the run; a reload there starts nothing.
+            return super::navigate(&headers, &format!("/apps/{slug}"));
         }
         Ok(None) => recent(&ctx.db, app.id)
             .await?
