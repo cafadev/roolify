@@ -74,14 +74,15 @@ impl Hooks for App {
         let key = crate::secrets::SecretKey::load_or_create(&settings.data_dir.join("secret.key"))
             .map_err(|e| loco_rs::Error::string(&e.to_string()))?;
         ctx.shared_store.insert(key);
-        let builder: Arc<dyn crate::builder::Builder> = Arc::new(crate::builder::CliBuilder {
-            known_hosts: settings.data_dir.join("known_hosts"),
-        });
+        let builder: Arc<dyn crate::builder::Builder> = Arc::new(
+            crate::builder::CliBuilder::local(settings.data_dir.join("known_hosts")),
+        );
         ctx.shared_store.insert(builder);
         let compose: Arc<dyn crate::compose::Compose> = Arc::new(crate::compose::CliCompose);
         ctx.shared_store.insert(compose);
         let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper);
         ctx.shared_store.insert(dumper);
+        let settings_dir = settings.data_dir.clone();
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
         ctx.shared_store.insert(crate::lockout::Lockout::default());
@@ -95,6 +96,12 @@ impl Hooks for App {
         ctx.shared_store.insert(proxy);
         let notifier: Arc<dyn crate::notify::Notifier> = Arc::new(crate::notify::LiveNotifier);
         ctx.shared_store.insert(notifier);
+        let connector: Arc<dyn crate::servers::Connector> =
+            Arc::new(crate::servers::SshConnector::new(
+                settings_dir.join("servers"),
+                settings_dir.join("known_hosts"),
+            ));
+        ctx.shared_store.insert(connector);
         Ok(ctx)
     }
 

@@ -29,6 +29,7 @@ pub mod registry;
 pub mod routing;
 pub mod schedule;
 pub mod secrets;
+pub mod servers;
 pub mod settings;
 pub mod status;
 pub mod tasks;

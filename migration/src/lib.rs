@@ -25,6 +25,7 @@ mod m20261210_000006_environments;
 mod m20261210_000007_routing_options;
 mod m20261210_000008_api_token_role;
 mod m20261210_000010_deploy_controls;
+mod m20261211_000001_servers;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -54,6 +55,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000007_routing_options::Migration),
             Box::new(m20261210_000008_api_token_role::Migration),
             Box::new(m20261210_000010_deploy_controls::Migration),
+            Box::new(m20261211_000001_servers::Migration),
             // inject-above (do not remove this comment)
         ]
     }
