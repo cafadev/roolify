@@ -9,7 +9,7 @@
 {% block body %}
 <header class="page-h">
   <div>
-    <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}App</p>
+    <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}{% if environment %}<a href="/projects/{{ project.slug }}?env={{ environment.name }}">{{ environment.name }}</a> / {% endif %}App</p>
     <h1 class="page-title">{{ group.name }}</h1>
   </div>
   <div class="page-actions">
@@ -17,6 +17,10 @@
     <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}<button class="btn btn-primary" type="submit">Deploy all</button></form>
   </div>
 </header>
+{% if clone_unset %}<div class="notice" role="alert"><p>Set these for the new environment. They pointed at the original's address or at another App, so they were not copied:</p><p>{% for k in clone_unset %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
+{% if clone_same %}<div class="notice" role="status"><p>Copied unchanged. Rotate any secret among them, such as a signing key, so this environment cannot mint what the original accepts:</p><p>{% for k in clone_same %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
+{% if clone_unset or clone_same %}<form method="post" action="/groups/{{ group.slug }}/clone-report/dismiss">{{ csrf_field() | safe }}<button class="btn btn-ghost btn-sm" type="submit">Dismiss</button></form>{% endif %}
+{% if redeploy %}<p class="notice" role="status">The variables of {% if environment %}{{ environment.name }}{% else %}this environment{% endif %} changed since this App's last deploy. Deploy all to apply them.</p>{% endif %}
 <div class="grid">
   <div class="stats stats--plain mtile--full">
     <div class="stat"><div class="num"><b>{{ summary.count }}</b><span>Components<br>{{ summary.up }} up</span></div></div>
@@ -42,6 +46,23 @@
     </table></div>
   </div>
   {% include "apps/_env_list.html" %}
+  {% if clone_targets %}
+  <form class="panel form mtile--full" id="clone" method="post" action="/groups/{{ group.slug }}/clone" hx-post="/groups/{{ group.slug }}/clone" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    <span class="k">Clone into another environment</span>
+    {{ csrf_field() | safe }}
+    <p class="muted">Copies the components, their settings and variables, never the data: the copy gets new volumes, new generated passwords and no domain, only its sslip address. Nothing is deployed until you deploy it.</p>
+    <label class="field"><span>Environment</span>
+      <select class="input" name="environment">
+        {% for t in clone_targets %}<option value="{{ t }}"{% if t == clone.environment %} selected{% endif %}>{{ t }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field"><span>Name of the copy</span>
+      <input class="input" name="slug" value="{{ clone.slug }}" required{% if clone_error %} aria-invalid="true"{% endif %}>
+      {% if clone_error %}<span class="err">{{ clone_error }}</span>{% else %}<span class="help">Its components are named after it, as {{ clone.slug }}-name.</span>{% endif %}
+    </label>
+    <button class="btn" type="submit">Clone App</button>
+  </form>
+  {% endif %}
   <section class="mtile mtile--full">
     <span class="k">App deploys</span>
     {% if history | length == 0 %}<p class="muted">No App deploy yet. Deploy all builds or pulls every image, runs the jobs, then switches internal components, workers and public ones, in that order.</p>{% else %}

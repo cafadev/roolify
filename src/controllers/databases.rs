@@ -33,6 +33,9 @@ pub struct DatabaseForm {
     /// The image to run; empty means the engine's default.
     #[serde(default)]
     pub image: String,
+    /// The environment a new App lands in, by name; empty for the first.
+    #[serde(default)]
+    pub environment: String,
 }
 
 async fn form_view(
@@ -80,6 +83,8 @@ async fn form_view(
 struct KindQuery {
     #[serde(default)]
     kind: String,
+    #[serde(default)]
+    env: String,
 }
 
 async fn new(
@@ -94,6 +99,7 @@ async fn new(
     let form = DatabaseForm {
         kind: q.kind.trim().into(),
         project_id: p.id.to_string(),
+        environment: q.env.trim().into(),
         ..DatabaseForm::default()
     };
     form_view(&ctx, &v, &form, &FormErrors::new(), StatusCode::OK).await
@@ -199,6 +205,9 @@ async fn create(
         .await?;
     }
     txn.commit().await?;
+    if group.is_none() {
+        crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
+    }
     deploy::enqueue(&ctx, app.id, None).await?;
     super::navigate(&headers, &format!("/apps/{}", app.slug))
 }

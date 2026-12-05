@@ -9,6 +9,7 @@
 <form class="panel form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
+  {% if form.environment %}<input type="hidden" name="environment" value="{{ form.environment }}">{% endif %}
   <label class="field"><span>App</span>
     <select class="input" name="group"{% if errors.group %} aria-invalid="true"{% endif %}>
       <option value="">A new App</option>

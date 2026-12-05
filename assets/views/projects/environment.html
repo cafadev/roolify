@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block title %}{{ environment.name }} · {{ project.name }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% include "projects/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div>
+    <p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/settings">Settings</a></p>
+    <h1 class="page-title">{{ environment.name }}</h1>
+    <p class="page-sub">Every App in {{ environment.name }} receives these variables. An App's own variables win, then a component's.</p>
+  </div>
+</header>
+<div class="grid">
+  {% include "apps/_env_list.html" %}
+</div>
+{% endblock body %}

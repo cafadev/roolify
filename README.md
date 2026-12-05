@@ -154,6 +154,9 @@ Set these variables to skip the questions or change the source:
   sessions and revokes their API tokens; the last admin cannot be removed.
 - **JSON API and MCP server.** List apps, trigger a deploy, read its status
   and logs, set variables and domains, from a script or an AI agent.
+- **Environments.** Keep production and staging apart inside one project,
+  with variables shared by every App in one, and clone an App from one into
+  another. See [Environments](#environments).
 
 ## Apps and components
 
@@ -211,6 +214,50 @@ A typical App: `web` (public, from Git), `worker` (worker, image of web,
 command `bin/worker`), `scheduler` (worker, image of web, one at a time),
 `migrate` (job, image of web, command `bin/migrate`). Roolify's own example
 is Orkestrr, a Django and Rust app with Celery, deployed this way.
+
+## Environments
+
+A project starts with one environment, `production`, and every App lands
+in it; with only one, the project page looks as it always did. Add more,
+such as `staging`, under the project's Settings. Names follow the App name
+rules and are unique in their project. The project page then switches
+between them, and New app, New service and new databases land in the one
+shown.
+
+- **Environment variables.** Set once per environment, under Settings or
+  Variables on the project page. Every App in it receives them, sealed like
+  App variables. A component resolves the environment's variables first,
+  then its App's, then its own, so the App and the component win. After a
+  change, the Apps deployed before it show "Redeploy to apply".
+- **Clone into another environment.** From the App page, copy an App with
+  its components, settings and variables, never its data. The copy is
+  named after the original and its environment, as `shop (staging)`, and
+  gets new volumes, new values for generated secrets (catalog
+  `SERVICE_PASSWORD_*` style variables and database passwords), no domain
+  and so only its sslip address. Variables that spelled out a regenerated password, the
+  original's address or a sibling's name are rewritten to the copy's.
+  Variables that name anything else the copy could reach (any name or
+  alias on Roolify's Docker network, another App's slug, Compose service,
+  domain or sslip host, its database password or generated secrets), or
+  the original's domain when the server has no public IP, are not copied:
+  the copy's page lists them to set for the new environment, until you
+  dismiss the list,
+  and lists the ones copied unchanged so you can rotate signing keys. Git
+  components keep the deploy key and get a new webhook secret. Nothing
+  deploys until you deploy the copy.
+  A bare word such as `redis` counts as an address only under a key that
+  names one (`*_HOST`, `*_URL`, `*_DSN`, `*_ADDR`...). Commands, Advanced
+  settings, config files and, in Compose files, `environment`, `command`,
+  `entrypoint`, `healthcheck.test`, `extra_hosts` and `links` get the same
+  rewrite; if one still names something outside the copy, the clone is
+  refused and says where, so you edit it or clone by hand. A Compose App's
+  public service also answers by its bare name on the shared network, for
+  the original and the copy alike, so only its `<app>-<service>` name
+  follows the copy. Not detected: container IP
+  addresses, the server's public IP with a published port, and services
+  outside Roolify.
+- **Moving an App to another project** moves all its components and puts
+  it in that project's first environment.
 
 ## Architecture
 

@@ -71,6 +71,9 @@ pub trait Engine: Send + Sync {
     async fn ip(&self, name: &str, network: &str) -> Result<Ipv4Addr>;
     async fn remove(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
+    /// Every name a container on `network` answers to (its name, aliases
+    /// and DNS names), with the App slug its `roolify.app` label names.
+    async fn network_names(&self, network: &str) -> Result<Vec<(String, Option<String>)>>;
     /// The image a container was created from, or `None` when it does not exist.
     async fn image_of(&self, name: &str) -> Result<Option<String>>;
     /// Whether the container runs; a missing container does not.
@@ -250,6 +253,41 @@ impl Engine for DockerEngine {
             Err(e) if !not_found(&e) => Err(message(e)),
             _ => Ok(()),
         }
+    }
+
+    async fn network_names(&self, network: &str) -> Result<Vec<(String, Option<String>)>> {
+        let filters = HashMap::from([("network", vec![network.to_string()])]);
+        let opts = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let mut out = Vec::new();
+        for c in self.0.list_containers(Some(opts)).await.map_err(message)? {
+            let Some(id) = c.id else { continue };
+            // Gone between the list and the inspect: nothing to answer.
+            let Ok(info) = self.0.inspect_container(&id, None).await else {
+                continue;
+            };
+            let app = info
+                .config
+                .and_then(|c| c.labels)
+                .and_then(|mut l| l.remove("roolify.app"));
+            let mut names: Vec<String> = info
+                .name
+                .map(|n| n.trim_start_matches('/').to_string())
+                .into_iter()
+                .collect();
+            if let Some(e) = info
+                .network_settings
+                .and_then(|n| n.networks)
+                .and_then(|mut n| n.remove(network))
+            {
+                names.extend(e.aliases.unwrap_or_default());
+                names.extend(e.dns_names.unwrap_or_default());
+            }
+            out.extend(names.into_iter().map(|n| (n, app.clone())));
+        }
+        Ok(out)
     }
 
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {

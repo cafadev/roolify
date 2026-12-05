@@ -14,6 +14,7 @@ use crate::{
     models::{
         _entities::{apps, projects},
         apps::FormErrors,
+        environments::{self, Model as Environment},
         projects::{Model as Project, ProjectForm, DEFAULT_ID},
     },
     proxy::sslip_host,
@@ -68,15 +69,34 @@ pub async fn options(ctx: &AppContext, selected: i64) -> Result<Vec<serde_json::
         .collect())
 }
 
-/// How a project shows its apps: `?view=grid` for tiles, a table otherwise.
+/// How a project shows its apps: `?view=grid` for tiles, a table
+/// otherwise; `?env=staging` for one environment, the first otherwise.
 #[derive(Debug, Default, Deserialize)]
 pub struct ViewQuery {
     pub view: Option<String>,
+    pub env: Option<String>,
 }
 
 impl ViewQuery {
     fn grid(&self) -> bool {
         self.view.as_deref() == Some("grid")
+    }
+}
+
+/// The environment `name` of project `p`, or its first one.
+///
+/// # Errors
+/// Not found for an unknown name; database failure.
+pub async fn environment_or_404(
+    ctx: &AppContext,
+    p: &Project,
+    name: Option<&str>,
+) -> Result<Environment> {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => environments::find(&ctx.db, p.id, n)
+            .await?
+            .ok_or(Error::NotFound),
+        None => Ok(environments::default_for(&ctx.db, p.id).await?),
     }
 }
 
@@ -95,8 +115,15 @@ pub fn address(a: &apps::Model, settings: &Settings) -> Option<String> {
         })
 }
 
-/// The data behind a tile grid: the whole panel, or one project.
-async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<serde_json::Value> {
+/// The data behind a tile grid: the whole panel, or one environment of
+/// one project.
+async fn tiles(
+    ctx: &AppContext,
+    only: Option<(&Project, &Environment)>,
+    grid: bool,
+) -> Result<serde_json::Value> {
+    let env = only.map(|(_, e)| e);
+    let only = only.map(|(p, _)| p);
     let engine = ctx
         .shared_store
         .get::<Arc<dyn Engine>>()
@@ -106,10 +133,27 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         .get::<Settings>()
         .ok_or_else(|| Error::string("settings missing"))?;
     let groups = with_apps(ctx).await?;
+    let in_env: Option<Vec<i64>> = match env {
+        Some(e) => Some(
+            crate::models::groups::Entity::find()
+                .filter(crate::models::groups::Column::EnvironmentId.eq(e.id))
+                .all(&ctx.db)
+                .await?
+                .into_iter()
+                .map(|g| g.id)
+                .collect(),
+        ),
+        None => None,
+    };
     let here: Vec<apps::Model> = groups
         .iter()
         .filter(|(p, _)| only.is_none_or(|o| o.id == p.id))
         .flat_map(|(_, a)| a.clone())
+        .filter(|a| {
+            in_env
+                .as_ref()
+                .is_none_or(|ids| a.group_id.is_some_and(|g| ids.contains(&g)))
+        })
         .collect();
     // A project page checks only its own apps; the overview checks them all.
     let states = status::states(&ctx.db, engine.as_ref(), &here).await?;
@@ -160,9 +204,24 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         })
         .collect();
     // A project lists Apps; an App of one opens its component directly.
-    let group_rows = match only {
-        Some(p) => app_rows(ctx, p.id, &here, &states, &settings).await?,
+    let group_rows = match env {
+        Some(e) => app_rows(ctx, e, &here, &states, &settings).await?,
         None => Vec::new(),
+    };
+    // A switcher only once there is something to switch to.
+    let envs = match only {
+        Some(p) => environments::for_project(&ctx.db, p.id).await?,
+        None => Vec::new(),
+    };
+    let (envs, env_q) = if envs.len() > 1 {
+        let first = envs.first().map(|e| e.id);
+        let q = env
+            .filter(|e| Some(e.id) != first)
+            .map(|e| format!("env={}", e.name))
+            .unwrap_or_default();
+        (envs, q)
+    } else {
+        (Vec::new(), String::new())
     };
     Ok(serde_json::json!({
         "app_groups": group_rows,
@@ -175,23 +234,28 @@ async fn tiles(ctx: &AppContext, only: Option<&Project>, grid: bool) -> Result<s
         "project": only,
         "is_default": only.is_some_and(|p| p.id == DEFAULT_ID),
         "grid": grid,
+        "environment": env,
+        "environments": envs,
+        "env_q": env_q,
     }))
 }
 
-/// One row per App of a project: a state dot per component, its public
-/// address, and the newest deploy of any component.
+/// One row per App of an environment: a state dot per component, its
+/// public address, the newest deploy of any component, and whether the
+/// environment's variables changed since.
 async fn app_rows(
     ctx: &AppContext,
-    project_id: i64,
+    env: &Environment,
     here: &[apps::Model],
     states: &std::collections::HashMap<i64, status::AppStatus>,
     settings: &Settings,
 ) -> Result<Vec<serde_json::Value>> {
     let list = crate::models::groups::Entity::find()
-        .filter(crate::models::groups::Column::ProjectId.eq(project_id))
+        .filter(crate::models::groups::Column::EnvironmentId.eq(env.id))
         .order_by_asc(crate::models::groups::Column::Name)
         .all(&ctx.db)
         .await?;
+    let stale = environments::needs_redeploy(&ctx.db, env).await?;
     Ok(list
         .into_iter()
         .filter_map(|g| {
@@ -221,6 +285,7 @@ async fn app_rows(
             Some(serde_json::json!({
                 "group": g, "link": link, "dots": dots, "address": address, "latest": latest,
                 "single": members.len() == 1, "app": first,
+                "redeploy": stale.contains(&g.id),
             }))
         })
         .collect())
@@ -263,7 +328,8 @@ async fn project_tiles(
     Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
-    let data = tiles(&ctx, Some(&p), q.grid()).await?;
+    let e = environment_or_404(&ctx, &p, q.env.as_deref()).await?;
+    let data = tiles(&ctx, Some((&p, &e)), q.grid()).await?;
     format::render().view(&v, "projects/_project_tiles.html", data)
 }
 
@@ -298,9 +364,18 @@ struct SettingsState<'a> {
     errors: &'a FormErrors,
     notice: Option<&'a str>,
     status: StatusCode,
+    /// The environment name as typed and why it was refused.
+    env_refused: Option<(&'a str, String)>,
 }
 
-async fn settings_view(v: &Views, project: &Project, s: SettingsState<'_>) -> Result<Response> {
+async fn settings_view(
+    ctx: &AppContext,
+    v: &Views,
+    project: &Project,
+    s: SettingsState<'_>,
+) -> Result<Response> {
+    let envs = environments::for_project(&ctx.db, project.id).await?;
+    let (env_name, env_error) = s.env_refused.unzip();
     let html = format::render().view(
         v,
         "projects/settings.html",
@@ -308,6 +383,7 @@ async fn settings_view(v: &Views, project: &Project, s: SettingsState<'_>) -> Re
             "project": project, "section": "settings",
             "is_default": project.id == DEFAULT_ID,
             "form": s.form, "errors": s.errors, "notice": s.notice,
+            "environments": envs, "env_name": env_name, "env_error": env_error,
         }),
     )?;
     Ok((s.status, html).into_response())
@@ -329,7 +405,8 @@ async fn show(
     Query(q): Query<ViewQuery>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
-    let mut data = tiles(&ctx, Some(&p), q.grid()).await?;
+    let e = environment_or_404(&ctx, &p, q.env.as_deref()).await?;
+    let mut data = tiles(&ctx, Some((&p, &e)), q.grid()).await?;
     data["section"] = serde_json::json!("apps");
     format::render().view(&v, "projects/show.html", data)
 }
@@ -346,8 +423,9 @@ async fn settings(
         errors: &FormErrors::new(),
         notice: None,
         status: StatusCode::OK,
+        env_refused: None,
     };
-    settings_view(&v, &p, state).await
+    settings_view(&ctx, &v, &p, state).await
 }
 
 async fn update(
@@ -370,8 +448,9 @@ async fn update(
                 errors: &errors,
                 notice: None,
                 status: StatusCode::UNPROCESSABLE_ENTITY,
+                env_refused: None,
             };
-            settings_view(&v, &p, state).await
+            settings_view(&ctx, &v, &p, state).await
         }
         Err(Err(db)) => Err(db.into()),
     }
@@ -403,11 +482,144 @@ async fn delete(
             errors: &FormErrors::new(),
             notice: Some(why),
             status: StatusCode::UNPROCESSABLE_ENTITY,
+            env_refused: None,
         };
-        return settings_view(&v, &p, state).await;
+        return settings_view(&ctx, &v, &p, state).await;
     }
+    let envs: Vec<i64> = environments::for_project(&ctx.db, p.id)
+        .await?
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    crate::models::_entities::environment_env_vars::Entity::delete_many()
+        .filter(crate::models::_entities::environment_env_vars::Column::EnvironmentId.is_in(envs))
+        .exec(&ctx.db)
+        .await?;
+    environments::Entity::delete_many()
+        .filter(environments::Column::ProjectId.eq(p.id))
+        .exec(&ctx.db)
+        .await?;
     projects::Entity::delete_by_id(p.id).exec(&ctx.db).await?;
     super::navigate(&headers, "/projects")
+}
+
+/// The environment form: a name.
+#[derive(Debug, Deserialize)]
+pub struct EnvironmentForm {
+    #[serde(default)]
+    pub name: String,
+}
+
+async fn add_environment(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<EnvironmentForm>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
+    match environments::create(&ctx.db, p.id, &f.name).await {
+        Ok(e) => super::navigate(&headers, &format!("/projects/{}?env={}", p.slug, e.name)),
+        Err(Ok(why)) => {
+            let form = form_of(&p);
+            let state = SettingsState {
+                form: &form,
+                errors: &FormErrors::new(),
+                notice: None,
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                env_refused: Some((f.name.trim(), why)),
+            };
+            settings_view(&ctx, &v, &p, state).await
+        }
+        Err(Err(db)) => Err(db.into()),
+    }
+}
+
+async fn environment_view(
+    ctx: &AppContext,
+    p: &Project,
+    e: &Environment,
+) -> Result<serde_json::Value> {
+    let env: Vec<_> = environments::env(&ctx.db, e.id)
+        .await?
+        .iter()
+        .map(|r| super::apps::env_row(&r.key, &r.updated_at))
+        .collect();
+    Ok(serde_json::json!({
+        "project": p, "environment": e, "section": "settings",
+        "env": env, "env_base": format!("/projects/{}/environments/{}", p.slug, e.name),
+        "env_title": format!("Variables of {}", e.name),
+        "env_error": null, "env_key": "",
+    }))
+}
+
+/// An environment's variables: every App in it receives them, under its
+/// own.
+async fn environment(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path((slug, name)): Path<(String, String)>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
+    let e = environment_or_404(&ctx, &p, Some(&name)).await?;
+    let data = environment_view(&ctx, &p, &e).await?;
+    format::render().view(&v, "projects/environment.html", data)
+}
+
+async fn environment_env_list(
+    ctx: &AppContext,
+    v: &Views,
+    (p, e): (&Project, &Environment),
+    status: StatusCode,
+    error: Option<String>,
+    typed_key: &str,
+) -> Result<Response> {
+    let mut data = environment_view(ctx, p, e).await?;
+    data["env_error"] = serde_json::json!(error);
+    data["env_key"] = serde_json::json!(typed_key);
+    let html = format::render().view(v, "apps/_env_list.html", data)?;
+    Ok((status, html).into_response())
+}
+
+async fn environment_env_upsert(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path((slug, name)): Path<(String, String)>,
+    Form(form): Form<super::apps::EnvForm>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
+    let e = environment_or_404(&ctx, &p, Some(&name)).await?;
+    let key = form.key.trim();
+    if let Err(err) = crate::models::env_vars::validate_key(key) {
+        let why = Some(err.to_string());
+        return environment_env_list(
+            &ctx,
+            &v,
+            (&p, &e),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            why,
+            key,
+        )
+        .await;
+    }
+    let sealed = ctx
+        .shared_store
+        .get::<crate::secrets::SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?
+        .seal(&form.value.replace("\r\n", "\n"));
+    environments::env_upsert(&ctx.db, e.id, key, sealed).await?;
+    environment_env_list(&ctx, &v, (&p, &e), StatusCode::OK, None, "").await
+}
+
+async fn environment_env_delete(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path((slug, name, key)): Path<(String, String, String)>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
+    let e = environment_or_404(&ctx, &p, Some(&name)).await?;
+    environments::env_remove(&ctx.db, e.id, &key).await?;
+    environment_env_list(&ctx, &v, (&p, &e), StatusCode::OK, None, "").await
 }
 
 async fn root() -> Result<Response> {
@@ -426,4 +638,14 @@ pub fn routes() -> Routes {
         .add("/projects/{slug}/settings", get(settings))
         .add("/projects/{slug}/delete", post(delete))
         .add("/projects/{slug}/tiles", get(project_tiles))
+        .add("/projects/{slug}/environments", post(add_environment))
+        .add("/projects/{slug}/environments/{name}", get(environment))
+        .add(
+            "/projects/{slug}/environments/{name}/env",
+            post(environment_env_upsert),
+        )
+        .add(
+            "/projects/{slug}/environments/{name}/env/{key}",
+            axum::routing::delete(environment_env_delete),
+        )
 }

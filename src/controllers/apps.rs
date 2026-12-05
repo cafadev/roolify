@@ -223,7 +223,7 @@ pub async fn new_view(
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component}),
+        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component, "environment": form.environment.trim()}),
     )?;
     Ok((status, html).into_response())
 }
@@ -244,12 +244,14 @@ async fn new_in_project(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Query(q): Query<super::projects::ViewQuery>,
 ) -> Result<Response> {
     let p = projects::Model::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
     let form = AppForm {
         project_id: p.id.to_string(),
+        environment: q.env.unwrap_or_default(),
         ..AppForm::default()
     };
     new_view(
@@ -281,6 +283,9 @@ async fn create(
     {
         Ok(row) => {
             let app = row.insert(&ctx.db).await?;
+            if form.group.trim().is_empty() {
+                crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
+            }
             if app.is_git() {
                 git_credentials(&ctx, &app, true).await?;
             }
@@ -447,7 +452,7 @@ async fn environment(
 }
 
 /// A fresh webhook secret: 256 bits from two random UUIDs, as hex.
-fn new_secret() -> String {
+pub(super) fn new_secret() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -1011,13 +1016,32 @@ async fn move_app(
         .one(&ctx.db)
         .await?
         .ok_or_else(|| Error::BadRequest("Pick a project.".into()))?;
-    apps::ActiveModel {
-        id: sea_orm::ActiveValue::Unchanged(app.id),
-        project_id: sea_orm::ActiveValue::Set(target.id),
-        ..Default::default()
+    // The whole App moves, into the target's first environment, so it
+    // shows there and takes that environment's variables.
+    let env = crate::models::environments::default_for(&ctx.db, target.id).await?;
+    let txn = ctx.db.begin().await?;
+    if let Some(group_id) = app.group_id {
+        crate::models::groups::ActiveModel {
+            id: sea_orm::ActiveValue::Unchanged(group_id),
+            project_id: sea_orm::ActiveValue::Set(target.id),
+            environment_id: sea_orm::ActiveValue::Set(Some(env.id)),
+            ..Default::default()
+        }
+        .update(&txn)
+        .await?;
     }
-    .update(&ctx.db)
-    .await?;
+    apps::Entity::update_many()
+        .col_expr(
+            apps::Column::ProjectId,
+            sea_orm::sea_query::Expr::value(target.id),
+        )
+        .filter(match app.group_id {
+            Some(g) => apps::Column::GroupId.eq(g),
+            None => apps::Column::Id.eq(app.id),
+        })
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
     super::navigate(&headers, &format!("/apps/{}", app.slug))
 }
 

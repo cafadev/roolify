@@ -10,9 +10,12 @@ use crate::{
     deploy,
     engine::Engine,
     models::{
-        _entities::{deployments, group_deployments, projects},
-        apps::AppForm,
-        env_vars, groups,
+        _entities::{
+            app_volumes, apps as app_rows, component_files, deployments, group_deployments,
+            group_env_vars, projects,
+        },
+        apps::{validate_slug, AppForm, DATABASE_KINDS},
+        databases, env_vars, environments, groups,
     },
     secrets::SecretKey,
     settings::Settings,
@@ -62,18 +65,68 @@ async fn env_view(ctx: &AppContext, g: &groups::Model) -> Result<serde_json::Val
     }))
 }
 
+/// The clone form: the environment to copy into and the copy's name.
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct CloneForm {
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub slug: String,
+}
+
+/// What a clone reports on the copy's page until dismissed: variables it
+/// did not copy and ones it copied as they were, by name.
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct CloneReport {
+    #[serde(default)]
+    pub unset: Vec<String>,
+    #[serde(default)]
+    pub same: Vec<String>,
+}
+
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    show_view(&ctx, &v, &g, None, StatusCode::OK).await
+}
+
+async fn dismiss_clone_report(
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    groups::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(g.id),
+        clone_report: Set(None),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
+    format::redirect(&format!("/groups/{}", g.slug))
+}
+
+/// The App page; `refused` is a clone form sent back with its error.
+async fn show_view(
+    ctx: &AppContext,
+    v: &Views,
+    g: &groups::Model,
+    refused: Option<(&CloneForm, String)>,
+    status: StatusCode,
+) -> Result<Response> {
+    let report: CloneReport = g
+        .clone_report
+        .as_deref()
+        .and_then(|r| serde_json::from_str(r).ok())
+        .unwrap_or_default();
     let project = projects::Entity::find_by_id(g.project_id)
         .one(&ctx.db)
         .await?;
     let members = groups::components(&ctx.db, g.id).await?;
-    let engine: Arc<dyn Engine> = shared(&ctx, "engine")?;
-    let settings: Settings = shared(&ctx, "settings")?;
+    let engine: Arc<dyn Engine> = shared(ctx, "engine")?;
+    let settings: Settings = shared(ctx, "settings")?;
     let states = crate::status::states(&ctx.db, engine.as_ref(), &members).await?;
     let usage = crate::metrics::latest_by_app(&ctx.db, chrono::Utc::now().timestamp()).await?;
     let components: Vec<_> = members
@@ -94,7 +147,7 @@ async fn show(
             })
         })
         .collect();
-    let history = history(&ctx, g.id, &members).await?;
+    let history = history(ctx, g.id, &members).await?;
     let mem: i64 = members
         .iter()
         .filter_map(|c| usage.get(&c.id))
@@ -106,17 +159,518 @@ async fn show(
         "memory": crate::metrics::memory(mem),
         "last": history.first(),
     });
+    // With one environment the page reads as before: no names, no clone.
+    let envs = environments::for_project(&ctx.db, g.project_id).await?;
+    let here = envs.iter().find(|e| Some(e.id) == g.environment_id);
+    let redeploy = match here {
+        Some(e) => environments::needs_redeploy(&ctx.db, e)
+            .await?
+            .contains(&g.id),
+        None => false,
+    };
+    let targets: Vec<_> = envs
+        .iter()
+        .filter(|e| Some(e.id) != g.environment_id)
+        .map(|e| e.name.clone())
+        .collect();
+    let (clone_form, clone_error) = match refused {
+        Some((f, why)) => (
+            serde_json::json!({"environment": f.environment, "slug": f.slug}),
+            Some(why),
+        ),
+        None => (
+            serde_json::json!({
+                "environment": targets.first(),
+                "slug": targets.first().map(|t| format!("{}-{t}", g.slug)),
+            }),
+            None,
+        ),
+    };
     let mut data = serde_json::json!({
         "group": g, "project": project, "components": components, "history": history,
         "summary": summary,
         "env_error": null, "env_key": "",
+        "environment": (envs.len() > 1).then_some(here).flatten(),
+        "redeploy": redeploy,
+        "clone_targets": targets, "clone": clone_form, "clone_error": clone_error,
+        "clone_unset": report.unset, "clone_same": report.same,
     });
     if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =
-        (&mut data, env_view(&ctx, &g).await?)
+        (&mut data, env_view(ctx, g).await?)
     {
         d.extend(e);
     }
-    format::render().view(&v, "groups/show.html", data)
+    let html = format::render().view(v, "groups/show.html", data)?;
+    Ok((status, html).into_response())
+}
+
+/// Copy an App into another environment of its project: its components,
+/// settings and variables, never its data. The copy gets new volumes (they
+/// are named after its slugs), new values for generated secrets, no domain
+/// and so only its sslip address. Nothing is deployed.
+async fn clone_app(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    Member(me): Member,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<CloneForm>,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    let new_slug = form.slug.trim();
+    let env = environments::find(&ctx.db, g.project_id, form.environment.trim()).await?;
+    let members = groups::components(&ctx.db, g.id).await?;
+    let slugs: Vec<String> = members
+        .iter()
+        .map(|c| match c.slug.strip_prefix(&g.slug) {
+            Some(rest) if rest.is_empty() || rest.starts_with('-') => format!("{new_slug}{rest}"),
+            _ => format!(
+                "{new_slug}-{}",
+                c.name.as_deref().unwrap_or(&c.slug).replace('_', "-")
+            ),
+        })
+        .collect();
+    let mut why = match &env {
+        None => Some("Pick an environment of this project.".to_string()),
+        Some(e) if Some(e.id) == g.environment_id => {
+            Some(format!("{} is already in {}.", g.name, e.name))
+        }
+        Some(_) => validate_slug(new_slug).err().map(|e| e.to_string()),
+    };
+    if why.is_none() && groups::find_by_slug(&ctx.db, new_slug).await?.is_some() {
+        why = Some(format!("{new_slug} is already taken."));
+    }
+    for s in &slugs {
+        if why.is_some() {
+            break;
+        }
+        if validate_slug(s).is_err() {
+            why = Some(format!("{s} is too long for a component."));
+        } else if app_rows::Entity::find()
+            .filter(app_rows::Column::Slug.eq(s.as_str()))
+            .one(&ctx.db)
+            .await?
+            .is_some()
+        {
+            why = Some(format!("{s} is already taken."));
+        }
+    }
+    let (Some(env), None) = (env, why.clone()) else {
+        let why = why.unwrap_or_default();
+        return show_view(
+            &ctx,
+            &v,
+            &g,
+            Some((&form, why)),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    };
+
+    let key = shared::<SecretKey>(&ctx, "secret key")?;
+    let ip = shared::<Settings>(&ctx, "settings")?.public_ip;
+    let open = |sealed: &[u8]| {
+        key.open(sealed)
+            .map_err(|_| Error::string("an env var could not be decrypted"))
+    };
+    // How the copy's variables differ: regenerated secrets and the
+    // original's hosts follow the copy; anything reaching outside it is
+    // dropped.
+    let mut rw = crate::clone::Rewrite::default();
+    for (c, s) in members.iter().zip(&slugs) {
+        rw.sibling(&c.slug, s);
+        let host = ip.map(|ip| crate::proxy::sslip_host(Some(s), ip));
+        if let Some(d) = &c.domain {
+            rw.address(d, host.as_deref());
+        }
+        if let Some(ip) = ip {
+            rw.address(
+                &crate::proxy::sslip_host(Some(&c.slug), ip),
+                host.as_deref(),
+            );
+        }
+        // Its Compose services answer as `<slug>-<service>`.
+        for svc in compose_services(c) {
+            rw.sibling(&format!("{}-{svc}", c.slug), &format!("{s}-{svc}"));
+        }
+    }
+    let engine: Arc<dyn Engine> = shared(&ctx, "engine")?;
+    let names = match engine.network_names(deploy::NETWORK).await {
+        Ok(n) => n,
+        Err(e) => {
+            let why = format!(
+                "Roolify could not list the names on its network, so it cannot tell what the copy would reach: {e}"
+            );
+            return show_view(
+                &ctx,
+                &v,
+                &g,
+                Some((&form, why)),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        }
+    };
+    let mine: Vec<(&str, &str)> = members
+        .iter()
+        .zip(&slugs)
+        .map(|(c, s)| (c.slug.as_str(), s.as_str()))
+        .collect();
+    outside(&ctx, &mut rw, g.id, &mine, names, ip).await?;
+    let fresh = |rw: &mut crate::clone::Rewrite, k: &str, kind: Option<&str>, old: &str| {
+        let db_password = kind
+            .and_then(databases::find)
+            .is_some_and(|d| d.password_var == k);
+        let new = if db_password {
+            Some(databases::new_password())
+        } else {
+            generated(k)
+        }?;
+        // A database password is a whole value just replaced; a catalog
+        // secret too short is likely to appear by chance elsewhere.
+        if db_password || old.len() >= 8 {
+            rw.secret(old, &new);
+        }
+        Some(new)
+    };
+    // Open every value first, so each regenerated secret applies everywhere.
+    let mut shared_vars = Vec::new();
+    for r in groups::env(&ctx.db, g.id).await? {
+        let old = open(&r.value_sealed)?;
+        let new = fresh(&mut rw, &r.key, None, &old);
+        shared_vars.push((r.key.clone(), r.key, old, new));
+    }
+    let mut own_vars = Vec::new();
+    for c in &members {
+        let kind = DATABASE_KINDS
+            .contains(&c.kind.as_str())
+            .then_some(c.kind.as_str());
+        let name = c.name.as_deref().unwrap_or(&c.slug);
+        let mut vars = Vec::new();
+        for r in env_vars::for_app(&ctx.db, c.id).await? {
+            let old = open(&r.value_sealed)?;
+            let new = fresh(&mut rw, &r.key, kind, &old);
+            vars.push((format!("{name}.{}", r.key), r.key, old, new));
+        }
+        own_vars.push(vars);
+    }
+    // A Compose App's public service also answers by its bare name on the
+    // shared network, for the original and the copy alike: outside its own
+    // Compose file, that name could reach either.
+    let mut plain = rw.clone();
+    for c in members.iter().filter(|c| c.kind == "compose") {
+        if let Some(svc) = &c.compose_service {
+            plain.outside_host(svc);
+        }
+    }
+    let rw_for = |c: &app_rows::Model| if c.kind == "compose" { &rw } else { &plain };
+    // Commands, Advanced blocks, Compose files and config files follow the
+    // copy too. A text is never cut: one still reaching outside the copy
+    // stops the clone, naming where.
+    let mut texts = Vec::new();
+    for c in &members {
+        let name = c.name.as_deref().unwrap_or(&c.slug);
+        let rw = rw_for(c);
+        let files = component_files::Entity::find()
+            .filter(component_files::Column::AppId.eq(c.id))
+            .all(&ctx.db)
+            .await?;
+        let check = |text: &str, place: String| match rw.apply_text(text) {
+            Ok(new) => Ok(new.unwrap_or_else(|| text.to_string())),
+            Err(reach) => Err(format!("{reach} in {place}: edit it or clone by hand.")),
+        };
+        let field = |text: &Option<String>, what: &str| {
+            text.as_deref()
+                .map(|t| check(t, format!("{what} of {name}")))
+                .transpose()
+        };
+        let checked = (|| {
+            let command = field(&c.command, "the command")?;
+            let advanced = field(&c.advanced, "the Advanced settings")?;
+            let compose = c
+                .compose
+                .as_deref()
+                .map(|t| match rw.apply_compose(t) {
+                    Ok(new) => Ok(new.unwrap_or_else(|| t.to_string())),
+                    Err(reach) => Err(format!(
+                        "{reach} in the Compose file of {name}: edit it or clone by hand."
+                    )),
+                })
+                .transpose()?;
+            // The copy is a new Compose file saved by this member: screened
+            // like one they typed, unless they are an admin.
+            if let (Some(text), true) = (&compose, me.role() < crate::models::users::Role::Admin) {
+                crate::advanced::screen_compose(text).map_err(|e| {
+                    format!("The Compose file of {name}: {e} Ask an admin to clone it.")
+                })?;
+            }
+            let mut out = Vec::new();
+            for f in files {
+                let content = check(&f.content, format!("{} of {name}", f.path))?;
+                out.push((f.path, content));
+            }
+            Ok::<_, String>((command, advanced, compose, out))
+        })();
+        match checked {
+            Ok(t) => texts.push(t),
+            Err(why) => {
+                return show_view(
+                    &ctx,
+                    &v,
+                    &g,
+                    Some((&form, why)),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                )
+                .await;
+            }
+        }
+    }
+    // What the copy stores, if anything; the person sets the dropped ones
+    // and may rotate the ones copied as they were.
+    let (mut unset, mut same) = (Vec::new(), Vec::new());
+    let mut value =
+        |r: &crate::clone::Rewrite, label: String, k: &str, old: String, new: Option<String>| {
+            match new {
+                Some(n) => Some(n),
+                None => match r.apply_var(k, &old) {
+                    crate::clone::Value::Same => {
+                        same.push(label);
+                        Some(old)
+                    }
+                    crate::clone::Value::Changed(v) => Some(v),
+                    crate::clone::Value::Dropped => {
+                        unset.push(label);
+                        None
+                    }
+                },
+            }
+        };
+
+    let txn = ctx.db.begin().await?;
+    let copy = groups::ActiveModel {
+        project_id: Set(g.project_id),
+        environment_id: Set(Some(env.id)),
+        // "shop (staging)": told apart from the original in lists. A copy
+        // of a copy drops the old suffix.
+        name: Set(format!(
+            "{} ({})",
+            g.name
+                .strip_suffix(')')
+                .and_then(|n| n.rsplit_once(" ("))
+                .map_or(g.name.as_str(), |(n, _)| n),
+            env.name
+        )),
+        slug: Set(new_slug.to_string()),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    for (label, k, old, new) in shared_vars {
+        // App variables reach every component.
+        let Some(v) = value(&plain, label, &k, old, new) else {
+            continue;
+        };
+        group_env_vars::ActiveModel {
+            group_id: Set(copy.id),
+            key: Set(k),
+            value_sealed: Set(key.seal(&v)),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+    }
+    let mut ids = std::collections::HashMap::new();
+    for (((c, s), vars), (command, advanced, compose, files)) in
+        members.iter().zip(&slugs).zip(own_vars).zip(texts)
+    {
+        let mut row: app_rows::ActiveModel = c.clone().into();
+        row.command = Set(command);
+        row.advanced = Set(advanced);
+        row.compose = Set(compose);
+        row.id = sea_orm::ActiveValue::NotSet;
+        row.created_at = sea_orm::ActiveValue::NotSet;
+        row.updated_at = sea_orm::ActiveValue::NotSet;
+        row.slug = Set(s.clone());
+        row.group_id = Set(Some(copy.id));
+        row.domain = Set(None);
+        // No domain: no redirect, and no certificate for one.
+        row.domain_redirect = Set(None);
+        row.tls_cert = Set(None);
+        row.tls_key = Set(None);
+        row.tls_not_after = Set(None);
+        row.current_deployment_id = Set(None);
+        row.image_from = Set(None);
+        row.webhook_secret = Set(c
+            .webhook_secret
+            .as_ref()
+            .map(|_| key.seal(&super::apps::new_secret())));
+        let new = row.insert(&txn).await?;
+        ids.insert(c.id, new.id);
+        for (label, k, old, fresh) in vars {
+            let Some(v) = value(rw_for(c), label, &k, old, fresh) else {
+                continue;
+            };
+            env_vars::ActiveModel {
+                app_id: Set(new.id),
+                key: Set(k),
+                value_sealed: Set(key.seal(&v)),
+                ..Default::default()
+            }
+            .insert(&txn)
+            .await?;
+        }
+        // Read through `txn`: SQLite gives the panel one connection.
+        for vol in app_volumes::Entity::find()
+            .filter(app_volumes::Column::AppId.eq(c.id))
+            .all(&txn)
+            .await?
+        {
+            app_volumes::ActiveModel {
+                app_id: Set(new.id),
+                name: Set(vol.name),
+                mount_path: Set(vol.mount_path),
+                ..Default::default()
+            }
+            .insert(&txn)
+            .await?;
+        }
+        for (path, content) in files {
+            component_files::ActiveModel {
+                app_id: Set(new.id),
+                path: Set(path),
+                content: Set(content),
+                ..Default::default()
+            }
+            .insert(&txn)
+            .await?;
+        }
+    }
+    // A component that runs a sibling's image runs the copy's sibling.
+    for c in &members {
+        if let (Some(from), Some(id)) = (c.image_from.and_then(|f| ids.get(&f)), ids.get(&c.id)) {
+            app_rows::ActiveModel {
+                id: sea_orm::ActiveValue::Unchanged(*id),
+                image_from: Set(Some(*from)),
+                ..Default::default()
+            }
+            .update(&txn)
+            .await?;
+        }
+    }
+    if !unset.is_empty() || !same.is_empty() {
+        let report = serde_json::to_string(&CloneReport { unset, same })
+            .map_err(|e| Error::string(&e.to_string()))?;
+        groups::ActiveModel {
+            id: sea_orm::ActiveValue::Unchanged(copy.id),
+            clone_report: Set(Some(report)),
+            ..Default::default()
+        }
+        .update(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    super::navigate(&headers, &format!("/groups/{}", copy.slug))
+}
+
+/// The value of a catalog-generated variable named `k`, fresh, or `None`
+/// when `k` is not one.
+fn generated(k: &str) -> Option<String> {
+    crate::catalog::secrets(k)
+        .into_iter()
+        .find(|(name, _)| name == k)
+        .map(|(_, v)| v)
+}
+
+/// A Compose component's services, by name.
+fn compose_services(c: &app_rows::Model) -> Vec<String> {
+    match (&c.kind[..], &c.compose) {
+        ("compose", Some(text)) => crate::compose::services(text).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Teach `rw` every other name the copy of App `group_id` could reach, so
+/// a value naming one is dropped. From Docker: every name and alias on the
+/// shared network; those of a component of the App (`mine`, old slug to
+/// new) map to the copy's when they follow its slug, other Apps' are
+/// outside.
+/// From the panel: every other App's slug, Compose service hosts, domain,
+/// sslip host, database password and generated secrets. Values the panel
+/// key cannot open are skipped.
+async fn outside(
+    ctx: &AppContext,
+    rw: &mut crate::clone::Rewrite,
+    group_id: i64,
+    mine: &[(&str, &str)],
+    names: Vec<(String, Option<String>)>,
+    ip: Option<std::net::Ipv4Addr>,
+) -> Result<()> {
+    for (name, owner) in names {
+        let ours = owner
+            .as_deref()
+            .and_then(|o| mine.iter().find(|(old, _)| *old == o));
+        let Some((old, new)) = ours else {
+            rw.outside_host(&name);
+            continue;
+        };
+        // A name of the App after its slug maps to the copy's. Its other
+        // names (a container name, Compose's bare service alias) come back
+        // the same for the copy and are left alone.
+        let follows = |prefix: &str| {
+            name.strip_prefix(prefix)
+                .filter(|r| r.is_empty() || r.starts_with('-'))
+                .map(str::to_string)
+        };
+        if let Some(rest) = follows(old) {
+            rw.sibling(&name, &format!("{new}{rest}"));
+        } else if let Some(rest) = follows(&format!("roolify-{old}")) {
+            rw.sibling(&name, &format!("roolify-{new}{rest}"));
+        }
+    }
+    let key = shared::<SecretKey>(ctx, "secret key")?;
+    let others = app_rows::Entity::find()
+        .filter(
+            sea_orm::Condition::any()
+                .add(app_rows::Column::GroupId.ne(group_id))
+                .add(app_rows::Column::GroupId.is_null()),
+        )
+        .all(&ctx.db)
+        .await?;
+    for a in &others {
+        rw.outside_host(&a.slug);
+        for svc in compose_services(a) {
+            rw.outside_host(&format!("{}-{svc}", a.slug));
+        }
+        if let Some(d) = &a.domain {
+            rw.outside_address(d);
+        }
+        if let Some(ip) = ip {
+            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), ip));
+        }
+        if let Some(db) = databases::find(&a.kind) {
+            for r in env_vars::for_app(&ctx.db, a.id).await? {
+                if r.key == db.password_var {
+                    if let Ok(v) = key.open(&r.value_sealed) {
+                        rw.outside_secret(&v);
+                    }
+                }
+            }
+        }
+    }
+    let groups: std::collections::BTreeSet<i64> =
+        others.iter().filter_map(|a| a.group_id).collect();
+    for r in group_env_vars::Entity::find()
+        .filter(group_env_vars::Column::GroupId.is_in(groups))
+        .all(&ctx.db)
+        .await?
+    {
+        if generated(&r.key).is_some() {
+            if let Ok(v) = key.open(&r.value_sealed) {
+                rw.outside_secret(&v);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The last ten App deploys with the component deploys each made.
@@ -237,6 +791,11 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/groups/{slug}", get(show))
         .add("/groups/{slug}/deploy", post(deploy_all))
+        .add("/groups/{slug}/clone", post(clone_app))
+        .add(
+            "/groups/{slug}/clone-report/dismiss",
+            post(dismiss_clone_report),
+        )
         .add("/groups/{slug}/env", post(env_upsert))
         .add("/groups/{slug}/env/{key}", delete(env_delete))
         .add("/groups/{slug}/components/new", get(new_component))
