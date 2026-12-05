@@ -284,9 +284,8 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
         }
         let cert = match (&app.tls_cert, &app.tls_key) {
             (Some(pem), Some(sealed)) => {
-                let key = key.get_or_insert_with(|| {
-                    SecretKey::load_or_create(&settings.data_dir.join("secret.key"))
-                });
+                let key = key
+                    .get_or_insert_with(|| SecretKey::load(&settings.data_dir.join("secret.key")));
                 if let Some(key) = key.as_ref().ok().and_then(|k| k.open(sealed).ok()) {
                     Some(Cert {
                         pem: pem.clone(),
