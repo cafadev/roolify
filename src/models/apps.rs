@@ -549,6 +549,9 @@ impl AppForm {
             .check_runtime(db, panel_domain, None, screen, &mut errors)
             .await
             .map_err(Err)?;
+        if screen {
+            refuse_host_ports(&row, &mut errors);
+        }
         self.check_component(
             db,
             group.as_ref().map(|g| g.id),
@@ -648,6 +651,10 @@ impl AppForm {
             .map_err(Err)?;
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
+        // Ports an Admin set stay when a Developer saves the rest.
+        if screen && row.advanced != sea_orm::ActiveValue::Set(app.advanced.clone()) {
+            refuse_host_ports(&row, &mut errors);
+        }
         let domain = match &row.domain {
             sea_orm::ActiveValue::Set(d) => d.clone(),
             _ => app.domain.clone(),
@@ -665,8 +672,7 @@ impl AppForm {
         // A database's port opens only through its Public port, which
         // checks the password first.
         if let sea_orm::ActiveValue::Set(Some(text)) = &row.advanced {
-            if DATABASE_KINDS.contains(&app.kind.as_str())
-                && crate::advanced::parse(text).is_ok_and(|a| !a.ports.is_empty())
+            if DATABASE_KINDS.contains(&app.kind.as_str()) && crate::advanced::publishes_ports(text)
             {
                 errors.insert(
                     "advanced",
@@ -683,6 +689,15 @@ impl AppForm {
             row.image = sea_orm::ActiveValue::NotSet;
         }
         Ok(row)
+    }
+}
+
+/// A Developer's advanced settings may not publish a host port.
+fn refuse_host_ports(row: &ActiveModel, errors: &mut FormErrors) {
+    if let sea_orm::ActiveValue::Set(Some(text)) = &row.advanced {
+        if crate::advanced::publishes_ports(text) {
+            errors.insert("advanced", crate::advanced::PORTS_ADMIN_ONLY.into());
+        }
     }
 }
 
