@@ -223,13 +223,16 @@ pub fn http_request(c: &ChannelConfig, m: &Message) -> Option<(String, serde_jso
 }
 
 /// The header that carries a channel's token, so it stays out of the URL.
+/// Always `Authorization`: the HTTP client drops it on a redirect to another
+/// host, where a custom header such as `X-Gotify-Key` would follow.
 #[must_use]
 pub fn auth_header(c: &ChannelConfig) -> Option<(&'static str, String)> {
     match c {
-        ChannelConfig::Ntfy { token, .. } if !token.is_empty() => {
+        ChannelConfig::Ntfy { token, .. } | ChannelConfig::Gotify { token, .. }
+            if !token.is_empty() =>
+        {
             Some(("authorization", format!("Bearer {token}")))
         }
-        ChannelConfig::Gotify { token, .. } => Some(("x-gotify-key", token.clone())),
         _ => None,
     }
 }
@@ -539,11 +542,15 @@ fn web_url(raw: &str, allow_http: bool) -> Result<String, FieldError> {
 /// A self-hosted push server, `http` allowed, always ending with `/` so
 /// paths join onto it.
 fn server_url(raw: &str) -> Result<String, FieldError> {
-    let mut u = web_url(raw, true)?;
-    if !u.ends_with('/') {
-        u.push('/');
+    let mut u =
+        reqwest::Url::parse(&web_url(raw, true)?).map_err(|_| FieldError("Enter a full URL."))?;
+    if u.query().is_some() || u.fragment().is_some() {
+        return Err(FieldError("Enter the server address without ? or #."));
     }
-    Ok(u)
+    if !u.path().ends_with('/') {
+        u.set_path(&format!("{}/", u.path()));
+    }
+    Ok(u.to_string())
 }
 
 impl ChannelForm {
@@ -585,6 +592,11 @@ impl ChannelForm {
                     "" => "https://ntfy.sh/".into(),
                     s => server_url(s)?,
                 };
+                if reqwest::Url::parse(&server).is_ok_and(|u| u.path() != "/") {
+                    return Err(FieldError(
+                        "Enter only the ntfy server, like https://ntfy.sh, and the topic in Topic.",
+                    ));
+                }
                 let topic = self.topic.trim();
                 if topic.is_empty()
                     || topic.len() > 64

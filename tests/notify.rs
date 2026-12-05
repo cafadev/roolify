@@ -249,7 +249,7 @@ fn push_services_build_their_own_payloads() {
     );
     assert_eq!(
         notify::auth_header(&gotify),
-        Some(("x-gotify-key", "AbCdEf".into()))
+        Some(("authorization", "Bearer AbCdEf".into()))
     );
 }
 
@@ -396,6 +396,42 @@ fn the_form_checks_each_new_kind() {
         .parse()
         .unwrap_err();
     assert!(e.0.contains("https://"));
+    for server in [
+        "https://push.example.com/?x=1",
+        "https://push.example.com/#a",
+        "https://push.example.com/message?token=abc",
+    ] {
+        let e = form("gotify", &[("server", server), ("app_token", "t")])
+            .parse()
+            .unwrap_err();
+        assert!(e.0.contains("without ? or #"), "{server}: {}", e.0);
+    }
+    // Gotify may live under a sub-path.
+    let (_, c) = form(
+        "gotify",
+        &[("server", "https://example.com/gotify"), ("app_token", "t")],
+    )
+    .parse()
+    .unwrap();
+    assert_eq!(
+        notify::http_request(&c, &msg(Event::Test)).unwrap().0,
+        "https://example.com/gotify/message"
+    );
+    // ntfy publishes to the server root; a pasted topic URL gets a hint.
+    let e = form(
+        "ntfy",
+        &[("server", "https://ntfy.sh/mytopic"), ("topic", "ops")],
+    )
+    .parse()
+    .unwrap_err();
+    assert!(e.0.contains("topic in Topic"), "{}", e.0);
+    let e = form(
+        "ntfy",
+        &[("server", "https://ntfy.sh/?x=1"), ("topic", "ops")],
+    )
+    .parse()
+    .unwrap_err();
+    assert!(e.0.contains("without ? or #"), "{}", e.0);
 
     let (_, c) = form("teams", &[("url", "https://x.webhook.office.com/y")])
         .parse()
@@ -445,4 +481,63 @@ async fn a_failed_send_never_stores_the_url_or_token() {
             assert!(!err.contains(secret), "{}: {err}", c.kind());
         }
     }
+}
+
+/// A server that answers every request with `status` and `extra` headers,
+/// and records the Authorization and X-Gotify-Key headers it saw.
+async fn recording_server(
+    status: u16,
+    extra: Vec<(&'static str, String)>,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::{http::HeaderMap, response::IntoResponse, routing::any, Router};
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let app = Router::new().fallback(any(move |h: HeaderMap| {
+        let log = log.clone();
+        let extra = extra.clone();
+        async move {
+            for name in ["authorization", "x-gotify-key"] {
+                if let Some(v) = h.get(name) {
+                    log.lock()
+                        .unwrap()
+                        .push(format!("{name}: {}", v.to_str().unwrap()));
+                }
+            }
+            let mut res = axum::http::StatusCode::from_u16(status)
+                .unwrap()
+                .into_response();
+            for (k, v) in extra {
+                res.headers_mut().insert(k, v.parse().unwrap());
+            }
+            res
+        }
+    }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (base, seen)
+}
+
+#[tokio::test]
+async fn the_gotify_token_does_not_follow_a_redirect_to_another_host() {
+    let (other, other_seen) = recording_server(200, vec![]).await;
+    let (gotify, gotify_seen) =
+        recording_server(307, vec![("location", format!("{other}/message"))]).await;
+    let c = ChannelConfig::Gotify {
+        server: format!("{gotify}/"),
+        token: "SECRETTOKEN".into(),
+    };
+    notify::LiveNotifier
+        .deliver(&c, &msg(Event::Test))
+        .await
+        .unwrap();
+    assert_eq!(
+        *gotify_seen.lock().unwrap(),
+        vec!["authorization: Bearer SECRETTOKEN".to_string()]
+    );
+    assert!(
+        other_seen.lock().unwrap().is_empty(),
+        "{:?}",
+        other_seen.lock().unwrap()
+    );
 }
