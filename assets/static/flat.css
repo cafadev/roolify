@@ -180,7 +180,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
    a row takes the row's height. A last row of one tile is balanced with the
    row above it: 4 + 1 becomes 3 + 2, 2 + 1 becomes a row of 3, and an odd
    run of wide tiles ends in a row of three. */
-.page, .drawer-body { container-type: inline-size; }
+/* A size container has no width of its own: the page takes the full row,
+   or it would shrink to nothing in the phone's column layout. */
+.page, .drawer-body { container-type: inline-size; width: 100%; }
 .grid { --gap: 12px; display: flex; flex-wrap: wrap; gap: var(--gap); }
 .grid > * { flex: 1 1 100%; min-width: 0; }
 .grid > .mtile { flex-basis: calc((100% - 3 * var(--gap)) / 4); }
