@@ -376,7 +376,13 @@ async fn users_from_before_roles_become_admins() {
     let boot = boot_test::<App>().await.unwrap();
     let db = &boot.app_context.db;
     // Back to the schema before roles, with one user, then forward again.
-    migration::Migrator::down(db, Some(1)).await.unwrap();
+    let all = migration::Migrator::migrations();
+    let roles = all
+        .iter()
+        .position(|m| m.name() == "m20261210_000003_members_roles")
+        .unwrap();
+    let back = u32::try_from(all.len() - roles).unwrap();
+    migration::Migrator::down(db, Some(back)).await.unwrap();
     db.execute_unprepared(
         "INSERT INTO users (pid, email, password, api_key, name, created_at, updated_at) \
          VALUES (X'11111111111111111111111111111111', 'old@example.com', 'x', 'lo-old', \
