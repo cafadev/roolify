@@ -1,0 +1,152 @@
+//! Machines the panel deploys to over SSH. The panel host is not a row: an
+//! App with no server runs there, as it always did.
+
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ActiveValue::Unchanged, ColumnTrait, ConnectionTrait,
+    DbErr, EntityTrait, QueryFilter, QueryOrder,
+};
+
+pub use super::_entities::servers::{ActiveModel, Column, Entity, Model};
+use super::{_entities::app_groups, FieldError};
+use crate::secrets::SecretKey;
+
+impl sea_orm::ActiveModelBehavior for ActiveModel {}
+
+/// What an Admin types to add a server.
+#[derive(Debug, Clone)]
+pub struct NewServer {
+    pub name: String,
+    pub host: String,
+    pub port: i32,
+    pub user: String,
+}
+
+/// A host name or address `ssh` takes as one argument and never as an
+/// option: letters, digits, dots, dashes, colons (IPv6), not starting with
+/// a dash.
+fn host_ok(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 253
+        && !h.starts_with('-')
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+}
+
+/// A POSIX user name: lowercase letter or `_` first, then letters, digits,
+/// `_` or `-`.
+fn user_ok(u: &str) -> bool {
+    let mut chars = u.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+        && u.len() <= 32
+}
+
+impl NewServer {
+    /// # Errors
+    /// The field that is wrong, with a message safe to show.
+    pub fn validate(&self) -> Result<(), FieldError> {
+        let n = self.name.trim();
+        if n.is_empty() || n.len() > 64 {
+            return Err(FieldError("Name must be 1 to 64 characters."));
+        }
+        if !host_ok(&self.host) {
+            return Err(FieldError(
+                "Host must be a host name or IP address (letters, digits, dots, dashes).",
+            ));
+        }
+        if !(1..=65535).contains(&self.port) {
+            return Err(FieldError("Port must be between 1 and 65535."));
+        }
+        if !user_ok(&self.user) {
+            return Err(FieldError(
+                "User must be a Unix user name, such as root or deploy.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Save a server with its new key pair, the private half sealed.
+///
+/// # Errors
+/// Database failure, such as a name already taken.
+pub async fn create<C: ConnectionTrait>(
+    db: &C,
+    key: &SecretKey,
+    s: &NewServer,
+    private: &str,
+    public: &str,
+) -> Result<Model, DbErr> {
+    ActiveModel {
+        name: Set(s.name.trim().to_string()),
+        host: Set(s.host.clone()),
+        port: Set(s.port),
+        user: Set(s.user.clone()),
+        ssh_key: Set(key.seal(private)),
+        ssh_key_pub: Set(public.trim().to_string()),
+        status: Set("unknown".into()),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+}
+
+/// Every server, by name.
+///
+/// # Errors
+/// Database failure.
+pub async fn all<C: ConnectionTrait>(db: &C) -> Result<Vec<Model>, DbErr> {
+    Entity::find().order_by_asc(Column::Name).all(db).await
+}
+
+/// What uses the server, by name: a server listed here cannot be deleted.
+/// One place to add any other use.
+///
+/// # Errors
+/// Database failure.
+pub async fn users_of<C: ConnectionTrait>(db: &C, id: i64) -> Result<Vec<String>, DbErr> {
+    Ok(app_groups::Entity::find()
+        .filter(app_groups::Column::ServerId.eq(id))
+        .order_by_asc(app_groups::Column::Name)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|g| g.name)
+        .collect())
+}
+
+/// Record the outcome of a check: `ok`, or `error` with why.
+///
+/// # Errors
+/// Database failure.
+pub async fn record_check<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    outcome: Result<(), String>,
+) -> Result<(), DbErr> {
+    let (status, error) = match outcome {
+        Ok(()) => ("ok", None),
+        Err(e) => ("error", Some(e)),
+    };
+    ActiveModel {
+        id: Unchanged(id),
+        status: Set(status.into()),
+        last_error: Set(error),
+        checked_at: Set(Some(chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .update(db)
+    .await?;
+    Ok(())
+}
+
+impl Model {
+    /// The server's IPv4 address when its host is one: its sslip.io hosts
+    /// use it.
+    #[must_use]
+    pub fn ipv4(&self) -> Option<std::net::Ipv4Addr> {
+        self.host.parse().ok()
+    }
+}

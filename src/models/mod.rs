@@ -15,6 +15,7 @@ pub mod environments;
 pub mod groups;
 pub mod invites;
 pub mod panel_secrets;
+pub mod servers;
 pub mod terminal_sessions;
 pub mod users;
 

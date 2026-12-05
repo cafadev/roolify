@@ -52,6 +52,12 @@ pub struct Deps {
     pub hub: LogHub,
     pub settings: Settings,
     pub notifier: Arc<dyn crate::notify::Notifier>,
+    pub connector: Arc<dyn crate::servers::Connector>,
+    /// Reaches container ports for health checks.
+    pub dialer: Arc<dyn crate::servers::Dialer>,
+    /// The server `engine`, `proxy`, `builder` and `dialer` work on;
+    /// `None` is the panel host.
+    pub server: Option<crate::models::servers::Model>,
 }
 
 impl Deps {
@@ -74,6 +80,66 @@ impl Deps {
             hub: get(ctx, "log hub")?,
             settings: get(ctx, "settings")?,
             notifier: get(ctx, "notifier")?,
+            connector: get(ctx, "server connector")?,
+            dialer: Arc::new(crate::servers::TcpDialer),
+            server: None,
+        })
+    }
+
+    /// The server a component runs on: its App's, or `None` for the panel
+    /// host (also for a component with no App).
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn server_of<C: ConnectionTrait>(
+        db: &C,
+        app: &apps::Model,
+    ) -> Result<Option<crate::models::servers::Model>> {
+        let Some(g) = app.group_id else {
+            return Ok(None);
+        };
+        let Some(id) = app_groups::Entity::find_by_id(g)
+            .one(db)
+            .await?
+            .and_then(|g| g.server_id)
+        else {
+            return Ok(None);
+        };
+        Ok(crate::models::servers::Entity::find_by_id(id)
+            .one(db)
+            .await?)
+    }
+
+    /// These deps aimed at the server `app` runs on: its Docker, its
+    /// Caddy, its builds and its container ports. Call it on the panel's
+    /// deps, at the start of anything that touches the App's containers.
+    ///
+    /// # Errors
+    /// Database failure, the server cannot be reached, or these deps are
+    /// already aimed at another server.
+    pub async fn for_app(&self, app: &apps::Model) -> Result<Self> {
+        let server = Self::server_of(&self.db, app).await?;
+        if server.as_ref().map(|s| s.id) == self.server.as_ref().map(|s| s.id) {
+            return Ok(self.clone());
+        }
+        if self.server.is_some() {
+            return Err(Error::string(
+                "deps already aimed at another server: start from the panel's",
+            ));
+        }
+        let Some(server) = server else {
+            return Ok(self.clone());
+        };
+        let r = crate::servers::remote(self, &server)
+            .await
+            .map_err(|e| Error::string(&format!("could not reach server {}: {e}", server.name)))?;
+        Ok(Self {
+            engine: r.engine,
+            proxy: r.proxy,
+            builder: r.builder,
+            dialer: r.dialer,
+            server: Some(server),
+            ..self.clone()
         })
     }
 }

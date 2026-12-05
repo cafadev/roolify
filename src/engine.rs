@@ -133,6 +133,8 @@ pub trait Engine: Send + Sync {
     async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty>;
     /// Resize the TTY of a process from `exec_tty`.
     async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()>;
+    /// The Docker version, which also proves Docker answers.
+    async fn version(&self) -> Result<String>;
 }
 
 pub struct DockerEngine(Docker);
@@ -144,6 +146,20 @@ impl DockerEngine {
         Docker::connect_with_local_defaults()
             .map(Self)
             .map_err(Error::wrap)
+    }
+
+    /// Docker on a Unix socket, such as one forwarded from another server.
+    ///
+    /// # Errors
+    /// When the path is not a usable socket address.
+    pub fn at(socket: &std::path::Path) -> Result<Self> {
+        Docker::connect_with_unix(
+            &socket.display().to_string(),
+            120,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .map(Self)
+        .map_err(Error::wrap)
     }
 }
 
@@ -481,6 +497,11 @@ impl Engine for DockerEngine {
             .await
             .map(|_| ())
             .map_err(message)
+    }
+
+    async fn version(&self) -> Result<String> {
+        let v = self.0.version().await.map_err(message)?;
+        Ok(v.version.unwrap_or_default())
     }
 
     async fn running_apps(&self) -> Result<Vec<(String, String)>> {

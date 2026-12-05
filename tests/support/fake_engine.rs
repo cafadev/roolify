@@ -375,4 +375,11 @@ impl Engine for FakeEngine {
         self.record(format!("resize_tty {id} {cols}x{rows}"));
         Ok(())
     }
+    async fn version(&self) -> Result<String> {
+        self.record("version".into());
+        match self.0.lock().unwrap().fail_inspect.clone() {
+            Some(m) => Err(Error::string(&m)),
+            None => Ok("29.0.0".into()),
+        }
+    }
 }
