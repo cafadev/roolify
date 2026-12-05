@@ -182,6 +182,184 @@ pub fn from_service(svc: &Mapping) -> Result<Advanced, String> {
     Ok(a)
 }
 
+/// Service keys a Compose file may use as typed besides the ones
+/// [`from_service`] reads: none reaches the server.
+const PLAIN_COMPOSE_KEYS: [&str; 13] = [
+    "restart",
+    "labels",
+    "expose",
+    "networks",
+    "stdin_open",
+    "tty",
+    "platform",
+    "pull_policy",
+    "stop_grace_period",
+    "profiles",
+    "links",
+    "env_file",
+    "build",
+];
+
+/// Keys whose values may hold `${VAR}`: they cannot reach the server
+/// whatever the variable holds.
+const INTERPOLATED_KEYS: [&str; 6] = [
+    "image",
+    "environment",
+    "command",
+    "entrypoint",
+    "healthcheck",
+    "labels",
+];
+
+/// A path inside the app's own folder: relative, without `..` or `~`.
+fn own_path(p: &str) -> bool {
+    !p.starts_with('/') && !p.starts_with('~') && !p.split(['/', '\\']).any(|c| c == "..")
+}
+
+fn has_var(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.contains('$'),
+        Value::Sequence(items) => items.iter().any(has_var),
+        Value::Mapping(m) => m.iter().any(|(k, v)| has_var(k) || has_var(v)),
+        Value::Tagged(t) => has_var(&t.value),
+        _ => false,
+    }
+}
+
+/// Every bind source must be an allowed host file or a path in the app's
+/// folder; named volumes pass.
+fn own_binds(v: &Value) -> Result<(), String> {
+    for entry in v.as_sequence().into_iter().flatten() {
+        let source = match entry {
+            Value::Mapping(m) => {
+                let get = |k: &str| m.get(Value::String(k.into())).and_then(text);
+                if get("type").is_some_and(|t| t != "bind" && t != "volume") {
+                    return Err(format!("Mounts {}.", get("type").unwrap_or_default()));
+                }
+                get("source").unwrap_or_default()
+            }
+            other => {
+                let s = text(other).unwrap_or_default();
+                if s.contains(':') {
+                    s.split(':').next().unwrap_or_default().to_string()
+                } else {
+                    continue;
+                }
+            }
+        };
+        let named = !source.is_empty()
+            && !source.contains('/')
+            && !source.starts_with('.')
+            && !source.starts_with('~');
+        let path = source.trim_end_matches('/');
+        if !(named || HOST_FILES.contains(&path) || (!source.is_empty() && own_path(&source))) {
+            return Err(format!("Needs {source} from the server."));
+        }
+    }
+    Ok(())
+}
+
+fn screen_service(svc: &Mapping) -> Result<(), String> {
+    let a = from_service(svc)?;
+    for (k, v) in svc {
+        let key = k.as_str().unwrap_or_default();
+        if key == "privileged" && v.as_bool() != Some(false) {
+            return Err("Runs privileged.".into());
+        }
+        if has_var(v) && !INTERPOLATED_KEYS.contains(&key) {
+            return Err(format!(
+                "{key} takes a ${{variable}}; write the value itself."
+            ));
+        }
+    }
+    if let Some(key) = a
+        .ignored
+        .iter()
+        .find(|k| !PLAIN_COMPOSE_KEYS.contains(&k.as_str()))
+    {
+        return Err(format!("Uses {key}, which only an admin may run."));
+    }
+    let get = |k: &str| svc.get(Value::String(k.into()));
+    if let Some(v) = get("volumes") {
+        own_binds(v)?;
+    }
+    if let Some(f) = get("env_file") {
+        if let Some(bad) = strings(f).into_iter().find(|p| !own_path(p)) {
+            return Err(format!("Reads {bad} from the server."));
+        }
+    }
+    match get("build") {
+        None => {}
+        Some(Value::Mapping(b)) => {
+            for (k, v) in b {
+                let k = k.as_str().unwrap_or_default();
+                if !["context", "dockerfile", "args", "target"].contains(&k) {
+                    return Err(format!("Builds with {k}, which only an admin may run."));
+                }
+                if k == "context" && !text(v).is_some_and(|p| own_path(&p)) {
+                    return Err("Builds from outside the app's folder.".into());
+                }
+            }
+        }
+        Some(v) if !text(v).is_some_and(|p| own_path(&p)) => {
+            return Err("Builds from outside the app's folder.".into());
+        }
+        Some(_) => {}
+    }
+    Ok(())
+}
+
+/// Screen a Compose file a non-admin wants run as written: every service
+/// passes [`from_service`], may only add keys that stay inside its
+/// containers, binds only the app's own folder, and top-level volumes and
+/// networks are plain named ones. Admins skip this: they are root anyway.
+///
+/// # Errors
+/// The first service or key that could reach the server, and why.
+pub fn screen_compose(yaml: &str) -> Result<(), String> {
+    let mut doc: Value =
+        serde_yaml_ng::from_str(yaml).map_err(|e| format!("Not valid YAML: {e}"))?;
+    // Compose applies `<<:` merges, so judge what Compose will see.
+    doc.apply_merge()
+        .map_err(|e| format!("Not valid YAML: {e}"))?;
+    let Value::Mapping(top) = doc else {
+        return Err("The file needs a services: section.".into());
+    };
+    for (k, v) in &top {
+        let key = k.as_str().unwrap_or_default();
+        match key {
+            "services" => {
+                for (name, svc) in v.as_mapping().into_iter().flatten() {
+                    let name = name.as_str().unwrap_or_default();
+                    let Value::Mapping(svc) = svc else {
+                        return Err(format!("{name}: not a service."));
+                    };
+                    screen_service(svc).map_err(|e| format!("{name}: {e}"))?;
+                }
+            }
+            "volumes" | "networks" => {
+                for (name, def) in v.as_mapping().into_iter().flatten() {
+                    let name = name.as_str().unwrap_or_default();
+                    let plain = match def {
+                        Value::Null => true,
+                        Value::Mapping(m) => m.keys().all(|k| k.as_str() == Some("labels")),
+                        _ => false,
+                    };
+                    if !plain {
+                        return Err(format!(
+                            "{name}: only an admin may set a driver, a name or external."
+                        ));
+                    }
+                }
+            }
+            "name" | "version" => {}
+            k if k.starts_with("x-") => {}
+            other => return Err(format!("{other}: only an admin may use it.")),
+        }
+    }
+    Ok(())
+}
+
 /// Bytes in `256m`, `1gb`, `1G` or `512000`.
 #[must_use]
 pub fn sizes(s: &str) -> Option<i64> {

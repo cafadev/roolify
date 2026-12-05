@@ -7,11 +7,12 @@ use loco_rs::prelude::*;
 use crate::views::Views;
 use serde::Deserialize;
 
+use super::session::Member;
 use crate::{
     models::{
         _entities::projects as project_rows,
         apps::{self, AppForm, FormErrors, Role},
-        env_vars, projects,
+        env_vars, projects, users,
     },
     proxy::sslip_host,
     secrets::SecretKey,
@@ -243,12 +244,17 @@ async fn new_in_project(
 async fn create(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
     let settings = settings(&ctx)?;
     match form
-        .validate(&ctx.db, settings.panel_domain.as_deref())
+        .validate(
+            &ctx.db,
+            settings.panel_domain.as_deref(),
+            me.role() < users::Role::Admin,
+        )
         .await
     {
         Ok(row) => {
@@ -559,13 +565,15 @@ async fn update(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Member(me): Member,
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
     let settings = settings(&ctx)?;
+    let screen = me.role() < users::Role::Admin;
     match form
-        .validate_edit(&ctx.db, settings.panel_domain.as_deref(), &app)
+        .validate_edit(&ctx.db, settings.panel_domain.as_deref(), &app, screen)
         .await
     {
         Ok(row) => {
@@ -803,9 +811,15 @@ async fn env_upsert(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    member: Member,
     Form(form): Form<EnvForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if app.admin_only() {
+        if let Err(r) = member.require(users::Role::Admin) {
+            return Ok(r);
+        }
+    }
     let key = form.key.trim();
     if let Err(e) = env_vars::validate_key(key) {
         return env_list(
@@ -832,8 +846,14 @@ async fn env_delete(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path((slug, key)): Path<(String, String)>,
+    member: Member,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if app.admin_only() {
+        if let Err(r) = member.require(users::Role::Admin) {
+            return Ok(r);
+        }
+    }
     env_vars::remove(&ctx.db, app.id, &key).await?;
     env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }

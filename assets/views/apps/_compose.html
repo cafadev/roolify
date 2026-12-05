@@ -1,4 +1,4 @@
 <label class="field"><span>Compose file</span>
   <textarea class="input mono" name="compose" rows="12" spellcheck="false"{% if compose_error %} aria-invalid="true"{% endif %}>{{ compose_text }}</textarea>
-  {% if compose_error %}<span class="err">{{ compose_error }}</span>{% else %}<span class="help">Every service joins Roolify's network as name-service. Named volumes survive redeploys.</span>{% endif %}
+  {% if compose_error %}<span class="err">{{ compose_error }}</span>{% else %}<span class="help">Every service joins Roolify's network as name-service. Named volumes survive redeploys. A Developer's file may not run privileged, use the host's network, devices or Docker socket, or mount paths outside the app's folder; an Admin's file runs as written.</span>{% endif %}
 </label>

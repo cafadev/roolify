@@ -58,6 +58,19 @@ async fn a_viewer_reads_every_page_but_every_change_is_refused() {
         let refused = new_project(&server, &t, "shop").await;
         assert_eq!(refused.status_code(), 403);
         assert!(refused.text().contains("Your role cannot do this"));
+        // htmx swaps the reason over the page instead of doing nothing.
+        let hx = server
+            .post("/projects")
+            .add_header("HX-Request", "true")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "x"),
+                ("slug", "x"),
+            ])
+            .await;
+        assert_eq!(hx.status_code(), 403);
+        assert_eq!(hx.header("hx-retarget"), "main");
+        assert!(hx.text().contains("<main"));
         assert_eq!(server.get("/settings").await.status_code(), 403);
         // A terminal is a shell on the server, even as a GET.
         assert_eq!(server.get("/apps/x/terminal/ws").await.status_code(), 403);
@@ -202,7 +215,7 @@ async fn an_invite_link_sets_a_password_once() {
         let t = as_member(&mut server, &ctx, &admin).await;
         let link = invite(&server, &t, "New@Example.com", "developer").await;
         for (email, role, says) in [
-            ("admin@example.com", "viewer", "already a member"),
+            ("Admin@Example.com", "viewer", "already a member"),
             ("not-an-email", "viewer", "valid email"),
             (
                 "x@example.com",
@@ -272,8 +285,31 @@ async fn an_invite_link_sets_a_password_once() {
 #[serial]
 async fn an_expired_invite_is_no_longer_valid() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        // No panel address: the link follows the scheme the proxy saw.
+        let mut s = ctx
+            .shared_store
+            .get::<roolify::settings::Settings>()
+            .unwrap();
+        s.public_ip = None;
+        s.panel_domain = None;
+        ctx.shared_store.insert(s);
         let admin = member(&ctx, "admin@example.com", Role::Admin).await;
         let t = as_member(&mut server, &ctx, &admin).await;
+        let res = server
+            .post("/settings/members/invites")
+            .add_header("Host", "panel.example.com")
+            .add_header("X-Forwarded-Proto", "https")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("email", "late@example.com"),
+                ("role", "viewer"),
+            ])
+            .await;
+        assert!(
+            res.text().contains("https://panel.example.com/invite/inv_"),
+            "{}",
+            res.text()
+        );
         let link = invite(&server, &t, "late@example.com", "viewer").await;
         let mut row: invites::ActiveModel = invites::Entity::find()
             .one(&ctx.db)
@@ -289,6 +325,11 @@ async fn an_expired_invite_is_no_longer_valid() {
         assert!(res.text().contains("This invite is no longer valid"));
         let page = server.get("/settings/members").await.text();
         assert!(!page.contains("late@example.com"), "expired is not pending");
+        assert!(invites::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
     })
     .await;
 }
@@ -414,6 +455,105 @@ async fn the_last_admin_cannot_be_removed() {
             .form(&[("authenticity_token", t.as_str())])
             .await
             .assert_status_see_other();
+    })
+    .await;
+}
+
+async fn save_compose(
+    server: &TestServer,
+    t: &str,
+    slug: &str,
+    file: &str,
+) -> axum_test::TestResponse {
+    server
+        .post("/apps")
+        .form(&[
+            ("authenticity_token", t),
+            ("slug", slug),
+            ("source", "compose"),
+            ("compose", file),
+            ("port", "80"),
+        ])
+        .await
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_cannot_save_a_compose_file_that_reaches_the_host() {
+    use roolify::models::_entities::apps;
+    use sea_orm::PaginatorTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let privileged = "services:\n  x:\n    image: alpine\n    privileged: true\n";
+        let root = "services:\n  x:\n    image: alpine\n    volumes: [\"/:/host\"]\n";
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let t = as_member(&mut server, &ctx, &dev).await;
+        for file in [privileged, root] {
+            let res = save_compose(&server, &t, "stack", file).await;
+            assert_eq!(res.status_code(), 422, "{file}");
+            assert!(res.text().contains("x: "), "names the service");
+        }
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        save_compose(&server, &t, "plain", "services:\n  x:\n    image: alpine\n")
+            .await
+            .assert_status_see_other();
+
+        // An Admin may run a file as written, and a Developer cannot then
+        // change it without passing the screen.
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        save_compose(&server, &t, "stack", root)
+            .await
+            .assert_status_see_other();
+        let t = as_member(&mut server, &ctx, &dev).await;
+        let edit = server
+            .post("/apps/stack/settings")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("source", "compose"),
+                ("compose", privileged),
+                ("port", "80"),
+            ])
+            .await;
+        assert_eq!(edit.status_code(), 422);
+        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(app.compose.as_deref(), Some(root));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn only_an_admin_changes_the_variables_of_an_admins_compose_file() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        // ${DATA} reaches a bind mount: a Developer setting DATA=/ is root.
+        let file = "services:\n  x:\n    image: alpine\n    volumes: [\"${DATA}:/data\"]\n";
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        save_compose(&server, &t, "stack", file)
+            .await
+            .assert_status_see_other();
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let t = as_member(&mut server, &ctx, &dev).await;
+        let res = server
+            .post("/apps/stack/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "DATA"),
+                ("value", "/"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 403);
+        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(roolify::models::env_vars::for_app(&ctx.db, app.id)
+            .await
+            .unwrap()
+            .is_empty());
     })
     .await;
 }

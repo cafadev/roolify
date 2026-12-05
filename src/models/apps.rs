@@ -119,6 +119,17 @@ async fn in_a_group<C: ConnectionTrait>(
 }
 
 impl Model {
+    /// A Compose file an admin saved as written: its variables can reach
+    /// the file through `${VAR}`, so only an admin may change them.
+    #[must_use]
+    pub fn admin_only(&self) -> bool {
+        self.kind == "compose"
+            && self
+                .compose
+                .as_deref()
+                .is_some_and(|c| crate::advanced::screen_compose(c).is_err())
+    }
+
     #[must_use]
     pub fn role(&self) -> Role {
         Role::parse(&self.role).unwrap_or(Role::Public)
@@ -347,6 +358,7 @@ impl AppForm {
         db: &DatabaseConnection,
         panel_domain: Option<&str>,
         editing: Option<i64>,
+        screen: bool,
         errors: &mut FormErrors,
     ) -> Result<ActiveModel, DbErr> {
         use sea_orm::ActiveValue::Set;
@@ -360,6 +372,11 @@ impl AppForm {
                     Vec::new()
                 }
             };
+            if screen && !services.is_empty() {
+                if let Err(e) = crate::advanced::screen_compose(&self.compose) {
+                    errors.insert("compose", e);
+                }
+            }
             let service = opt(&self.compose_service);
             if let Some(s) = &service {
                 if !services.is_empty() && !services.contains(s) {
@@ -447,6 +464,8 @@ impl AppForm {
 
     /// Check every field for a new app, including uniqueness against other
     /// apps and the panel's own domain, and return the row to insert.
+    /// `screen` runs a Compose file through [`crate::advanced::screen_compose`];
+    /// only an admin's file skips it.
     ///
     /// # Errors
     /// `Err(Ok(errors))` for invalid input, `Err(Err(db))` for database failure.
@@ -454,6 +473,7 @@ impl AppForm {
         &self,
         db: &DatabaseConnection,
         panel_domain: Option<&str>,
+        screen: bool,
     ) -> Checked<ActiveModel> {
         use sea_orm::ActiveValue::Set;
         let mut errors = FormErrors::new();
@@ -484,7 +504,7 @@ impl AppForm {
             }
         }
         let mut row = self
-            .check_runtime(db, panel_domain, None, &mut errors)
+            .check_runtime(db, panel_domain, None, screen, &mut errors)
             .await
             .map_err(Err)?;
         self.check_component(
@@ -558,6 +578,8 @@ impl AppForm {
     }
 
     /// Check an edit of `app`: its source stays, the rest may change.
+    /// `screen` as in [`Self::validate`]; a Compose file left as it was
+    /// stays as its author saved it.
     ///
     /// # Errors
     /// `Err(Ok(errors))` for invalid input, `Err(Err(db))` for database failure.
@@ -566,12 +588,20 @@ impl AppForm {
         db: &DatabaseConnection,
         panel_domain: Option<&str>,
         app: &Model,
+        screen: bool,
     ) -> Checked<ActiveModel> {
         let mut form = self.clone();
         form.source = app.form().source;
+        let unchanged = app.compose.as_deref() == Some(&*form.compose.replace("\r\n", "\n"));
         let mut errors = FormErrors::new();
         let mut row = form
-            .check_runtime(db, panel_domain, Some(app.id), &mut errors)
+            .check_runtime(
+                db,
+                panel_domain,
+                Some(app.id),
+                screen && !unchanged,
+                &mut errors,
+            )
             .await
             .map_err(Err)?;
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)

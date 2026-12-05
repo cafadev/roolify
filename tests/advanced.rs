@@ -173,3 +173,36 @@ fn interpolation_follows_compose() {
     assert_eq!(interpolate("${B:?missing}", &v), "${B:?missing}");
     assert_eq!(interpolate("cost $5", &v), "cost $5");
 }
+
+/// What a non-admin's Compose file may not do, each with the reason shown.
+#[test]
+fn a_compose_file_is_screened_service_by_service() {
+    let refused = [
+        ("services:\n  x:\n    image: a\n    privileged: true\n", "x: Runs privileged."),
+        ("services:\n  x:\n    image: a\n    volumes: ['/:/host']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes: ['/home/me:/h']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes: ['../../:/data']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes: ['${ROOT}:/data']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    volumes:\n      - type: bind\n        source: /\n        target: /h\n", "x: "),
+        ("services:\n  x:\n    image: a\n    pid: '${P}'\n", "x: "),
+        ("services:\n  x:\n    image: a\n    pid: container:other\n", "x: "),
+        ("services:\n  x:\n    image: a\n    userns_mode: host\n", "x: "),
+        ("services:\n  x:\n    image: a\n    env_file: /etc/roolify/roolify.env\n", "x: "),
+        ("services:\n  x:\n    image: a\n    security_opt: ['label:disable']\n", "x: "),
+        ("services:\n  x:\n    image: a\n    network_mode: host\n", "x: Uses the host network."),
+        ("services:\n  x:\n    image: a\n    volumes: ['/var/run/docker.sock:/s']\n", "x: "),
+        ("x-bad: &bad\n  privileged: true\nservices:\n  x:\n    image: a\n    <<: *bad\n", "x: Runs privileged."),
+        ("services:\n  x:\n    image: a\nvolumes:\n  d:\n    driver_opts: {type: none, o: bind, device: /}\n", "d"),
+        ("services:\n  x:\n    image: a\nvolumes:\n  d:\n    external: true\n", "d"),
+        ("include: [/etc/x.yml]\nservices:\n  x:\n    image: a\n", "include"),
+    ];
+    for (file, says) in refused {
+        let err = advanced::screen_compose(file).expect_err(file);
+        assert!(err.contains(says), "{file}: {err}");
+    }
+    let fine = "services:\n  web:\n    image: nginx:${TAG:-1}\n    environment:\n      A: ${A}\n    \
+                volumes: ['./conf:/etc/nginx/conf.d:ro', 'data:/data', '/etc/localtime:/etc/localtime:ro']\n    \
+                ports: ['8080:80']\n    restart: unless-stopped\n    depends_on: [db]\n  \
+                db:\n    image: postgres:16\nvolumes:\n  data: {}\n";
+    advanced::screen_compose(fine).expect("a plain stack passes");
+}
