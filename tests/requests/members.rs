@@ -801,7 +801,11 @@ const CHANGES: [&str; 6] = [
     ">Save</button>",
     "hx-post=\"/apps/blog/env\"",
 ];
-const ADMIN_TABS: [&str; 2] = ["href=\"/settings\"", "href=\"/settings/members\""];
+const ADMIN_TABS: [&str; 3] = [
+    "href=\"/settings\"",
+    "href=\"/settings/members\"",
+    "href=\"/settings/sign-in\"",
+];
 
 async fn pages(server: &axum_test::TestServer) -> String {
     let mut html = String::new();
