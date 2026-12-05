@@ -16,6 +16,17 @@ impl ActiveModelBehavior for ActiveModel {
             Ok(self)
         }
     }
+
+    /// Every project starts with one environment.
+    async fn after_save<C>(model: Model, db: &C, insert: bool) -> std::result::Result<Model, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        if insert {
+            super::environments::default_for(db, model.id).await?;
+        }
+        Ok(model)
+    }
 }
 
 use super::apps::{validate_slug, FormErrors};

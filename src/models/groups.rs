@@ -9,6 +9,27 @@ use sea_orm::{
 pub use super::_entities::app_groups::{ActiveModel, Column, Entity, Model};
 use super::_entities::{apps, group_deployments, group_env_vars};
 
+#[async_trait::async_trait]
+impl sea_orm::ActiveModelBehavior for ActiveModel {
+    /// A new App lands in its project's first environment unless told
+    /// otherwise. Every insert site goes through here.
+    async fn before_save<C>(mut self, db: &C, insert: bool) -> Result<Self, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        use sea_orm::ActiveValue::NotSet;
+        if insert && matches!(self.environment_id, NotSet | Set(None)) {
+            let project_id = match &self.project_id {
+                Set(p) => *p,
+                _ => super::projects::DEFAULT_ID,
+            };
+            let env = super::environments::default_for(db, project_id).await?;
+            self.environment_id = Set(Some(env.id));
+        }
+        Ok(self)
+    }
+}
+
 /// The private network of an App: its components reach each other there
 /// by their short names.
 #[must_use]
@@ -118,5 +139,30 @@ pub async fn env_remove(db: &DatabaseConnection, group_id: i64, key: &str) -> Re
         .filter(group_env_vars::Column::Key.eq(key))
         .exec(db)
         .await?;
+    Ok(())
+}
+
+/// Put the App of `component` in its project's environment `name`. An
+/// empty or unknown name leaves it in the project's first one.
+///
+/// # Errors
+/// Database failure.
+pub async fn place(
+    db: &DatabaseConnection,
+    component: &apps::Model,
+    name: &str,
+) -> Result<(), DbErr> {
+    let (Some(group_id), false) = (component.group_id, name.is_empty()) else {
+        return Ok(());
+    };
+    if let Some(env) = super::environments::find(db, component.project_id, name).await? {
+        ActiveModel {
+            id: sea_orm::ActiveValue::Unchanged(group_id),
+            environment_id: Set(Some(env.id)),
+            ..Default::default()
+        }
+        .update(db)
+        .await?;
+    }
     Ok(())
 }

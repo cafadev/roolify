@@ -15,6 +15,8 @@ pub mod component_files;
 pub mod deployment_logs;
 pub mod deployments;
 pub mod env_vars;
+pub mod environment_env_vars;
+pub mod environments;
 pub mod group_deployments;
 pub mod group_env_vars;
 pub mod metrics;

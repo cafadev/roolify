@@ -23,7 +23,10 @@ use crate::{
     localhttp::{self, Target},
     loghub::{LogEvent, LogHub},
     models::{
-        _entities::{apps, deployments, env_vars, group_deployments, group_env_vars},
+        _entities::{
+            app_groups, apps, deployments, env_vars, environment_env_vars, group_deployments,
+            group_env_vars,
+        },
         apps::Role,
         deployment_logs,
         deployments::{Status, Step},
@@ -1240,9 +1243,9 @@ async fn compose_steps(
     switch(deps, app, id).await
 }
 
-/// A component's environment: its App's vars, then its own on top. As
-/// Compose resolves from `.env`, every reference reads the App's
-/// variables, so a component's `X=${X}` takes the App's X.
+/// A component's environment: its environment's vars, its App's on top,
+/// then its own. As Compose resolves from `.env`, every reference reads
+/// the shared variables, so a component's `X=${X}` takes the App's X.
 async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
     let (group, own) = sealed_vars(deps, app).await?;
     let resolved: BTreeMap<String, String> = group
@@ -1256,14 +1259,15 @@ async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
     Ok(out.into_iter().collect())
 }
 
-/// The App's variables, then the component's own on top, as stored.
+/// The shared variables, then the component's own on top, as stored.
 async fn raw_env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
     let (mut vars, own) = sealed_vars(deps, app).await?;
     vars.extend(own);
     Ok(vars.into_iter().collect())
 }
 
-/// The App's variables and the component's own, opened.
+/// The shared variables (environment, then App) and the component's
+/// own, opened.
 async fn sealed_vars(
     deps: &Deps,
     app: &apps::Model,
@@ -1275,6 +1279,18 @@ async fn sealed_vars(
     };
     let mut group = BTreeMap::new();
     if let Some(g) = app.group_id {
+        // The environment's variables first; the App's own win.
+        let env_id = app_groups::Entity::find_by_id(g)
+            .one(&deps.db)
+            .await?
+            .and_then(|g| g.environment_id);
+        for v in environment_env_vars::Entity::find()
+            .filter(environment_env_vars::Column::EnvironmentId.eq(env_id))
+            .all(&deps.db)
+            .await?
+        {
+            group.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
+        }
         for v in group_env_vars::Entity::find()
             .filter(group_env_vars::Column::GroupId.eq(g))
             .all(&deps.db)

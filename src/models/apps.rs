@@ -168,6 +168,10 @@ pub struct AppForm {
     /// The App to add this component to; empty makes a new App.
     #[serde(default)]
     pub group: String,
+    /// The environment a new App lands in, by name; empty for the
+    /// project's first.
+    #[serde(default)]
+    pub environment: String,
     /// The short name inside the App.
     #[serde(default)]
     pub name: String,
@@ -231,6 +235,7 @@ impl Model {
             compose_service: self.compose_service.clone().unwrap_or_default(),
             project_id: self.project_id.to_string(),
             group: String::new(),
+            environment: String::new(),
             name: self.name.clone().unwrap_or_default(),
             role: self.role.clone(),
             command: self.command.clone().unwrap_or_default(),
