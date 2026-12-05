@@ -1,0 +1,358 @@
+//! The `roolify` client subcommands, run against the real API served on a
+//! local port.
+
+use std::time::Duration;
+
+use loco_rs::{app::AppContext, testing::prelude::*};
+use roolify::{
+    app::App,
+    client::{self, Client},
+    models::{
+        _entities::{app_groups, apps, deployments},
+        api_tokens, deployment_logs,
+    },
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use serial_test::serial;
+
+/// The app booted and served on a free port, with app "blog" and a token.
+async fn panel() -> (AppContext, String, String) {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    apps::ActiveModel {
+        slug: Set("blog".into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let (_, token) = api_tokens::issue(&ctx.db, "cli").await.unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let router = boot.router.unwrap();
+    tokio::spawn(async move { axum::serve(l, router).await });
+    (ctx, url, token)
+}
+
+fn client(url: &str, token: &str) -> Client {
+    Client {
+        url: url.into(),
+        token: token.into(),
+        poll: Duration::from_millis(50),
+    }
+}
+
+const WAIT: Option<Duration> = Some(Duration::from_secs(30));
+
+/// Stands in for the deploy worker: takes each queued deployment, logs a
+/// line, and ends it: failed for the component slug `fail`, else succeeded.
+fn worker(ctx: &AppContext, fail: &'static str) {
+    let db = ctx.db.clone();
+    tokio::spawn(async move {
+        loop {
+            let queued = deployments::Entity::find()
+                .filter(deployments::Column::Status.eq("queued"))
+                .all(&db)
+                .await
+                .unwrap();
+            for d in queued {
+                let mut a: deployments::ActiveModel = d.clone().into();
+                a.status = Set("running".into());
+                a.update(&db).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                deployment_logs::append(&db, d.id, "pulling img:1")
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let slug = apps::Entity::find_by_id(d.app_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .slug;
+                let mut a: deployments::ActiveModel = d.into();
+                a.status = Set(if slug == fail { "failed" } else { "succeeded" }.into());
+                a.update(&db).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    });
+}
+
+fn text(out: Vec<u8>) -> String {
+    String::from_utf8(out).unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn login_checks_the_token_and_stores_it_in_a_private_file() {
+    let (_ctx, url, token) = panel().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("roolify/config.json");
+    // An older, looser file is tightened before the token lands in it.
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{}").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    let err = client::login(&url, "rlf_nope", &path).await.unwrap_err();
+    assert!(err.contains("revoked"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "{}",
+        "a bad token is not saved"
+    );
+
+    client::login(&format!("{url}/"), &token, &path)
+        .await
+        .unwrap();
+    let saved = client::load(&path).unwrap();
+    assert_eq!(saved.url, url);
+    assert_eq!(saved.token, token);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn apps_and_logs_print_what_the_panel_knows() {
+    let (ctx, url, token) = panel().await;
+    let c = client(&url, &token);
+    assert!(client::connect(&url, &token).await.is_ok());
+
+    let mut out = Vec::new();
+    c.apps(&mut out).await.unwrap();
+    assert!(text(out).contains("blog"));
+
+    let mut out = Vec::new();
+    let id = c.deploy("blog", false, None, &mut out).await.unwrap().0;
+    assert!(text(out).contains(&id.to_string()));
+    deployment_logs::append(&ctx.db, id, "step one")
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    c.logs(id, &mut out).await.unwrap();
+    assert!(text(out).contains("step one"));
+
+    // A failed deployment prints its logs, then exits non-zero.
+    let mut d: deployments::ActiveModel = deployments::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    d.status = Set("failed".into());
+    d.update(&ctx.db).await.unwrap();
+    let mut out = Vec::new();
+    let err = c.logs(id, &mut out).await.unwrap_err();
+    assert!(err.contains("failed"), "{err}");
+    assert!(text(out).contains("step one"));
+
+    // Every failure is an error, so the command exits non-zero.
+    let mut out = Vec::new();
+    let err = c.logs(9999, &mut out).await.unwrap_err();
+    assert!(err.contains("no such deployment"), "{err}");
+    let err = c.deploy("nope", false, None, &mut out).await.unwrap_err();
+    assert!(err.contains("no such app"), "{err}");
+    let err = client(&url, "rlf_nope").apps(&mut out).await.unwrap_err();
+    assert!(err.contains("revoked"), "{err}");
+    let err = client("http://127.0.0.1:1", &token)
+        .apps(&mut out)
+        .await
+        .unwrap_err();
+    assert!(!err.is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_wait_follows_the_deploy_until_it_ends() {
+    let (ctx, url, token) = panel().await;
+    let c = client(&url, &token);
+
+    worker(&ctx, "");
+    let mut out = Vec::new();
+    let (_, failed) = c.deploy("blog", false, WAIT, &mut out).await.unwrap();
+    let out = text(out);
+    assert!(failed.is_empty(), "{out}");
+    assert!(out.contains("pulling img:1"), "{out}");
+    assert!(out.contains("succeeded"), "{out}");
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_wait_reports_a_failed_deploy() {
+    let (ctx, url, token) = panel().await;
+    worker(&ctx, "blog");
+    let mut out = Vec::new();
+    let (id, failed) = client(&url, &token)
+        .deploy("blog", false, WAIT, &mut out)
+        .await
+        .unwrap();
+    assert_eq!(failed, vec![id]);
+    assert!(text(out).contains("failed"));
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_wait_follows_every_component_of_an_app() {
+    let (ctx, url, token) = panel().await;
+    let shop = apps::ActiveModel {
+        slug: Set("shop".into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    apps::ActiveModel {
+        slug: Set("shop-w".into()),
+        name: Set(Some("w".into())),
+        image: Set("img:w".into()),
+        port: Set(0),
+        role: Set("worker".into()),
+        group_id: Set(shop.group_id),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(shop.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.slug = Set("store".into());
+    g.update(&ctx.db).await.unwrap();
+    let c = client(&url, &token);
+
+    // "shop" is a component; --all deploys the App it belongs to.
+    let mut out = Vec::new();
+    c.deploy("shop", false, None, &mut out).await.unwrap();
+    assert!(text(out).starts_with("Deployment "));
+    let mut out = Vec::new();
+    c.deploy("shop", true, None, &mut out).await.unwrap();
+    assert!(text(out).starts_with("App deployment "));
+    // Settle those so the stand-in worker leaves them alone.
+    for d in deployments::Entity::find().all(&ctx.db).await.unwrap() {
+        let mut a: deployments::ActiveModel = d.into();
+        a.status = Set("succeeded".into());
+        a.update(&ctx.db).await.unwrap();
+    }
+
+    worker(&ctx, "shop-w");
+    let mut out = Vec::new();
+    let (_, failed) = c.deploy("store", false, WAIT, &mut out).await.unwrap();
+    let out = text(out);
+    // Only the worker's deployment failed, and its id is the one reported.
+    let w = deployments::Entity::find()
+        .filter(deployments::Column::Status.eq("failed"))
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    assert_eq!(failed, w.iter().map(|d| d.id).collect::<Vec<_>>(), "{out}");
+    assert_eq!(out.matches("succeeded").count(), 1, "{out}");
+    assert_eq!(out.matches("pulling img:1").count(), 2, "{out}");
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_wait_gives_up_after_the_timeout() {
+    let (_ctx, url, token) = panel().await;
+    // No worker: the deploy stays queued.
+    let mut out = Vec::new();
+    let err = client(&url, &token)
+        .deploy("blog", false, Some(Duration::from_millis(300)), &mut out)
+        .await
+        .unwrap_err();
+    assert!(err.contains("still queued"), "{err}");
+}
+
+type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// A server answering every request with `status`, `location` and `body`;
+/// it records each `Authorization` header it receives.
+async fn stub(status: u16, location: &'static str, body: &'static str) -> (String, Seen) {
+    let seen = Seen::default();
+    let log = seen.clone();
+    let router = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+        let log = log.clone();
+        async move {
+            if let Some(v) = headers.get("authorization") {
+                log.lock().unwrap().push(v.to_str().unwrap().to_string());
+            }
+            (
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                [("location", location)],
+                body,
+            )
+        }
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, router).await });
+    (url, seen)
+}
+
+#[tokio::test]
+#[serial]
+async fn a_redirect_is_an_error_and_no_token_goes_to_it() {
+    // What Caddy's :80 answers for a panel that has a domain.
+    let (url, seen) = stub(308, "https://panel.example.com/api/apps", "").await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let err = client::login(&url, "rlf_x", &path).await.unwrap_err();
+    assert!(err.contains("https://panel.example.com"), "{err}");
+    assert!(!path.exists());
+
+    // The CI path (ROOLIFY_URL and ROOLIFY_TOKEN, no login) checks too.
+    let Err(err) = client::connect(&url, "rlf_x").await else {
+        panic!("connected to a redirect");
+    };
+    assert!(err.contains("moved to https://panel.example.com"), "{err}");
+    assert!(seen.lock().unwrap().is_empty(), "the token was sent");
+
+    let mut out = Vec::new();
+    let err = client(&url, "rlf_x").apps(&mut out).await.unwrap_err();
+    assert!(err.contains("moved to https://panel.example.com"), "{err}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_url_that_is_not_a_panel_is_an_error() {
+    // A real panel answers 401 to a call without a token; this answers 200.
+    for body in ["", "<html>It works!</html>", r#"{"apps":[]}"#] {
+        let (url, seen) = stub(200, "", body).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let err = client::login(&url, "rlf_x", &path).await.unwrap_err();
+        assert!(err.contains("Roolify panel"), "{err}");
+        assert!(!path.exists());
+        let Err(err) = client::connect(&url, "rlf_x").await else {
+            panic!("connected to {body:?}");
+        };
+        assert!(err.contains("Roolify panel"), "{err}");
+        assert!(seen.lock().unwrap().is_empty(), "the token was sent");
+    }
+    for body in ["", "<html>It works!</html>"] {
+        let (url, _) = stub(200, "", body).await;
+        let c = client(&url, "rlf_x");
+        let mut out = Vec::new();
+        let err = c.apps(&mut out).await.unwrap_err();
+        assert!(err.contains("Roolify panel"), "{err}");
+        let err = c.logs(1, &mut out).await.unwrap_err();
+        assert!(err.contains("Roolify panel"), "{err}");
+    }
+}

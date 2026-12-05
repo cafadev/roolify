@@ -14,6 +14,8 @@ loco-rs = { version = "1.4", default-features = false }
 
 [dependencies]
 shlex = "1.3"
+# The client subcommands; clap is already in the tree through loco.
+clap = { version = "4", features = ["derive"] }
 loco-rs = { workspace = true , features = ["auth", "cli", "with-db", "cache_inmem", "worker", "db-sqlite", "compression", "generators", "embedded_assets", "auth_session", "storage_aws_s3"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }

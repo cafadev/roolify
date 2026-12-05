@@ -5,6 +5,7 @@ pub mod backup;
 pub mod boot;
 pub mod builder;
 pub mod catalog;
+pub mod client;
 pub mod compose;
 pub mod controllers;
 pub mod convert;
