@@ -163,7 +163,7 @@ fn compose_settings_never_reach_the_env_file() {
 fn the_override_keeps_every_service_off_the_shared_network() {
     // Compose adds each service's bare name as an alias on every network it
     // joins: two apps with a `web` service on `roolify` would answer for
-    // each other. The deploy joins the routed container itself, under
+    // each other. The deploy joins each container itself, under
     // `<slug>-<service>` only; the override leaves networks to the file, so
     // services still reach each other by bare name on the App's own network.
     let compose = "services:\n  web:\n    image: x\n  postgres:\n    image: y\n";

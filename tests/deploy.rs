@@ -939,11 +939,28 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     a.compose = Set(Some(COMPOSE.into()));
     a.compose_service = Set(Some("web".into()));
     a.update(&w.ctx.db).await.unwrap();
-    // The routed service answers through the fake engine's IP.
-    w.engine.add(ContainerSpec {
-        name: "roolify-blog-web-1".into(),
-        ..spec("roolify-blog-web-1")
-    });
+    // The containers Compose made, found by its labels; `cache` runs two.
+    for (name, svc) in [
+        ("roolify-blog-web-1", "web"),
+        ("roolify-blog-cache-1", "cache"),
+        ("roolify-blog-cache-2", "cache"),
+    ] {
+        let mut c = spec(name);
+        c.labels
+            .insert("com.docker.compose.project".into(), "roolify-blog".into());
+        c.labels
+            .insert("com.docker.compose.service".into(), svc.into());
+        w.engine.add(c);
+    }
+    // Another project's container is never touched.
+    let mut other = spec("roolify-shop-web-1");
+    other
+        .labels
+        .insert("com.docker.compose.project".into(), "roolify-shop".into());
+    other
+        .labels
+        .insert("com.docker.compose.service".into(), "web".into());
+    w.engine.add(other);
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
@@ -959,12 +976,22 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     assert!(calls[0].starts_with("up roolify-blog\n"), "{calls:?}");
     assert!(calls[0].contains("nginx:alpine"));
     assert!(!calls[0].contains("aliases"), "{calls:?}");
-    // The routed container joins the shared network under `<slug>-<service>`
-    // only, never its bare service name.
-    let engine = w.engine.calls();
-    assert!(
-        engine.contains(&"connect roolify-blog-web-1 roolify blog-web".to_string()),
-        "{engine:?}"
+    // Every service's containers join the shared network under
+    // `<slug>-<service>` only, never the bare service name.
+    let mut joined: Vec<String> = w
+        .engine
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("connect "))
+        .collect();
+    joined.sort();
+    assert_eq!(
+        joined,
+        [
+            "connect roolify-blog-cache-1 roolify blog-cache",
+            "connect roolify-blog-cache-2 roolify blog-cache",
+            "connect roolify-blog-web-1 roolify blog-web",
+        ]
     );
     let config = w.proxy.configs().last().unwrap().to_string();
     assert!(config.contains(&format!("blog-web:{}", w.port)), "{config}");

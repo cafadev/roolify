@@ -1,6 +1,6 @@
 //! Docker Compose apps. Roolify writes the user's file plus an override
 //! that labels every service, then runs `docker compose up`. The deploy
-//! joins the routed container to Roolify's network itself.
+//! joins each service's containers to Roolify's network itself.
 
 use std::path::Path;
 
@@ -107,8 +107,9 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
 /// Label every service with the app's slug. No service joins Roolify's
 /// network here: Compose adds the bare service name as an alias on every
 /// network a service joins, so a second app's `web` would answer for this
-/// one. The deploy connects the routed container under `<slug>-<service>`
-/// only; services keep the networks their file gives them.
+/// one. The deploy connects each service's containers under
+/// `<slug>-<service>` only; services keep the networks their file gives
+/// them.
 ///
 /// # Errors
 /// When the Compose file is not valid.

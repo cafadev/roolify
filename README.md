@@ -98,11 +98,11 @@ Set these variables to skip the questions or change the source:
 - **Apps with components.** Several containers in one App, on the App's
   own network, each deployed with zero downtime, without a compose file.
   See [Apps and components](#apps-and-components).
-- **Docker Compose.** Deploy your own compose file; the routed service joins
-  the `roolify` network as `<app>-<service>` only, never by its bare service
-  name, so two Apps with a `web` service never answer for each other. The
-  other services stay on the App's own network, where they reach each other
-  by their bare names.
+- **Docker Compose.** Deploy your own compose file; every service joins the
+  `roolify` network as `<app>-<service>` only, never by its bare service
+  name, so two Apps with a `web` service never answer for each other.
+  Inside the App, services reach each other by their bare names on the
+  App's own network.
 - **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
   generated credentials and the image version you pick.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App

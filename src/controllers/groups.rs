@@ -362,8 +362,8 @@ async fn clone_app(
         }
         own_vars.push(vars);
     }
-    // A Compose App deployed before its routed service left the shared
-    // network under its bare name still answers by it until its next
+    // A Compose App deployed before its services left the shared
+    // network under their bare names still answers by them until its next
     // deploy: outside its own Compose file, that name could reach either.
     let mut plain = rw.clone();
     for c in members.iter().filter(|c| c.kind == "compose") {

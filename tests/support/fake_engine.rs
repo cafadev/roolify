@@ -226,6 +226,22 @@ impl Engine for FakeEngine {
             .map(|c| c.name.clone())
             .collect())
     }
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
+            .values()
+            .filter(|c| {
+                c.labels
+                    .get("com.docker.compose.project")
+                    .map(String::as_str)
+                    == Some(project)
+            })
+            .filter_map(|c| {
+                let svc = c.labels.get("com.docker.compose.service")?;
+                Some((c.name.clone(), svc.clone()))
+            })
+            .collect())
+    }
     async fn is_running(&self, name: &str) -> Result<bool> {
         self.record(format!("is_running {name}"));
         let slow = self.0.lock().unwrap().slow_inspect;

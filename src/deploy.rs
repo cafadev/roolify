@@ -1550,16 +1550,18 @@ async fn compose_steps(
         async move { compose.up(&project, &dir, &*on).await }
     })
     .await?;
+    // Joined here rather than in the override, where Compose would add the
+    // bare service name as an alias: two Apps' `web` would answer as one.
+    for (container, service) in deps.engine.compose_containers(&project).await? {
+        deps.engine
+            .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)])
+            .await?;
+    }
 
     *at = Step::Health;
     step(deps, id, Step::Health, "health").await?;
     if let Some(service) = &app.compose_service {
         let container = format!("{project}-{service}-1");
-        // Joined here rather than in the override, where Compose would add
-        // the bare service name as an alias on the shared network.
-        deps.engine
-            .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)])
-            .await?;
         set(deps, id, |r| {
             r.container_name = Set(Some(container.clone()))
         })
