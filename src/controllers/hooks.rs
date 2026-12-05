@@ -10,7 +10,7 @@ use serde::Deserialize;
 use crate::{
     deploy,
     models::{apps, groups},
-    preview::{self, Action, Opened, PullRequest},
+    preview::{self, Action, Closed, Opened, PullRequest},
     secrets::SecretKey,
 };
 
@@ -128,8 +128,20 @@ async fn pull_request(ctx: &AppContext, app: &apps::Model, pr: PullRequest) -> R
     if !group.previews {
         return Ok(ignored("previews are off"));
     }
+    // Pull request numbers are per repository: an App follows one.
+    let followed = preview::repository(&ctx.db, group.id).await?;
+    if followed != app.git_url {
+        return Ok(ignored(&format!(
+            "previews follow {}",
+            followed.unwrap_or_default()
+        )));
+    }
     if action == Action::Close {
-        let removed = preview::close(ctx, &group, pr.number).await?;
+        let removed = match preview::close(ctx, &group, pr.number).await? {
+            Closed::Removed => "now",
+            Closed::AfterDeploy => "after its deploy ends",
+            Closed::None => "nothing to remove",
+        };
         return Ok(answer(
             StatusCode::ACCEPTED,
             serde_json::json!({"removed": removed}),

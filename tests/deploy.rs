@@ -1453,3 +1453,97 @@ async fn a_failed_preview_build_logs_why_and_leaves_the_app_alone() {
         .any(|c| c.contains("roolify-blog-1")));
     assert!(w.proxy.configs().is_empty(), "Caddy was not touched");
 }
+
+/// Blog's App and blog, the component pull request events reach.
+async fn previews_on(w: &World) -> (roolify::models::groups::Model, apps::Model) {
+    use roolify::models::groups;
+    let blog = app(&w.ctx, w.app_id).await;
+    let g = groups::Entity::find_by_id(blog.group_id.unwrap())
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    (g, blog)
+}
+
+fn pull(number: i64) -> roolify::preview::PullRequest {
+    roolify::preview::PullRequest {
+        number,
+        action: Some(roolify::preview::Action::Open),
+        head: "feature/x".into(),
+        base: "main".into(),
+        fork: false,
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_preview_closed_during_its_deploy_is_removed_when_the_deploy_ends() {
+    use loco_rs::bgworker::BackgroundWorker;
+    use roolify::{
+        preview::{self, Closed, Opened},
+        workers::deploy::{DeployArgs, DeployWorker},
+    };
+    let (w, _builder) = git_world(healthy_port().await).await;
+    let (g, blog) = previews_on(&w).await;
+    let Opened::Deployed { run, .. } = preview::open(&w.ctx, &g, &blog, &pull(7)).await.unwrap()
+    else {
+        panic!("the first preview does not wait");
+    };
+    assert_eq!(
+        preview::close(&w.ctx, &g, 7).await.unwrap(),
+        Closed::AfterDeploy
+    );
+    let p = roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .expect("kept while its deploy is queued");
+    DeployWorker::build(&w.ctx)
+        .perform(DeployArgs {
+            deployment_id: 0,
+            group_deployment_id: Some(run),
+        })
+        .await
+        .unwrap();
+    assert!(
+        roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(apps::Model::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(w.engine.names(), ["roolify-blog-1"]);
+    let calls = w.engine.calls();
+    assert!(calls.contains(&format!("remove_network roolify-app-{}", p.id)));
+    assert!(!calls.iter().any(|c| c.starts_with("run ")), "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn simultaneous_pull_request_events_keep_one_preview_and_the_cap() {
+    use roolify::preview::{self, Opened};
+    let (w, _builder) = git_world(healthy_port().await).await;
+    let (g, blog) = previews_on(&w).await;
+    // The same opened event delivered twice at once.
+    let (one, three, four) = (pull(1), pull(3), pull(4));
+    let (a, b) = tokio::join!(
+        preview::open(&w.ctx, &g, &blog, &one),
+        preview::open(&w.ctx, &g, &blog, &one)
+    );
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+    preview::open(&w.ctx, &g, &blog, &pull(2)).await.unwrap();
+    // Two pull requests race for the last slot: one waits.
+    let (c, d) = tokio::join!(
+        preview::open(&w.ctx, &g, &blog, &three),
+        preview::open(&w.ctx, &g, &blog, &four)
+    );
+    let waiting = [c.unwrap(), d.unwrap()]
+        .into_iter()
+        .filter(|o| matches!(o, Opened::Waiting { .. }))
+        .count();
+    assert_eq!(waiting, 1);
+    assert_eq!(preview::of(&w.ctx.db, g.id).await.unwrap().len(), 4);
+}

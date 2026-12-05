@@ -21,6 +21,9 @@ pub struct Model {
     pub preview_of: Option<i64>,
     /// Set on a preview: its pull request's number.
     pub preview_number: Option<i64>,
+    /// Set on a preview whose pull request closed during its deploy: the
+    /// deploy removes it when it ends.
+    pub preview_closing: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

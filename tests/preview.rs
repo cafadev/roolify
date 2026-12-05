@@ -1,4 +1,4 @@
-use roolify::preview::{parse, Action, PullRequest};
+use roolify::preview::{copy_slug, parse, Action, PullRequest};
 use serde_json::json;
 
 fn github(action: &str, head_repo: serde_json::Value) -> Vec<u8> {
@@ -101,4 +101,29 @@ fn a_push_is_not_a_pull_request() {
     let push = json!({"ref": "refs/heads/main", "after": "c0ffee"}).to_string();
     assert_eq!(parse(push.as_bytes()), None);
     assert_eq!(parse(b"not json"), None);
+}
+
+#[test]
+fn a_copy_keeps_its_name_under_the_previews_slug() {
+    assert_eq!(
+        copy_slug("web-pr-12", "web", "web", Some("web")),
+        "web-pr-12"
+    );
+    assert_eq!(
+        copy_slug("web-pr-12", "web", "web-api", Some("api")),
+        "web-pr-12-api"
+    );
+    // A slug from before Apps had components: the name, as a host label.
+    assert_eq!(
+        copy_slug("shop-pr-3", "shop", "legacy", Some("my_db")),
+        "shop-pr-3-my-db"
+    );
+    let long = copy_slug(
+        &format!("{}-pr-123456", "a".repeat(32)),
+        "b",
+        "legacy",
+        Some(&format!("{}-x", "n".repeat(28))),
+    );
+    assert!(long.len() <= 63, "{long}");
+    assert!(!long.ends_with('-'), "{long}");
 }

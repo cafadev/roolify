@@ -115,6 +115,10 @@ fn pr(action: &str, number: i64) -> Vec<u8> {
 
 /// POST `body` to web's hook, signed the GitHub way with `secret`.
 async fn hook(server: &TestServer, body: Vec<u8>, secret: &str) -> (u16, String) {
+    hook_at(server, "web", body, secret).await
+}
+
+async fn hook_at(server: &TestServer, slug: &str, body: Vec<u8>, secret: &str) -> (u16, String) {
     let config: loco_rs::config::Webhook =
         serde_json::from_value(json!({"secret": secret})).unwrap();
     let headers = loco_rs::controller::extractor::webhook::sign(
@@ -122,7 +126,7 @@ async fn hook(server: &TestServer, body: Vec<u8>, secret: &str) -> (u16, String)
         &body,
         chrono::Utc::now().timestamp(),
     );
-    let mut req = server.post("/hooks/web").bytes(body.into());
+    let mut req = server.post(&format!("/hooks/{slug}")).bytes(body.into());
     for (k, v) in headers {
         req = req.add_header(k, v);
     }
@@ -136,6 +140,15 @@ async fn group(ctx: &AppContext, slug: &str) -> Option<app_groups::Model> {
         .one(&ctx.db)
         .await
         .unwrap()
+}
+
+/// Every App deploy ends, as the worker would have run it.
+async fn finish_runs(ctx: &AppContext) {
+    group_deployments::Entity::update_many()
+        .col_expr(group_deployments::Column::Status, "succeeded".into())
+        .exec(&ctx.db)
+        .await
+        .unwrap();
 }
 
 async fn runs(ctx: &AppContext, group_id: i64) -> u64 {
@@ -275,6 +288,7 @@ async fn a_fourth_preview_waits_until_one_closes() {
         assert_eq!(hook(&server, pr("synchronize", 4), "s3cret").await.0, 202);
         assert_eq!(runs(&ctx, fourth.id).await, 0);
 
+        finish_runs(&ctx).await;
         let (status, body) = hook(&server, pr("closed", 1), "s3cret").await;
         assert_eq!(status, 202, "{body}");
         assert!(group(&ctx, "web-pr-1").await.is_none());
@@ -300,10 +314,13 @@ async fn closing_removes_the_previews_containers_volumes_and_route() {
                 ..ContainerSpec::default()
             });
         }
+        let preview_id = group(&ctx, "web-pr-12").await.unwrap().id;
+        finish_runs(&ctx).await;
         let (status, body) = hook(&server, pr("closed", 12), "s3cret").await;
         assert_eq!(status, 202, "{body}");
         assert_eq!(engine.names(), ["roolify-web-1"]);
         let calls = engine.calls();
+        assert!(calls.contains(&format!("remove_network roolify-app-{preview_id}")));
         assert!(calls.contains(&"remove_volume roolify-web-pr-12_data".to_string()));
         assert!(!calls.iter().any(|c| c == "remove_volume roolify-web_data"));
         let configs = proxy.configs();
@@ -342,6 +359,7 @@ async fn gitlab_merge_requests_open_and_merge_remove_a_preview() {
             .await;
         assert_eq!(res.status_code(), 202, "{}", res.text());
         assert!(group(&ctx, "web-pr-5").await.is_some());
+        finish_runs(&ctx).await;
         let res = server
             .post("/hooks/web")
             .add_header("X-Gitlab-Token", "s3cret")
@@ -362,6 +380,8 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
         let app = web(&ctx, false).await;
         let page = server.get("/groups/web").await.text();
         assert!(page.contains("name=\"previews\""), "{page}");
+        // Previews run the pull request's code with the App's variables.
+        assert!(page.contains("DATABASE_URL"), "{page}");
         assert!(page.contains("Turn previews on"), "previews start off");
 
         let res = server
@@ -373,6 +393,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
         assert_eq!(hook(&server, pr("opened", 12), "s3cret").await.0, 202);
         assert_eq!(hook(&server, pr("opened", 13), "s3cret").await.0, 202);
         let page = server.get("/groups/web").await.text();
+        assert!(page.contains("DATABASE_URL"), "the warning stays: {page}");
         assert!(page.contains("#12"), "{page}");
         assert!(page.contains("feature/login"), "{page}");
         assert!(page.contains("queued"), "{page}");
@@ -383,6 +404,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
         // The preview's own page says what it is and can be removed.
         let p = server.get("/groups/web-pr-12").await.text();
         assert!(p.contains("Preview of"), "{p}");
+        finish_runs(&ctx).await;
         let res = server
             .post("/groups/web-pr-12/delete")
             .form(&[("authenticity_token", t.as_str())])
@@ -419,6 +441,92 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
             "only {} is left",
             app.slug
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn closing_during_a_deploy_removes_the_preview_when_the_deploy_ends() {
+    request::<App, _, _>(|server, ctx| async move {
+        let (engine, _) = fakes(&ctx);
+        web(&ctx, true).await;
+        assert_eq!(hook(&server, pr("opened", 12), "s3cret").await.0, 202);
+        // Its App deploy is still queued: the worker owns its objects.
+        let (status, body) = hook(&server, pr("closed", 12), "s3cret").await;
+        assert_eq!(status, 202, "{body}");
+        assert!(body.contains("after"), "{body}");
+        let p = group(&ctx, "web-pr-12")
+            .await
+            .expect("kept until the deploy ends");
+        assert!(p.preview_closing);
+        assert!(!engine.calls().iter().any(|c| c.starts_with("remove")));
+        // Reopened before the deploy ended: it stays.
+        assert_eq!(hook(&server, pr("reopened", 12), "s3cret").await.0, 202);
+        assert!(!group(&ctx, "web-pr-12").await.unwrap().preview_closing);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn previews_follow_the_apps_first_repository() {
+    request::<App, _, _>(|server, ctx| async move {
+        fakes(&ctx);
+        let web = web(&ctx, true).await;
+        let key = ctx.shared_store.get::<SecretKey>().unwrap();
+        apps::ActiveModel {
+            slug: Set("web-api".into()),
+            name: Set(Some("api".into())),
+            image: Set(String::new()),
+            port: Set(4000),
+            git_url: Set(Some("git@github.com:acme/api.git".into())),
+            git_branch: Set(Some("main".into())),
+            webhook_secret: Set(Some(key.seal("s3cret"))),
+            group_id: Set(web.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // Pull request numbers are per repository: api's #12 is not web's.
+        let (status, body) = hook_at(&server, "web-api", pr("opened", 12), "s3cret").await;
+        assert_eq!(status, 202);
+        assert!(body.contains("previews follow"), "{body}");
+        assert!(group(&ctx, "web-pr-12").await.is_none());
+        assert_eq!(hook(&server, pr("opened", 12), "s3cret").await.0, 202);
+        finish_runs(&ctx).await;
+        let (_, body) = hook_at(&server, "web-api", pr("closed", 12), "s3cret").await;
+        assert!(body.contains("previews follow"), "{body}");
+        assert!(group(&ctx, "web-pr-12").await.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn turning_previews_off_holds_even_when_removal_fails() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (engine, _) = fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        web(&ctx, true).await;
+        assert_eq!(hook(&server, pr("opened", 12), "s3cret").await.0, 202);
+        finish_runs(&ctx).await;
+        engine.add(ContainerSpec {
+            name: "roolify-web-pr-12-2".into(),
+            labels: BTreeMap::from([("roolify.app".into(), "web-pr-12".into())]),
+            ..ContainerSpec::default()
+        });
+        engine.fail_remove("docker is down");
+        let res = server
+            .post("/groups/web/previews")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(res.status_code(), 500);
+        // Off is saved first, so no webhook brings a preview back meanwhile.
+        assert!(!group(&ctx, "web").await.unwrap().previews);
+        // Docker goes first: the rows stay, and removing again finishes it.
+        assert!(group(&ctx, "web-pr-12").await.is_some());
     })
     .await;
 }

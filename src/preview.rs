@@ -18,12 +18,21 @@ use crate::{
         _entities::{
             app_volumes, apps, component_files, env_vars, group_deployments, group_env_vars,
         },
+        deployments::Status,
         groups,
     },
 };
 
-/// Previews an App runs at once; the next one waits for one to close.
+/// Previews an App runs at once; the next one waits for one to close. A
+/// preview whose deploy failed keeps its turn until its pull request
+/// closes or it is removed.
 pub const MAX_RUNNING: usize = 3;
+
+/// One open, close or turn handout at a time, so two events at once never
+/// copy one pull request twice or start a fourth preview.
+// ponytail: one panel process, so a process-wide lock; a lock row if the
+// panel ever runs twice.
+static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// What a pull request event asks of its preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +111,38 @@ pub fn slug(app: &str, number: i64) -> String {
     format!("{app}-pr-{number}")
 }
 
+/// The slug of a component's copy in preview `preview` of App `app`:
+/// `<preview>` plus what follows the App's slug in the component's, or
+/// its name. Kept a valid host label of at most 63 characters.
+#[must_use]
+pub fn copy_slug(preview: &str, app: &str, component: &str, name: Option<&str>) -> String {
+    let rest = component
+        .strip_prefix(app)
+        .filter(|r| r.is_empty() || r.starts_with('-'))
+        .map_or_else(
+            || format!("-{}", name.unwrap_or("component").replace('_', "-")),
+            str::to_string,
+        );
+    let mut s = format!("{preview}{rest}");
+    s.truncate(63);
+    s.trim_end_matches('-').to_string()
+}
+
+/// The repository an App's previews follow: its first Git component's.
+/// Pull request numbers are per repository, so an App follows one.
+///
+/// # Errors
+/// Database failure.
+pub async fn repository(db: &sea_orm::DatabaseConnection, group_id: i64) -> Result<Option<String>> {
+    Ok(apps::Entity::find()
+        .filter(apps::Column::GroupId.eq(group_id))
+        .filter(apps::Column::GitUrl.is_not_null())
+        .order_by_asc(apps::Column::Id)
+        .one(db)
+        .await?
+        .and_then(|a| a.git_url))
+}
+
 /// An App's previews, oldest first.
 ///
 /// # Errors
@@ -160,9 +201,18 @@ pub async fn open(
     hooked: &apps::Model,
     pr: &PullRequest,
 ) -> Result<Opened> {
+    let _turn = TURNS.lock().await;
     let slug = slug(&app.slug, pr.number);
     let preview = match groups::find_by_slug(&ctx.db, &slug).await? {
-        Some(p) if p.preview_of == Some(app.id) => p,
+        Some(p) if p.preview_of == Some(app.id) => {
+            if p.preview_closing {
+                // Reopened before its last deploy ended: it stays.
+                let mut row: groups::ActiveModel = p.clone().into();
+                row.preview_closing = Set(false);
+                row.update(&ctx.db).await?;
+            }
+            p
+        }
         Some(_) => {
             return Err(loco_rs::Error::BadRequest(format!(
                 "{slug} is already taken"
@@ -228,17 +278,13 @@ async fn copy(
     }
     let mut ids: HashMap<i64, i64> = HashMap::new();
     for (c, vars, volumes, files) in parts {
-        let rest = c.slug.strip_prefix(&app.slug).map_or_else(
-            || format!("-{}", c.name.clone().unwrap_or_default()),
-            str::to_string,
-        );
         let branch = if c.git_url.is_some() && c.git_url == hooked.git_url {
             Some(pr.head.clone())
         } else {
             c.git_branch.clone()
         };
         let copy = apps::ActiveModel {
-            slug: Set(format!("{slug}{rest}")),
+            slug: Set(copy_slug(slug, &app.slug, &c.slug, c.name.as_deref())),
             // A git component's image is the build of its own deploy.
             image: Set(if c.git_url.is_some() {
                 String::new()
@@ -304,19 +350,15 @@ async fn copy(
     Ok(preview)
 }
 
-/// Remove a preview: its containers, volumes, images, route and rows.
-/// Caddy loads the config without it before the rows are committed.
+/// Remove a preview: its containers, volumes, network, images, route
+/// and rows. Docker goes first, so a failure leaves the rows to try again.
 ///
 /// # Errors
 /// Docker, Caddy or database failure.
 pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
     let deps = Deps::from_ctx(ctx)?;
     let members = groups::components(&ctx.db, preview.id).await?;
-    let mut volumes = Vec::new();
     for c in &members {
-        for v in crate::models::app_volumes::for_app(&ctx.db, c.id).await? {
-            volumes.push(crate::models::app_volumes::docker_name(&c.slug, &v.name));
-        }
         if c.kind == "compose" {
             let dir = deploy::compose_dir(&deps.settings, &c.slug);
             if dir.exists() {
@@ -326,7 +368,24 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
                 let _ = tokio::fs::remove_dir_all(&dir).await;
             }
         }
+        for name in deps.engine.containers_for_app(&c.slug).await? {
+            deps.engine.remove(&name).await?;
+        }
+        for v in crate::models::app_volumes::for_app(&ctx.db, c.id).await? {
+            deps.engine
+                .remove_volume(&crate::models::app_volumes::docker_name(&c.slug, &v.name))
+                .await?;
+        }
+        let _ = tokio::fs::remove_dir_all(deploy::files_dir(&deps.settings, &c.slug)).await;
+        if c.git_url.is_some() {
+            if let Err(e) = deps.builder.prune(&c.slug, &[]).await {
+                tracing::warn!(error = %e, slug = c.slug, "could not remove a preview's images");
+            }
+        }
     }
+    deps.engine
+        .remove_network(&groups::network(preview.id))
+        .await?;
     let txn = ctx.db.begin().await?;
     for c in &members {
         crate::backup::forget_app(&txn, c.id).await?;
@@ -338,19 +397,67 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
     groups::delete_if_empty(&txn, preview.id).await?;
     crate::proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
     txn.commit().await?;
-    for c in &members {
-        for name in deps.engine.containers_for_app(&c.slug).await? {
-            deps.engine.remove(&name).await?;
-        }
-        let _ = tokio::fs::remove_dir_all(deploy::files_dir(&deps.settings, &c.slug)).await;
-        if c.git_url.is_some() {
-            if let Err(e) = deps.builder.prune(&c.slug, &[]).await {
-                tracing::warn!(error = %e, slug = c.slug, "could not remove a preview's images");
-            }
-        }
+    Ok(())
+}
+
+/// What closing a preview did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Closed {
+    Removed,
+    /// Its deploy is queued or running and owns its Docker objects: the
+    /// deploy removes it when it ends.
+    AfterDeploy,
+    /// No such preview.
+    None,
+}
+
+/// Remove a preview now, or once its deploy ends, then let a waiting one
+/// start.
+///
+/// # Errors
+/// Docker, Caddy, database or queue failure.
+pub async fn retire(ctx: &AppContext, preview: &groups::Model) -> Result<Closed> {
+    let busy = last_run(&ctx.db, preview.id)
+        .await?
+        .is_some_and(|r| Status::parse(&r.status).is_some_and(|s| !s.is_finished()));
+    if busy {
+        let mut row: groups::ActiveModel = preview.clone().into();
+        row.preview_closing = Set(true);
+        row.update(&ctx.db).await?;
+        return Ok(Closed::AfterDeploy);
     }
-    for v in volumes {
-        deps.engine.remove_volume(&v).await?;
+    remove(ctx, preview).await?;
+    if let Some(parent) = preview.preview_of {
+        start_waiting(ctx, parent).await?;
+    }
+    Ok(Closed::Removed)
+}
+
+/// The preview App deploy `run` belongs to, when its pull request closed
+/// meanwhile.
+///
+/// # Errors
+/// Database failure.
+pub async fn closing(db: &sea_orm::DatabaseConnection, run: i64) -> Result<Option<groups::Model>> {
+    let Some(gd) = group_deployments::Entity::find_by_id(run).one(db).await? else {
+        return Ok(None);
+    };
+    Ok(groups::Entity::find_by_id(gd.group_id)
+        .one(db)
+        .await?
+        .filter(|g| g.preview_closing))
+}
+
+/// After App deploy `run`: remove its preview if it closed meanwhile.
+///
+/// # Errors
+/// Docker, Caddy, database or queue failure.
+pub async fn after_run(ctx: &AppContext, run: i64) -> Result<()> {
+    if let Some(p) = closing(&ctx.db, run).await? {
+        remove(ctx, &p).await?;
+        if let Some(parent) = p.preview_of {
+            start_waiting(ctx, parent).await?;
+        }
     }
     Ok(())
 }
@@ -360,6 +467,7 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
 /// # Errors
 /// Database or queue failure.
 pub async fn start_waiting(ctx: &AppContext, group_id: i64) -> Result<()> {
+    let _turn = TURNS.lock().await;
     if running(ctx, group_id).await? >= MAX_RUNNING {
         return Ok(());
     }
@@ -372,21 +480,18 @@ pub async fn start_waiting(ctx: &AppContext, group_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Remove App `app`'s preview of pull request `number`, then let a
-/// waiting one start. Returns whether there was one.
+/// Close App `app`'s preview of pull request `number`.
 ///
 /// # Errors
 /// Docker, Caddy, database or queue failure.
-pub async fn close(ctx: &AppContext, app: &groups::Model, number: i64) -> Result<bool> {
+pub async fn close(ctx: &AppContext, app: &groups::Model, number: i64) -> Result<Closed> {
     let found = groups::Entity::find()
         .filter(groups::Column::PreviewOf.eq(app.id))
         .filter(groups::Column::PreviewNumber.eq(number))
         .one(&ctx.db)
         .await?;
-    let Some(p) = found else {
-        return Ok(false);
-    };
-    remove(ctx, &p).await?;
-    start_waiting(ctx, app.id).await?;
-    Ok(true)
+    match found {
+        Some(p) => retire(ctx, &p).await,
+        None => Ok(Closed::None),
+    }
 }

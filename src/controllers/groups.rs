@@ -118,9 +118,13 @@ async fn previews(
 ) -> Result<Vec<serde_json::Value>> {
     let mut out = Vec::new();
     for p in preview::of(&ctx.db, g.id).await? {
-        let status = preview::last_run(&ctx.db, p.id)
-            .await?
-            .map_or_else(|| "waiting".to_string(), |r| r.status);
+        let status = if p.preview_closing {
+            "closing".to_string()
+        } else {
+            preview::last_run(&ctx.db, p.id)
+                .await?
+                .map_or_else(|| "waiting".to_string(), |r| r.status)
+        };
         let members = groups::components(&ctx.db, p.id).await?;
         out.push(serde_json::json!({
             "slug": p.slug, "number": p.preview_number, "status": status,
@@ -260,14 +264,15 @@ async fn set_previews(
             .into_response());
     }
     let on = form.previews.is_some();
-    if !on {
-        for p in preview::of(&ctx.db, g.id).await? {
-            preview::remove(&ctx, &p).await?;
-        }
-    }
+    // Saved first: a pull request event meanwhile finds previews off.
     let mut row: groups::ActiveModel = g.clone().into();
     row.previews = Set(on);
     row.update(&ctx.db).await?;
+    if !on {
+        for p in preview::of(&ctx.db, g.id).await? {
+            preview::retire(&ctx, &p).await?;
+        }
+    }
     super::navigate(&headers, &format!("/groups/{}", g.slug))
 }
 
@@ -285,8 +290,7 @@ async fn delete_preview(
         )
             .into_response());
     };
-    preview::remove(&ctx, &g).await?;
-    preview::start_waiting(&ctx, parent).await?;
+    preview::retire(&ctx, &g).await?;
     let to = groups::Entity::find_by_id(parent)
         .one(&ctx.db)
         .await?

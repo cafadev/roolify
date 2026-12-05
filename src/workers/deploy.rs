@@ -16,6 +16,21 @@ pub struct DeployArgs {
     pub group_deployment_id: Option<i64>,
 }
 
+impl DeployWorker {
+    /// Run an App deploy, unless it belongs to a preview whose pull request
+    /// closed: such a preview is removed once no deploy holds it.
+    async fn run_group(&self, deps: &Deps, id: i64) -> Result<()> {
+        let closed = crate::preview::closing(&self.ctx.db, id).await?.is_some();
+        let ran = if closed {
+            Ok(())
+        } else {
+            deploy::run_group(deps, id).await
+        };
+        crate::preview::after_run(&self.ctx, id).await?;
+        ran
+    }
+}
+
 #[async_trait]
 impl BackgroundWorker<DeployArgs> for DeployWorker {
     fn build(ctx: &AppContext) -> Self {
@@ -27,7 +42,7 @@ impl BackgroundWorker<DeployArgs> for DeployWorker {
     async fn perform(&self, args: DeployArgs) -> Result<()> {
         let res = match Deps::from_ctx(&self.ctx) {
             Ok(deps) => match args.group_deployment_id {
-                Some(g) => deploy::run_group(&deps, g).await,
+                Some(g) => self.run_group(&deps, g).await,
                 None => deploy::run(&deps, args.deployment_id).await,
             },
             Err(e) => Err(e),
