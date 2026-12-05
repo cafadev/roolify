@@ -7,6 +7,7 @@ pub mod deployments;
 pub mod groups;
 pub mod hooks;
 pub mod members;
+pub mod mcp;
 pub mod projects;
 pub mod registries;
 pub mod services;

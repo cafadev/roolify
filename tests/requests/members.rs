@@ -144,7 +144,7 @@ async fn an_admin_manages_settings_and_members() {
 
 /// Insert a token for `owner` and return its clear value.
 async fn token_for(ctx: &AppContext, owner: &Model) -> String {
-    roolify::models::api_tokens::issue(&ctx.db, "ci", owner.id)
+    roolify::models::api_tokens::issue(&ctx.db, "ci", "admin", owner.id)
         .await
         .unwrap()
         .1

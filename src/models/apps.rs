@@ -477,17 +477,8 @@ impl AppForm {
         row.port = Set(i64::from(port.unwrap_or_default()));
         let domain = opt(&self.domain);
         if let Some(d) = &domain {
-            if let Err(e) = validate_domain(d) {
-                errors.insert("domain", e.to_string());
-            } else if panel_domain == Some(d.as_str()) {
-                errors.insert("domain", format!("{d} is the panel's domain."));
-            } else if let Some(other) = Entity::find()
-                .filter(Column::Domain.eq(d.as_str()))
-                .one(db)
-                .await?
-                .filter(|o| Some(o.id) != editing)
-            {
-                errors.insert("domain", format!("{d} is already used by {}.", other.slug));
+            if let Some(e) = domain_refused(db, d, panel_domain, editing).await? {
+                errors.insert("domain", e);
             }
         }
         row.domain = Set(domain);
@@ -726,6 +717,31 @@ pub fn validate_slug(slug: &str) -> Result<(), FieldError> {
             "Use 2 to 32 lowercase letters, digits or dashes, starting with a letter.",
         ))
     }
+}
+
+/// Why component `editing` cannot take `domain`: not a domain, the panel's
+/// own, or another component's. `None` when it can.
+///
+/// # Errors
+/// Database failure.
+pub async fn domain_refused(
+    db: &DatabaseConnection,
+    domain: &str,
+    panel_domain: Option<&str>,
+    editing: Option<i64>,
+) -> Result<Option<String>, DbErr> {
+    if let Err(e) = validate_domain(domain) {
+        return Ok(Some(e.to_string()));
+    }
+    if panel_domain == Some(domain) {
+        return Ok(Some(format!("{domain} is the panel's domain.")));
+    }
+    Ok(Entity::find()
+        .filter(Column::Domain.eq(domain))
+        .one(db)
+        .await?
+        .filter(|o| Some(o.id) != editing)
+        .map(|other| format!("{domain} is already used by {}.", other.slug)))
 }
 
 /// # Errors
