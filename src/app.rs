@@ -120,7 +120,7 @@ impl Hooks for App {
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
-            crate::proxy::sync(&ctx.db, &settings, deps.proxy.as_ref()).await?;
+            deps.sync_proxy(&ctx.db).await?;
         }
         if settings.manage_runtime {
             // An update stands once this version has stayed up a while.
