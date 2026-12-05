@@ -508,7 +508,7 @@ async fn a_viewer_token_only_reads() {
             .get("/settings/api")
             .await
             .text()
-            .contains("Viewer · created"));
+            .contains("Viewer · ops@example.com · created"));
 
         server
             .get("/api/apps")
@@ -858,6 +858,18 @@ async fn a_token_acts_with_at_most_its_owners_role() {
             .unwrap();
         let gone = server.get("/api/apps").authorization_bearer(&tok).await;
         assert_eq!(gone.status_code(), 401);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_token_list_names_each_tokens_owner() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        token(&server, &t, "ci").await;
+        let page = server.get("/settings/api").await.text();
+        assert!(page.contains("Admin · ops@example.com · created"), "{page}");
     })
     .await;
 }
