@@ -585,6 +585,19 @@ async fn update(
                     .ok_or_else(|| Error::string("proxy missing"))?;
                 crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
             }
+            let notices = apps::routing_notices(&app, &saved);
+            if !notices.is_empty() {
+                return settings_view(
+                    &ctx,
+                    &v,
+                    &saved,
+                    &saved.form(),
+                    &FormErrors::new(),
+                    StatusCode::OK,
+                    serde_json::json!({"routing_notices": notices}),
+                )
+                .await;
+            }
             super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
         }
         Err(Ok(errors)) => {

@@ -8,6 +8,7 @@
   <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
     <span class="k">General</span>
     <p class="help">Image, repository, port and health check apply on the next deploy. A new domain applies when you save.</p>
+    {% for n in routing_notices | default(value=[]) %}<p class="notice notice--ok" role="status">{{ n }}</p>{% endfor %}
     {{ csrf_field() | safe }}
     <div class="cols">
     {% if compose %}<div class="span-2">{% include "apps/_compose.html" %}</div>{% set f = fields.compose_service %}{% include "apps/_field.html" %}{% elif git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% elif component.reuse %}<label class="field"><span>Runs the image of</span>

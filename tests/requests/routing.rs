@@ -298,27 +298,51 @@ async fn a_domain_change_keeps_the_redirect_off_other_apps() {
             .contains("Its redirect needs www.blog.example.com, already used by blog."));
         assert_eq!(shop(&ctx).await.domain.as_deref(), Some("shop.example.com"));
 
-        // A domain the redirect no longer fits turns the redirect off.
-        server
+        // The mirrored mode fits the new domain: the redirect flips and says so.
+        // The certificate was for the old name: it goes, and its alert with it.
+        let res = server
             .post("/apps/shop/settings")
             .form(&form(&t, &edit("www.shop.example.com")))
-            .await
-            .assert_status_see_other();
-        assert_eq!(shop(&ctx).await.domain_redirect, None);
-        assert_eq!(route(&proxy, "www.www.shop.example.com"), Value::Null);
-        assert!(shop(&ctx).await.tls_cert.is_some());
-
-        // No domain, no certificate: nothing is left to warn about.
-        server
-            .post("/apps/shop/settings")
-            .form(&form(&t, &edit("")))
-            .await
-            .assert_status_see_other();
+            .await;
+        res.assert_status_ok();
+        let page = res.text();
+        assert!(
+            page.contains("The redirect now sends shop.example.com to www.shop.example.com."),
+            "{page}"
+        );
+        assert!(page.contains("The uploaded certificate was removed with the old domain."));
         let row = shop(&ctx).await;
+        assert_eq!(row.domain_redirect.as_deref(), Some("apex_to_www"));
         assert_eq!(
             (row.tls_cert, row.tls_key, row.tls_not_after),
             (None, None, None)
         );
+        assert_eq!(
+            route(&proxy, "shop.example.com")["handle"][0]["headers"]["Location"],
+            json!(["https://www.shop.example.com{http.request.uri}"])
+        );
+
+        // Neither mode fits freely (www.blog.example.com is blog's): off, and it says so.
+        let res = server
+            .post("/apps/shop/settings")
+            .form(&form(&t, &edit("blog.example.com")))
+            .await;
+        res.assert_status_ok();
+        assert!(res
+            .text()
+            .contains("The redirect is off: it no longer fits blog.example.com."));
+        assert_eq!(shop(&ctx).await.domain_redirect, None);
+        assert_eq!(
+            route(&proxy, "www.blog.example.com")["handle"][0]["handler"],
+            Value::Null
+        );
+
+        // An edit that keeps the domain says nothing and redirects as before.
+        server
+            .post("/apps/shop/settings")
+            .form(&form(&t, &edit("blog.example.com")))
+            .await
+            .assert_status_see_other();
     })
     .await;
 }

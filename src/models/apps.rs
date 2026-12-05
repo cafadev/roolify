@@ -604,9 +604,10 @@ impl AppForm {
     }
 }
 
-/// The routing options follow a domain change: the redirect's other name
-/// moves with the domain and must still be free; a redirect the new domain
-/// does not fit turns off; no domain means no uploaded certificate.
+/// The routing options follow a domain change. The uploaded certificate
+/// was for the old name, so it goes. The redirect's other name moves with
+/// the domain and must still be free; a mode the new domain does not fit
+/// flips to the mirrored one when that name is free, else turns off.
 /// Whoever changes a domain (the app form, the API) must call this.
 ///
 /// # Errors
@@ -619,25 +620,61 @@ pub async fn follow_domain(
     row: &mut ActiveModel,
     errors: &mut FormErrors,
 ) -> Result<(), DbErr> {
+    use crate::routing::{alias, alias_refused, APEX_TO_WWW, WWW_TO_APEX};
     use sea_orm::ActiveValue::Set;
-    let Some(domain) = domain else {
+    if domain == app.domain.as_deref() {
+        return Ok(());
+    }
+    row.tls_cert = Set(None);
+    row.tls_key = Set(None);
+    row.tls_not_after = Set(None);
+    let (Some(domain), Some(mode)) = (domain, app.domain_redirect.as_deref()) else {
         row.domain_redirect = Set(None);
-        row.tls_cert = Set(None);
-        row.tls_key = Set(None);
-        row.tls_not_after = Set(None);
         return Ok(());
     };
-    match crate::routing::alias(domain, app.domain_redirect.as_deref()) {
-        Some(other) => {
-            if let Some(why) =
-                crate::routing::alias_refused(db, &other, panel_domain, Some(app.id)).await?
-            {
-                errors.insert("domain", format!("Its redirect needs {other}, {why}."));
-            }
+    if let Some(other) = alias(domain, Some(mode)) {
+        if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id)).await? {
+            errors.insert("domain", format!("Its redirect needs {other}, {why}."));
         }
-        None => row.domain_redirect = Set(None),
+        return Ok(());
     }
+    let mirrored = if mode == WWW_TO_APEX {
+        APEX_TO_WWW
+    } else {
+        WWW_TO_APEX
+    };
+    let free = match alias(domain, Some(mirrored)) {
+        Some(other) => alias_refused(db, &other, panel_domain, Some(app.id))
+            .await?
+            .is_none(),
+        None => false,
+    };
+    row.domain_redirect = Set(free.then(|| mirrored.to_string()));
     Ok(())
+}
+
+/// What a saved edit changed on its own, for a notice on the page.
+#[must_use]
+pub fn routing_notices(before: &Model, after: &Model) -> Vec<String> {
+    let mut out = Vec::new();
+    if before.domain_redirect.is_some() && after.domain_redirect != before.domain_redirect {
+        let d = after.domain.as_deref().unwrap_or_default();
+        out.push(
+            match crate::routing::alias(d, after.domain_redirect.as_deref()) {
+                Some(other) => format!("The redirect now sends {other} to {d}."),
+                None if d.is_empty() => "The redirect is off: there is no domain.".into(),
+                None => format!("The redirect is off: it no longer fits {d}."),
+            },
+        );
+    }
+    if before.tls_cert.is_some() && after.tls_cert.is_none() {
+        out.push(
+            "The uploaded certificate was removed with the old domain. Upload one for the new \
+             domain in Routing, or Let's Encrypt serves it."
+                .into(),
+        );
+    }
+    out
 }
 
 use std::sync::LazyLock;
