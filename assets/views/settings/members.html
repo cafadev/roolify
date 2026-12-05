@@ -22,7 +22,7 @@
   <div class="mtile mtile--wide">
     <span class="k">{{ m.role }}</span>
     <span class="name">{{ m.name }}{% if m.you %} (you){% endif %}</span>
-    <span class="foot">{{ m.email }}</span>
+    <span class="foot">{{ m.email }}{% if m.two_factor %} · 2FA on{% endif %}</span>
     <div class="acts">
       {% include "settings/_two_factor_reset.html" %}
       <form method="post" action="/settings/members/{{ m.pid }}/delete" hx-post="/settings/members/{{ m.pid }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove {{ m.email }}? Their sessions end and their API tokens stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form>

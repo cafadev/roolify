@@ -6,11 +6,11 @@ use loco_rs::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::session::Member;
+use super::session::{sign_in, Member};
 use crate::{
     models::{
-        _entities::users as users_entity,
-        invites,
+        _entities::{two_factors, users as users_entity},
+        invites, two_factors as two_factors_model,
         users::{self, Role},
     },
     notify::{self, Event, Message},
@@ -39,6 +39,13 @@ async fn page(
     n: Notice<'_>,
     status: StatusCode,
 ) -> Result<Response> {
+    let with_2fa: Vec<i64> = two_factors::Entity::find()
+        .filter(two_factors::Column::Enabled.eq(true))
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|t| t.user_id)
+        .collect();
     let members: Vec<_> = users_entity::Entity::find()
         .order_by_asc(users_entity::Column::Id)
         .all(&ctx.db)
@@ -48,6 +55,7 @@ async fn page(
             json!({
                 "pid": m.pid.to_string(), "email": m.email, "name": m.name,
                 "role": m.role().as_str(), "you": m.id == me.id,
+                "two_factor": with_2fa.contains(&m.id),
             })
         })
         .collect();
@@ -267,7 +275,7 @@ async fn accept(
         Err(e) => return Err(e.into()),
     };
     Ok((
-        session.renew().set_user_id(user.pid.to_string()),
+        sign_in(session, user.pid.to_string(), two_factors_model::now_ms())?,
         format::redirect("/projects")?,
     )
         .into_response())

@@ -9,7 +9,7 @@ use roolify::{
     client::{self, Client},
     models::{
         _entities::{app_groups, apps, deployments},
-        api_tokens, deployment_logs,
+        api_tokens, deployment_logs, users,
     },
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
@@ -28,7 +28,17 @@ async fn panel() -> (AppContext, String, String) {
     .insert(&ctx.db)
     .await
     .unwrap();
-    let (_, token) = api_tokens::issue(&ctx.db, "cli").await.unwrap();
+    let owner = users::Model::create_admin_with_password(
+        &ctx.db,
+        &users::RegisterParams {
+            email: "ops@example.com".into(),
+            password: "correct-horse-battery".into(),
+            name: "admin".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let (_, token) = api_tokens::issue(&ctx.db, "cli", owner.id).await.unwrap();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let router = boot.router.unwrap();

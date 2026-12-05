@@ -4,7 +4,7 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{api_tokens, invites},
+        _entities::{api_tokens, invites, two_factors},
         users::{Model, RegisterParams, Role},
     },
 };
@@ -75,6 +75,8 @@ async fn a_viewer_reads_every_page_but_every_change_is_refused() {
         // A terminal is a shell on the server, even as a GET.
         assert_eq!(server.get("/apps/x/terminal/ws").await.status_code(), 403);
         assert_eq!(server.get("/apps/x/terminal").await.status_code(), 403);
+        // Every member reaches their own 2FA setup.
+        server.get("/settings/security").await.assert_status_ok();
 
         // Signing out is not a change to the panel.
         server
@@ -588,6 +590,74 @@ async fn re_inviting_an_email_says_the_old_link_stopped_working() {
             ])
             .await;
         assert!(!other.text().contains("Replaced the pending invite"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_member_row_shows_2fa_and_the_reset_button() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        two_factors::ActiveModel {
+            user_id: Set(dev.id),
+            enabled: Set(true),
+            must_enroll: Set(false),
+            recovery_codes: Set("[]".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        as_member(&mut server, &ctx, &admin).await;
+        let page = server.get("/settings/members").await.text();
+        let reset = format!("/settings/members/{}/two-factor/reset", dev.pid);
+        assert!(page.contains(&reset), "reset button in the member row");
+        assert_eq!(page.matches("2FA on").count(), 1, "only dev has 2FA");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_invite_signs_in_with_its_sign_in_time() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        let link = invite(&server, &t, "new@example.com", "viewer").await;
+        server
+            .post("/logout")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        let before = roolify::models::two_factors::now_ms();
+        let t = csrf(&server, &link).await;
+        server
+            .post(&link)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "New"),
+                ("password", PASSWORD),
+            ])
+            .await
+            .assert_status_see_other();
+        // A cut-off older than the sign-in keeps the session; a session
+        // with no sign-in time would be ended by it.
+        let m = Model::find_by_email(&ctx.db, "new@example.com")
+            .await
+            .unwrap();
+        two_factors::ActiveModel {
+            user_id: Set(m.id),
+            enabled: Set(false),
+            must_enroll: Set(false),
+            recovery_codes: Set("[]".into()),
+            sessions_after: Set(Some(before)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        server.get("/projects").await.assert_status_ok();
     })
     .await;
 }
