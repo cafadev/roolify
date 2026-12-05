@@ -355,7 +355,12 @@ select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 /* A form tile spans its row; its fields keep a readable width inside it. */
 .mtile.form > :not(.k, .notice, .help, .btn, .form-acts) { max-width: 880px; }
 .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+/* A group of fields reads like one field: no browser frame, a label for a legend. */
+fieldset.field { border: 0; padding: 0; margin: 0; }
+fieldset.field > legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
 .notice--ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); color: var(--ink); overflow-wrap: anywhere; }
 .row-acts { text-align: right; white-space: nowrap; }
 .row-acts form { margin: 0; }
