@@ -15,6 +15,7 @@ pub struct Model {
     #[serde(skip)]
     pub token_hash: String,
     pub last_used_at: Option<DateTimeWithTimeZone>,
+    pub role: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

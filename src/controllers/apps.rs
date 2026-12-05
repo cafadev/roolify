@@ -603,7 +603,7 @@ async fn update(
 
 /// App variables that held the component's old address now hold the new
 /// one: a template's URL variables follow a domain change.
-async fn follow_address(
+pub(crate) async fn follow_address(
     ctx: &AppContext,
     before: &apps::Model,
     after: &apps::Model,

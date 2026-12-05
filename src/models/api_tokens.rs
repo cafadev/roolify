@@ -15,11 +15,39 @@ fn hash(token: &str) -> String {
         .collect()
 }
 
-/// A new token named `name`; the clear token is returned this once.
+/// What a token may be allowed, weakest first. The same names as members'
+/// roles.
+pub const ROLES: [&str; 3] = ["viewer", "developer", "admin"];
+
+impl Model {
+    /// The role the token acts with. Unknown values read as viewer, so a
+    /// bad row never grants writes.
+    #[must_use]
+    pub fn effective_role(&self) -> &'static str {
+        ROLES
+            .into_iter()
+            .find(|r| *r == self.role)
+            .unwrap_or("viewer")
+    }
+
+    /// Whether the token may change anything: deploy, set variables or a
+    /// domain. Viewer tokens only read.
+    #[must_use]
+    pub fn can_write(&self) -> bool {
+        self.effective_role() != "viewer"
+    }
+}
+
+/// A new token named `name` acting as `role` (one of [`ROLES`]); the clear
+/// token is returned this once.
 ///
 /// # Errors
 /// Database failure.
-pub async fn issue(db: &DatabaseConnection, name: &str) -> Result<(Model, String), DbErr> {
+pub async fn issue(
+    db: &DatabaseConnection,
+    name: &str,
+    role: &str,
+) -> Result<(Model, String), DbErr> {
     let token = format!(
         "rlf_{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -28,6 +56,7 @@ pub async fn issue(db: &DatabaseConnection, name: &str) -> Result<(Model, String
     let row = ActiveModel {
         name: Set(name.to_string()),
         token_hash: Set(hash(&token)),
+        role: Set(role.to_string()),
         ..Default::default()
     }
     .insert(db)
