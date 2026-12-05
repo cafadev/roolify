@@ -64,6 +64,8 @@ rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 # Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
 opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory"] }
 minisign-verify = "0.3.0"
+totp-rs = { version = "6", features = ["otpauth"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg", "std"] }
 
 [[bin]]
 name = "roolify"

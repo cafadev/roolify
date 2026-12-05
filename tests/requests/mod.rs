@@ -15,3 +15,4 @@ mod settings;
 mod shell;
 mod support;
 mod terminal;
+mod two_factor;

@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block title %}Two-factor code · Roolify{% endblock title %}
+{% block shell %}
+<main class="login">
+  <form class="panel" method="post" action="/login/two-factor">
+    <div class="brand"><span class="mark">R</span><b>ROOLIFY</b></div>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    {{ csrf_field() | safe }}
+    <label class="field"><span>Code from your authenticator app</span>
+      <input class="input mono" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+    </label>
+    <p class="page-sub">Lost your phone? Type one of your recovery codes instead.</p>
+    <button class="btn btn-primary" type="submit">Verify</button>
+  </form>
+</main>
+{% endblock shell %}

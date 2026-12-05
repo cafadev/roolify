@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block title %}Security · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Security</h1>
+  <p class="page-sub">Two-factor login asks for a code from an authenticator app after your password, so a stolen password alone does not open the panel.</p></div>
+</header>
+<div class="grid">
+  {% if recovery_codes %}
+  <div class="mtile mtile--full mtile--ok">
+    <span class="k">Two-factor login is on · Recovery codes</span>
+    <ul class="mono">
+      {% for c in recovery_codes %}<li class="recovery-code">{{ c }}</li>{% endfor %}
+    </ul>
+    <span class="foot">Save these now: they are not shown again. Each one signs you in once if you lose your phone.</span>
+  </div>
+  {% elif enabled %}
+  <div class="mtile mtile--full mtile--ok">
+    <span class="k">Two-factor login</span>
+    <span class="v">On</span>
+    <span class="foot">Lost your phone and your recovery codes? An admin can reset it from Members.</span>
+  </div>
+  {% else %}
+  {% if must_enroll %}<p class="notice mtile--full" role="alert">An admin reset your two-factor login. Set it up again to continue.</p>{% endif %}
+  <div class="mtile mtile--wide">
+    <span class="k">1 · Scan with your authenticator app</span>
+    <div class="qr">{{ qr | safe }}</div>
+    <span class="foot">Or type this key: <code>{{ secret }}</code></span>
+  </div>
+  <form class="mtile mtile--wide form" method="post" action="/settings/security">
+    <span class="k">2 · Enter the code it shows</span>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    {{ csrf_field() | safe }}
+    <label class="field"><span>Code</span><input class="input mono" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button class="btn btn-primary" type="submit">Turn on two-factor login</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock body %}
