@@ -2520,3 +2520,80 @@ async fn a_database_publishes_its_public_port_only_while_its_password_is_strong(
     );
     assert!(!lines.iter().any(|l| l.contains("postgres\"")));
 }
+
+#[tokio::test]
+#[serial]
+async fn a_database_with_a_custom_command_or_entrypoint_publishes_no_port() {
+    let cases = [
+        (
+            "redis",
+            "REDIS_PASSWORD",
+            Some("redis-server --protected-mode no"),
+            None,
+        ),
+        (
+            "redis",
+            "REDIS_PASSWORD",
+            None,
+            Some("entrypoint: ['sh', '-c', 'exec redis-server --protected-mode no', 'x']"),
+        ),
+        (
+            "postgres",
+            "POSTGRES_PASSWORD",
+            Some("sh -c 'exec postgres'"),
+            None,
+        ),
+        (
+            "postgres",
+            "POSTGRES_PASSWORD",
+            None,
+            Some("entrypoint: ['postgres']"),
+        ),
+    ];
+    for (kind, var, command, advanced) in cases {
+        let w = world(healthy_port().await).await;
+        set_component(&w.ctx, w.app_id, |a| {
+            a.kind = Set(kind.into());
+            a.public_port = Set(Some(15432));
+            a.command = Set(command.map(Into::into));
+            a.advanced = Set(advanced.map(Into::into));
+        })
+        .await;
+        own_var(&w, var, "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d").await;
+        let d = deploy_once(&w).await;
+        assert_eq!(d.status, "succeeded", "{kind}: {:?}", d.error);
+        let c = w
+            .engine
+            .container(&format!("roolify-blog-{}", d.id))
+            .unwrap();
+        assert!(
+            c.advanced.ports.is_empty(),
+            "{kind} {command:?} {advanced:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_that_closes_the_port_never_starts_the_old_container_again() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.kind = Set("postgres".into());
+        a.public_port = Set(Some(15432));
+    })
+    .await;
+    // The password was weakened after the port was opened.
+    own_var(&w, "POSTGRES_PASSWORD", "postgres").await;
+    w.engine.fail_run("no start");
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    let calls = w.engine.calls();
+    assert!(
+        calls.contains(&"remove roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.contains(&"start roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+}

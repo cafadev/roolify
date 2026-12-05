@@ -1219,14 +1219,20 @@ async fn swap(
     let mut advanced = resolved_advanced(app, &vars)?;
     // A database's public port is checked again on every deploy: a
     // password weakened after it was opened keeps it closed.
-    match crate::models::databases::public_port(app, &vars) {
+    // When it stays closed, the old container (which may hold it) is
+    // removed, never stopped: a failed deploy must not start it again.
+    let closing = match crate::models::databases::public_port(app, &vars) {
         Ok(Some(p)) => {
             log(deps, id, &format!("public port {} open", p.host)).await?;
             advanced.ports.push(p);
+            false
         }
-        Ok(None) => {}
-        Err(why) => log(deps, id, &format!("public port stays closed: {why}")).await?,
-    }
+        Ok(None) => false,
+        Err(why) => {
+            log(deps, id, &format!("public port stays closed: {why}")).await?;
+            true
+        }
+    };
     let files = write_files(deps, app, &vars).await?;
     let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
     let names: Vec<String> = std::iter::once(short)
@@ -1242,8 +1248,13 @@ async fn swap(
         for old in deps.engine.containers_for_app(&app.slug).await? {
             if old != name {
                 deps.engine.stop_graceful(&old, grace).await?;
-                log(deps, id, &format!("stopped {old} before starting")).await?;
-                stopped.push(old);
+                if closing {
+                    deps.engine.remove(&old).await?;
+                    log(deps, id, &format!("removed {old}: its public port closes")).await?;
+                } else {
+                    log(deps, id, &format!("stopped {old} before starting")).await?;
+                    stopped.push(old);
+                }
             }
         }
     }

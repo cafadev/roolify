@@ -174,13 +174,18 @@ pub fn public_port_refusal(
     let Some(kind) = find(&app.kind) else {
         return Some("Only a database has a public port.".into());
     };
-    // Redis reads its password from its start command; a custom one may
-    // drop it. ponytail: at rebase on the KeyDB/Dragonfly kinds, use
-    // `kind.password_by_command()` here.
-    let password_by_command = kind.kind == "redis";
-    if password_by_command && app.command.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+    // Whether a database asks for the password is decided by how it
+    // starts: a custom command or entrypoint can start it without one
+    // (Redis without --requirepass, Postgres with trust in pg_hba.conf).
+    let custom_command = app.command.as_deref().is_some_and(|c| !c.trim().is_empty());
+    // Settings that do not parse count as custom: fail closed.
+    let custom_entrypoint = app
+        .advanced
+        .as_deref()
+        .is_some_and(|a| crate::advanced::parse(a).map_or(true, |a| a.entrypoint.is_some()));
+    if custom_command || custom_entrypoint {
         return Some(format!(
-            "This {} has a custom command, which may start it without its password. Clear the command first.",
+            "This {} has a custom command or entrypoint, which may start it without its password. Clear them first.",
             kind.label
         ));
     }

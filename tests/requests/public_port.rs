@@ -26,8 +26,16 @@ use super::{
 const STRONG: &str = "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d";
 
 async fn admin_with_database(server: &mut TestServer, ctx: &AppContext, slug: &str) -> String {
-    ctx.shared_store
-        .insert::<Arc<dyn Engine>>(Arc::new(FakeEngine::default()));
+    admin_with_database_on(server, ctx, slug, FakeEngine::default()).await
+}
+
+async fn admin_with_database_on(
+    server: &mut TestServer,
+    ctx: &AppContext,
+    slug: &str,
+    engine: FakeEngine,
+) -> String {
+    ctx.shared_store.insert::<Arc<dyn Engine>>(Arc::new(engine));
     ctx.shared_store
         .insert::<Arc<dyn Proxy>>(Arc::new(FakeProxy::default()));
     let admin = member(ctx, "admin@example.com", Role::Admin).await;
@@ -236,9 +244,9 @@ async fn a_database_takes_no_ports_in_its_advanced_settings() {
 
 #[tokio::test]
 #[serial]
-async fn a_redis_with_a_custom_command_keeps_its_port_closed() {
+async fn a_database_with_a_custom_command_or_entrypoint_keeps_its_port_closed() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = admin_with_database(&mut server, &ctx, "db").await;
+        let t = admin_with_database(&mut server, &ctx, "pg").await;
         server
             .post("/databases")
             .form(&[
@@ -249,13 +257,155 @@ async fn a_redis_with_a_custom_command_keeps_its_port_closed() {
             ])
             .await
             .assert_status_see_other();
-        let mut row: apps::ActiveModel = db(&ctx, "cache").await.into();
-        row.command = Set(Some("redis-server".into()));
-        row.update(&ctx.db).await.unwrap();
-        let res = open(&server, &t, "cache", "16379", true).await;
-        assert_eq!(res.status_code(), 422);
-        assert!(res.text().contains("custom command"));
-        assert_eq!(db(&ctx, "cache").await.public_port, None);
+        let cases = [
+            ("cache", Some("redis-server"), None),
+            ("pg", Some("postgres -c listen_addresses=*"), None),
+            (
+                "pg",
+                None,
+                Some("entrypoint: ['sh', '-c', 'exec postgres']"),
+            ),
+        ];
+        for (slug, command, advanced) in cases {
+            let mut row: apps::ActiveModel = db(&ctx, slug).await.into();
+            row.command = Set(command.map(Into::into));
+            row.advanced = Set(advanced.map(Into::into));
+            row.update(&ctx.db).await.unwrap();
+            let res = open(&server, &t, slug, "16379", true).await;
+            assert_eq!(res.status_code(), 422, "{slug} {command:?} {advanced:?}");
+            assert!(res.text().contains("custom command or entrypoint"));
+            assert_eq!(db(&ctx, slug).await.public_port, None);
+        }
+    })
+    .await;
+}
+
+/// Point the database's health check at a local listener, so a deploy
+/// with the fake engine passes it. Keep the listener alive.
+async fn answer_health_checks(ctx: &AppContext, slug: &str) -> tokio::net::TcpListener {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut row: apps::ActiveModel = db(ctx, slug).await.into();
+    row.port = Set(i64::from(l.local_addr().unwrap().port()));
+    row.update(&ctx.db).await.unwrap();
+    l
+}
+
+/// The container a deploy left running for `slug`, with its host port.
+fn published(engine: &FakeEngine, slug: &str) -> Vec<(String, Vec<u16>)> {
+    engine
+        .names()
+        .into_iter()
+        .filter_map(|n| engine.container(&n))
+        .filter(|c| c.labels.get("roolify.app").map(String::as_str) == Some(slug))
+        .map(|c| (c.name, c.advanced.ports.iter().map(|p| p.host).collect()))
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn closing_unpublishes_the_port_even_when_the_redeploy_fails() {
+    for fail in ["pull", "run"] {
+        request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+            let engine = FakeEngine::default();
+            let t = admin_with_database_on(&mut server, &ctx, "db", engine.clone()).await;
+            let _up = answer_health_checks(&ctx, "db").await;
+            open(&server, &t, "db", "15432", true)
+                .await
+                .assert_status_see_other();
+            // The open deploy ran: its container holds the host port.
+            let deps = roolify::deploy::Deps::from_ctx(&ctx).unwrap();
+            let last = |ctx: AppContext| async move {
+                deployments::Entity::find()
+                    .all(&ctx.db)
+                    .await
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .id
+            };
+            roolify::deploy::run(&deps, last(ctx.clone()).await)
+                .await
+                .unwrap();
+            assert_eq!(
+                published(&engine, "db")
+                    .iter()
+                    .map(|(_, p)| p.clone())
+                    .collect::<Vec<_>>(),
+                [vec![15432]],
+                "{fail}"
+            );
+
+            match fail {
+                "pull" => engine.fail_pull("registry down"),
+                _ => engine.fail_run("no start"),
+            }
+            server
+                .post("/apps/db/public-port/close")
+                .form(&[("authenticity_token", t.as_str())])
+                .await
+                .assert_status_see_other();
+            roolify::deploy::run(&deps, last(ctx.clone()).await)
+                .await
+                .unwrap();
+            let d = deployments::Entity::find()
+                .all(&ctx.db)
+                .await
+                .unwrap()
+                .pop()
+                .unwrap();
+            assert_eq!(d.status, "failed", "{fail}");
+            assert!(
+                published(&engine, "db").iter().all(|(_, p)| p.is_empty()),
+                "{fail}: {:?}",
+                published(&engine, "db")
+            );
+            assert_eq!(db(&ctx, "db").await.public_port, None);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn the_card_stays_open_when_the_port_cannot_be_unpublished() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let engine = FakeEngine::default();
+        let t = admin_with_database_on(&mut server, &ctx, "db", engine.clone()).await;
+        let _up = answer_health_checks(&ctx, "db").await;
+        open(&server, &t, "db", "15432", true)
+            .await
+            .assert_status_see_other();
+        let deps = roolify::deploy::Deps::from_ctx(&ctx).unwrap();
+        let id = deployments::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap()
+            .id;
+        roolify::deploy::run(&deps, id).await.unwrap();
+        engine.fail_remove("docker is down");
+        let res = server
+            .post("/apps/db/public-port/close")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert!(res.status_code().is_server_error(), "{}", res.status_code());
+        assert_eq!(db(&ctx, "db").await.public_port, Some(15432));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn two_databases_cannot_hold_the_same_public_port() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db").await;
+        new_database(&server, &t, "db2").await;
+        for (slug, ok) in [("db", true), ("db2", false)] {
+            let mut row: apps::ActiveModel = db(&ctx, slug).await.into();
+            row.public_port = Set(Some(15432));
+            assert_eq!(row.update(&ctx.db).await.is_ok(), ok, "{slug}");
+        }
     })
     .await;
 }

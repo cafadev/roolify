@@ -239,16 +239,6 @@ async fn admin_database(
     Ok(Ok(app))
 }
 
-/// Set the public port and redeploy, so the change reaches the container.
-async fn set_public_port(ctx: &AppContext, app: app_rows::Model, port: Option<i64>) -> Result<()> {
-    let id = app.id;
-    let mut row: app_rows::ActiveModel = app.into();
-    row.public_port = Set(port);
-    row.update(&ctx.db).await?;
-    deploy::enqueue(ctx, id, None).await?;
-    Ok(())
-}
-
 /// Open a database's port on every interface of its server, after the
 /// warning is ticked and the password holds up.
 async fn open_public_port(
@@ -295,17 +285,43 @@ async fn open_public_port(
         databases::public_port_refusal(&app, &vars)
     };
     if let Some(why) = refusal {
-        let page = super::apps::overview(&ctx, &v, &slug, false, Some(&why)).await?;
-        return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
+        return refused(&ctx, &v, &slug, &why).await;
     }
+    let id = app.id;
+    let mut row: app_rows::ActiveModel = app.into();
+    row.public_port = Set(port);
+    // Two Admins opening the same port at once: the index decides.
+    match row.update(&ctx.db).await {
+        Err(e)
+            if matches!(
+                e.sql_err(),
+                Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+            ) =>
+        {
+            return refused(
+                &ctx,
+                &v,
+                &slug,
+                "That port is already published by another database.",
+            )
+            .await;
+        }
+        r => r?,
+    };
     tracing::info!(
         user = %member.0.email,
-        app = %app.slug,
+        app = %slug,
         port = ?port,
         "database public port opened"
     );
-    set_public_port(&ctx, app, port).await?;
+    deploy::enqueue(&ctx, id, None).await?;
     super::navigate(&headers, &format!("/apps/{slug}"))
+}
+
+/// The Overview again, with why the port did not open.
+async fn refused(ctx: &AppContext, v: &Views, slug: &str, why: &str) -> Result<Response> {
+    let page = super::apps::overview(ctx, v, slug, false, Some(why)).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }
 
 async fn close_public_port(
@@ -318,8 +334,24 @@ async fn close_public_port(
         Ok(app) => app,
         Err(forbidden) => return Ok(forbidden),
     };
+    // Fail closed: the container holding the port goes first, so a failed
+    // redeploy leaves the database stopped, never published. If Docker
+    // refuses, the row still says open, which is the truth.
+    let engine = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
+        .ok_or_else(|| Error::string("engine missing"))?;
+    let grace = std::time::Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
+    for name in engine.containers_for_app(&app.slug).await? {
+        engine.stop_graceful(&name, grace).await?;
+        engine.remove(&name).await?;
+    }
     tracing::info!(user = %member.0.email, app = %app.slug, "database public port closed");
-    set_public_port(&ctx, app, None).await?;
+    let id = app.id;
+    let mut row: app_rows::ActiveModel = app.into();
+    row.public_port = Set(None);
+    row.update(&ctx.db).await?;
+    deploy::enqueue(&ctx, id, None).await?;
     super::navigate(&headers, &format!("/apps/{slug}"))
 }
 
