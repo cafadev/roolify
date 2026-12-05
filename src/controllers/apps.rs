@@ -1087,25 +1087,39 @@ async fn move_app(
     // The whole App moves, into the target's first environment, so it
     // shows there and takes that environment's variables.
     let env = crate::models::environments::default_for(&ctx.db, target.id).await?;
-    let txn = ctx.db.begin().await?;
+    // Its previews move with it: they run with the App's environment.
+    let mut groups = Vec::new();
     if let Some(group_id) = app.group_id {
-        crate::models::groups::ActiveModel {
-            id: sea_orm::ActiveValue::Unchanged(group_id),
-            project_id: sea_orm::ActiveValue::Set(target.id),
-            environment_id: sea_orm::ActiveValue::Set(Some(env.id)),
-            ..Default::default()
-        }
-        .update(&txn)
-        .await?;
+        groups.push(group_id);
+        groups.extend(
+            crate::preview::of(&ctx.db, group_id)
+                .await?
+                .into_iter()
+                .map(|p| p.id),
+        );
     }
+    let txn = ctx.db.begin().await?;
+    crate::models::groups::Entity::update_many()
+        .col_expr(
+            crate::models::groups::Column::ProjectId,
+            sea_orm::sea_query::Expr::value(target.id),
+        )
+        .col_expr(
+            crate::models::groups::Column::EnvironmentId,
+            sea_orm::sea_query::Expr::value(env.id),
+        )
+        .filter(crate::models::groups::Column::Id.is_in(groups.clone()))
+        .exec(&txn)
+        .await?;
     apps::Entity::update_many()
         .col_expr(
             apps::Column::ProjectId,
             sea_orm::sea_query::Expr::value(target.id),
         )
-        .filter(match app.group_id {
-            Some(g) => apps::Column::GroupId.eq(g),
-            None => apps::Column::Id.eq(app.id),
+        .filter(if groups.is_empty() {
+            apps::Column::Id.eq(app.id)
+        } else {
+            apps::Column::GroupId.is_in(groups)
         })
         .exec(&txn)
         .await?;
