@@ -662,6 +662,18 @@ impl AppForm {
         )
         .await
         .map_err(Err)?;
+        // A database's port opens only through its Public port, which
+        // checks the password first.
+        if let sea_orm::ActiveValue::Set(Some(text)) = &row.advanced {
+            if DATABASE_KINDS.contains(&app.kind.as_str())
+                && crate::advanced::parse(text).is_ok_and(|a| !a.ports.is_empty())
+            {
+                errors.insert(
+                    "advanced",
+                    "A database takes no ports here: open one from Public port on its Overview, which checks the password first.".into(),
+                );
+            }
+        }
         if !errors.is_empty() {
             return Err(Ok(errors));
         }

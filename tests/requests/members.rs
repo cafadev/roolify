@@ -15,7 +15,7 @@ use super::support::config;
 
 const PASSWORD: &str = "correct-horse-battery";
 
-async fn member(ctx: &AppContext, email: &str, role: Role) -> Model {
+pub(super) async fn member(ctx: &AppContext, email: &str, role: Role) -> Model {
     let params = RegisterParams {
         email: email.into(),
         password: PASSWORD.into(),
@@ -25,7 +25,7 @@ async fn member(ctx: &AppContext, email: &str, role: Role) -> Model {
 }
 
 /// Sign in as `m` and return an authenticity token for the session.
-async fn as_member(server: &mut TestServer, ctx: &AppContext, m: &Model) -> String {
+pub(super) async fn as_member(server: &mut TestServer, ctx: &AppContext, m: &Model) -> String {
     sign_in(server, ctx, m.pid.to_string()).await.unwrap();
     csrf(server, "/projects").await
 }
