@@ -5096,7 +5096,7 @@ dependencies = [
  "percent-encoding",
  "rand 0.10.4",
  "serde",
- "sha1",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "url",
  "zeroize",
