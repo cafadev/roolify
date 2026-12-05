@@ -17,6 +17,23 @@
     {% include "projects/_fields.html" %}
     <button class="btn" type="submit">Save</button>
   </form>
+  <section class="panel form mtile--wide" id="environments">
+    <span class="k">Environments</span>
+    <p class="muted">Apps in one environment never see another's. New apps land in the first one.</p>
+    <ul class="rows">
+      {% for e in environments %}
+      <li><code>{{ e.name }}</code><a class="m" href="/projects/{{ project.slug }}?env={{ e.name }}">Apps</a><a class="m" href="/projects/{{ project.slug }}/environments/{{ e.name }}">Variables</a></li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/projects/{{ project.slug }}/environments" hx-post="/projects/{{ project.slug }}/environments" hx-target="main" hx-select="main" hx-swap="outerHTML">
+      {{ csrf_field() | safe }}
+      <label class="field"><span>New environment</span>
+        <input class="input" name="name" value="{{ env_name | default(value="") }}" placeholder="staging" required{% if env_error %} aria-invalid="true"{% endif %}>
+        {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
+      </label>
+      <button class="btn" type="submit">Add environment</button>
+    </form>
+  </section>
   {% if not is_default %}
   <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
     <span class="k">Delete project</span>

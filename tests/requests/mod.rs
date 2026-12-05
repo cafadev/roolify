@@ -1,6 +1,7 @@
 mod api;
 mod apps;
 mod deployments;
+mod environments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]
 mod fakes;

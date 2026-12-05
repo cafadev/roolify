@@ -200,7 +200,7 @@ pub async fn new_view(
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component}),
+        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component, "environment": form.environment.trim()}),
     )?;
     Ok((status, html).into_response())
 }
@@ -221,12 +221,14 @@ async fn new_in_project(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Query(q): Query<super::projects::ViewQuery>,
 ) -> Result<Response> {
     let p = projects::Model::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
     let form = AppForm {
         project_id: p.id.to_string(),
+        environment: q.env.unwrap_or_default(),
         ..AppForm::default()
     };
     new_view(
@@ -253,6 +255,9 @@ async fn create(
     {
         Ok(row) => {
             let app = row.insert(&ctx.db).await?;
+            if form.group.trim().is_empty() {
+                crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
+            }
             if app.is_git() {
                 git_credentials(&ctx, &app, true).await?;
             }
@@ -406,7 +411,7 @@ async fn environment(
 }
 
 /// A fresh webhook secret: 256 bits from two random UUIDs, as hex.
-fn new_secret() -> String {
+pub(super) fn new_secret() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),

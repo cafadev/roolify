@@ -1,0 +1,569 @@
+//! Environments: a project's Apps split into production, staging and
+//! others, with variables shared by every App in one, and Apps cloned
+//! from one into another.
+use loco_rs::{app::AppContext, testing::prelude::*};
+use std::sync::Arc;
+
+use roolify::{
+    app::App,
+    engine::Engine,
+    models::{
+        _entities::{
+            app_groups, app_volumes, apps, deployments, env_vars, environment_env_vars,
+            group_env_vars,
+        },
+        environments,
+        projects::DEFAULT_ID,
+    },
+    proxy::Proxy,
+    secrets::SecretKey,
+    settings::Settings,
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use serial_test::serial;
+
+use super::{
+    fakes::{fake_engine::FakeEngine, fake_proxy::FakeProxy},
+    support::{config, signed_in},
+};
+
+fn fakes(ctx: &AppContext) {
+    ctx.shared_store
+        .insert::<Arc<dyn Engine>>(Arc::new(FakeEngine::default()));
+    ctx.shared_store
+        .insert::<Arc<dyn Proxy>>(Arc::new(FakeProxy::default()));
+}
+
+async fn component(ctx: &AppContext, slug: &str) -> apps::Model {
+    apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+async fn group_of(ctx: &AppContext, c: &apps::Model) -> app_groups::Model {
+    app_groups::Entity::find_by_id(c.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// Move the App of `c` into `env`.
+async fn put_in(ctx: &AppContext, c: &apps::Model, env: &environments::Model) {
+    let mut g: app_groups::ActiveModel = group_of(ctx, c).await.into();
+    g.environment_id = Set(Some(env.id));
+    g.update(&ctx.db).await.unwrap();
+}
+
+async fn add_env(server: &axum_test::TestServer, t: &str, name: &str) -> axum_test::TestResponse {
+    server
+        .post("/projects/default/environments")
+        .form(&[("authenticity_token", t), ("name", name)])
+        .await
+}
+
+async fn staging(ctx: &AppContext) -> environments::Model {
+    environments::find(&ctx.db, DEFAULT_ID, "staging")
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn seal(ctx: &AppContext, v: &str) -> Vec<u8> {
+    ctx.shared_store.get::<SecretKey>().unwrap().seal(v)
+}
+
+fn open(ctx: &AppContext, sealed: &[u8]) -> String {
+    ctx.shared_store
+        .get::<SecretKey>()
+        .unwrap()
+        .open(sealed)
+        .unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn every_app_lands_in_production_and_one_environment_looks_like_before() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        let shop = component(&ctx, "shop").await;
+        let env = environments::default_for(&ctx.db, DEFAULT_ID)
+            .await
+            .unwrap();
+        assert_eq!(env.name, "production");
+        assert_eq!(group_of(&ctx, &shop).await.environment_id, Some(env.id));
+        let html = server.get("/projects/default").await.text();
+        assert!(html.contains(">shop<"));
+        assert!(!html.contains("aria-label=\"Environment\""));
+        assert!(!html.contains("production"));
+        let page = server.get("/groups/shop").await.text();
+        assert!(!page.contains("Clone into another environment"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_new_project_starts_with_production() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/projects")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "Shop"),
+                ("slug", "shop"),
+            ])
+            .await
+            .assert_status_see_other();
+        let p = roolify::models::projects::Model::find_by_slug(&ctx.db, "shop")
+            .await
+            .unwrap()
+            .unwrap();
+        let envs = environments::for_project(&ctx.db, p.id).await.unwrap();
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].name, "production");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_project_page_switches_between_environments() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        component(&ctx, "shop").await;
+        let res = add_env(&server, &t, "staging").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/projects/default?env=staging");
+        let cart = component(&ctx, "cart").await;
+        put_in(&ctx, &cart, &staging(&ctx).await).await;
+
+        let prod = server.get("/projects/default").await.text();
+        assert!(prod.contains("aria-label=\"Environment\""));
+        assert!(prod.contains("href=\"?env=staging\""));
+        assert!(prod.contains(">shop<") && !prod.contains(">cart<"));
+
+        let stage = server.get("/projects/default?env=staging").await.text();
+        assert!(stage.contains(">cart<") && !stage.contains(">shop<"));
+        // New apps from the staging view land in staging.
+        assert!(stage.contains("/projects/default/apps/new?env=staging"));
+        assert!(stage.contains("hx-get=\"/projects/default/tiles?env=staging\""));
+        let tiles = server
+            .get("/projects/default/tiles?env=staging")
+            .await
+            .text();
+        assert!(tiles.contains(">cart<") && !tiles.contains(">shop<"));
+
+        server
+            .get("/projects/default?env=nope")
+            .await
+            .assert_status_not_found();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_new_app_lands_in_the_environment_it_was_made_from() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        let form = server
+            .get("/projects/default/apps/new?env=staging")
+            .await
+            .text();
+        assert!(form.contains("name=\"environment\" value=\"staging\""));
+        server
+            .post("/apps")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "cart"),
+                ("image", "img:1"),
+                ("port", "80"),
+                ("environment", "staging"),
+            ])
+            .await
+            .assert_status_see_other();
+        let cart = apps::Model::find_by_slug(&ctx.db, "cart")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            group_of(&ctx, &cart).await.environment_id,
+            Some(staging(&ctx).await.id)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn services_and_databases_made_from_staging_land_in_staging() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        let catalog = server
+            .get("/projects/default/services/new?env=staging")
+            .await
+            .text();
+        assert!(catalog.contains("href=\"/projects/default/services/new/n8n?env=staging\""));
+        assert!(catalog
+            .contains("href=\"/projects/default/databases/new?kind=postgres&amp;env=staging\""));
+        let form = server
+            .get("/projects/default/databases/new?kind=postgres&env=staging")
+            .await
+            .text();
+        assert!(form.contains("name=\"environment\" value=\"staging\""));
+        server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "db"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+                ("environment", "staging"),
+            ])
+            .await
+            .assert_status_see_other();
+        let db = apps::Model::find_by_slug(&ctx.db, "db")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            group_of(&ctx, &db).await.environment_id,
+            Some(staging(&ctx).await.id)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn environment_names_follow_the_app_rules_and_are_unique() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let bad = add_env(&server, &t, "Staging!").await;
+        assert_eq!(bad.status_code(), 422);
+        assert!(bad.text().contains("lowercase letters"));
+        let dup = add_env(&server, &t, "production").await;
+        assert_eq!(dup.status_code(), 422);
+        assert!(dup
+            .text()
+            .contains("production already exists in this project."));
+        assert_eq!(
+            environments::for_project(&ctx.db, DEFAULT_ID)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = component(&ctx, "shop").await;
+        component(&ctx, "fresh").await;
+        deployments::ActiveModel {
+            app_id: Set(shop.id),
+            status: Set("succeeded".into()),
+            image: Set("img:1".into()),
+            created_at: Set((chrono::Utc::now() - chrono::Duration::minutes(5)).into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let before = server.get("/projects/default").await.text();
+        assert!(!before.contains("Redeploy to apply"));
+
+        server
+            .post("/projects/default/environments/production/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "API_HOST"),
+                ("value", "api.internal.example"),
+            ])
+            .await
+            .assert_status_ok();
+        let rows = environment_env_vars::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(!String::from_utf8_lossy(&rows[0].value_sealed).contains("api.internal"));
+        assert_eq!(open(&ctx, &rows[0].value_sealed), "api.internal.example");
+        let page = server
+            .get("/projects/default/environments/production")
+            .await
+            .text();
+        assert!(page.contains("API_HOST") && !page.contains("api.internal.example"));
+
+        // shop ran before the change; fresh never deployed and reads the
+        // new value on its first deploy.
+        let after = server.get("/projects/default").await.text();
+        assert_eq!(after.matches("Redeploy to apply").count(), 1, "{after}");
+        assert!(server
+            .get("/groups/shop")
+            .await
+            .text()
+            .contains("Deploy all to apply them"));
+        assert!(!server
+            .get("/groups/fresh")
+            .await
+            .text()
+            .contains("Deploy all to apply them"));
+
+        server
+            .delete("/projects/default/environments/production/env/API_HOST")
+            .add_header("X-CSRF-Token", &t)
+            .await
+            .assert_status_ok();
+        assert!(environment_env_vars::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let mut settings = ctx.shared_store.get::<Settings>().unwrap();
+        settings.public_ip = Some("203.0.113.7".parse().unwrap());
+        ctx.shared_store.insert(settings);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+
+        let web = component(&ctx, "shop").await;
+        let mut w: apps::ActiveModel = web.clone().into();
+        w.domain = Set(Some("shop.example.com".into()));
+        let web = w.update(&ctx.db).await.unwrap();
+        let db = apps::ActiveModel {
+            slug: Set("shop-db".into()),
+            name: Set(Some("db".into())),
+            kind: Set("postgres".into()),
+            image: Set("postgres:17-alpine".into()),
+            port: Set(5432),
+            group_id: Set(web.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        apps::ActiveModel {
+            slug: Set("shop-w".into()),
+            name: Set(Some("w".into())),
+            image: Set(String::new()),
+            port: Set(0),
+            role: Set("worker".into()),
+            image_from: Set(Some(web.id)),
+            group_id: Set(web.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        app_volumes::ActiveModel {
+            app_id: Set(db.id),
+            name: Set("data".into()),
+            mount_path: Set("/var/lib/postgresql/data".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let pw = "0123456789abcdef0123456789abcdef";
+        for (app, k, v) in [
+            (db.id, "POSTGRES_PASSWORD", pw.to_string()),
+            (
+                web.id,
+                "DATABASE_URL",
+                format!("postgres://postgres:{pw}@shop-db:5432/x"),
+            ),
+            (web.id, "PUBLIC_URL", "https://shop.example.com".to_string()),
+        ] {
+            env_vars::ActiveModel {
+                app_id: Set(app),
+                key: Set(k.into()),
+                value_sealed: Set(seal(&ctx, &v)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        for (k, v) in [
+            ("SERVICE_PASSWORD_ADMIN", "old-generated-secret"),
+            ("MODE", "live"),
+        ] {
+            group_env_vars::ActiveModel {
+                group_id: Set(web.group_id.unwrap()),
+                key: Set(k.into()),
+                value_sealed: Set(seal(&ctx, v)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+
+        let page = server.get("/groups/shop").await.text();
+        assert!(page.contains("Clone into another environment"));
+        assert!(page.contains("value=\"shop-staging\""));
+        let res = server
+            .post("/groups/shop/clone")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("environment", "staging"),
+                ("slug", "shop-staging"),
+            ])
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/groups/shop-staging");
+
+        let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(copy.environment_id, Some(staging(&ctx).await.id));
+        let parts = roolify::models::groups::components(&ctx.db, copy.id)
+            .await
+            .unwrap();
+        let slugs: Vec<_> = parts.iter().map(|c| c.slug.as_str()).collect();
+        assert_eq!(slugs, ["shop-staging-db", "shop-staging", "shop-staging-w"]);
+        let by = |s: &str| parts.iter().find(|c| c.slug == s).unwrap().clone();
+        let (cweb, cdb, cw) = (
+            by("shop-staging"),
+            by("shop-staging-db"),
+            by("shop-staging-w"),
+        );
+        // No domain: the clone answers only on its sslip address.
+        assert_eq!(cweb.domain, None);
+        assert_eq!(
+            roolify::controllers::projects::address(
+                &cweb,
+                &ctx.shared_store.get::<Settings>().unwrap()
+            ),
+            Some("http://shop-staging.203-0-113-7.sslip.io".into())
+        );
+        assert_eq!(cw.image_from, Some(cweb.id));
+        // Same volume name, a different Docker volume.
+        let vols = roolify::models::app_volumes::for_app(&ctx.db, cdb.id)
+            .await
+            .unwrap();
+        assert_eq!(vols.len(), 1);
+        assert_ne!(
+            roolify::models::app_volumes::docker_name(&cdb.slug, &vols[0].name),
+            roolify::models::app_volumes::docker_name(&db.slug, "data")
+        );
+
+        let var = |app: i64, k: &'static str| {
+            let ctx = ctx.clone();
+            async move {
+                let r = env_vars::Entity::find()
+                    .filter(env_vars::Column::AppId.eq(app))
+                    .filter(env_vars::Column::Key.eq(k))
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                open(&ctx, &r.value_sealed)
+            }
+        };
+        let new_pw = var(cdb.id, "POSTGRES_PASSWORD").await;
+        assert_ne!(new_pw, pw);
+        assert_eq!(
+            var(cweb.id, "DATABASE_URL").await,
+            format!("postgres://postgres:{new_pw}@shop-staging-db:5432/x")
+        );
+        assert_eq!(
+            var(cweb.id, "PUBLIC_URL").await,
+            "http://shop-staging.203-0-113-7.sslip.io"
+        );
+        let shared: Vec<(String, String)> = group_env_vars::Entity::find()
+            .filter(group_env_vars::Column::GroupId.eq(copy.id))
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.key.clone(), open(&ctx, &r.value_sealed)))
+            .collect();
+        assert!(shared.contains(&("MODE".into(), "live".into())));
+        let admin = &shared
+            .iter()
+            .find(|(k, _)| k == "SERVICE_PASSWORD_ADMIN")
+            .unwrap()
+            .1;
+        assert_ne!(admin, "old-generated-secret");
+
+        // The original keeps everything.
+        let orig = apps::Model::find_by_slug(&ctx.db, "shop")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(orig.domain.as_deref(), Some("shop.example.com"));
+        assert_eq!(var(db.id, "POSTGRES_PASSWORD").await, pw);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_needs_another_environment_and_a_free_name() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        component(&ctx, "shop").await;
+        component(&ctx, "taken").await;
+        let clone = |env: &'static str, slug: &'static str| {
+            server.post("/groups/shop/clone").form(&[
+                ("authenticity_token", t.as_str()),
+                ("environment", env),
+                ("slug", slug),
+            ])
+        };
+        let same = clone("production", "shop-two").await;
+        assert_eq!(same.status_code(), 422);
+        assert!(same.text().contains("shop is already in production."));
+        let taken = clone("staging", "taken").await;
+        assert_eq!(taken.status_code(), 422);
+        assert!(taken.text().contains("taken is already taken."));
+        let unknown = clone("nope", "shop-x").await;
+        assert_eq!(unknown.status_code(), 422);
+        assert_eq!(
+            app_groups::Entity::find().all(&ctx.db).await.unwrap().len(),
+            2
+        );
+    })
+    .await;
+}

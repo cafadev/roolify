@@ -12,6 +12,7 @@
   <input type="hidden" name="group" value="{{ group.slug }}">
   {% set f = fields.name %}{% include "apps/_field.html" %}
   {% else %}
+  {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
   <label class="field"><span>Project</span>
     <select class="input" name="project_id"{% if project_error %} aria-invalid="true"{% endif %}>
       {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}

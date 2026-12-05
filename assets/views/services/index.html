@@ -12,6 +12,7 @@
   <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates and 4 databases"></label>
   {% if list %}<input type="hidden" name="view" value="list">{% endif %}
   {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
+  {% if env %}<input type="hidden" name="env" value="{{ env }}">{% endif %}
   <button class="btn" type="submit">Search</button>
 </form>
 <nav class="chiprow" aria-label="Categories">
