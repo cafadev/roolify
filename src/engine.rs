@@ -20,6 +20,7 @@ use bollard::{
     },
     Docker,
 };
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use loco_rs::{Error, Result};
 
@@ -116,6 +117,60 @@ pub trait Engine: Send + Sync {
     async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty>;
     /// Resize the TTY of a process from `exec_tty`.
     async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()>;
+    /// What container `id` printed after `since`, oldest first, keeping
+    /// at most `max_bytes` of text; lines past that are only counted.
+    async fn logs_since(&self, id: &str, since: DateTime<Utc>, max_bytes: usize) -> Result<Logs>;
+}
+
+/// One line a container printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLine {
+    pub at: DateTime<Utc>,
+    pub stderr: bool,
+    pub text: String,
+}
+
+/// Lines read from a container, bounded in size.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Logs {
+    pub lines: Vec<LogLine>,
+    /// Bytes of text in `lines`.
+    pub kept_bytes: usize,
+    /// Lines past the size limit, not kept.
+    pub skipped: usize,
+    pub skipped_bytes: usize,
+    /// The newest time read, kept or not: where the next read starts.
+    pub last: Option<DateTime<Utc>>,
+}
+
+impl Logs {
+    /// Keep `line` if it is newer than `since` and fits in `max_bytes`;
+    /// count it otherwise.
+    pub fn push(&mut self, line: LogLine, since: DateTime<Utc>, max_bytes: usize) {
+        if line.at <= since {
+            return;
+        }
+        self.last = Some(self.last.map_or(line.at, |l| l.max(line.at)));
+        if self.skipped == 0 && self.kept_bytes + line.text.len() <= max_bytes {
+            self.kept_bytes += line.text.len();
+            self.lines.push(line);
+        } else {
+            self.skipped += 1;
+            self.skipped_bytes += line.text.len();
+        }
+    }
+}
+
+/// A line of `docker logs --timestamps`: an RFC 3339 time, a space, the text.
+#[must_use]
+pub fn parse_log_line(raw: &str, stderr: bool) -> Option<LogLine> {
+    let (at, text) = raw.split_once(' ').unwrap_or((raw, ""));
+    let at = DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc);
+    Some(LogLine {
+        at,
+        stderr,
+        text: text.trim_end_matches(['\r', '\n']).to_string(),
+    })
 }
 
 pub struct DockerEngine(Docker);
@@ -556,6 +611,32 @@ impl Engine for DockerEngine {
             width: cols,
         };
         self.0.resize_exec(id, opts).await.map_err(message)
+    }
+
+    async fn logs_since(&self, id: &str, since: DateTime<Utc>, max_bytes: usize) -> Result<Logs> {
+        use bollard::container::LogOutput;
+        // Docker's `since` is whole seconds; `push` drops what came before.
+        let opts = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .since(i32::try_from(since.timestamp()).unwrap_or(i32::MAX))
+            .build();
+        let mut stream = self.0.logs(id, Some(opts));
+        let mut logs = Logs::default();
+        while let Some(chunk) = stream.next().await {
+            let (stderr, bytes) = match chunk.map_err(message)? {
+                LogOutput::StdErr { message } => (true, message),
+                LogOutput::StdOut { message } | LogOutput::Console { message } => (false, message),
+                LogOutput::StdIn { .. } => continue,
+            };
+            for raw in String::from_utf8_lossy(&bytes).lines() {
+                if let Some(line) = parse_log_line(raw, stderr) {
+                    logs.push(line, since, max_bytes);
+                }
+            }
+        }
+        Ok(logs)
     }
 }
 

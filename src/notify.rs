@@ -428,7 +428,7 @@ pub struct ChannelForm {
     pub deploy_success: Option<String>,
 }
 
-fn web_url(raw: &str, allow_http: bool) -> Result<String, FieldError> {
+pub(crate) fn web_url(raw: &str, allow_http: bool) -> Result<String, FieldError> {
     let u = reqwest::Url::parse(raw.trim()).map_err(|_| FieldError("Enter a full URL."))?;
     match u.scheme() {
         "https" => Ok(u.to_string()),
