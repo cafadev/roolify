@@ -338,8 +338,13 @@ roolify logs 42                           # status and logs of deployment 42
 `~/.config/roolify/config.json` (or `$XDG_CONFIG_HOME/roolify/`), readable
 by you only. It reads the token from `ROOLIFY_TOKEN` or stdin when set,
 else prompts. In CI, skip `login`: with `ROOLIFY_URL` and `ROOLIFY_TOKEN`
-set, a deploy is one command, and `deploy --wait` exits non-zero when the
-deploy fails. Every command exits non-zero when the call fails.
+set, a deploy is one command. `deploy --wait` exits non-zero when a
+deployment fails and names the ids to pass to `roolify logs`; it gives up
+after `--timeout` seconds (default 1800), while the deploy goes on.
+`logs` exits non-zero when the deployment failed. Every command exits
+non-zero when the call fails. The CLI never follows a redirect: if an
+`http://` URL redirects to `https://`, it says so and asks you to log in
+with the new URL.
 
 ## Development
 
