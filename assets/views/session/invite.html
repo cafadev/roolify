@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block title %}Join · Roolify{% endblock title %}
+{% block shell %}
+<main class="login">
+  {% if token %}
+  <form class="panel" method="post" action="/invite/{{ token }}">
+    <div class="brand"><span class="mark">R</span><b>ROOLIFY</b></div>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    {{ csrf_field() | safe }}
+    <label class="field"><span>Email</span>
+      <input class="input" type="email" value="{{ email }}" autocomplete="username" readonly>
+    </label>
+    <label class="field"><span>Your name</span>
+      <input class="input" name="name" autocomplete="name" required minlength="2" autofocus>
+    </label>
+    <label class="field"><span>Password (12 characters or more)</span>
+      <input class="input" type="password" name="password" autocomplete="new-password" required minlength="12">
+    </label>
+    <button class="btn btn-primary" type="submit">Join</button>
+  </form>
+  {% else %}
+  <div class="panel">
+    <div class="brand"><span class="mark">R</span><b>ROOLIFY</b></div>
+    <p class="notice" role="alert">{{ error }}</p>
+    <a class="btn" href="/login">Sign in</a>
+  </div>
+  {% endif %}
+</main>
+{% endblock shell %}
