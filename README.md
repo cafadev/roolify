@@ -117,11 +117,16 @@ Set these variables to skip the questions or change the source:
   warning. Anyone on the internet can then try the password, so allow only
   your own addresses in the server's firewall. Roolify opens it only while
   the password variable has at least 16 characters with 10 or more different
-  ones, and never for a Redis with a custom command (it may drop the
-  password). Every deploy checks again: a password weakened later keeps the
-  port closed and the deploy log says why. Opening or closing redeploys the
-  database, which restarts it. A database takes no `ports` in its Advanced
-  settings; a database saved with them keeps them until its next save.
+  ones, and never for a database with a custom command or an Advanced
+  `entrypoint` (either can start it without its password). Every deploy
+  checks again: a password weakened or a command set later keeps the port
+  closed, the deploy log says why, and the old container is removed rather
+  than stopped, so a failed deploy cannot start it again with the port.
+  Closing stops and removes the database's container first, then redeploys:
+  if that deploy fails, the database stays down, never published. Opening
+  or closing restarts the database. A database takes no `ports` in its
+  Advanced settings; a database saved with them keeps them until its next
+  save.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
   so a deploy has no downtime unless a component writes a volume. The other
@@ -276,7 +281,10 @@ calling it by name may reach either the old or the new container.
   not reach the server). Privileged mode, the host network, devices, the
   Docker socket and system paths are refused with the reason. A `healthcheck` makes
   Docker's healthy status the check; published `ports` stop the old
-  container first, like volumes.
+  container first, like volumes. Only an Admin publishes host ports:
+  a Developer's `ports` in Advanced settings, in a Compose file, or in a
+  catalog template are refused with the reason. A Developer can still save
+  the rest of a component an Admin gave ports.
 - **Config files.** A component can mount files the panel writes at each
   deploy, edited in Settings. Templates that ship config files use them.
 - **Deploy all.** Gets every image, runs the jobs, then switches components
