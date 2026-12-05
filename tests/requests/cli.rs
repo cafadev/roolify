@@ -8,7 +8,7 @@ use roolify::{
     app::App,
     client::{self, Client},
     models::{
-        _entities::{apps, deployments},
+        _entities::{app_groups, apps, deployments},
         api_tokens, deployment_logs,
     },
 };
@@ -44,9 +44,11 @@ fn client(url: &str, token: &str) -> Client {
     }
 }
 
+const WAIT: Option<Duration> = Some(Duration::from_secs(30));
+
 /// Stands in for the deploy worker: takes each queued deployment, logs a
-/// line, and ends it with `outcome`.
-fn worker(ctx: &AppContext, outcome: &'static str) {
+/// line, and ends it: failed for the component slug `fail`, else succeeded.
+fn worker(ctx: &AppContext, fail: &'static str) {
     let db = ctx.db.clone();
     tokio::spawn(async move {
         loop {
@@ -64,8 +66,14 @@ fn worker(ctx: &AppContext, outcome: &'static str) {
                     .await
                     .unwrap();
                 tokio::time::sleep(Duration::from_millis(120)).await;
+                let slug = apps::Entity::find_by_id(d.app_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .slug;
                 let mut a: deployments::ActiveModel = d.into();
-                a.status = Set(outcome.into());
+                a.status = Set(if slug == fail { "failed" } else { "succeeded" }.into());
                 a.update(&db).await.unwrap();
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -83,10 +91,22 @@ async fn login_checks_the_token_and_stores_it_in_a_private_file() {
     let (_ctx, url, token) = panel().await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("roolify/config.json");
+    // An older, looser file is tightened before the token lands in it.
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{}").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
 
     let err = client::login(&url, "rlf_nope", &path).await.unwrap_err();
     assert!(err.contains("revoked"), "{err}");
-    assert!(!path.exists(), "a bad token is not saved");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "{}",
+        "a bad token is not saved"
+    );
 
     client::login(&format!("{url}/"), &token, &path)
         .await
@@ -113,7 +133,7 @@ async fn apps_and_logs_print_what_the_panel_knows() {
     assert!(text(out).contains("blog"));
 
     let mut out = Vec::new();
-    let id = c.deploy("blog", false, &mut out).await.unwrap().0;
+    let id = c.deploy("blog", None, &mut out).await.unwrap().0;
     assert!(text(out).contains(&id.to_string()));
     deployment_logs::append(&ctx.db, id, "step one")
         .await
@@ -122,11 +142,25 @@ async fn apps_and_logs_print_what_the_panel_knows() {
     c.logs(id, &mut out).await.unwrap();
     assert!(text(out).contains("step one"));
 
+    // A failed deployment prints its logs, then exits non-zero.
+    let mut d: deployments::ActiveModel = deployments::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    d.status = Set("failed".into());
+    d.update(&ctx.db).await.unwrap();
+    let mut out = Vec::new();
+    let err = c.logs(id, &mut out).await.unwrap_err();
+    assert!(err.contains("failed"), "{err}");
+    assert!(text(out).contains("step one"));
+
     // Every failure is an error, so the command exits non-zero.
     let mut out = Vec::new();
     let err = c.logs(9999, &mut out).await.unwrap_err();
     assert!(err.contains("no such deployment"), "{err}");
-    let err = c.deploy("nope", false, &mut out).await.unwrap_err();
+    let err = c.deploy("nope", None, &mut out).await.unwrap_err();
     assert!(err.contains("no such app"), "{err}");
     let err = client(&url, "rlf_nope").apps(&mut out).await.unwrap_err();
     assert!(err.contains("revoked"), "{err}");
@@ -143,11 +177,11 @@ async fn deploy_wait_follows_the_deploy_until_it_ends() {
     let (ctx, url, token) = panel().await;
     let c = client(&url, &token);
 
-    worker(&ctx, "succeeded");
+    worker(&ctx, "");
     let mut out = Vec::new();
-    let (_, ok) = c.deploy("blog", true, &mut out).await.unwrap();
+    let (_, failed) = c.deploy("blog", WAIT, &mut out).await.unwrap();
     let out = text(out);
-    assert!(ok, "{out}");
+    assert!(failed.is_empty(), "{out}");
     assert!(out.contains("pulling img:1"), "{out}");
     assert!(out.contains("succeeded"), "{out}");
 }
@@ -156,12 +190,112 @@ async fn deploy_wait_follows_the_deploy_until_it_ends() {
 #[serial]
 async fn deploy_wait_reports_a_failed_deploy() {
     let (ctx, url, token) = panel().await;
-    worker(&ctx, "failed");
+    worker(&ctx, "blog");
     let mut out = Vec::new();
-    let (_, ok) = client(&url, &token)
-        .deploy("blog", true, &mut out)
+    let (id, failed) = client(&url, &token)
+        .deploy("blog", WAIT, &mut out)
         .await
         .unwrap();
-    assert!(!ok);
+    assert_eq!(failed, vec![id]);
     assert!(text(out).contains("failed"));
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_wait_follows_every_component_of_an_app() {
+    let (ctx, url, token) = panel().await;
+    let shop = apps::ActiveModel {
+        slug: Set("shop".into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    apps::ActiveModel {
+        slug: Set("shop-w".into()),
+        name: Set(Some("w".into())),
+        image: Set("img:w".into()),
+        port: Set(0),
+        role: Set("worker".into()),
+        group_id: Set(shop.group_id),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(shop.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.slug = Set("store".into());
+    g.update(&ctx.db).await.unwrap();
+
+    worker(&ctx, "shop-w");
+    let mut out = Vec::new();
+    let (_, failed) = client(&url, &token)
+        .deploy("store", WAIT, &mut out)
+        .await
+        .unwrap();
+    let out = text(out);
+    // Only the worker's deployment failed, and its id is the one reported.
+    let w = deployments::Entity::find()
+        .filter(deployments::Column::Status.eq("failed"))
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    assert_eq!(failed, w.iter().map(|d| d.id).collect::<Vec<_>>(), "{out}");
+    assert_eq!(out.matches("succeeded").count(), 1, "{out}");
+    assert_eq!(out.matches("pulling img:1").count(), 2, "{out}");
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_wait_gives_up_after_the_timeout() {
+    let (_ctx, url, token) = panel().await;
+    // No worker: the deploy stays queued.
+    let mut out = Vec::new();
+    let err = client(&url, &token)
+        .deploy("blog", Some(Duration::from_millis(300)), &mut out)
+        .await
+        .unwrap_err();
+    assert!(err.contains("still queued"), "{err}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_redirect_is_an_error_and_login_sends_no_token_to_it() {
+    let (_ctx, _url, token) = panel().await;
+    // What Caddy's :80 answers for a panel that has a domain.
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let router = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+        let log = log.clone();
+        async move {
+            if let Some(v) = headers.get("authorization") {
+                log.lock().unwrap().push(v.to_str().unwrap().to_string());
+            }
+            (
+                axum::http::StatusCode::PERMANENT_REDIRECT,
+                [("location", "https://panel.example.com/api/apps")],
+            )
+        }
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, router).await });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let err = client::login(&url, &token, &path).await.unwrap_err();
+    assert!(err.contains("https://panel.example.com"), "{err}");
+    assert!(!path.exists());
+    assert!(seen.lock().unwrap().is_empty(), "login sent the token");
+
+    let mut out = Vec::new();
+    let err = client(&url, &token).apps(&mut out).await.unwrap_err();
+    assert!(err.contains("moved to https://panel.example.com"), "{err}");
 }

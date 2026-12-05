@@ -5,7 +5,8 @@
 use std::{
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
-    time::Duration,
+    sync::OnceLock,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -31,8 +32,11 @@ enum Cmd {
         /// Print the logs until the deploy ends; exit non-zero if it fails
         #[arg(long)]
         wait: bool,
+        /// With --wait, give up and exit non-zero after this many seconds
+        #[arg(long, default_value_t = 1800, value_name = "SECS")]
+        timeout: u64,
     },
-    /// Print a deployment's status and logs
+    /// Print a deployment's status and logs; exit non-zero if it failed
     Logs {
         /// The id `deploy` printed
         deployment: i64,
@@ -79,10 +83,20 @@ async fn run(cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Apps => configured()?.apps(&mut out).await,
-        Cmd::Deploy { app, wait } => match configured()?.deploy(&app, wait, &mut out).await? {
-            (_, true) => Ok(()),
-            (id, false) => Err(format!("deploy {id} failed")),
-        },
+        Cmd::Deploy { app, wait, timeout } => {
+            let wait = wait.then(|| Duration::from_secs(timeout));
+            let (_, failed) = configured()?.deploy(&app, wait, &mut out).await?;
+            match failed.first() {
+                None => Ok(()),
+                Some(first) => {
+                    let ids: Vec<String> = failed.iter().map(i64::to_string).collect();
+                    Err(format!(
+                        "deployment {} failed; see `roolify logs {first}`",
+                        ids.join(", ")
+                    ))
+                }
+            }
+        }
         Cmd::Logs { deployment } => configured()?.logs(deployment, &mut out).await,
     }
 }
@@ -150,6 +164,12 @@ pub async fn login(url: &str, token: &str, path: &Path) -> Result<()> {
         token: token.into(),
         poll: Duration::ZERO,
     };
+    // Ask once without the token: an http:// URL that redirects to https://
+    // must fail before the token crosses the network in clear.
+    match c.send(reqwest::Method::GET, &["api", "apps"], false).await {
+        Err(e) if e.starts_with("the panel moved") => return Err(e),
+        _ => {}
+    }
     c.call(reqwest::Method::GET, &["api", "apps"]).await?;
     let body = serde_json::to_vec_pretty(&Config {
         url: c.url,
@@ -174,6 +194,22 @@ fn save(path: &Path, body: &[u8]) -> std::io::Result<()> {
     f.write_all(body)
 }
 
+/// The CLI's own client: it never follows a redirect, because reqwest drops
+/// `Authorization` on the way and the panel would answer "no token".
+fn http() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
+    let c = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("roolify/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("HTTPS client: {}", e.without_url()))?;
+    Ok(CLIENT.get_or_init(|| c))
+}
+
 fn io(e: std::io::Error) -> String {
     e.to_string()
 }
@@ -182,6 +218,15 @@ impl Client {
     /// Calls `segments` under the panel URL; a non-2xx answer is an error
     /// carrying the panel's message.
     async fn call(&self, method: reqwest::Method, segments: &[&str]) -> Result<Value> {
+        self.send(method, segments, true).await
+    }
+
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        segments: &[&str],
+        with_token: bool,
+    ) -> Result<Value> {
         let mut url =
             reqwest::Url::parse(&self.url).map_err(|e| format!("bad URL {}: {e}", self.url))?;
         if !matches!(url.scheme(), "http" | "https") {
@@ -191,21 +236,29 @@ impl Client {
             .map_err(|()| format!("bad URL {}", self.url))?
             .pop_if_empty()
             .extend(segments);
-        let res = crate::http::client()
-            .map_err(|e| e.to_string())?
-            .request(method, url)
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|e| {
-                // reqwest says "error sending request"; the cause says why.
-                let mut cause: &dyn std::error::Error = &e;
-                while let Some(s) = cause.source() {
-                    cause = s;
-                }
-                format!("{}: {cause}", self.url)
-            })?;
+        let mut req = http()?.request(method, url);
+        if with_token {
+            req = req.bearer_auth(&self.token);
+        }
+        let res = req.send().await.map_err(|e| {
+            // reqwest says "error sending request"; the cause says why.
+            let mut cause: &dyn std::error::Error = &e;
+            while let Some(s) = cause.source() {
+                cause = s;
+            }
+            format!("{}: {cause}", self.url)
+        })?;
         let status = res.status();
+        if status.is_redirection() {
+            let to = res
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("another URL");
+            return Err(format!(
+                "the panel moved to {to}; run `roolify login` with that URL"
+            ));
+        }
         let body = res.bytes().await.map_err(|e| e.without_url().to_string())?;
         let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         if status.is_success() {
@@ -243,11 +296,17 @@ impl Client {
     }
 
     /// Queues a deploy and returns its id. With `wait`, prints the logs of
-    /// each deployment until it ends; the flag is false when one failed.
+    /// each deployment until it ends, for at most that long, and also
+    /// returns the deployments that failed.
     ///
     /// # Errors
-    /// The call failed.
-    pub async fn deploy(&self, app: &str, wait: bool, out: &mut impl Write) -> Result<(i64, bool)> {
+    /// The call failed, or the wait timed out.
+    pub async fn deploy(
+        &self,
+        app: &str,
+        wait: Option<Duration>,
+        out: &mut impl Write,
+    ) -> Result<(i64, Vec<i64>)> {
         let body = self
             .call(reqwest::Method::POST, &["api", "apps", app, "deploy"])
             .await?;
@@ -274,17 +333,20 @@ impl Client {
             .map_err(io)?;
             (id, ids)
         };
-        let mut ok = true;
-        if wait {
+        let mut failed = Vec::new();
+        if let Some(limit) = wait {
+            let deadline = Instant::now() + limit;
             for d in ids {
-                ok &= self.follow(d, out).await?;
+                if !self.follow(d, deadline, out).await? {
+                    failed.push(d);
+                }
             }
         }
-        Ok((id, ok))
+        Ok((id, failed))
     }
 
     /// Prints new log lines until the deployment ends; true when it succeeded.
-    async fn follow(&self, id: i64, out: &mut impl Write) -> Result<bool> {
+    async fn follow(&self, id: i64, deadline: Instant, out: &mut impl Write) -> Result<bool> {
         let mut seen = 0;
         loop {
             let body = self.read(id).await?;
@@ -302,6 +364,11 @@ impl Client {
                 }
                 return Ok(status == "succeeded");
             }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "deployment {id} still {status} when the wait timed out; it goes on on the panel"
+                ));
+            }
             tokio::time::sleep(self.poll).await;
         }
     }
@@ -315,21 +382,20 @@ impl Client {
     }
 
     /// # Errors
-    /// The call failed.
+    /// The call failed, or the deployment did.
     pub async fn logs(&self, id: i64, out: &mut impl Write) -> Result<()> {
         let body = self.read(id).await?;
         for line in body["logs"].as_array().into_iter().flatten() {
             writeln!(out, "{}", line.as_str().unwrap_or_default()).map_err(io)?;
         }
         let d = &body["deployment"];
-        writeln!(
-            out,
-            "Deployment {id} {}",
-            d["status"].as_str().unwrap_or_default()
-        )
-        .map_err(io)?;
+        let status = d["status"].as_str().unwrap_or_default();
+        writeln!(out, "Deployment {id} {status}").map_err(io)?;
         if let Some(err) = d["error"].as_str() {
             writeln!(out, "{err}").map_err(io)?;
+        }
+        if status == "failed" {
+            return Err(format!("deployment {id} failed"));
         }
         Ok(())
     }
