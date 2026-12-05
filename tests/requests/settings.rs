@@ -1,5 +1,6 @@
 use loco_rs::testing::prelude::*;
 use roolify::app::App;
+use sea_orm::{EntityTrait, PaginatorTrait};
 use serial_test::serial;
 
 use super::support::{config, signed_in};
@@ -58,8 +59,25 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
                 .as_deref(),
             Some("ghp_secret123")
         );
+        // Saving again replaces the one token.
+        server
+            .post("/settings/github")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("github_token", "ghp_secret123"),
+            ])
+            .await
+            .assert_status_see_other();
+        assert_eq!(
+            roolify::models::_entities::panel_secrets::Entity::find()
+                .count(&ctx.db)
+                .await
+                .unwrap(),
+            1
+        );
         let page = server.get("/settings").await.text();
         assert!(page.contains("Token saved"));
+        assert!(page.contains("public repo"), "the link's reach is said");
         assert!(!page.contains("ghp_secret123"));
 
         server

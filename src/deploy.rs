@@ -600,10 +600,28 @@ async fn dependent_row(
     .await?)
 }
 
-/// Walk a run: get every image, run the jobs, then swap each deployment
-/// in order. The first failure fails its deployment and skips the rest,
-/// so nothing after it switches.
+/// Walk a run, see [`walk`]. A run that ends in an error, not a recorded
+/// failure, still marks its Git commits failed: never left pending.
 async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<String>> {
+    let git: Vec<(apps::Model, i64)> = run
+        .legs
+        .iter()
+        .filter(|l| l.d.source == "git")
+        .map(|l| (l.app.clone(), l.d.id))
+        .collect();
+    let out = walk(deps, run, announce_each).await;
+    if out.is_err() {
+        for (app, id) in &git {
+            report_end(deps, app, *id, Some(Status::Failed)).await;
+        }
+    }
+    out
+}
+
+/// Get every image, run the jobs, then swap each deployment in order. The
+/// first failure fails its deployment and skips the rest, so nothing
+/// after it switches.
+async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<String>> {
     let Run { mut legs, jobs } = run;
     let mut failed: Option<(usize, String)> = None;
     let mut done = vec![false; legs.len()];
@@ -682,16 +700,18 @@ async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<St
 /// Post how each Git build of a run ended to its commit.
 async fn report_ends(deps: &Deps, legs: &[Leg]) {
     for leg in legs.iter().filter(|l| l.d.source == "git") {
-        // The clone wrote the commit and the run its outcome since.
-        let Ok(Some(d)) = deployments::Entity::find_by_id(leg.d.id)
-            .one(&deps.db)
-            .await
-        else {
-            continue;
-        };
-        if let (Some(sha), Some(status)) = (&d.commit_sha, Status::parse(&d.status)) {
-            report(deps, &leg.app, d.id, sha, status).await;
-        }
+        report_end(deps, &leg.app, leg.d.id, None).await;
+    }
+}
+
+/// Post deployment `id`'s outcome, or `status` when given, to the commit
+/// its clone resolved. Nothing before the clone.
+async fn report_end(deps: &Deps, app: &apps::Model, id: i64, status: Option<Status>) {
+    let Ok(Some(d)) = deployments::Entity::find_by_id(id).one(&deps.db).await else {
+        return;
+    };
+    if let (Some(sha), Some(status)) = (&d.commit_sha, status.or(Status::parse(&d.status))) {
+        report(deps, app, id, sha, status).await;
     }
 }
 
@@ -778,9 +798,12 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
         cmd: command(job, &vars)?,
         one_shot: true,
         advanced: {
-            let mut a = Advanced::default();
-            apply_limits(job, &mut a);
-            a
+            let (nano_cpus, mem_limit) = limits(job);
+            Advanced {
+                nano_cpus,
+                mem_limit,
+                ..Advanced::default()
+            }
         },
         ..ContainerSpec::default()
     };

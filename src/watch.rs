@@ -15,6 +15,11 @@ pub fn lines(text: &str) -> impl Iterator<Item = &str> {
 pub fn parse(text: &str) -> Result<GlobSet, String> {
     let mut set = GlobSetBuilder::new();
     for line in lines(text) {
+        if line.starts_with('!') {
+            return Err(format!(
+                "{line}: Exclusions are not supported. List the paths that should deploy."
+            ));
+        }
         let p = line.trim_start_matches("./").trim_start_matches('/');
         let folder = format!("{}/**", p.trim_end_matches('/'));
         for pat in [p, folder.as_str()] {

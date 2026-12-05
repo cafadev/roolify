@@ -30,7 +30,7 @@
   {% set owner = "" %}{% include "backups/_section.html" %}
   <section class="mtile mtile--full" id="github">
     <span class="k">GitHub commit status</span>
-    <p class="help">With a token, Git deploys of GitHub repos mark their commit pending, then success or failure, linked to the deploy. Use a fine-grained token with Commit statuses: read and write on the repos. It is stored encrypted and never shown again.</p>
+    <p class="help">With a token, Git deploys of GitHub repos mark their commit pending, then success or failure, linked to the deploy. Use a fine-grained token with Commit statuses: read and write on the repos. It is stored encrypted and never shown again. Anyone who can read a public repo sees its statuses, and so the panel's address in their links.</p>
     {% if github_notice %}<p class="notice" role="alert">{{ github_notice }}</p>{% endif %}
     <p class="muted">{% if github_saved %}Token saved.{% else %}No token saved: nothing is sent to GitHub.{% endif %}</p>
     <form class="form" method="post" action="/settings/github">

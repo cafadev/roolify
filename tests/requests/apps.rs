@@ -527,6 +527,15 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
         let text = res.text();
         assert!(text.contains("CPU is a number of cores"), "{text}");
         assert!(text.contains("Memory is a size"), "{text}");
+        for huge in ["inf", "1e300g"] {
+            let mut bad = BLOG.to_vec();
+            bad.push(("mem_limit", huge));
+            let res = server
+                .post("/apps/blog/settings")
+                .form(&form(&t, &bad))
+                .await;
+            assert_eq!(res.status_code(), 422, "{huge} was accepted");
+        }
 
         let mut fields = BLOG.to_vec();
         fields.extend([("cpu_limit", "0.5"), ("mem_limit", "512m")]);

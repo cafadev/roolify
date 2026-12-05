@@ -68,8 +68,13 @@ Set these variables to skip the questions or change the source:
   (GitHub, GitLab, Gitea, Forgejo). Private repos use a per-app deploy key.
   Watch paths (globs such as `services/api/**`, one per line) make a push
   deploy only when it changes a file under them; other pushes show as
-  skipped in the history. A payload that does not list every changed file
-  always deploys. With a GitHub token in Settings, deploys of GitHub repos
+  skipped in the history. Exclusions (`!docs/**`) are not supported. A
+  payload that does not list every changed file always deploys, and so does
+  a force push or a new branch where the host says so (GitHub, Gitea,
+  Forgejo). GitLab does not flag force pushes: one that drops a commit
+  touching the watch paths, and adds none, is skipped. Skipping compares
+  each push, not what is deployed: after a failed deploy, a later push
+  outside the watch paths does not retry it. With a GitHub token in Settings, deploys of GitHub repos
   post a commit status (pending, success or failure) linked to the deploy;
   a status that cannot be posted is logged and never fails the deploy.
 - **Image deploys.** Pull and run any Docker image, public or from a

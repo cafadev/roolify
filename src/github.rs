@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use loco_rs::{Error, Result};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    sea_query::OnConflict, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+    QueryFilter,
 };
 
 use crate::{models::_entities::panel_secrets, secrets::SecretKey};
@@ -37,13 +38,23 @@ pub async fn token(db: &DatabaseConnection, key: &SecretKey) -> Result<Option<St
 /// # Errors
 /// Database failure.
 pub async fn save_token(db: &DatabaseConnection, key: &SecretKey, token: &str) -> Result<()> {
-    delete_token(db).await?;
-    panel_secrets::ActiveModel {
+    // One statement: a deploy never reads "no token" mid-save, and two
+    // saves never collide on the name.
+    panel_secrets::Entity::insert(panel_secrets::ActiveModel {
         name: Set(TOKEN.into()),
         value_sealed: Set(key.seal(token)),
+        updated_at: Set(chrono::Utc::now().into()),
         ..Default::default()
-    }
-    .insert(db)
+    })
+    .on_conflict(
+        OnConflict::column(panel_secrets::Column::Name)
+            .update_columns([
+                panel_secrets::Column::ValueSealed,
+                panel_secrets::Column::UpdatedAt,
+            ])
+            .to_owned(),
+    )
+    .exec(db)
     .await?;
     Ok(())
 }

@@ -24,18 +24,30 @@ struct Push {
     /// Gitea and Forgejo's count.
     #[serde(default)]
     total_commits: serde_json::Value,
+    /// A force push lists only its new commits, not what it dropped.
+    #[serde(default)]
+    forced: serde_json::Value,
+    /// A new branch: its commits are compared to nothing.
+    #[serde(default)]
+    created: serde_json::Value,
 }
+
+/// GitHub lists at most this many commits and gives no total.
+const GITHUB_MAX_COMMITS: usize = 2048;
 
 impl Push {
     /// Every file the push changed, or `None` when the payload does not
     /// list them all.
     fn files(&self) -> Option<Vec<&str>> {
+        if self.forced.as_bool() == Some(true) || self.created.as_bool() == Some(true) {
+            return None;
+        }
         let commits = self.commits.as_array().filter(|c| !c.is_empty())?;
         let total = self
             .total_commits_count
             .as_u64()
             .or(self.total_commits.as_u64());
-        if total.is_some_and(|t| t > commits.len() as u64) {
+        if commits.len() >= GITHUB_MAX_COMMITS || total.is_some_and(|t| t > commits.len() as u64) {
             return None;
         }
         let mut files = Vec::new();

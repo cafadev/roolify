@@ -1425,6 +1425,11 @@ async fn advanced_limits_apply_when_the_fields_are_empty() {
 
 type Seen = Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>;
 
+type Hook = Box<dyn Fn() -> tokio::task::JoinHandle<()> + Send>;
+
+/// Runs, and is awaited, on each call to the GitHub stand-in.
+static HOOK: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
+
 /// A GitHub API stand-in that answers `code` and records each call's path,
 /// Authorization header and body.
 async fn github_api(code: u16) -> (String, Seen) {
@@ -1443,6 +1448,10 @@ async fn github_api(code: u16) -> (String, Seen) {
                     .to_string();
                 let json = serde_json::from_str(&body).unwrap_or_default();
                 s.lock().unwrap().push((uri.path().to_string(), auth, json));
+                let hook = HOOK.lock().unwrap().as_ref().map(|h| h());
+                if let Some(h) = hook {
+                    h.await.unwrap();
+                }
                 axum::http::StatusCode::from_u16(code).unwrap()
             }
         },
@@ -1542,4 +1551,63 @@ async fn a_refused_status_call_is_logged_and_never_fails_the_deploy() {
             .any(|l| l.contains("could not post the GitHub commit status")),
         "{lines:?}"
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_takes_its_fields_else_its_own_advanced_limits() {
+    let w = world(healthy_port().await).await;
+    let job = sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    set_component(&w.ctx, job.id, |a| {
+        a.advanced = Set(Some("mem_limit: 1g\ncpus: 2".into()));
+        a.cpu_limit = Set(Some("0.25".into()));
+    })
+    .await;
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    let adv = w.engine.jobs().remove(0).advanced;
+    assert_eq!(
+        (adv.nano_cpus, adv.mem_limit),
+        (Some(250_000_000), Some(1 << 30))
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_status_is_never_left_pending_when_the_run_errors() {
+    let (api, seen) = github_api(201).await;
+    let (w, _) = github_world(&api, Some("ghp_x")).await;
+    // Once the commit is marked pending, every write to deployments fails,
+    // as with a full disk: the run ends in an error, not a recorded failure.
+    let db = w.ctx.db.clone();
+    let blocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let b = blocked.clone();
+    *HOOK.lock().unwrap() = Some(Box::new(move || {
+        if !b.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let db = db.clone();
+            tokio::spawn(async move {
+                use sea_orm::ConnectionTrait;
+                db.execute_unprepared(
+                    "CREATE TRIGGER no_writes BEFORE UPDATE ON deployments \
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+                )
+                .await
+                .unwrap();
+            })
+        } else {
+            tokio::spawn(async {})
+        }
+    }));
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let ran = deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id).await;
+    *HOOK.lock().unwrap() = None;
+    {
+        use sea_orm::ConnectionTrait;
+        w.ctx
+            .db
+            .execute_unprepared("DROP TRIGGER IF EXISTS no_writes")
+            .await
+            .unwrap();
+    }
+    assert!(ran.is_err());
+    assert_eq!(states(&seen), ["pending", "failure"]);
 }

@@ -1122,8 +1122,21 @@ async fn a_push_without_a_full_file_list_deploys() {
         let mut gitlab = push_touching(&["docs/a.md"]);
         gitlab["total_commits_count"] = serde_json::json!(40);
         signed_push(&server, &gitlab).await;
+        // A force push lists only its new commits, not what it dropped.
+        let mut forced = push_touching(&["docs/a.md"]);
+        forced["forced"] = serde_json::json!(true);
+        signed_push(&server, &forced).await;
+        // A new branch's commits are compared to nothing.
+        let mut created = push_touching(&["docs/a.md"]);
+        created["created"] = serde_json::json!(true);
+        signed_push(&server, &created).await;
+        // GitHub stops listing at 2048 commits and gives no total.
+        let one = serde_json::json!({"added": [], "modified": ["docs/a.md"], "removed": []});
+        let mut long = push_touching(&[]);
+        long["commits"] = serde_json::Value::Array(vec![one; 2048]);
+        signed_push(&server, &long).await;
         let statuses: Vec<String> = deploys(&ctx).await.into_iter().map(|d| d.status).collect();
-        assert_eq!(statuses, ["queued", "queued", "queued"]);
+        assert_eq!(statuses, ["queued"; 6]);
     })
     .await;
 }
@@ -1170,6 +1183,19 @@ async fn settings_saves_watch_paths_and_refuses_a_bad_pattern() {
             .await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("libs/[oops"), "{}", res.text());
+        // A leading ! would match nothing, and skip every push.
+        let mut negated = base.to_vec();
+        negated.push(("watch_paths", "services/api/**\r\n!docs/**"));
+        let res = server
+            .post("/apps/web/settings")
+            .form(&with_token(&t, &negated))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(
+            res.text().contains("Exclusions are not supported"),
+            "{}",
+            res.text()
+        );
 
         let mut good = base.to_vec();
         good.push(("watch_paths", "services/api/**\r\n\r\n libs/shared \r\n"));

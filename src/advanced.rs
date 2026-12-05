@@ -205,8 +205,11 @@ pub fn sizes(s: &str) -> Option<i64> {
         _ => (s, 1),
     };
     let n: f64 = num.trim().parse().ok()?;
+    #[allow(clippy::cast_precision_loss)]
+    let bytes = n * mult as f64;
+    // `as` would turn inf or 1e300g into i64::MAX bytes.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    (n >= 0.0).then_some((n * mult as f64) as i64)
+    (n >= 0.0 && bytes.is_finite() && bytes < i64::MAX as f64).then_some(bytes as i64)
 }
 
 /// Billionths of a CPU in a number of cores such as `0.5` or `2`; above
