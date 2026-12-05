@@ -29,6 +29,9 @@ enum Cmd {
     Deploy {
         /// A component slug, or an App slug to deploy all of its components
         app: String,
+        /// Deploy every component of the App that component belongs to
+        #[arg(long)]
+        all: bool,
         /// Print the logs until the deploy ends; exit non-zero if it fails
         #[arg(long)]
         wait: bool,
@@ -83,9 +86,14 @@ async fn run(cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Apps => configured()?.apps(&mut out).await,
-        Cmd::Deploy { app, wait, timeout } => {
+        Cmd::Deploy {
+            app,
+            all,
+            wait,
+            timeout,
+        } => {
             let wait = wait.then(|| Duration::from_secs(timeout));
-            let (_, failed) = configured()?.deploy(&app, wait, &mut out).await?;
+            let (_, failed) = configured()?.deploy(&app, all, wait, &mut out).await?;
             match failed.first() {
                 None => Ok(()),
                 Some(first) => {
@@ -166,11 +174,14 @@ pub async fn login(url: &str, token: &str, path: &Path) -> Result<()> {
     };
     // Ask once without the token: an http:// URL that redirects to https://
     // must fail before the token crosses the network in clear.
-    match c.send(reqwest::Method::GET, &["api", "apps"], false).await {
+    match c
+        .send(reqwest::Method::GET, &["api", "apps"], None, false)
+        .await
+    {
         Err(e) if e.starts_with("the panel moved") => return Err(e),
         _ => {}
     }
-    c.call(reqwest::Method::GET, &["api", "apps"]).await?;
+    c.list().await?;
     let body = serde_json::to_vec_pretty(&Config {
         url: c.url,
         token: c.token,
@@ -218,13 +229,14 @@ impl Client {
     /// Calls `segments` under the panel URL; a non-2xx answer is an error
     /// carrying the panel's message.
     async fn call(&self, method: reqwest::Method, segments: &[&str]) -> Result<Value> {
-        self.send(method, segments, true).await
+        self.send(method, segments, None, true).await
     }
 
     async fn send(
         &self,
         method: reqwest::Method,
         segments: &[&str],
+        query: Option<&str>,
         with_token: bool,
     ) -> Result<Value> {
         let mut url =
@@ -236,6 +248,7 @@ impl Client {
             .map_err(|()| format!("bad URL {}", self.url))?
             .pop_if_empty()
             .extend(segments);
+        url.set_query(query);
         let mut req = http()?.request(method, url);
         if with_token {
             req = req.bearer_auth(&self.token);
@@ -260,10 +273,11 @@ impl Client {
             ));
         }
         let body = res.bytes().await.map_err(|e| e.without_url().to_string())?;
-        let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let json = serde_json::from_slice::<Value>(&body);
         if status.is_success() {
-            return Ok(json);
+            return json.map_err(|_| self.not_panel());
         }
+        let json = json.unwrap_or(Value::Null);
         let msg = json["error"].as_str().unwrap_or("no message").to_string();
         Err(match status.as_u16() {
             401 => format!("the panel refused the token: {msg}"),
@@ -272,11 +286,22 @@ impl Client {
         })
     }
 
+    fn not_panel(&self) -> String {
+        format!("{} did not answer like a Roolify panel", self.url)
+    }
+
+    async fn list(&self) -> Result<Vec<Value>> {
+        let mut body = self.call(reqwest::Method::GET, &["api", "apps"]).await?;
+        match body["apps"].take() {
+            Value::Array(apps) => Ok(apps),
+            _ => Err(self.not_panel()),
+        }
+    }
+
     /// # Errors
     /// The call failed.
     pub async fn apps(&self, out: &mut impl Write) -> Result<()> {
-        let body = self.call(reqwest::Method::GET, &["api", "apps"]).await?;
-        for a in body["apps"].as_array().into_iter().flatten() {
+        for a in self.list().await? {
             let cell = |k: &str| match &a[k] {
                 Value::Null => "-".to_string(),
                 Value::String(s) => s.clone(),
@@ -295,7 +320,8 @@ impl Client {
         Ok(())
     }
 
-    /// Queues a deploy and returns its id. With `wait`, prints the logs of
+    /// Queues a deploy and returns its id; `all` deploys the whole App of a
+    /// component. With `wait`, prints the logs of
     /// each deployment until it ends, for at most that long, and also
     /// returns the deployments that failed.
     ///
@@ -304,20 +330,24 @@ impl Client {
     pub async fn deploy(
         &self,
         app: &str,
+        all: bool,
         wait: Option<Duration>,
         out: &mut impl Write,
     ) -> Result<(i64, Vec<i64>)> {
         let body = self
-            .call(reqwest::Method::POST, &["api", "apps", app, "deploy"])
+            .send(
+                reqwest::Method::POST,
+                &["api", "apps", app, "deploy"],
+                all.then_some("all=true"),
+                true,
+            )
             .await?;
         let (id, ids) = if let Some(id) = body["deployment"]["id"].as_i64() {
             writeln!(out, "Deployment {id} queued").map_err(io)?;
             (id, vec![id])
         } else {
             let gd = &body["app_deployment"];
-            let id = gd["id"]
-                .as_i64()
-                .ok_or("the panel answered without an id")?;
+            let id = gd["id"].as_i64().ok_or_else(|| self.not_panel())?;
             let ids: Vec<i64> = gd["deployments"]
                 .as_array()
                 .into_iter()
@@ -374,11 +404,16 @@ impl Client {
     }
 
     async fn read(&self, id: i64) -> Result<Value> {
-        self.call(
-            reqwest::Method::GET,
-            &["api", "deployments", &id.to_string()],
-        )
-        .await
+        let body = self
+            .call(
+                reqwest::Method::GET,
+                &["api", "deployments", &id.to_string()],
+            )
+            .await?;
+        if !body["deployment"]["status"].is_string() {
+            return Err(self.not_panel());
+        }
+        Ok(body)
     }
 
     /// # Errors
