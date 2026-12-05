@@ -558,14 +558,20 @@ A Git component can build on one of your servers instead of where it runs,
 so a 512 MB panel deploys Git apps without building them. In the
 component's Settings > Build server, pick the server and an image
 repository such as `ghcr.io/acme/web` (no tag). The repository's registry
-needs a login in Settings > Registries with push rights.
+needs a login in Settings > Registries with push rights. A Developer can
+pick any repository that login can write to, so save a login scoped to one
+repository or namespace (a fine-grained token) rather than one for the whole
+account.
 
 A deploy then clones on the panel, builds on the build server (it only
 needs Docker; Railpack plans on the panel), tags the image
-`<repository>:<component>-<deployment>`, pushes it, and the server the
+`<repository>:<component>_<deployment>`, pushes it, and the server the
 component runs on pulls it with the same login. The push logs in through a
-throwaway Docker config on the panel, so the password never lands on the
-build server. The build server keeps its build cache under 2 GB and drops
+throwaway Docker config in the panel's data directory, removed after the
+push (and at the next start if the panel stopped mid-push), so the password
+never lands on the build server. A deploy builds where it was queued to
+build: one queued for a build server that was cleared since fails and asks
+to deploy again. The build server keeps its build cache under 2 GB and drops
 the pushed tag; the server that runs the component keeps the last three
 tags for rollbacks. Pushed images stay in the registry: Roolify does not
 delete them there. A server something builds on cannot be deleted until

@@ -1591,16 +1591,20 @@ async fn build(
         &format!("build {} from {sha}", d.image),
     )
     .await?;
-    let Some(server_id) = app.build_server_id else {
+    // Where to build was fixed with the tag when the deploy was queued.
+    if d.image.starts_with(&format!("roolify/{}:", app.slug)) {
         let builder = deps.builder.clone();
         return streamed(deps, id, |on| {
             let (image, slug) = (d.image.clone(), app.slug.clone());
             async move { builder.build(&work, &image, &slug, &*on).await }
         })
         .await;
-    };
+    }
     // On a build server: build there, push to the registry, and the
     // server the component runs on pulls it like any image.
+    let server_id = app.build_server_id.ok_or_else(|| {
+        Error::string("the build server was removed after this deploy was queued: deploy again")
+    })?;
     let server = crate::models::servers::Entity::find_by_id(server_id)
         .one(&deps.db)
         .await?
@@ -1674,7 +1678,10 @@ async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result
             }
         }
     }
-    match deps.builder.prune(&app.image_prefix(), &keep).await {
+    // The prefix this deploy's image was built under, whatever the
+    // component says now: the tag ends in the deployment id.
+    let prefix = d.image.trim_end_matches(|c: char| c.is_ascii_digit());
+    match deps.builder.prune(prefix, &keep).await {
         Ok(removed) => {
             for r in removed {
                 log(deps, id, &format!("removed image {r}")).await?;

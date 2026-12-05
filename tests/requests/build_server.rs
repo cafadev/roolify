@@ -91,7 +91,7 @@ async fn a_build_server_needs_a_repository_with_a_saved_login() {
         let saved = web(&ctx).await;
         assert_eq!(saved.build_server_id, Some(id.parse().unwrap()));
         assert_eq!(saved.build_image.as_deref(), Some("ghcr.io/acme/web"));
-        assert_eq!(saved.image_prefix(), "ghcr.io/acme/web:web-");
+        assert_eq!(saved.image_prefix(), "ghcr.io/acme/web:web_");
 
         // The server cannot go while the component builds there.
         assert_eq!(
@@ -116,6 +116,45 @@ async fn a_build_server_needs_a_repository_with_a_saved_login() {
         assert_eq!(back.image_prefix(), "roolify/web:");
     })
     .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn components_sharing_a_repository_never_share_a_tag_prefix() {
+    request_with_config::<App, _, _>(config(), |_server, ctx| async move {
+        let id = world(&ctx).await;
+        let mut both = Vec::new();
+        for slug in ["web", "web-api"] {
+            let row = match web_or(&ctx, slug).await {
+                Some(a) => a,
+                None => apps::ActiveModel {
+                    slug: Set(slug.into()),
+                    image: Set(String::new()),
+                    port: Set(3000),
+                    git_url: Set(Some("https://example.com/acme/web.git".into())),
+                    ..Default::default()
+                }
+                .insert(&ctx.db)
+                .await
+                .unwrap(),
+            };
+            let mut a: apps::ActiveModel = row.into();
+            a.build_server_id = Set(Some(id));
+            a.build_image = Set(Some("ghcr.io/acme/app".into()));
+            both.push(a.update(&ctx.db).await.unwrap());
+        }
+        let (web, api) = (&both[0], &both[1]);
+        assert!(!api.build_tag(12).starts_with(&web.image_prefix()));
+        assert!(!web.build_tag(12).starts_with(&api.image_prefix()));
+        assert!(web.build_tag(12).starts_with(&web.image_prefix()));
+    })
+    .await;
+}
+
+async fn web_or(ctx: &AppContext, slug: &str) -> Option<apps::Model> {
+    roolify::models::apps::Model::find_by_slug(&ctx.db, slug)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

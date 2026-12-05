@@ -42,9 +42,9 @@ async fn push_logs_in_through_stdin_and_a_throwaway_config_then_prunes_by_prefix
     fake_docker(
         &dir,
         &[
-            "ghcr.io/acme/web:web-1",
-            "ghcr.io/acme/web:web-2",
-            "ghcr.io/acme/web:api-3",
+            "ghcr.io/acme/web:web_1",
+            "ghcr.io/acme/web:web_2",
+            "ghcr.io/acme/web:web-api_3",
         ],
     );
     let b = CliBuilder {
@@ -58,7 +58,7 @@ async fn push_logs_in_through_stdin_and_a_throwaway_config_then_prunes_by_prefix
         username: "bot".into(),
         password: "s3cret-pass".into(),
     };
-    b.push("ghcr.io/acme/web:web-2", &login, &on).await.unwrap();
+    b.push("ghcr.io/acme/web:web_2", &login, &on).await.unwrap();
 
     let calls = read(&dir.join("calls"));
     assert!(!calls.contains("s3cret-pass"), "never an argument: {calls}");
@@ -68,14 +68,18 @@ async fn push_logs_in_through_stdin_and_a_throwaway_config_then_prunes_by_prefix
         !Path::new(&config).exists(),
         "the throwaway config is gone: {config}"
     );
+    assert!(
+        Path::new(&config).starts_with(dir.join("push")),
+        "kept in the panel's data dir, which boot clears: {config}"
+    );
     let calls: Vec<&str> = calls.lines().collect();
     assert_eq!(calls.len(), 3, "{calls:?}");
     assert!(calls[0].starts_with("unix:///srv/docker.sock|--config "));
     assert!(calls[0].ends_with("login --username bot --password-stdin ghcr.io"));
-    assert!(calls[1].ends_with("push ghcr.io/acme/web:web-2"));
+    assert!(calls[1].ends_with("push ghcr.io/acme/web:web_2"));
     assert_eq!(
         calls[2],
-        "unix:///srv/docker.sock|image rm ghcr.io/acme/web:web-2"
+        "unix:///srv/docker.sock|image rm ghcr.io/acme/web:web_2"
     );
     assert!(lines
         .lock()
@@ -84,9 +88,9 @@ async fn push_logs_in_through_stdin_and_a_throwaway_config_then_prunes_by_prefix
 
     std::fs::remove_file(dir.join("calls")).unwrap();
     let removed = b
-        .prune("ghcr.io/acme/web:web-", &["ghcr.io/acme/web:web-2".into()])
+        .prune("ghcr.io/acme/web:web_", &["ghcr.io/acme/web:web_2".into()])
         .await
         .unwrap();
-    assert_eq!(removed, ["ghcr.io/acme/web:web-1"], "api's tags stay");
+    assert_eq!(removed, ["ghcr.io/acme/web:web_1"], "web-api's tags stay");
     let _ = std::fs::remove_dir_all(&dir);
 }

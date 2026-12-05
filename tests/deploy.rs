@@ -860,7 +860,7 @@ async fn a_build_server_builds_and_pushes_then_the_app_pulls_its_image() {
         .unwrap();
     let d = deployment(&w.ctx, id).await;
     assert_eq!(d.status, "succeeded", "{:?}", d.error);
-    let image = format!("ghcr.io/acme/web:blog-{id}");
+    let image = format!("ghcr.io/acme/web:blog_{id}");
     assert_eq!(d.image, image);
     assert_eq!(
         remote.calls(),
@@ -886,7 +886,7 @@ async fn a_build_server_builds_and_pushes_then_the_app_pulls_its_image() {
     );
     let prune = calls.iter().find(|c| c.starts_with("prune ")).unwrap();
     assert!(
-        prune.starts_with("prune ghcr.io/acme/web:blog- keep="),
+        prune.starts_with("prune ghcr.io/acme/web:blog_ keep="),
         "only this component's tags are pruned: {prune}"
     );
     let lines = log_lines(&w.ctx, id).await;
@@ -899,6 +899,55 @@ async fn a_build_server_builds_and_pushes_then_the_app_pulls_its_image() {
     assert!(
         !lines.iter().any(|l| l.contains("registry-pass-123")),
         "the password is never logged"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_builds_where_it_was_queued_to_build() {
+    let (w, panel, remote) = build_server_world(healthy_port().await).await;
+    let queued_remote = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    // The card goes back to building where it runs before the deploy runs.
+    let local = app(&w.ctx, w.app_id)
+        .await
+        .set_build_server(&w.ctx.db, None, "")
+        .await
+        .unwrap()
+        .unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), queued_remote)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, queued_remote).await;
+    assert_eq!(d.status, "failed");
+    assert!(d.error.unwrap().contains("deploy again"));
+    assert!(!panel.calls().iter().any(|c| c.starts_with("build ")));
+    assert!(remote.calls().is_empty());
+
+    // Queued to build where it runs: it does, whatever the card says now.
+    let queued_local = deploy::enqueue(&w.ctx, local.id, None).await.unwrap();
+    let server = roolify::models::servers::all(&w.ctx.db).await.unwrap()[0].id;
+    local
+        .set_build_server(&w.ctx.db, Some(server), "ghcr.io/acme/web")
+        .await
+        .unwrap()
+        .unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), queued_local)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, queued_local).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert!(panel
+        .calls()
+        .contains(&format!("build roolify/blog:{queued_local} blog")));
+    assert!(remote.calls().is_empty());
+    let prune = panel
+        .calls()
+        .into_iter()
+        .find(|c| c.starts_with("prune "))
+        .unwrap();
+    assert!(
+        prune.starts_with("prune roolify/blog: keep="),
+        "pruned with the prefix it was built under: {prune}"
     );
 }
 

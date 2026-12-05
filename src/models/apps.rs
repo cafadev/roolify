@@ -188,12 +188,13 @@ impl Model {
     }
 
     /// The start of every image a Git component builds: `roolify/<slug>:`,
-    /// or `<repository>:<slug>-` when it builds on a build server, so two
-    /// components sharing a repository never prune each other's images.
+    /// or `<repository>:<slug>_` when it builds on a build server. A slug
+    /// has no `_`, so two components sharing a repository (`web`,
+    /// `web-api`) never prune each other's images.
     #[must_use]
     pub fn image_prefix(&self) -> String {
         match (self.build_server_id, &self.build_image) {
-            (Some(_), Some(repo)) => format!("{repo}:{}-", self.slug),
+            (Some(_), Some(repo)) => format!("{repo}:{}_", self.slug),
             _ => format!("roolify/{}:", self.slug),
         }
     }

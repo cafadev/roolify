@@ -133,7 +133,7 @@
     </label>
     <label class="field"><span>Image repository</span>
       <input class="input mono" name="build_image" value="{{ build.image }}" placeholder="ghcr.io/acme/web" autocomplete="off"{% if build.error %} aria-invalid="true"{% endif %}>
-      {% if build.error %}<span class="err">{{ build.error }}</span>{% else %}<span class="help">No tag: each build is tagged &lt;name&gt;-&lt;deployment&gt;. Old tags stay in the registry.</span>{% endif %}
+      {% if build.error %}<span class="err">{{ build.error }}</span>{% else %}<span class="help">No tag: each build is tagged &lt;name&gt;_&lt;deployment&gt;. Old tags stay in the registry.</span>{% endif %}
     </label>
     </div>
     <button class="btn" type="submit">Save build server</button>

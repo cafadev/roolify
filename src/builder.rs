@@ -12,6 +12,11 @@ use tokio::{
 
 use crate::registry::Login;
 
+/// The folder, next to `known_hosts` in the panel's data dir, where a push
+/// keeps its throwaway registry login. Boot removes it, so a push cut
+/// short by a crash leaves no login behind.
+pub const PUSH_DIR: &str = "push";
+
 /// Railpack's `BuildKit` frontend, pinned with the railpack binary.
 pub const RAILPACK_FRONTEND: &str = "ghcr.io/railwayapp/railpack-frontend:v0.43.0";
 
@@ -397,8 +402,12 @@ impl Builder for CliBuilder {
     async fn push(&self, tag: &str, login: &Login, on_line: OnLine<'_>) -> Result<()> {
         // The login lives in a throwaway config on the panel: the Docker
         // that built the image never stores the password.
-        let config = std::env::temp_dir().join(format!("roolify-push-{}", uuid::Uuid::new_v4()));
+        let config = self
+            .known_hosts
+            .with_file_name(PUSH_DIR)
+            .join(uuid::Uuid::new_v4().to_string());
         tokio::fs::DirBuilder::new()
+            .recursive(true)
             .mode(0o700)
             .create(&config)
             .await?;
