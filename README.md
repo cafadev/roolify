@@ -169,7 +169,9 @@ Set these variables to skip the questions or change the source:
   once) sets their password. It goes out through the first email channel in
   Settings > Alerts; without one, the page shows the link to copy. A Viewer
   reads every App page, a Developer also deploys and edits Apps, and only an
-  Admin opens Settings, Members and Update. Removing a member ends their
+  Admin opens Settings, Members and Update. Pages show each member only the
+  buttons and forms their role can use; Settings in the sidebar takes a
+  Developer or Viewer to their own Security page. Removing a member ends their
   sessions and revokes their API tokens; the last admin cannot be removed.
 - **JSON API and MCP server.** List apps, trigger a deploy, read its status
   and logs, set variables and domains, from a script or an AI agent.

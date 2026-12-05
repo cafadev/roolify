@@ -13,13 +13,13 @@
     <h1 class="page-title">{{ group.name }}</h1>
   </div>
   <div class="page-actions">
-    <a class="btn" href="/groups/{{ group.slug }}/components/new" data-drawer>Add component</a>
-    <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}<button class="btn btn-primary" type="submit">Deploy all</button></form>
+    {% if can(role="developer") %}<a class="btn" href="/groups/{{ group.slug }}/components/new" data-drawer>Add component</a>{% endif %}
+    <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-primary" type="submit">Deploy all</button>{% endif %}</form>
   </div>
 </header>
 {% if clone_unset %}<div class="notice" role="alert"><p>Set these for the new environment. They pointed at the original's address or at another App, so they were not copied:</p><p>{% for k in clone_unset %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
 {% if clone_same %}<div class="notice" role="status"><p>Copied unchanged. Rotate any secret among them, such as a signing key, so this environment cannot mint what the original accepts:</p><p>{% for k in clone_same %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
-{% if clone_unset or clone_same %}<form method="post" action="/groups/{{ group.slug }}/clone-report/dismiss">{{ csrf_field() | safe }}<button class="btn btn-ghost btn-sm" type="submit">Dismiss</button></form>{% endif %}
+{% if clone_unset or clone_same %}<form method="post" action="/groups/{{ group.slug }}/clone-report/dismiss">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-ghost btn-sm" type="submit">Dismiss</button>{% endif %}</form>{% endif %}
 {% if redeploy %}<p class="notice" role="status">The variables of {% if environment %}{{ environment.name }}{% else %}this environment{% endif %} changed since this App's last deploy. Deploy all to apply them.</p>{% endif %}
 <div class="grid">
   <div class="stats stats--plain mtile--full">
@@ -49,7 +49,7 @@
   <section class="mtile mtile--full">
     <span class="k">Preview</span>
     <p>Preview of <a href="/groups/{{ preview_parent.slug }}">{{ preview_parent.name }}</a> for pull request #{{ group.preview_number }}. It goes away when the pull request closes or merges.</p>
-    <form method="post" action="/groups/{{ group.slug }}/delete" hx-post="/groups/{{ group.slug }}/delete" hx-confirm="Remove the preview {{ group.slug }}, its containers and its volumes?">{{ csrf_field() | safe }}<button class="btn btn-danger" type="submit">Remove preview</button></form>
+    <form method="post" action="/groups/{{ group.slug }}/delete" hx-post="/groups/{{ group.slug }}/delete" hx-confirm="Remove the preview {{ group.slug }}, its containers and its volumes?">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-danger" type="submit">Remove preview</button>{% endif %}</form>
   </section>
   {% else %}
   <section class="mtile mtile--full">
@@ -57,26 +57,26 @@
     <p class="help"><strong>Previews run the pull request's code with a copy of this App's variables</strong>, jobs included. A variable that points outside the App, like a <span class="mono">DATABASE_URL</span> for an external database, lets a pull request's migrations run against that database. Point such variables at a component of the App before turning previews on.</p>
     {% if group.previews %}
     <p class="muted">Each pull request into the branch a Git component deploys runs as a copy of this App at <span class="mono">{{ group.slug }}-pr-&lt;number&gt;</span>, with the App's variables and empty volumes of its own. {{ preview_max }} run at once; the next one waits. A failed preview keeps its turn until its pull request closes or you remove it.</p>
-    <form method="post" action="/groups/{{ group.slug }}/previews" hx-post="/groups/{{ group.slug }}/previews"{% if previews | length > 0 %} hx-confirm="Turn previews off? This removes {{ previews | length }} open preview(s), their containers and their volumes."{% endif %}>{{ csrf_field() | safe }}<button class="btn" type="submit">Turn previews off</button></form>
+    <form method="post" action="/groups/{{ group.slug }}/previews" hx-post="/groups/{{ group.slug }}/previews"{% if previews | length > 0 %} hx-confirm="Turn previews off? This removes {{ previews | length }} open preview(s), their containers and their volumes."{% endif %}>{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn" type="submit">Turn previews off</button>{% endif %}</form>
     {% if previews | length == 0 %}<p class="muted">No open pull request yet.</p>{% else %}
     <ul class="rows">
       {% for p in previews %}
       <li><span class="status status-{% if p.status == "succeeded" %}up{% elif p.status == "failed" %}down{% elif p.status == "waiting" or p.status == "closing" %}not-deployed{% else %}deploying{% endif %}">{{ p.status }}</span><a href="/groups/{{ p.slug }}">#{{ p.number }}</a>{% if p.branch %} <span class="mono">{{ p.branch }}</span>{% endif %}
         {% if p.status == "waiting" %}<span class="faint">Waiting: {{ preview_max }} previews already run</span>{% elif p.status == "closing" %}<span class="faint">Removed when its deploy ends</span>{% endif %}
         {% if p.link %}<a class="mono" href="{{ p.link }}">{{ p.link }}</a>{% endif %}
-        <form method="post" action="/groups/{{ p.slug }}/delete" hx-post="/groups/{{ p.slug }}/delete" hx-confirm="Remove the preview of #{{ p.number }}, its containers and its volumes?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form></li>
+        <form method="post" action="/groups/{{ p.slug }}/delete" hx-post="/groups/{{ p.slug }}/delete" hx-confirm="Remove the preview of #{{ p.number }}, its containers and its volumes?">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-sm btn-danger" type="submit">Remove</button>{% endif %}</form></li>
       {% endfor %}
     </ul>
     {% endif %}
     {% else %}
     <p class="muted">Off. Turned on, each pull request gets a copy of this App built from its branch, removed when the pull request closes. The Git component's webhook must also send pull request events.</p>
-    <form method="post" action="/groups/{{ group.slug }}/previews"><input type="hidden" name="previews" value="on">{{ csrf_field() | safe }}<button class="btn" type="submit">Turn previews on</button></form>
+    <form method="post" action="/groups/{{ group.slug }}/previews"><input type="hidden" name="previews" value="on">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn" type="submit">Turn previews on</button>{% endif %}</form>
     {% endif %}
   </section>
   {% endif %}
   {% include "apps/_env_list.html" %}
   {% if clone_targets %}
-  <form class="panel form mtile--full" id="clone" method="post" action="/groups/{{ group.slug }}/clone" hx-post="/groups/{{ group.slug }}/clone" hx-target="main" hx-select="main" hx-swap="outerHTML">
+  {% if can(role="developer") %}<form class="panel form mtile--full" id="clone" method="post" action="/groups/{{ group.slug }}/clone" hx-post="/groups/{{ group.slug }}/clone" hx-target="main" hx-select="main" hx-swap="outerHTML">
     <span class="k">Clone into another environment</span>
     {{ csrf_field() | safe }}
     <p class="muted">Copies the components, their settings and variables, never the data: the copy gets new volumes, new generated passwords and no domain, only its sslip address. Nothing is deployed until you deploy it.</p>
@@ -89,8 +89,8 @@
       <input class="input" name="slug" value="{{ clone.slug }}" required{% if clone_error %} aria-invalid="true"{% endif %}>
       {% if clone_error %}<span class="err">{{ clone_error }}</span>{% else %}<span class="help">Its components are named after it, as {{ clone.slug }}-name.</span>{% endif %}
     </label>
-    <button class="btn" type="submit">Clone App</button>
-  </form>
+    {% if can(role="developer") %}<button class="btn" type="submit">Clone App</button>{% endif %}
+  </form>{% endif %}
   {% endif %}
   <section class="mtile mtile--full">
     <span class="k">App deploys</span>

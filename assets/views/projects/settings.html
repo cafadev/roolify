@@ -15,7 +15,7 @@
     <span class="k">Edit project</span>
     {{ csrf_field() | safe }}
     {% include "projects/_fields.html" %}
-    <button class="btn" type="submit">Save</button>
+    {% if can(role="developer") %}<button class="btn" type="submit">Save</button>{% endif %}
   </form>
   <section class="panel form mtile--wide" id="environments">
     <span class="k">Environments</span>
@@ -31,16 +31,16 @@
         <input class="input" name="name" value="{{ env_name | default(value="") }}" placeholder="staging" required{% if env_error %} aria-invalid="true"{% endif %}>
         {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
       </label>
-      <button class="btn" type="submit">Add environment</button>
+      {% if can(role="developer") %}<button class="btn" type="submit">Add environment</button>{% endif %}
     </form>
   </section>
   {% if not is_default %}
-  <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
+  {% if can(role="developer") %}<form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
     <span class="k">Delete project</span>
     {{ csrf_field() | safe }}
     <p class="muted">Only an empty project can be deleted.</p>
-    <button class="btn btn-danger" type="submit">Delete project</button>
-  </form>
+    {% if can(role="developer") %}<button class="btn btn-danger" type="submit">Delete project</button>{% endif %}
+  </form>{% endif %}
   {% endif %}
 </div>
 {% endblock body %}

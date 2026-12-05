@@ -715,3 +715,109 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
     })
     .await;
 }
+
+/// The App `blog` and fake Docker and Caddy, so its pages render.
+async fn blog(ctx: &AppContext) {
+    use std::sync::Arc;
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::engine::Engine>>(Arc::new(
+            super::fakes::fake_engine::FakeEngine::default(),
+        ));
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(
+            super::fakes::fake_proxy::FakeProxy::default(),
+        ));
+    roolify::models::_entities::apps::ActiveModel {
+        slug: Set("blog".into()),
+        image: Set("traefik/whoami:v1.11.0".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+}
+
+/// What a member's role decides on the pages: the controls that change
+/// something, and the Admin-only Settings tabs.
+const CHANGES: [&str; 6] = [
+    "href=\"/projects/new\"",
+    "action=\"/apps/blog/deploy\"",
+    "href=\"/apps/blog/terminal\"",
+    "action=\"/apps/blog/delete\"",
+    ">Save</button>",
+    "hx-post=\"/apps/blog/env\"",
+];
+const ADMIN_TABS: [&str; 2] = ["href=\"/settings\"", "href=\"/settings/members\""];
+
+async fn pages(server: &axum_test::TestServer) -> String {
+    let mut html = String::new();
+    for page in [
+        "/projects",
+        "/apps/blog",
+        "/apps/blog/settings",
+        "/apps/blog/environment",
+        "/settings/security",
+    ] {
+        let res = server.get(page).await;
+        res.assert_status_ok();
+        html.push_str(&res.text());
+    }
+    html
+}
+
+#[tokio::test]
+#[serial]
+async fn a_viewer_sees_no_control_their_role_cannot_use() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        let viewer = member(&ctx, "viewer@example.com", Role::Viewer).await;
+        let t = as_member(&mut server, &ctx, &viewer).await;
+        let html = pages(&server).await;
+        for c in CHANGES.iter().chain(&ADMIN_TABS) {
+            assert!(!html.contains(c), "a Viewer sees {c}");
+        }
+        // Settings in the sidebar leads to their own Security page.
+        assert!(html.contains("href=\"/settings/security\""));
+        // Hiding is not the check: the server still refuses.
+        let deploy = server
+            .post("/apps/blog/deploy")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(deploy.status_code(), 403);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_sees_the_controls_but_not_the_admin_settings() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        as_member(&mut server, &ctx, &dev).await;
+        let html = pages(&server).await;
+        for c in CHANGES {
+            assert!(html.contains(c), "a Developer misses {c}");
+        }
+        for c in ADMIN_TABS {
+            assert!(!html.contains(c), "a Developer sees {c}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_admin_sees_every_control() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        let admin = member(&ctx, "boss@example.com", Role::Admin).await;
+        as_member(&mut server, &ctx, &admin).await;
+        let html = pages(&server).await;
+        for c in CHANGES.iter().chain(&ADMIN_TABS) {
+            assert!(html.contains(c), "an Admin misses {c}");
+        }
+    })
+    .await;
+}
