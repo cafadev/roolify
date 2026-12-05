@@ -8,6 +8,7 @@
   <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
     <span class="k">General</span>
     <p class="help">Image, repository, port and health check apply on the next deploy. A new domain applies when you save.</p>
+    {% for n in routing_notices | default(value=[]) %}<p class="notice notice--ok" role="status">{{ n }}</p>{% endfor %}
     {{ csrf_field() | safe }}
     <div class="cols">
     {% if compose %}<div class="span-2">{% include "apps/_compose.html" %}</div>{% set f = fields.compose_service %}{% include "apps/_field.html" %}{% elif git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% set f = fields.watch_paths %}<label class="field span-2"><span>{{ f.label }}</span>
@@ -27,6 +28,41 @@
     </label>{% endif %}
     <button class="btn btn-primary" type="submit">Save</button>
   </form>
+  {% if routing.shown %}
+  <form class="mtile mtile--full form" id="routing" method="post" action="/apps/{{ app.slug }}/routing">
+    <span class="k">Routing</span>
+    {{ csrf_field() | safe }}
+    <p class="help">Applies when you save.</p>
+    <div class="cols">
+    <label class="field"><span>Redirect</span>
+      <select class="input" name="redirect"{% if routing.errors.redirect %} aria-invalid="true"{% endif %}>
+        <option value="">None</option>
+        <option value="www_to_apex"{% if routing.redirect == "www_to_apex" %} selected{% endif %}>www to apex</option>
+        <option value="apex_to_www"{% if routing.redirect == "apex_to_www" %} selected{% endif %}>apex to www</option>
+      </select>
+      {% if routing.errors.redirect %}<span class="err">{{ routing.errors.redirect }}</span>{% else %}<span class="help">Both names get a certificate. The other name answers with a permanent redirect that keeps the path and query.</span>{% endif %}
+    </label>
+    <span></span>
+    <label class="field"><span>Basic auth user</span>
+      <input class="input" name="auth_user" value="{{ routing.auth_user }}" autocomplete="off"{% if routing.errors.auth_user %} aria-invalid="true"{% endif %}>
+      {% if routing.errors.auth_user %}<span class="err">{{ routing.errors.auth_user }}</span>{% else %}<span class="help">Asked before any request reaches this component through its domain or sslip.io address. Set it on each public component of the App. Ports published on the host (Advanced ports, Compose) skip it. Empty turns it off.</span>{% endif %}
+    </label>
+    <label class="field"><span>Basic auth password</span>
+      <input class="input" type="password" name="auth_password" autocomplete="new-password"{% if routing.has_password %} placeholder="Unchanged"{% endif %}{% if routing.errors.auth_password %} aria-invalid="true"{% endif %}>
+      {% if routing.errors.auth_password %}<span class="err">{{ routing.errors.auth_password }}</span>{% else %}<span class="help">Stored hashed and never shown again. Empty keeps the current one.</span>{% endif %}
+    </label>
+    </div>
+    <label class="field"><span>Certificate (PEM)</span>
+      <textarea class="input mono" name="tls_cert" rows="{% if routing.tls_cert %}6{% else %}3{% endif %}" spellcheck="false"{% if routing.errors.tls_cert %} aria-invalid="true"{% endif %}>{{ routing.tls_cert }}</textarea>
+      {% if routing.errors.tls_cert %}<span class="err">{{ routing.errors.tls_cert }}</span>{% else %}<span class="help">{% if routing.expires %}Expires {{ routing.expires }}. {% endif %}It must name the domain and the redirect's other name. The domain's certificate first, then its intermediates. Empty uses Let's Encrypt.</span>{% endif %}
+    </label>
+    <label class="field"><span>Private key (PEM)</span>
+      <textarea class="input mono" name="tls_key" rows="3" spellcheck="false" autocomplete="off"{% if routing.has_key %} placeholder="Sealed. Empty keeps it."{% endif %}{% if routing.errors.tls_key %} aria-invalid="true"{% endif %}></textarea>
+      {% if routing.errors.tls_key %}<span class="err">{{ routing.errors.tls_key }}</span>{% else %}<span class="help">Stored sealed and never shown again.</span>{% endif %}
+    </label>
+    <button class="btn btn-primary" type="submit">Save routing</button>
+  </form>
+  {% endif %}
   {% if app.kind != "compose" %}
   <section class="mtile mtile--full" id="storage">
     <span class="k">Storage</span>

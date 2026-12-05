@@ -636,6 +636,20 @@ impl AppForm {
             .map_err(Err)?;
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
+        let domain = match &row.domain {
+            sea_orm::ActiveValue::Set(d) => d.clone(),
+            _ => app.domain.clone(),
+        };
+        follow_domain(
+            db,
+            panel_domain,
+            app,
+            domain.as_deref(),
+            &mut row,
+            &mut errors,
+        )
+        .await
+        .map_err(Err)?;
         if !errors.is_empty() {
             return Err(Ok(errors));
         }
@@ -646,6 +660,93 @@ impl AppForm {
         }
         Ok(row)
     }
+}
+
+/// The routing options follow a domain change. The uploaded certificate
+/// stays only if it names the new domain (and its other name). The redirect's other name moves with
+/// the domain and must still be free; a mode the new domain does not fit
+/// flips to the mirrored one when that name is free, else turns off.
+/// Whoever changes a domain (the app form, the API) must call this.
+///
+/// # Errors
+/// Database failure.
+pub async fn follow_domain(
+    db: &DatabaseConnection,
+    panel_domain: Option<&str>,
+    app: &Model,
+    domain: Option<&str>,
+    row: &mut ActiveModel,
+    errors: &mut FormErrors,
+) -> Result<(), DbErr> {
+    use crate::routing::{alias, alias_refused, uncovered, APEX_TO_WWW, WWW_TO_APEX};
+    use sea_orm::ActiveValue::Set;
+    if domain == app.domain.as_deref() {
+        return Ok(());
+    }
+    let mode = match (domain, app.domain_redirect.as_deref()) {
+        (Some(d), Some(mode)) => {
+            if let Some(other) = alias(d, Some(mode)) {
+                if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id)).await? {
+                    errors.insert("domain", format!("Its redirect needs {other}, {why}."));
+                }
+                Some(mode)
+            } else {
+                let mirrored = if mode == WWW_TO_APEX {
+                    APEX_TO_WWW
+                } else {
+                    WWW_TO_APEX
+                };
+                let free = match alias(d, Some(mirrored)) {
+                    Some(other) => alias_refused(db, &other, panel_domain, Some(app.id))
+                        .await?
+                        .is_none(),
+                    None => false,
+                };
+                free.then_some(mirrored)
+            }
+        }
+        _ => None,
+    };
+    row.domain_redirect = Set(mode.map(String::from));
+    // The certificate stays only if it names the new domain and its other name.
+    let keep = match (domain, &app.tls_cert) {
+        (Some(d), Some(cert)) => {
+            let other = alias(d, mode);
+            let hosts: Vec<&str> = std::iter::once(d).chain(other.as_deref()).collect();
+            uncovered(cert, &hosts).is_none()
+        }
+        _ => false,
+    };
+    if !keep {
+        row.tls_cert = Set(None);
+        row.tls_key = Set(None);
+        row.tls_not_after = Set(None);
+    }
+    Ok(())
+}
+
+/// What a saved edit changed on its own, for a notice on the page.
+#[must_use]
+pub fn routing_notices(before: &Model, after: &Model) -> Vec<String> {
+    let mut out = Vec::new();
+    if before.domain_redirect.is_some() && after.domain_redirect != before.domain_redirect {
+        let d = after.domain.as_deref().unwrap_or_default();
+        out.push(
+            match crate::routing::alias(d, after.domain_redirect.as_deref()) {
+                Some(other) => format!("The redirect now sends {other} to {d}."),
+                None if d.is_empty() => "The redirect is off: there is no domain.".into(),
+                None => format!("The redirect is off: it no longer fits {d}."),
+            },
+        );
+    }
+    if before.tls_cert.is_some() && after.tls_cert.is_none() {
+        out.push(
+            "The uploaded certificate was removed with the old domain. Upload one for the new \
+             domain in Routing, or Let's Encrypt serves it."
+                .into(),
+        );
+    }
+    out
 }
 
 use std::sync::LazyLock;
@@ -720,7 +821,8 @@ pub fn validate_slug(slug: &str) -> Result<(), FieldError> {
 }
 
 /// Why component `editing` cannot take `domain`: not a domain, the panel's
-/// own, or another component's. `None` when it can.
+/// own, another component's, or the name another component's redirect
+/// answers on. `None` when it can.
 ///
 /// # Errors
 /// Database failure.
@@ -736,12 +838,17 @@ pub async fn domain_refused(
     if panel_domain == Some(domain) {
         return Ok(Some(format!("{domain} is the panel's domain.")));
     }
-    Ok(Entity::find()
+    if let Some(other) = Entity::find()
         .filter(Column::Domain.eq(domain))
         .one(db)
         .await?
         .filter(|o| Some(o.id) != editing)
-        .map(|other| format!("{domain} is already used by {}.", other.slug)))
+    {
+        return Ok(Some(format!("{domain} is already used by {}.", other.slug)));
+    }
+    Ok(crate::routing::alias_owner(db, domain, editing)
+        .await?
+        .map(|slug| format!("{domain} redirects to {slug}.")))
 }
 
 /// # Errors

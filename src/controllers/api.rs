@@ -308,6 +308,20 @@ pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Re
         }
     }
     let mut row: apps::ActiveModel = before.clone().into();
+    // The redirect and the uploaded certificate follow, as from the form.
+    let mut errors = crate::models::apps::FormErrors::new();
+    crate::models::apps::follow_domain(
+        &ctx.db,
+        settings.panel_domain.as_deref(),
+        &before,
+        domain,
+        &mut row,
+        &mut errors,
+    )
+    .await?;
+    if let Some(e) = errors.remove("domain") {
+        return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e));
+    }
     row.domain = Set(domain.map(str::to_string));
     let after = row.update(&ctx.db).await?;
     if after.domain != before.domain {

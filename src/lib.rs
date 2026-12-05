@@ -24,6 +24,7 @@ pub mod models;
 pub mod notify;
 pub mod proxy;
 pub mod registry;
+pub mod routing;
 pub mod secrets;
 pub mod settings;
 pub mod status;

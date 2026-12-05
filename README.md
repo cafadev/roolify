@@ -93,6 +93,26 @@ Set these variables to skip the questions or change the source:
   Docker socket) and show why.
 - **Domains and HTTPS.** Caddy routes each app and gets certificates from
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
+- **Routing options.** A public component's Settings page has a Routing
+  card, applied when you save. Redirect www to the apex domain or the
+  reverse with a permanent redirect that keeps the path and query; both names
+  get certificates. Ask for a username and password before any request
+  reaches the app (stored as a bcrypt hash; the panel's own health checks
+  reach the container directly). Upload a certificate and key to use instead
+  of Let's Encrypt: the panel refuses a key that does not match, an
+  expired certificate, or one that does not name the domain and its
+  redirect's other name (SAN, or CN when there is none; `*.example.com`
+  names one label), seals the key like env vars, and raises an alert 14
+  days before the certificate expires, and again when it expires.
+  Basic auth is set per component and only guards what Caddy routes: ports
+  published on the host (Advanced ports, Compose) skip it. Each wrong
+  password costs Caddy one bcrypt check (cost 10), so a stream of bad
+  guesses uses CPU on a small server. The panel does not check notBefore.
+  A domain change keeps the certificate only if it names the new domain;
+  the redirect flips to the mirrored mode when that fits, or turns off, and
+  the page says so. Caddy holds the key in plaintext in memory and in its
+  autosave, in the root-only `roolify-caddy-config` volume, the same way it
+  keeps its own Let's Encrypt keys in `roolify-caddy-data`.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
 - **Two-factor login.** Any member turns it on in Settings > Security with
@@ -106,7 +126,8 @@ Set these variables to skip the questions or change the source:
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
-  sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes.
+  sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
+  and an alert when an uploaded certificate is 14 days from expiry.
 - **Notifications.** Deploys, alerts and failed backups by email (SMTP),
   webhook, Discord, Telegram or Slack.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical

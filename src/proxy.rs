@@ -19,6 +19,7 @@ use crate::{
         _entities::{apps, deployments},
         apps::Role,
     },
+    secrets::SecretKey,
     settings::Settings,
 };
 
@@ -26,6 +27,28 @@ use crate::{
 pub enum Upstream {
     Unix(PathBuf),
     Dial(String),
+    /// A permanent redirect to this origin, keeping path and query.
+    Redirect(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasicAuth {
+    pub user: String,
+    /// bcrypt.
+    pub hash: String,
+}
+
+/// An uploaded certificate chain and its key, both PEM.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Cert {
+    pub pem: String,
+    pub key: String,
+}
+
+impl std::fmt::Debug for Cert {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cert { .. }")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +56,10 @@ pub struct Site {
     pub host: String,
     pub upstream: Upstream,
     pub tls: bool,
+    /// Asked before anything is proxied; a redirect never asks.
+    pub auth: Option<BasicAuth>,
+    /// Served for this host instead of one from Let's Encrypt.
+    pub cert: Option<Cert>,
 }
 
 /// `blog.203-0-113-7.sslip.io`, or `203-0-113-7.sslip.io` for the panel.
@@ -58,11 +85,30 @@ pub fn app_url(app: &crate::models::_entities::apps::Model, s: &Settings) -> Opt
     )
 }
 
-fn dial(u: &Upstream) -> String {
-    match u {
+fn handlers(s: &Site) -> Vec<Value> {
+    let dial = match &s.upstream {
         Upstream::Unix(p) => format!("unix/{}", p.display()),
         Upstream::Dial(d) => d.clone(),
+        Upstream::Redirect(to) => {
+            return vec![json!({
+                "handler": "static_response",
+                "status_code": 301,
+                "headers": {"Location": [format!("{to}{{http.request.uri}}")]},
+            })]
+        }
+    };
+    let mut out = Vec::new();
+    if let Some(a) = &s.auth {
+        out.push(json!({
+            "handler": "authentication",
+            "providers": {"http_basic": {
+                "accounts": [{"username": a.user, "password": a.hash}],
+                "hash": {"algorithm": "bcrypt"},
+            }},
+        }));
     }
+    out.push(json!({"handler": "reverse_proxy", "upstreams": [{"dial": dial}]}));
+    out
 }
 
 #[must_use]
@@ -76,7 +122,7 @@ pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Pat
             .map(|s| {
                 json!({
                     "match": [{"host": [s.host]}],
-                    "handle": [{"handler": "reverse_proxy", "upstreams": [{"dial": dial(&s.upstream)}]}],
+                    "handle": handlers(s),
                     "terminal": true,
                 })
             })
@@ -103,10 +149,24 @@ pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Pat
         "admin": {"listen": format!("unix/{}", admin_socket.display())},
         "apps": {"http": {"grace_period": "5s", "servers": servers}},
     });
+    let mut tls = serde_json::Map::new();
     if let Some(email) = acme_email {
-        cfg["apps"]["tls"] = json!({"automation": {"policies": [
-            {"issuers": [{"module": "acme", "email": email}]}
-        ]}});
+        tls.insert(
+            "automation".into(),
+            json!({"policies": [{"issuers": [{"module": "acme", "email": email}]}]}),
+        );
+    }
+    // Caddy obtains no certificate for a name a loaded one already covers.
+    let certs: Vec<Value> = sites
+        .iter()
+        .filter_map(|s| s.cert.as_ref())
+        .map(|c| json!({"certificate": c.pem, "key": c.key}))
+        .collect();
+    if !certs.is_empty() {
+        tls.insert("certificates".into(), json!({"load_pem": certs}));
+    }
+    if !tls.is_empty() {
+        cfg["apps"]["tls"] = Value::Object(tls);
     }
     cfg
 }
@@ -159,6 +219,8 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
             host: d.clone(),
             upstream: panel.clone(),
             tls: true,
+            auth: None,
+            cert: None,
         });
     }
     if let Some(ip) = settings.public_ip {
@@ -166,8 +228,12 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
             host: sslip_host(None, ip),
             upstream: panel,
             tls: false,
+            auth: None,
+            cert: None,
         });
     }
+    // Loaded on the first uploaded certificate only.
+    let mut key: Option<Result<SecretKey, crate::secrets::SecretError>> = None;
     let live = apps::Entity::find()
         .filter(apps::Column::CurrentDeploymentId.is_not_null())
         .find_also_related(deployments::Entity)
@@ -190,20 +256,57 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
             }
             _ => Upstream::Dial(format!("{container}:{}", app.port)),
         };
+        let auth = app
+            .basic_auth_user
+            .clone()
+            .zip(app.basic_auth_hash.clone())
+            .map(|(user, hash)| BasicAuth { user, hash });
         if let Some(ip) = settings.public_ip {
             sites.push(Site {
                 host: sslip_host(Some(&app.slug), ip),
                 upstream: upstream.clone(),
                 tls: false,
+                auth: auth.clone(),
+                cert: None,
             });
         }
-        if let Some(d) = app.domain {
+        let Some(d) = app.domain.clone() else {
+            continue;
+        };
+        if let Some(alias) = crate::routing::alias(&d, app.domain_redirect.as_deref()) {
             sites.push(Site {
-                host: d,
-                upstream,
+                host: alias,
+                upstream: Upstream::Redirect(format!("https://{d}")),
                 tls: true,
+                auth: None,
+                cert: None,
             });
         }
+        let cert = match (&app.tls_cert, &app.tls_key) {
+            (Some(pem), Some(sealed)) => {
+                let key = key
+                    .get_or_insert_with(|| SecretKey::load(&settings.data_dir.join("secret.key")));
+                if let Some(key) = key.as_ref().ok().and_then(|k| k.open(sealed).ok()) {
+                    Some(Cert {
+                        pem: pem.clone(),
+                        key,
+                    })
+                } else {
+                    // One unreadable key must not take every route down:
+                    // Caddy falls back to Let's Encrypt for this name.
+                    tracing::warn!(app = %app.slug, "could not open the uploaded TLS key");
+                    None
+                }
+            }
+            _ => None,
+        };
+        sites.push(Site {
+            host: d,
+            upstream,
+            tls: true,
+            auth,
+            cert,
+        });
     }
     Ok(sites)
 }

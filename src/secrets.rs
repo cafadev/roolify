@@ -50,6 +50,16 @@ impl SecretKey {
                 .and_then(|mut f| f.write_all(&key))
                 .map_err(io)?;
         }
+        Self::load(path)
+    }
+
+    /// Load the key at `path`; never creates one.
+    ///
+    /// # Errors
+    /// A missing file, a key file readable by others, or a file of the wrong size.
+    pub fn load(path: &Path) -> Result<Self, SecretError> {
+        let shown = path.display().to_string();
+        let io = |e| SecretError::Io(shown.clone(), e);
         let mode = std::fs::metadata(path).map_err(io)?.permissions().mode() & 0o777;
         if mode != 0o600 {
             return Err(SecretError::Permissions(shown, mode));

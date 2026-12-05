@@ -66,6 +66,11 @@ opendal = { version = "0.58.1", default-features = false, features = ["services-
 minisign-verify = "0.3.0"
 totp-rs = { version = "6", features = ["otpauth"] }
 qrcode = { version = "0.15", default-features = false, features = ["svg", "std"] }
+# Basic auth: Caddy checks bcrypt hashes.
+bcrypt = { version = "0.17", default-features = false, features = ["std", "alloc"] }
+# Uploaded certificates: PEM parsing and the key-matches-certificate check,
+# with the aws-lc-rs provider lettre already builds.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 
 [[bin]]
 name = "roolify"

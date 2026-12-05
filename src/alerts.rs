@@ -13,6 +13,9 @@ use serde::Serialize;
 use crate::models::_entities::{alert_rules, alerts, apps, metrics};
 
 pub const WINDOW_SECS: i64 = 300;
+/// The metric of an uploaded certificate close to expiry: its value and
+/// threshold are days.
+pub const CERT: &str = "cert";
 /// 5 minutes of 15 s ticks, less two for jitter.
 pub const MIN_SAMPLES: usize = 18;
 
@@ -55,6 +58,7 @@ pub fn label(metric: &str) -> &'static str {
     match metric {
         "cpu" => "CPU",
         "mem" => "Memory",
+        CERT => "TLS certificate",
         _ => "Disk",
     }
 }
@@ -138,7 +142,108 @@ pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transitio
             }
         }
     }
+    certificates(db, now, &open, &mut out).await?;
     Ok(out)
+}
+
+/// Open an alert for each uploaded certificate that expires within
+/// `routing::CERT_WARN_DAYS`; resolve it once the certificate is replaced
+/// or removed.
+async fn certificates(
+    db: &DatabaseConnection,
+    now: i64,
+    open: &[alerts::Model],
+    out: &mut Vec<Transition>,
+) -> Result<()> {
+    let warn = crate::routing::CERT_WARN_DAYS;
+    let expiring: Vec<(i64, f64)> = apps::Entity::find()
+        .filter(apps::Column::TlsNotAfter.lte(now + warn * 86_400))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|a| Some((a.id, days_left(a.tls_not_after?, now))))
+        .collect();
+    let threshold = days_left(now + warn * 86_400, now);
+    for (app_id, days) in &expiring {
+        match open
+            .iter()
+            .find(|a| a.metric == CERT && a.app_id == Some(*app_id))
+        {
+            // Expiring is news: close the warning quietly and open anew.
+            Some(a) if a.value >= 0.0 && *days < 0.0 => {
+                let mut row: alerts::ActiveModel = a.clone().into();
+                row.resolved_at = Set(Some(at(now)));
+                row.resolved_value = Set(Some(*days));
+                row.resolve_sent = Set(true);
+                row.update(db).await?;
+            }
+            // The days left follow the clock.
+            Some(a) => {
+                if (a.value - days).abs() > 0.5 {
+                    let mut row: alerts::ActiveModel = a.clone().into();
+                    row.value = Set(*days);
+                    row.update(db).await?;
+                }
+                continue;
+            }
+            None => {}
+        }
+        alerts::ActiveModel {
+            app_id: Set(Some(*app_id)),
+            metric: Set(CERT.into()),
+            value: Set(*days),
+            threshold: Set(threshold),
+            open_sent: Set(false),
+            resolve_sent: Set(false),
+            ..Default::default()
+        }
+        .insert(db)
+        .await?;
+        out.push(Transition {
+            opened: true,
+            app_id: Some(*app_id),
+            metric: CERT.into(),
+            value: *days,
+            threshold,
+        });
+    }
+    for a in open.iter().filter(|a| a.metric == CERT) {
+        if expiring.iter().any(|(id, _)| a.app_id == Some(*id)) {
+            continue;
+        }
+        let mut row: alerts::ActiveModel = a.clone().into();
+        row.resolved_at = Set(Some(at(now)));
+        row.update(db).await?;
+        out.push(Transition {
+            opened: false,
+            app_id: a.app_id,
+            metric: CERT.into(),
+            value: a.value,
+            threshold: a.threshold,
+        });
+    }
+    Ok(())
+}
+
+fn cert_title(who: &str, days: f64) -> String {
+    if days < 0.0 {
+        format!("{who}: TLS certificate expired")
+    } else {
+        format!("{who}: TLS certificate expires in {days:.0} days")
+    }
+}
+
+/// Days from `now` to `t`, counting a started day; negative once past.
+fn days_left(t: i64, now: i64) -> f64 {
+    let secs = t - now;
+    let days = if secs > 0 {
+        (secs + 86_399) / 86_400
+    } else {
+        secs / 86_400 - 1
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let days = days as f64;
+    days
 }
 
 /// All three rules, CPU first.
@@ -180,6 +285,11 @@ pub struct Open {
     pub value: String,
     pub threshold: String,
     pub since: String,
+    /// The headline, for example "blog: CPU at 95 % for 5 minutes or more".
+    pub title: String,
+    /// Where to fix it, and the button's text.
+    pub href: String,
+    pub action: &'static str,
 }
 
 /// Open alerts, newest first.
@@ -202,14 +312,40 @@ pub async fn open(db: &DatabaseConnection) -> Result<Vec<Open>> {
         .into_iter()
         .map(|a| {
             let slug = a.app_id.and_then(|id| slugs.get(&id).cloned());
+            let who = slug.clone().unwrap_or_else(|| "Server".into());
+            let (title, unit, href, action) = if a.metric == CERT {
+                (
+                    cert_title(&who, a.value),
+                    "days",
+                    slug.as_deref().map_or_else(
+                        || "/projects".into(),
+                        |s| format!("/apps/{s}/settings#routing"),
+                    ),
+                    "Upload a new one",
+                )
+            } else {
+                (
+                    format!(
+                        "{who}: {} at {:.0} % for 5 minutes or more",
+                        label(&a.metric),
+                        a.value
+                    ),
+                    "%",
+                    "/settings/alerts".into(),
+                    "Alert settings",
+                )
+            };
             Open {
                 app_id: a.app_id,
-                who: slug.clone().unwrap_or_else(|| "Server".into()),
+                who,
                 slug,
                 label: label(&a.metric),
-                value: format!("{:.0} %", a.value),
-                threshold: format!("{:.0} %", a.threshold),
+                value: format!("{:.0} {unit}", a.value),
+                threshold: format!("{:.0} {unit}", a.threshold),
                 since: a.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                title,
+                href,
+                action,
             }
         })
         .collect())
@@ -226,6 +362,16 @@ fn message(
     let who = slug.unwrap_or("Server");
     let what = label(&a.metric);
     let (event, title, text) = match (resolved, a.resolved_value) {
+        (false, _) if a.metric == CERT => (
+            Event::AlertOpened,
+            cert_title(who, a.value),
+            "Upload a new certificate on its Settings page.".to_string(),
+        ),
+        (true, _) if a.metric == CERT => (
+            Event::AlertResolved,
+            format!("{who}: TLS certificate replaced"),
+            "It no longer expires soon.".to_string(),
+        ),
         (false, _) => (
             Event::AlertOpened,
             format!("{who}: {what} at {:.0} %", a.value),
