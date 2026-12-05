@@ -6,12 +6,9 @@
 use std::time::Duration;
 
 use loco_rs::{Error, Result};
-use sea_orm::{
-    sea_query::OnConflict, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    QueryFilter,
-};
+use sea_orm::DatabaseConnection;
 
-use crate::{models::_entities::panel_secrets, secrets::SecretKey};
+use crate::{models::panel_secrets, secrets::SecretKey};
 
 const TOKEN: &str = "github_token";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -21,14 +18,10 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// # Errors
 /// Database failure, or a token the panel key cannot open.
 pub async fn token(db: &DatabaseConnection, key: &SecretKey) -> Result<Option<String>> {
-    let Some(row) = panel_secrets::Entity::find()
-        .filter(panel_secrets::Column::Name.eq(TOKEN))
-        .one(db)
-        .await?
-    else {
+    let Some(sealed) = panel_secrets::sealed(db, TOKEN).await? else {
         return Ok(None);
     };
-    key.open(&row.value_sealed)
+    key.open(&sealed)
         .map(Some)
         .map_err(|_| Error::string("the GitHub token could not be decrypted"))
 }
@@ -38,35 +31,13 @@ pub async fn token(db: &DatabaseConnection, key: &SecretKey) -> Result<Option<St
 /// # Errors
 /// Database failure.
 pub async fn save_token(db: &DatabaseConnection, key: &SecretKey, token: &str) -> Result<()> {
-    // One statement: a deploy never reads "no token" mid-save, and two
-    // saves never collide on the name.
-    panel_secrets::Entity::insert(panel_secrets::ActiveModel {
-        name: Set(TOKEN.into()),
-        value_sealed: Set(key.seal(token)),
-        updated_at: Set(chrono::Utc::now().into()),
-        ..Default::default()
-    })
-    .on_conflict(
-        OnConflict::column(panel_secrets::Column::Name)
-            .update_columns([
-                panel_secrets::Column::ValueSealed,
-                panel_secrets::Column::UpdatedAt,
-            ])
-            .to_owned(),
-    )
-    .exec(db)
-    .await?;
-    Ok(())
+    Ok(panel_secrets::save(db, key, TOKEN, token).await?)
 }
 
 /// # Errors
 /// Database failure.
 pub async fn delete_token(db: &DatabaseConnection) -> Result<()> {
-    panel_secrets::Entity::delete_many()
-        .filter(panel_secrets::Column::Name.eq(TOKEN))
-        .exec(db)
-        .await?;
-    Ok(())
+    Ok(panel_secrets::delete(db, TOKEN).await?)
 }
 
 /// `owner/repo` of a github.com remote, SSH or HTTPS; `None` for any
