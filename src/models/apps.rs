@@ -366,6 +366,9 @@ pub struct AppForm {
     /// A job's cron expression, read in UTC; empty runs it only in deploys.
     #[serde(default)]
     pub schedule: String,
+    /// Copies as a Swarm service; empty keeps the current count.
+    #[serde(default)]
+    pub replicas: String,
 }
 
 /// Field name to message, shown next to each field.
@@ -423,6 +426,7 @@ impl Model {
             cpu_limit: self.cpu_limit.clone().unwrap_or_default(),
             mem_limit: self.mem_limit.clone().unwrap_or_default(),
             schedule: self.schedule.clone().unwrap_or_default(),
+            replicas: self.replicas.to_string(),
         }
     }
 }
@@ -535,6 +539,22 @@ impl AppForm {
             );
         }
         row.mem_limit = Set(mem);
+        match self.replicas.trim() {
+            "" => {}
+            r => match r
+                .parse::<i32>()
+                .ok()
+                .filter(|r| (1..=crate::swarm::MAX_REPLICAS).contains(r))
+            {
+                Some(r) => row.replicas = Set(r),
+                None => {
+                    errors.insert(
+                        "replicas",
+                        format!("Replicas is 1 to {}.", crate::swarm::MAX_REPLICAS),
+                    );
+                }
+            },
+        }
         if !self.is_reuse() {
             row.image_from = Set(None);
             return;
