@@ -1011,6 +1011,57 @@ async fn redis_checks_its_password_and_keeps_an_append_only_file() {
 
 #[tokio::test]
 #[serial]
+async fn keydb_and_dragonfly_require_their_password_and_keep_data() {
+    for (kind, var, needles) in [
+        (
+            "keydb",
+            "KEYDB_PASSWORD",
+            [
+                "keydb-server",
+                "--requirepass \"$KEYDB_PASSWORD\"",
+                "--appendonly yes",
+            ],
+        ),
+        (
+            "dragonfly",
+            "DRAGONFLY_PASSWORD",
+            [
+                "dragonfly",
+                "--requirepass \"$DRAGONFLY_PASSWORD\"",
+                "--snapshot_cron",
+            ],
+        ),
+    ] {
+        let w = world(healthy_port().await).await;
+        let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+        let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+        a.kind = Set(kind.into());
+        a.update(&w.ctx.db).await.unwrap();
+        env_vars::ActiveModel {
+            app_id: Set(w.app_id),
+            key: Set(var.into()),
+            value_sealed: Set(key.seal("s3cr3t-pw")),
+            ..Default::default()
+        }
+        .insert(&w.ctx.db)
+        .await
+        .unwrap();
+        let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+        deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+            .await
+            .unwrap();
+        let c = w.engine.container(&format!("roolify-blog-{id}")).unwrap();
+        let cmd = c.cmd.unwrap().join(" ");
+        assert!(needles.iter().all(|n| cmd.contains(n)), "{kind}: {cmd}");
+        assert!(cmd.contains("--dir /data"), "{kind}: {cmd}");
+        // The password reaches the server through its environment only.
+        assert!(!cmd.contains("s3cr3t-pw"), "{kind}: {cmd}");
+        assert!(c.env.contains(&(var.into(), "s3cr3t-pw".into())), "{kind}");
+    }
+}
+
+#[tokio::test]
+#[serial]
 async fn deploy_results_reach_the_channels() {
     use roolify::notify::{self, ChannelConfig, Notifier};
     let w = world(healthy_port().await).await;
