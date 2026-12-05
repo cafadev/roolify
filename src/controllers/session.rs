@@ -1,9 +1,10 @@
-//! The single admin signs in with a cookie session. Every page except the
-//! login form, health probes and static files requires it.
+//! Members sign in with a cookie session. Every page except the login form,
+//! invite links, health probes and static files requires it, and each
+//! member's role decides what they may change: see [`required_role`].
 
 use axum::{
-    extract::Request,
-    http::StatusCode,
+    extract::{FromRequestParts, Request},
+    http::{request::Parts, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -14,7 +15,10 @@ use serde::Deserialize;
 
 use crate::{
     lockout::Lockout,
-    models::{two_factors, users},
+    models::{
+        two_factors,
+        users::{self, Role},
+    },
     secrets::SecretKey,
 };
 
@@ -187,20 +191,106 @@ pub fn routes() -> Routes {
 fn is_public(path: &str) -> bool {
     matches!(path, "/login" | "/login/two-factor" | "/_ping" | "/_health" | "/_readiness")
         || path.starts_with("/static/")
+        // The link's token is the credential; the page checks it.
+        || path.starts_with("/invite/")
         // Git hosts sign each push; the hook checks the signature itself.
         || path.starts_with("/hooks/")
         // The API checks its own Bearer token, never the session.
         || path.starts_with("/api/")
 }
 
-/// Sends anyone without an admin session to the login page. HTMX requests
-/// get `HX-Redirect`, so the whole page navigates instead of swapping the
-/// login form into a fragment.
-pub async fn require_admin(ctx: AppContext, req: Request, next: Next) -> Response {
+/// The least role that may make this request. Reading is for everyone,
+/// any change needs a Developer, and Settings (members, API tokens, update)
+/// needs an Admin. A page that needs more than its method says lists its
+/// path here, or guards its handler with [`Member::require`].
+#[must_use]
+pub fn required_role(method: &Method, path: &str) -> Role {
+    let under = |p: &str| path == p || path.starts_with(&format!("{p}/"));
+    // Every member enrolls their own second factor.
+    if under("/settings/security") || path == "/logout" {
+        return Role::Viewer;
+    }
+    if under("/settings") {
+        return Role::Admin;
+    }
+    // A terminal is a shell on the server, even when opened with a GET.
+    let mut parts = path.split('/').skip(1);
+    if parts.next() == Some("apps") && parts.nth(1) == Some("terminal") {
+        return Role::Developer;
+    }
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        Role::Viewer
+    } else {
+        Role::Developer
+    }
+}
+
+const FORBIDDEN_PAGE: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Not allowed · Roolify</title>
+<link rel="stylesheet" href="/static/vendor/evoheim-1.1.0.css">
+<link rel="stylesheet" href="/static/flat.css"></head>
+<body class="evh-base"><main class="login"><div class="panel">
+<h1>Not allowed</h1><p>Your role cannot do this. Ask an admin of this panel.</p>
+<a class="btn" href="/projects">Back to Projects</a>
+</div></main></body></html>"#;
+
+/// The 403 page a member gets for something their role cannot do. An htmx
+/// request swaps its `<main>` over the page's, so a click that changes
+/// nothing still says why; a plain request ignores the `HX-` headers.
+#[must_use]
+pub fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("hx-retarget", "main"),
+            ("hx-reselect", "main"),
+            ("hx-reswap", "outerHTML"),
+        ],
+        FORBIDDEN_PAGE,
+    )
+        .into_response()
+}
+
+/// The signed-in member, for handlers behind [`require_member`].
+#[derive(Debug, Clone)]
+pub struct Member(pub users::Model);
+
+impl Member {
+    /// `Err` holds the 403 page when the member's role is below `min`.
+    ///
+    /// # Errors
+    /// The member's role is below `min`.
+    pub fn require(&self, min: Role) -> std::result::Result<(), Response> {
+        if self.0.role() >= min {
+            Ok(())
+        } else {
+            Err(forbidden())
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Member {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Response> {
+        parts
+            .extensions
+            .get::<users::Model>()
+            .cloned()
+            .map(Self)
+            .ok_or_else(|| super::navigate(&parts.headers, "/login").into_response())
+    }
+}
+
+/// Sends anyone without a session to the login page, and refuses with a 403
+/// page what their role may not do. HTMX requests get `HX-Redirect`, so the
+/// whole page navigates instead of swapping the login form into a fragment.
+pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Response {
     if is_public(req.uri().path()) {
         return next.run(req).await;
     }
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let Some(session) = Session::from_parts(&parts, &ctx).await.ok() else {
         return super::navigate(&parts.headers, "/login").into_response();
     };
@@ -217,6 +307,10 @@ pub async fn require_admin(ctx: AppContext, req: Request, next: Next) -> Respons
     if let Some(held) = enrollment_hold(&session, &parts) {
         return held;
     }
+    if user.role() < required_role(&parts.method, parts.uri.path()) {
+        return forbidden();
+    }
+    parts.extensions.insert(user);
     next.run(Request::from_parts(parts, body)).await
 }
 
@@ -231,7 +325,7 @@ async fn session_current(ctx: &AppContext, session: &Session, user: &users::Mode
 
 /// A member whose 2FA was reset reaches only the setup page and logout
 /// until they enroll again.
-fn enrollment_hold(session: &Session, parts: &axum::http::request::Parts) -> Option<Response> {
+fn enrollment_hold(session: &Session, parts: &Parts) -> Option<Response> {
     let path = parts.uri.path();
     let open = path == SETUP_PAGE || path.starts_with("/settings/security/") || path == "/logout";
     (session.get::<bool>(MUST_ENROLL) == Some(true) && !open)

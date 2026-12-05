@@ -133,7 +133,7 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         let engine = FakeEngine::default();
         ctx.shared_store
             .insert::<Arc<dyn Engine>>(Arc::new(engine.clone()));
-        let admin = roolify::models::users::Model::create_with_password(
+        let admin = roolify::models::users::Model::create_admin_with_password(
             &ctx.db,
             &roolify::models::users::RegisterParams {
                 email: "ops@example.com".into(),
@@ -216,7 +216,7 @@ async fn project_tiles_check_only_that_projects_apps() {
         let engine = FakeEngine::default();
         ctx.shared_store
             .insert::<Arc<dyn Engine>>(Arc::new(engine.clone()));
-        let admin = roolify::models::users::Model::create_with_password(
+        let admin = roolify::models::users::Model::create_admin_with_password(
             &ctx.db,
             &roolify::models::users::RegisterParams {
                 email: "ops@example.com".into(),

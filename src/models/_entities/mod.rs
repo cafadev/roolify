@@ -17,6 +17,7 @@ pub mod deployments;
 pub mod env_vars;
 pub mod group_deployments;
 pub mod group_env_vars;
+pub mod invites;
 pub mod metrics;
 pub mod notify_channels;
 pub mod panel_secrets;

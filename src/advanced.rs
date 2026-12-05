@@ -193,6 +193,326 @@ pub fn from_service(svc: &Mapping) -> Result<Advanced, String> {
     Ok(a)
 }
 
+/// Service keys a Compose file may use as typed besides the ones
+/// [`from_service`] reads: none reaches the server.
+const PLAIN_COMPOSE_KEYS: [&str; 13] = [
+    "restart",
+    "labels",
+    "expose",
+    "networks",
+    "stdin_open",
+    "tty",
+    "platform",
+    "pull_policy",
+    "stop_grace_period",
+    "profiles",
+    "links",
+    "env_file",
+    "build",
+];
+
+/// Keys whose values may hold `${VAR}`: they cannot reach the server
+/// whatever the variable holds.
+const INTERPOLATED_KEYS: [&str; 6] = [
+    "image",
+    "environment",
+    "command",
+    "entrypoint",
+    "healthcheck",
+    "labels",
+];
+
+/// A path inside the app's own folder: relative, without `..` or `~`.
+fn own_path(p: &str) -> bool {
+    !p.starts_with('/') && !p.starts_with('~') && !p.split(['/', '\\']).any(|c| c == "..")
+}
+
+/// Whether a YAML tag appears anywhere: Compose reads `!x value` as the
+/// plain value, while every check here would skip it.
+fn has_tag(v: &Value) -> bool {
+    match v {
+        Value::Tagged(_) => true,
+        Value::Sequence(items) => items.iter().any(has_tag),
+        Value::Mapping(m) => m.iter().any(|(k, v)| has_tag(k) || has_tag(v)),
+        _ => false,
+    }
+}
+
+fn scalar(v: &Value) -> bool {
+    matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_))
+}
+
+/// Keys whose value Compose takes as a string or a list of strings; any
+/// other shape is refused rather than skipped.
+const STRING_KEYS: [&str; 10] = [
+    "cap_add",
+    "cap_drop",
+    "security_opt",
+    "tmpfs",
+    "network_mode",
+    "pid",
+    "ipc",
+    "user",
+    "working_dir",
+    "dns",
+];
+
+fn has_var(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.contains('$'),
+        Value::Sequence(items) => items.iter().any(has_var),
+        Value::Mapping(m) => m.iter().any(|(k, v)| has_var(k) || has_var(v)),
+        Value::Tagged(t) => has_var(&t.value),
+        _ => false,
+    }
+}
+
+/// Every bind source must be an allowed host file or a path in the app's
+/// folder; named volumes pass.
+fn own_binds(v: &Value) -> Result<(), String> {
+    let Value::Sequence(entries) = v else {
+        return Err("volumes must be a list.".into());
+    };
+    for entry in entries {
+        let (source, read_only) = match entry {
+            Value::Mapping(m) => {
+                let raw = |k: &str| m.get(Value::String(k.into()));
+                if ["type", "source"]
+                    .iter()
+                    .any(|k| raw(k).is_some_and(|v| !scalar(v)))
+                {
+                    return Err("A volume's type and source must be plain text.".into());
+                }
+                let get = |k: &str| raw(k).and_then(text);
+                if get("type").is_some_and(|t| t != "bind" && t != "volume") {
+                    return Err(format!("Mounts {}.", get("type").unwrap_or_default()));
+                }
+                match raw("volume") {
+                    None => {}
+                    Some(Value::Mapping(opts)) => {
+                        if let Some(sub) = opts.get(Value::String("subpath".into())) {
+                            if !scalar(sub) || !text(sub).is_some_and(|p| own_path(&p)) {
+                                return Err("A volume's subpath must stay inside it.".into());
+                            }
+                        }
+                    }
+                    Some(_) => return Err("A volume's options must be a mapping.".into()),
+                }
+                (
+                    get("source").unwrap_or_default(),
+                    raw("read_only").and_then(Value::as_bool) == Some(true),
+                )
+            }
+            other => {
+                let Some(s) = text(other) else {
+                    return Err("Each volume must be text or a mapping.".into());
+                };
+                let mut parts = s.splitn(3, ':');
+                let source = parts.next().unwrap_or_default().to_string();
+                if parts.next().is_none() {
+                    continue;
+                }
+                let ro = parts
+                    .next()
+                    .is_some_and(|o| o.split(',').any(|o| o == "ro"));
+                (source, ro)
+            }
+        };
+        let named = !source.is_empty()
+            && !source.contains('/')
+            && !source.starts_with('.')
+            && !source.starts_with('~');
+        let path = source.trim_end_matches('/');
+        if HOST_FILES.contains(&path) {
+            if !read_only {
+                return Err(format!("Mounts {path} writable; add :ro."));
+            }
+        } else if !(named || (!source.is_empty() && own_path(&source))) {
+            return Err(format!("Needs {source} from the server."));
+        }
+    }
+    Ok(())
+}
+
+/// A service's networks: its own ones by name, never Roolify's shared
+/// network, and no fixed addresses or extra names to answer for others.
+fn own_networks(v: &Value) -> Result<(), String> {
+    let names: Vec<(String, Option<&Value>)> = match v {
+        Value::Sequence(items) => items
+            .iter()
+            .map(|n| text(n).filter(|_| scalar(n)).map(|n| (n, None)))
+            .collect::<Option<_>>()
+            .ok_or("networks must list names.")?,
+        Value::Mapping(m) => m
+            .iter()
+            .map(|(n, o)| text(n).filter(|_| scalar(n)).map(|n| (n, Some(o))))
+            .collect::<Option<_>>()
+            .ok_or("networks must list names.")?,
+        _ => return Err("networks must list names.".into()),
+    };
+    for (name, opts) in names {
+        if name == crate::deploy::NETWORK {
+            return Err(format!(
+                "Joins {name}; Roolify adds the routed service to it."
+            ));
+        }
+        match opts {
+            None | Some(Value::Null) => {}
+            Some(Value::Mapping(o)) => {
+                for key in ["aliases", "ipv4_address", "ipv6_address", "link_local_ips"] {
+                    if o.contains_key(Value::String(key.into())) {
+                        return Err(format!("Sets {key} on {name}."));
+                    }
+                }
+            }
+            Some(_) => return Err(format!("{name}'s settings must be a mapping.")),
+        }
+    }
+    Ok(())
+}
+
+fn screen_service(svc: &Mapping) -> Result<(), String> {
+    for key in STRING_KEYS {
+        if let Some(v) = svc.get(Value::String(key.into())) {
+            let ok = scalar(v)
+                || v.as_sequence()
+                    .is_some_and(|items| items.iter().all(scalar));
+            if !ok {
+                return Err(format!("{key} must be text or a list of text."));
+            }
+        }
+    }
+    let a = from_service(svc)?;
+    for (k, v) in svc {
+        let key = k.as_str().unwrap_or_default();
+        if key == "privileged" && v.as_bool() != Some(false) {
+            return Err("Runs privileged.".into());
+        }
+        if has_var(v) && !INTERPOLATED_KEYS.contains(&key) {
+            return Err(format!(
+                "{key} takes a ${{variable}}; write the value itself."
+            ));
+        }
+    }
+    if let Some(key) = a
+        .ignored
+        .iter()
+        .find(|k| !PLAIN_COMPOSE_KEYS.contains(&k.as_str()))
+    {
+        return Err(format!("Uses {key}, which only an admin may run."));
+    }
+    let get = |k: &str| svc.get(Value::String(k.into()));
+    if let Some(v) = get("volumes") {
+        own_binds(v)?;
+    }
+    if let Some(v) = get("networks") {
+        own_networks(v)?;
+    }
+    if let Some(f) = get("env_file") {
+        let entries = match f {
+            Value::Sequence(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for e in entries {
+            // Short form `path`, or long form `{path: ..., required: ...}`.
+            let path = match e {
+                Value::Mapping(m) => m.get(Value::String("path".into())).and_then(|p| {
+                    if scalar(p) {
+                        text(p)
+                    } else {
+                        None
+                    }
+                }),
+                other if scalar(other) => text(other),
+                _ => None,
+            };
+            match path {
+                Some(p) if own_path(&p) => {}
+                Some(p) => return Err(format!("Reads {p} from the server.")),
+                None => return Err("env_file must name files in the app's folder.".into()),
+            }
+        }
+    }
+    match get("build") {
+        None => {}
+        Some(Value::Mapping(b)) => {
+            for (k, v) in b {
+                let k = k.as_str().unwrap_or_default();
+                if !["context", "dockerfile", "args", "target"].contains(&k) {
+                    return Err(format!("Builds with {k}, which only an admin may run."));
+                }
+                if k == "args" {
+                    continue;
+                }
+                // context, dockerfile and target: plain text inside the folder.
+                if !scalar(v) || !text(v).is_some_and(|p| own_path(&p)) {
+                    return Err(format!("Builds with a {k} outside the app's folder."));
+                }
+            }
+        }
+        Some(v) if !scalar(v) || !text(v).is_some_and(|p| own_path(&p)) => {
+            return Err("Builds from outside the app's folder.".into());
+        }
+        Some(_) => {}
+    }
+    Ok(())
+}
+
+/// Screen a Compose file a non-admin wants run as written: every service
+/// passes [`from_service`], may only add keys that stay inside its
+/// containers, binds only the app's own folder, and top-level volumes and
+/// networks are plain named ones. Admins skip this: they are root anyway.
+///
+/// # Errors
+/// The first service or key that could reach the server, and why.
+pub fn screen_compose(yaml: &str) -> Result<(), String> {
+    let mut doc: Value =
+        serde_yaml_ng::from_str(yaml).map_err(|e| format!("Not valid YAML: {e}"))?;
+    // Fail closed: a check that cannot read a value must not skip it.
+    if has_tag(&doc) {
+        return Err("YAML tags such as !override are for admins only.".into());
+    }
+    // Compose applies `<<:` merges, so judge what Compose will see.
+    doc.apply_merge()
+        .map_err(|e| format!("Not valid YAML: {e}"))?;
+    let Value::Mapping(top) = doc else {
+        return Err("The file needs a services: section.".into());
+    };
+    for (k, v) in &top {
+        let key = k.as_str().unwrap_or_default();
+        match key {
+            "services" => {
+                for (name, svc) in v.as_mapping().into_iter().flatten() {
+                    let name = name.as_str().unwrap_or_default();
+                    let Value::Mapping(svc) = svc else {
+                        return Err(format!("{name}: not a service."));
+                    };
+                    screen_service(svc).map_err(|e| format!("{name}: {e}"))?;
+                }
+            }
+            "volumes" | "networks" => {
+                for (name, def) in v.as_mapping().into_iter().flatten() {
+                    let name = name.as_str().unwrap_or_default();
+                    let plain = match def {
+                        Value::Null => true,
+                        Value::Mapping(m) => m.keys().all(|k| k.as_str() == Some("labels")),
+                        _ => false,
+                    };
+                    if !plain {
+                        return Err(format!(
+                            "{name}: only an admin may set a driver, a name or external."
+                        ));
+                    }
+                }
+            }
+            "name" | "version" => {}
+            k if k.starts_with("x-") => {}
+            other => return Err(format!("{other}: only an admin may use it.")),
+        }
+    }
+    Ok(())
+}
+
 /// Bytes in `256m`, `1gb`, `1G` or `512000`.
 #[must_use]
 pub fn sizes(s: &str) -> Option<i64> {

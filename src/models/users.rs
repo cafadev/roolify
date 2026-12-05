@@ -24,6 +24,34 @@ pub struct RegisterParams {
     pub name: String,
 }
 
+/// What a member may do: a Viewer reads, a Developer also deploys and edits
+/// Apps, an Admin also manages Settings and members. Ordered by access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Viewer,
+    Developer,
+    Admin,
+}
+
+impl Role {
+    pub const ALL: [Self; 3] = [Self::Admin, Self::Developer, Self::Viewer];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Developer => "developer",
+            Self::Admin => "admin",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+}
+
 #[derive(Debug, Validate, Deserialize)]
 pub struct Validator {
     #[validate(length(min = 2, message = "Name must be at least 2 characters long."))]
@@ -71,21 +99,61 @@ impl Authenticable for Model {
 }
 
 impl Model {
+    /// The member's role; an unknown stored value gets the least access.
+    #[must_use]
+    pub fn role(&self) -> Role {
+        Role::parse(&self.role).unwrap_or(Role::Viewer)
+    }
+
+    /// Removes the member with `id`, their sessions and their API tokens. A
+    /// session names its user, so it stops working once the user is gone.
+    /// `Ok(false)` when that would leave no admin.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn remove(db: &DatabaseConnection, id: i64) -> Result<bool, DbErr> {
+        use super::_entities::api_tokens;
+        let txn = db.begin().await?;
+        let Some(user) = users::Entity::find_by_id(id).one(&txn).await? else {
+            return Ok(true);
+        };
+        if user.role() == Role::Admin {
+            let admins = users::Entity::find()
+                .filter(users::Column::Role.eq(Role::Admin.as_str()))
+                .count(&txn)
+                .await?;
+            if admins <= 1 {
+                return Ok(false);
+            }
+        }
+        api_tokens::Entity::delete_many()
+            .filter(api_tokens::Column::UserId.eq(id))
+            .exec(&txn)
+            .await?;
+        users::Entity::delete_by_id(id).exec(&txn).await?;
+        txn.commit().await?;
+        Ok(true)
+    }
+
     /// finds a user by the provided email
     ///
     /// # Errors
     ///
     /// When could not find user by the given token or DB query error
     pub async fn find_by_email(db: &DatabaseConnection, email: &str) -> ModelResult<Self> {
-        let user = users::Entity::find()
-            .filter(
-                model::query::condition()
-                    .eq(users::Column::Email, email)
-                    .build(),
-            )
+        Self::by_email(db, email)
+            .await?
+            .ok_or_else(|| ModelError::EntityNotFound)
+    }
+
+    /// Emails compare case-insensitively: `Ops@Example.com` is one person.
+    async fn by_email<C: ConnectionTrait>(db: &C, email: &str) -> Result<Option<Self>, DbErr> {
+        use sea_orm::sea_query::{Expr, ExprTrait, Func};
+        let lower = Expr::expr(Func::lower(Expr::col(users::Column::Email)));
+        users::Entity::find()
+            .filter(ExprTrait::eq(lower, email.trim().to_lowercase()))
             .one(db)
-            .await?;
-        user.ok_or_else(|| ModelError::EntityNotFound)
+            .await
     }
 
     /// finds a user by the provided verification token
@@ -224,43 +292,47 @@ impl Model {
         hash::verify_password(password, &self.password)
     }
 
-    /// Asynchronously creates a user with a password and saves it to the
-    /// database.
+    /// Creates the install's admin: `create_admin` and every path that makes
+    /// a first user goes through here, so that user is never a Viewer.
     ///
     /// # Errors
     ///
     /// When could not save the user into the DB
-    pub async fn create_with_password(
+    pub async fn create_admin_with_password(
         db: &DatabaseConnection,
         params: &RegisterParams,
     ) -> ModelResult<Self> {
         let txn = db.begin().await?;
+        let user = Self::create_member(&txn, params, Role::Admin).await?;
+        txn.commit().await?;
+        Ok(user)
+    }
 
-        if users::Entity::find()
-            .filter(
-                model::query::condition()
-                    .eq(users::Column::Email, &params.email)
-                    .build(),
-            )
-            .one(&txn)
-            .await?
-            .is_some()
-        {
+    /// Creates a member with `role` inside the caller's transaction.
+    ///
+    /// # Errors
+    ///
+    /// When the email is taken or the user could not be saved
+    pub async fn create_member<C: ConnectionTrait>(
+        txn: &C,
+        params: &RegisterParams,
+        role: Role,
+    ) -> ModelResult<Self> {
+        if Self::by_email(txn, &params.email).await?.is_some() {
             return Err(ModelError::EntityAlreadyExists {});
         }
 
         let password_hash =
             hash::hash_password(&params.password).map_err(|e| ModelError::Any(e.into()))?;
         let user = users::ActiveModel {
-            email: ActiveValue::set(params.email.clone()),
+            email: ActiveValue::set(params.email.trim().to_lowercase()),
             password: ActiveValue::set(password_hash),
             name: ActiveValue::set(params.name.clone()),
+            role: ActiveValue::set(role.as_str().to_string()),
             ..Default::default()
         }
-        .insert(&txn)
+        .insert(txn)
         .await?;
-
-        txn.commit().await?;
 
         Ok(user)
     }

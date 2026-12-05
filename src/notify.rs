@@ -82,6 +82,7 @@ pub enum Event {
     AlertResolved,
     BackupFailed,
     Test,
+    MemberInvited,
 }
 
 impl Event {
@@ -94,6 +95,7 @@ impl Event {
             Self::AlertResolved => "alert.resolved",
             Self::BackupFailed => "backup.failed",
             Self::Test => "test",
+            Self::MemberInvited => "member.invited",
         }
     }
 }
@@ -341,6 +343,53 @@ pub async fn notify(ctx: &AppContext, m: Message) {
     if let Err(e) = send(&ctx.db, &key, notifier.as_ref(), &m).await {
         tracing::warn!(error = %e, "could not record a notification");
     }
+}
+
+/// Email one person through the first email channel's SMTP server.
+/// `Ok(false)` when no email channel is set up.
+///
+/// # Errors
+/// The channel cannot be read, or the server refuses the message.
+pub async fn email_to(ctx: &AppContext, to: &str, m: &Message) -> Result<bool> {
+    let (Some(key), Some(notifier)) = (
+        ctx.shared_store.get::<SecretKey>(),
+        ctx.shared_store.get::<std::sync::Arc<dyn Notifier>>(),
+    ) else {
+        return Err(Error::string("notifier missing from the shared store"));
+    };
+    let Some(channel) = list(&ctx.db).await?.into_iter().find(|c| c.kind == "email") else {
+        return Ok(false);
+    };
+    let config: ChannelConfig = key
+        .open(&channel.config_sealed)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .ok_or_else(|| Error::string("the stored email settings cannot be read"))?;
+    let ChannelConfig::Email {
+        host,
+        port,
+        tls,
+        username,
+        password,
+        from,
+        ..
+    } = config
+    else {
+        return Ok(false);
+    };
+    let config = ChannelConfig::Email {
+        host,
+        port,
+        tls,
+        username,
+        password,
+        from,
+        to: to.to_string(),
+    };
+    tokio::time::timeout(TIMEOUT, notifier.deliver(&config, m))
+        .await
+        .map_err(|_| Error::string("timed out"))??;
+    Ok(true)
 }
 
 /// The panel's own address, for links in messages.

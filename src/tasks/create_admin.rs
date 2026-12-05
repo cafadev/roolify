@@ -53,7 +53,7 @@ impl Task for CreateAdmin {
             password,
             name: "admin".into(),
         };
-        users::Model::create_with_password(&ctx.db, &params).await?;
+        users::Model::create_admin_with_password(&ctx.db, &params).await?;
         println!("admin {email} created");
         Ok(())
     }
