@@ -8,3 +8,7 @@ The service catalog bundles compose templates from Coolify
 Apache-2.0, vendored at the commit in assets/catalog/COOLIFY_COMMIT, and
 the app logos from that commit's public/ folder (assets/catalog/logos/);
 each logo belongs to its project.
+
+The browser terminal vendors xterm.js 5.5.0 and its fit addon 0.10.0
+(https://github.com/xtermjs/xterm.js), Copyright The xterm.js authors, MIT,
+in assets/static/vendor/.

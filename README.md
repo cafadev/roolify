@@ -108,6 +108,14 @@ Set these variables to skip the questions or change the source:
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
+- **Container terminal.** A component's Terminal tab opens a shell (bash,
+  else sh) in its running container, in the browser. It closes after 15
+  minutes without typing or when the page closes; at most 5 are open at
+  once. Settings > Terminal lists the last 100 sessions: who, on which
+  component, when and for how long; the last 1000 are kept. Typed commands
+  are not stored. The shell sees the container's environment, so whoever
+  opens it can read the App's secrets with `env`: that is why it takes the
+  Developer role.
 
 ## Apps and components
 

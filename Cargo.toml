@@ -23,7 +23,7 @@ tokio = { version = "1.45", default-features = false, features = [
   "rt-multi-thread", "net", "fs", "sync", "time", "macros", "io-util", "process",
 ] }
 async-trait = { version = "0.1" }
-axum = { version = "0.8" }
+axum = { version = "0.8", features = ["ws"] }
 tracing = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 thiserror = "2"
@@ -44,7 +44,7 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 http-body-util = "0.1.5"
 bollard = "0.22"
-futures-util = "0.3.34"
+futures-util = { version = "0.3.34", features = ["sink"] }
 rpassword = "7"
 serde_yaml_ng = "0.10"
 # statvfs for the host disk gauge; already in the tree through tempfile.

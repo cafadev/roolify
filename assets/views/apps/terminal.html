@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}Terminal · {{ app.slug }} · Roolify{% endblock title %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/xterm-5.5.0.css">
+  <script src="/static/vendor/xterm-5.5.0.js" defer></script>
+  <script src="/static/vendor/addon-fit-0.10.0.js" defer></script>
+  <script src="/static/terminal.js" defer></script>{% endblock head %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
+{% block body %}
+{% set heading = "Terminal" %}{% include "apps/_head.html" %}
+{% if running %}
+<p class="page-sub">A shell in the running container: bash, or sh when the image has no bash. It closes after {{ idle_minutes }} minutes without typing, or when you leave this page. At most {{ max_sessions }} terminals are open at once. Who opened it and when is recorded; what you type is not. The shell sees the container's environment, secrets included.</p>
+<div class="panel term-panel"><div id="term" class="term" data-ws="/apps/{{ app.slug }}/terminal/ws" data-token="{{ csrf_token() }}"></div></div>
+{% else %}
+<div class="panel"><p class="muted">The component is not running. Deploy it to open a terminal.</p></div>
+{% endif %}
+{% endblock body %}

@@ -16,6 +16,7 @@ mod m20261205_000001_api_tokens;
 mod m20261206_000001_registries;
 mod m20261207_000001_app_groups;
 mod m20261208_000001_component_advanced;
+mod m20261210_000005_terminal_sessions;
 mod m20261210_000010_deploy_controls;
 pub struct Migrator;
 
@@ -37,6 +38,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000001_registries::Migration),
             Box::new(m20261207_000001_app_groups::Migration),
             Box::new(m20261208_000001_component_advanced::Migration),
+            Box::new(m20261210_000005_terminal_sessions::Migration),
             Box::new(m20261210_000010_deploy_controls::Migration),
             // inject-above (do not remove this comment)
         ]

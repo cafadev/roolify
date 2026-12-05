@@ -22,6 +22,19 @@ fn vendored_assets_match_their_pinned_hashes() {
             "assets/static/vendor/evoheim-1.1.0.css",
             "5eb757d03b6dc7e8e04a92273c83b65ad8290ebdda9416fcf774be52a1b8f6ce",
         ),
+        // @xterm/xterm 5.5.0 and @xterm/addon-fit 0.10.0, as npm ships them.
+        (
+            "assets/static/vendor/xterm-5.5.0.js",
+            "1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495",
+        ),
+        (
+            "assets/static/vendor/xterm-5.5.0.css",
+            "ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6",
+        ),
+        (
+            "assets/static/vendor/addon-fit-0.10.0.js",
+            "bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089",
+        ),
         (
             "assets/static/fonts/inter-variable.woff2",
             "a28eb6d3ccb534ae0c94ca999371df024aab60b08c3c8a5720ee9e32fa0faaa2",
