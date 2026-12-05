@@ -63,6 +63,8 @@ pub trait Engine: Send + Sync {
     async fn remove(&self, name: &str) -> Result<()>;
     /// Delete a named volume and its data. A missing volume is fine.
     async fn remove_volume(&self, name: &str) -> Result<()>;
+    /// Delete a network no container uses. A missing network is fine.
+    async fn remove_network(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
     /// The image a container was created from, or `None` when it does not exist.
     async fn image_of(&self, name: &str) -> Result<Option<String>>;
@@ -241,6 +243,13 @@ impl Engine for DockerEngine {
     async fn remove_volume(&self, name: &str) -> Result<()> {
         let opts = RemoveVolumeOptionsBuilder::default().force(true).build();
         match self.0.remove_volume(name, Some(opts)).await {
+            Err(e) if !not_found(&e) => Err(message(e)),
+            _ => Ok(()),
+        }
+    }
+
+    async fn remove_network(&self, name: &str) -> Result<()> {
+        match self.0.remove_network(name).await {
             Err(e) if !not_found(&e) => Err(message(e)),
             _ => Ok(()),
         }
