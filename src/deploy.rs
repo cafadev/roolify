@@ -1216,7 +1216,17 @@ async fn swap(
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
     let env = env(deps, app).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
-    let advanced = resolved_advanced(app, &vars)?;
+    let mut advanced = resolved_advanced(app, &vars)?;
+    // A database's public port is checked again on every deploy: a
+    // password weakened after it was opened keeps it closed.
+    match crate::models::databases::public_port(app, &vars) {
+        Ok(Some(p)) => {
+            log(deps, id, &format!("public port {} open", p.host)).await?;
+            advanced.ports.push(p);
+        }
+        Ok(None) => {}
+        Err(why) => log(deps, id, &format!("public port stays closed: {why}")).await?,
+    }
     let files = write_files(deps, app, &vars).await?;
     let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
     let names: Vec<String> = std::iter::once(short)
@@ -1574,7 +1584,10 @@ async fn compose_steps(
 /// A component's environment: its environment's vars, its App's on top,
 /// then its own. As Compose resolves from `.env`, every reference reads
 /// the shared variables, so a component's `X=${X}` takes the App's X.
-async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
+///
+/// # Errors
+/// Database failure, or a value that cannot be opened.
+pub async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
     let (group, own) = sealed_vars(deps, app).await?;
     let resolved: BTreeMap<String, String> = group
         .iter()
