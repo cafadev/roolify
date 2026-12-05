@@ -24,7 +24,7 @@
     <button class="btn btn-primary" type="submit">Save thresholds</button>
   </form>
   <p class="label mtile--full">Channels</p>
-  <p class="help mtile--full">Every channel hears about failed deploys, alerts that open or close, and failed backups. Successful deploys only reach the channels that ask for them.</p>
+  <p class="help mtile--full">Every channel hears about failed deploys, alerts that open or close, failed backups and failed job runs. Successful deploys only reach the channels that ask for them.</p>
   {% for row in channels %}{% set c = row.c %}
   <div class="mtile mtile--wide{% if c.last_error %} mtile--down{% endif %}">
     <span class="k">{{ c.kind }}</span>
