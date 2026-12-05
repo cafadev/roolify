@@ -50,6 +50,21 @@ pub struct Model {
     /// Compose-syntax settings, checked by `advanced::parse` on save.
     #[sea_orm(column_type = "Text", nullable)]
     pub advanced: Option<String>,
+    /// www_to_apex or apex_to_www: the other name redirects to `domain`.
+    pub domain_redirect: Option<String>,
+    /// Basic auth in front of every route; both set or both empty.
+    pub basic_auth_user: Option<String>,
+    /// bcrypt.
+    #[serde(skip)]
+    pub basic_auth_hash: Option<String>,
+    /// An uploaded certificate chain (PEM) served instead of Let's Encrypt.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub tls_cert: Option<String>,
+    /// The uploaded certificate's private key, sealed.
+    #[serde(skip)]
+    pub tls_key: Option<Vec<u8>>,
+    /// When the uploaded certificate expires, in Unix seconds.
+    pub tls_not_after: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

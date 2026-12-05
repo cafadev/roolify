@@ -1,0 +1,57 @@
+//! Routing options: which name redirects, and which uploads pass.
+use roolify::routing::{alias, check_certificate, APEX_TO_WWW, WWW_TO_APEX};
+
+const CERT: &str = include_str!("support/tls/cert.pem");
+const KEY: &str = include_str!("support/tls/key.pem");
+const OTHER_KEY: &str = include_str!("support/tls/other-key.pem");
+
+#[test]
+fn the_other_name_redirects_to_the_domain() {
+    assert_eq!(
+        alias("example.com", Some(WWW_TO_APEX)).as_deref(),
+        Some("www.example.com")
+    );
+    assert_eq!(
+        alias("www.example.com", Some(APEX_TO_WWW)).as_deref(),
+        Some("example.com")
+    );
+    assert_eq!(alias("example.com", None), None);
+    // A mode that does not fit the domain adds no name.
+    assert_eq!(alias("www.example.com", Some(WWW_TO_APEX)), None);
+    assert_eq!(alias("example.com", Some(APEX_TO_WWW)), None);
+    assert_eq!(alias("www.com", Some(APEX_TO_WWW)), None);
+}
+
+#[test]
+fn a_matching_certificate_passes_until_it_expires() {
+    // notAfter=Dec  2 00:49:20 2036 GMT, as `openssl x509 -enddate` reads it.
+    let not_after = check_certificate(CERT, KEY, 0).unwrap();
+    assert_eq!(not_after, 2_111_791_760);
+    assert_eq!(
+        check_certificate(CERT, KEY, not_after),
+        Err("The certificate has expired.")
+    );
+}
+
+#[test]
+fn a_key_that_does_not_match_is_refused() {
+    assert_eq!(
+        check_certificate(CERT, OTHER_KEY, 0),
+        Err("The private key does not match the certificate.")
+    );
+}
+
+#[test]
+fn garbage_is_refused() {
+    assert_eq!(
+        check_certificate("nope", KEY, 0),
+        Err("Paste the certificate as PEM.")
+    );
+    assert_eq!(
+        check_certificate(CERT, "nope", 0),
+        Err("Paste the private key as PEM, without a passphrase.")
+    );
+    // A truncated certificate never panics.
+    let cut = CERT.replace("-----END CERTIFICATE-----", "");
+    assert!(check_certificate(&cut[..cut.len() / 2], KEY, 0).is_err());
+}

@@ -60,6 +60,11 @@ rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 # Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
 opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory"] }
 minisign-verify = "0.3.0"
+# Basic auth: Caddy checks bcrypt hashes.
+bcrypt = { version = "0.17", default-features = false, features = ["std", "alloc"] }
+# Uploaded certificates: PEM parsing and the key-matches-certificate check,
+# with the aws-lc-rs provider lettre already builds.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 
 [[bin]]
 name = "roolify"

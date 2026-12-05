@@ -432,6 +432,8 @@ impl AppForm {
                 .filter(|o| Some(o.id) != editing)
             {
                 errors.insert("domain", format!("{d} is already used by {}.", other.slug));
+            } else if let Some(slug) = crate::routing::alias_owner(db, d, editing).await? {
+                errors.insert("domain", format!("{d} redirects to {slug}."));
             }
         }
         row.domain = Set(domain);
