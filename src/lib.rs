@@ -26,6 +26,7 @@ pub mod secrets;
 pub mod settings;
 pub mod status;
 pub mod tasks;
+pub mod terminal;
 pub mod update;
 pub mod vars;
 pub mod views;

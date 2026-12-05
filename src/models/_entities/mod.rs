@@ -21,4 +21,5 @@ pub mod metrics;
 pub mod notify_channels;
 pub mod projects;
 pub mod registries;
+pub mod terminal_sessions;
 pub mod users;

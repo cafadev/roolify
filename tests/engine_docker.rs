@@ -219,3 +219,41 @@ async fn a_healthcheck_and_options_reach_docker() {
     e.remove("roolify-t-health").await.unwrap();
     assert_eq!(status.as_deref(), Some("healthy"));
 }
+
+#[tokio::test]
+#[ignore = "needs docker"]
+async fn a_shell_runs_in_a_container_and_answers_on_its_tty() {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let e = DockerEngine::connect().unwrap();
+    e.remove("roolify-t-shell").await.unwrap();
+    e.ensure_network("roolify-test").await.unwrap();
+    e.pull("alpine:3.20", None, &|_| {}).await.unwrap();
+    let shell = alpine("roolify-t-shell", "roolify-test", &["sleep", "60"]);
+    e.run(&shell).await.unwrap();
+    // Alpine has sh but no bash.
+    assert!(!e
+        .exec_ok("roolify-t-shell", &["bash", "-c", "exit 0"])
+        .await
+        .unwrap());
+    let mut tty = roolify::terminal::open_shell(&e, "roolify-t-shell", 80, 24)
+        .await
+        .unwrap()
+        .expect("sh");
+    e.resize_tty(&tty.id, 100, 30).await.unwrap();
+    tty.input
+        .write_all(b"stty size; echo done-$((40+2))\n")
+        .await
+        .unwrap();
+    let mut seen = String::new();
+    while !seen.contains("done-42") {
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), tty.output.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert!(seen.contains("30 100"), "{seen}");
+    e.remove("roolify-t-shell").await.unwrap();
+}

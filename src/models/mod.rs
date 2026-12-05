@@ -12,6 +12,7 @@ pub mod deployment_logs;
 pub mod deployments;
 pub mod env_vars;
 pub mod groups;
+pub mod terminal_sessions;
 pub mod users;
 
 /// A rejected form field, with a message safe to show the admin.

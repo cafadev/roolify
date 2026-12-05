@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block title %}Terminal sessions · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Terminal sessions</h1>
+  <p class="page-sub">The last {{ shown }} shells opened from a component's Terminal tab: who, on which component, when and for how long. Typed commands are not stored.</p></div>
+</header>
+<div class="panel">
+  {% if sessions | length == 0 %}<p class="muted">No terminal opened yet.</p>{% else %}
+  <div class="scroll"><table class="data">
+    <thead><tr><th>User</th><th>Component</th><th>Started (UTC)</th><th>Duration</th></tr></thead>
+    <tbody>
+      {% for s in sessions %}
+      <tr><td>{{ s.user }}</td><td><code>{{ s.component }}</code></td><td>{{ s.started }}</td><td>{% if s.duration %}{{ s.duration }}{% else %}<span class="muted">Open, or cut short by a restart</span>{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endblock body %}
