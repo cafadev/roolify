@@ -55,6 +55,19 @@ pub async fn components(db: &DatabaseConnection, group_id: i64) -> Result<Vec<ap
         .await
 }
 
+/// Whether a component of the App runs an admin's Compose file as written
+/// (see `apps::Model::admin_only`): whatever reaches it through `${VAR}`
+/// is for admins to set.
+///
+/// # Errors
+/// Database failure.
+pub async fn admin_only(db: &DatabaseConnection, group_id: i64) -> Result<bool, DbErr> {
+    Ok(components(db, group_id)
+        .await?
+        .iter()
+        .any(apps::Model::admin_only))
+}
+
 /// Remove an App, its env vars and its deploy records once it has no
 /// component left.
 ///

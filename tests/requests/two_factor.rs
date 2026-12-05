@@ -465,3 +465,33 @@ fn the_code_step_expires_after_five_minutes() {
     assert!(!pending_is_fresh(at, at + 300));
     assert!(!pending_is_fresh(at, at - 1), "a time from the future");
 }
+
+#[tokio::test]
+#[serial]
+async fn a_reset_revokes_the_members_api_tokens() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        let user = member(&ctx).await;
+        let other = Model::create_admin_with_password(
+            &ctx.db,
+            &RegisterParams {
+                email: "other@example.com".into(),
+                password: PASSWORD.into(),
+                name: "other".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let issue = |owner: i64| roolify::models::api_tokens::issue(&ctx.db, "ci", "admin", owner);
+        let (_, mine) = issue(user.id).await.unwrap();
+        let (_, theirs) = issue(other.id).await.unwrap();
+        // A reset says the account may be in other hands: its tokens go too.
+        two_factors::reset(&ctx.db, user.id).await.unwrap();
+        let status = |tok: String| {
+            let req = server.get("/api/apps").authorization_bearer(tok);
+            async move { req.await.status_code() }
+        };
+        assert_eq!(status(mine).await, 401);
+        assert_eq!(status(theirs).await, 200);
+    })
+    .await;
+}
