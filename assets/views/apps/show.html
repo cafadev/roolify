@@ -10,9 +10,9 @@
   <div class="mtile mtile--wide">
     <span class="k">App</span>
     <dl class="kv">
-      <dt>State</dt><dd>{% set st = status.state | default(value="unknown") %}<span class="status status-{{ st }}">{% if st == "up" %}Up{% elif st == "down" %}Down{% elif st == "not-deployed" %}Not deployed{% else %}Unknown{% endif %}</span></dd>
-      {% if app.git_url %}<dt>Repository</dt><dd><code>{{ app.git_url }}</code></dd><dt>Branch</dt><dd><code>{{ app.git_branch }}</code></dd>{% else %}<dt>Image</dt><dd><code>{{ app.image }}</code></dd>{% endif %}
-      <dt>Port</dt><dd>{{ app.port }}</dd>
+      <dt>State</dt><dd>{% set st = status.state | default(value="unknown") %}{% set role = app.role %}{% set scheduled = app.schedule %}{% include "apps/_state.html" %}</dd>
+      {% if app.git_url %}<dt>Repository</dt><dd><code>{{ app.git_url }}</code></dd><dt>Branch</dt><dd><code>{{ app.git_branch }}</code></dd>{% elif image_source %}<dt>Image</dt><dd>Image of <a href="/apps/{{ image_source.slug }}">{{ image_source.slug }}</a>{% if image_source.image %} · <code>{{ image_source.image }}</code>{% endif %}</dd>{% else %}<dt>Image</dt><dd><code>{{ app.image }}</code></dd>{% endif %}
+      {% if app.role in ["public", "internal"] %}<dt>Port</dt><dd>{{ app.port }}</dd>{% endif %}
       {% if address and app.role == "public" %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
       {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
       {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}

@@ -37,7 +37,7 @@
           <td><a href="/apps/{{ c.app.slug }}">{{ c.name }}</a></td>
           <td><span class="pill{% if c.app.role == "public" %} pill--pub{% endif %}">{{ c.app.role }}</span>{% if c.app.one_at_a_time %} <span class="faint">one at a time</span>{% endif %}</td>
           <td class="mono">{% if c.source %}image of {{ c.source }}{% elif c.app.git_url %}{{ c.app.git_url }} · {{ c.app.git_branch }}{% else %}{{ c.app.image }}{% endif %}</td>
-          <td>{% if c.deploying %}<span class="status status-deploying">Deploying</span>{% else %}<span class="status status-{{ c.state }}">{% if c.state == "up" %}Up{% elif c.state == "down" %}Down{% elif c.state == "not-deployed" %}{% if c.app.role == "job" %}Runs before its source switches{% else %}Not deployed{% endif %}{% else %}Unknown{% endif %}</span>{% endif %}{% if c.address %} · <a class="mono" href="{{ c.address }}">{{ c.address }}</a>{% endif %}</td>
+          <td>{% if c.deploying %}<span class="status status-deploying">Deploying</span>{% else %}{% set st = c.state %}{% set role = c.app.role %}{% set scheduled = c.app.schedule %}{% include "apps/_state.html" %}{% endif %}{% if c.address %} · <a class="mono" href="{{ c.address }}">{{ c.address }}</a>{% endif %}</td>
           <td class="tone-mem">{% if c.mem %}<div class="bar"><span><em>{{ c.mem }}</em></span><i style="--w:{{ c.mem_pct }}%"></i></div>{% else %}<span class="faint">—</span>{% endif %}</td>
           <td>{% if c.latest %}<a href="/deployments/{{ c.latest.id }}">#{{ c.latest.id }}</a> · {{ c.latest.status }}{% else %}—{% endif %}</td>
         </tr>
