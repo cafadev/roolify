@@ -64,7 +64,7 @@ fn smoke(name: &str) -> Result<f64, String> {
     std::fs::write(dir.path().join(FILE), &text).unwrap();
     std::fs::write(
         dir.path().join(OVERRIDE),
-        override_file(&text, name, Some(&service)).unwrap(),
+        override_file(&text, name).unwrap(),
     )
     .unwrap();
     // The panel would route https traffic to it; the smoke test publishes

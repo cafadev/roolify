@@ -958,7 +958,14 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     let calls = compose.calls();
     assert!(calls[0].starts_with("up roolify-blog\n"), "{calls:?}");
     assert!(calls[0].contains("nginx:alpine"));
-    assert!(calls[0].contains("blog-web") && calls[0].contains("external: true"));
+    assert!(!calls[0].contains("aliases"), "{calls:?}");
+    // The routed container joins the shared network under `<slug>-<service>`
+    // only, never its bare service name.
+    let engine = w.engine.calls();
+    assert!(
+        engine.contains(&"connect roolify-blog-web-1 roolify blog-web".to_string()),
+        "{engine:?}"
+    );
     let config = w.proxy.configs().last().unwrap().to_string();
     assert!(config.contains(&format!("blog-web:{}", w.port)), "{config}");
 }

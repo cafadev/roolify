@@ -1537,11 +1537,7 @@ async fn compose_steps(
     step(deps, id, Step::Start, &format!("compose up {project}")).await?;
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(FILE), &text).await?;
-    tokio::fs::write(
-        dir.join(OVERRIDE),
-        override_file(&text, &app.slug, app.compose_service.as_deref())?,
-    )
-    .await?;
+    tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
     // The URL variables are set from the address at deploy time, so a new
     // domain reaches the next deploy.
     let url = proxy::app_url(app, &deps.settings);
@@ -1559,6 +1555,11 @@ async fn compose_steps(
     step(deps, id, Step::Health, "health").await?;
     if let Some(service) = &app.compose_service {
         let container = format!("{project}-{service}-1");
+        // Joined here rather than in the override, where Compose would add
+        // the bare service name as an alias on the shared network.
+        deps.engine
+            .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)])
+            .await?;
         set(deps, id, |r| {
             r.container_name = Set(Some(container.clone()))
         })
