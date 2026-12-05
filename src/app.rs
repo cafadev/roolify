@@ -85,6 +85,8 @@ impl Hooks for App {
         ctx.shared_store.insert(settings);
         ctx.shared_store.insert(LogHub::default());
         ctx.shared_store.insert(crate::lockout::Lockout::default());
+        ctx.shared_store
+            .insert(crate::terminal::Sessions::default());
         let engine: Arc<dyn Engine> = Arc::new(DockerEngine::connect()?);
         ctx.shared_store.insert(engine);
         let proxy: Arc<dyn Proxy> = Arc::new(CaddyProxy {
@@ -149,6 +151,7 @@ impl Hooks for App {
             .add_route(controllers::api::routes())
             .add_route(controllers::registries::routes())
             .add_route(controllers::groups::routes())
+            .add_route(controllers::terminal::routes())
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;

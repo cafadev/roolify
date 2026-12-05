@@ -14,3 +14,4 @@ mod session;
 mod settings;
 mod shell;
 mod support;
+mod terminal;

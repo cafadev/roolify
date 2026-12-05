@@ -428,3 +428,6 @@ td .bar { min-width: 110px; }
 .mtile .cap { color: var(--ink-3); }
 .catalog td { vertical-align: middle; height: 56px; }
 .catalog .cat-name, .catalog .pill, .catalog td:last-child { white-space: nowrap; }
+/* The Terminal tab: xterm.js fills the panel; resizing the window refits it. */
+.term-panel { padding: 10px; }
+.term { height: 65vh; min-height: 240px; }
