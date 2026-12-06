@@ -33,10 +33,17 @@ async fn guard_vars(
     g: &groups::Model,
     member: &Member,
 ) -> Result<Option<Response>> {
+    if member.require(crate::models::users::Role::Admin).is_ok() {
+        return Ok(None);
+    }
+    if groups::public_port_open(&ctx.db, g.id).await? {
+        return Ok(Some(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        )));
+    }
     Ok(groups::admin_only(&ctx.db, g.id)
         .await?
-        .then(|| member.require(crate::models::users::Role::Admin).err())
-        .flatten())
+        .then(super::session::forbidden))
 }
 
 async fn group_or_404(ctx: &AppContext, slug: &str) -> Result<groups::Model> {
@@ -225,6 +232,12 @@ async fn clone_app(
     let new_slug = form.slug.trim();
     let env = environments::find(&ctx.db, g.project_id, form.environment.trim()).await?;
     let members = groups::components(&ctx.db, g.id).await?;
+    if let Some(r) = members
+        .iter()
+        .find_map(|c| super::session::locked(me.role(), c))
+    {
+        return Ok(r);
+    }
     let slugs: Vec<String> = members
         .iter()
         .map(|c| match c.slug.strip_prefix(&g.slug) {
@@ -500,6 +513,8 @@ async fn clone_app(
         // A copied job runs with its deploys only, like a preview's: a
         // nightly run in staging is the person's choice to make again.
         row.schedule = Set(None);
+        // A copy never faces the internet until an Admin opens it.
+        row.public_port = Set(None);
         // No domain: no redirect, and no certificate for one.
         row.domain_redirect = Set(None);
         row.tls_cert = Set(None);
@@ -813,8 +828,19 @@ async fn new_component(
     super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK, None).await
 }
 
-async fn deploy_all(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+async fn deploy_all(
+    State(ctx): State<AppContext>,
+    member: Member,
+    Path(slug): Path<String>,
+) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    if let Some(r) = groups::components(&ctx.db, g.id)
+        .await?
+        .iter()
+        .find_map(|c| super::session::locked(member.0.role(), c))
+    {
+        return Ok(r);
+    }
     deploy::enqueue_group(&ctx, g.id).await?;
     format::redirect(&format!("/groups/{}", g.slug))
 }

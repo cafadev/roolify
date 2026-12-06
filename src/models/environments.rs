@@ -169,19 +169,35 @@ async fn changed(db: &DatabaseConnection, env_id: i64) -> Result<(), DbErr> {
 /// # Errors
 /// Database failure.
 pub async fn admin_only(db: &DatabaseConnection, env_id: i64) -> Result<bool, DbErr> {
-    let groups: Vec<i64> = app_groups::Entity::find()
-        .filter(app_groups::Column::EnvironmentId.eq(env_id))
-        .select_only()
-        .column(app_groups::Column::Id)
-        .into_tuple()
-        .all(db)
-        .await?;
-    for g in groups {
+    for g in group_ids(db, env_id).await? {
         if super::groups::admin_only(db, g).await? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Whether a component in `env` has its public port open.
+///
+/// # Errors
+/// Database failure.
+pub async fn public_port_open(db: &DatabaseConnection, env_id: i64) -> Result<bool, DbErr> {
+    for g in group_ids(db, env_id).await? {
+        if super::groups::public_port_open(db, g).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn group_ids(db: &DatabaseConnection, env_id: i64) -> Result<Vec<i64>, DbErr> {
+    app_groups::Entity::find()
+        .filter(app_groups::Column::EnvironmentId.eq(env_id))
+        .select_only()
+        .column(app_groups::Column::Id)
+        .into_tuple()
+        .all(db)
+        .await
 }
 
 /// The Apps of `env` deployed before its variables last changed: they run

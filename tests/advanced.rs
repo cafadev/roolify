@@ -198,6 +198,8 @@ fn a_compose_file_is_screened_service_by_service() {
         ("services:\n  x:\n    image: a\nvolumes:\n  d:\n    driver_opts: {type: none, o: bind, device: /}\n", "d"),
         ("services:\n  x:\n    image: a\nvolumes:\n  d:\n    external: true\n", "d"),
         ("include: [/etc/x.yml]\nservices:\n  x:\n    image: a\n", "include"),
+        // A host port skips Caddy and its checks: Admins only.
+        ("services:\n  x:\n    image: a\n    ports: ['8080:80']\n", "x: Only an Admin can publish host ports"),
     ];
     for (file, says) in refused {
         let err = advanced::screen_compose(file).expect_err(file);
@@ -205,7 +207,7 @@ fn a_compose_file_is_screened_service_by_service() {
     }
     let fine = "services:\n  web:\n    image: nginx:${TAG:-1}\n    environment:\n      A: ${A}\n    \
                 volumes: ['./conf:/etc/nginx/conf.d:ro', 'data:/data', '/etc/localtime:/etc/localtime:ro']\n    \
-                ports: ['8080:80']\n    restart: unless-stopped\n    depends_on: [db]\n  \
+                restart: unless-stopped\n    depends_on: [db]\n  \
                 db:\n    image: postgres:16\nvolumes:\n  data: {}\n";
     advanced::screen_compose(fine).expect("a plain stack passes");
 }

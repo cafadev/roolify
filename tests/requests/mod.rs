@@ -12,6 +12,7 @@ mod members;
 mod ops;
 mod previews;
 mod projects;
+mod public_port;
 mod registries;
 mod routing;
 mod services;

@@ -268,7 +268,7 @@ const FORBIDDEN_PAGE: &str = r#"<!doctype html>
 <link rel="stylesheet" href="/static/vendor/evoheim-1.1.0.css">
 <link rel="stylesheet" href="/static/flat.css"></head>
 <body class="evh-base"><main class="login"><div class="panel">
-<h1>Not allowed</h1><p>Your role cannot do this. Ask an admin of this panel.</p>
+<h1>Not allowed</h1><p>{why}</p>
 <a class="btn" href="/projects">Back to Projects</a>
 </div></main></body></html>"#;
 
@@ -277,6 +277,12 @@ const FORBIDDEN_PAGE: &str = r#"<!doctype html>
 /// nothing still says why; a plain request ignores the `HX-` headers.
 #[must_use]
 pub fn forbidden() -> Response {
+    forbidden_because("Your role cannot do this. Ask an admin of this panel.")
+}
+
+/// The 403 page, saying `why`.
+#[must_use]
+pub fn forbidden_because(why: &str) -> Response {
     (
         StatusCode::FORBIDDEN,
         [
@@ -285,7 +291,7 @@ pub fn forbidden() -> Response {
             ("hx-reselect", "main"),
             ("hx-reswap", "outerHTML"),
         ],
-        FORBIDDEN_PAGE,
+        FORBIDDEN_PAGE.replace("{why}", why),
     )
         .into_response()
 }
@@ -311,6 +317,18 @@ pub fn register_template_functions(tera: &mut tera::Tera) {
             ))
         },
     );
+}
+
+/// Why a Developer is refused a change to a database with an open port.
+pub const PUBLIC_PORT_OPEN: &str =
+    "The public port is open; only an Admin can change this database.";
+
+/// The 403 page when `role` may not act on `app`; see
+/// [`crate::models::apps::Model::locked_for`].
+#[must_use]
+pub fn locked(role: Role, app: &crate::models::apps::Model) -> Option<Response> {
+    app.locked_for(role)
+        .then(|| forbidden_because(PUBLIC_PORT_OPEN))
 }
 
 /// The signed-in member, for handlers behind [`require_member`].

@@ -129,7 +129,7 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
     match t.name {
         "list_apps" => api::apps_list(ctx).await,
         "list_components" => api::components(ctx, Some(s("app")).filter(|x| !x.is_empty())).await,
-        "deploy" => api::deploy(ctx, s("app"), b("all")).await,
+        "deploy" => api::deploy(ctx, role, s("app"), b("all")).await,
         "get_deployment" => {
             let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
             api::deployment(ctx, id).await
@@ -139,7 +139,7 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
             api::set_variable(ctx, role, s("app"), b("shared"), s("key"), s("value")).await
         }
         "delete_variable" => api::delete_variable(ctx, role, s("app"), b("shared"), s("key")).await,
-        "set_domain" => api::set_domain(ctx, s("app"), s("domain")).await,
+        "set_domain" => api::set_domain(ctx, role, s("app"), s("domain")).await,
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
 }

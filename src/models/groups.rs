@@ -61,6 +61,17 @@ pub async fn components(db: &DatabaseConnection, group_id: i64) -> Result<Vec<ap
 ///
 /// # Errors
 /// Database failure.
+/// Whether a component of the App has its public port open.
+///
+/// # Errors
+/// Database failure.
+pub async fn public_port_open(db: &DatabaseConnection, group_id: i64) -> Result<bool, DbErr> {
+    Ok(components(db, group_id)
+        .await?
+        .iter()
+        .any(|c| c.public_port.is_some()))
+}
+
 pub async fn admin_only(db: &DatabaseConnection, group_id: i64) -> Result<bool, DbErr> {
     Ok(components(db, group_id)
         .await?

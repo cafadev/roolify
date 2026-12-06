@@ -94,8 +94,11 @@ async fn page(
     session: Session,
     Path(slug): Path<String>,
 ) -> Result<Response> {
-    member(&ctx, &session).await?;
+    let user = member(&ctx, &session).await?;
     let (app, mut data) = super::apps::page(&ctx, &slug, "terminal").await?;
+    if let Some(r) = super::session::locked(user.role(), &app) {
+        return Ok(r);
+    }
     let engine = engine(&ctx)?;
     data["running"] = serde_json::json!(running_container(&ctx, engine.as_ref(), &app)
         .await?
@@ -167,6 +170,9 @@ async fn socket(
     let app = apps::Model::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(user.role(), &app) {
+        return Ok(r);
+    }
     let engine = engine(&ctx)?;
     let Some(container) = running_container(&ctx, engine.as_ref(), &app).await? else {
         return Ok(refuse(StatusCode::CONFLICT, "the component is not running"));

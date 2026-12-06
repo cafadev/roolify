@@ -118,6 +118,35 @@ Set these variables to skip the questions or change the source:
   `DFLY_*` variable that is not one of its flags, so do not set shared
   (environment or App-level) variables with that prefix. The ClickHouse URL uses the
   native protocol on port 9000; HTTP clients connect on port 8123.
+- **Public database port.** Off by default: a database has no public
+  address. An Admin can open its port from Public port on its Overview, on a
+  host port from 1024 to 65535 that no other database uses, after ticking a
+  warning. Anyone on the internet can then try the password, so allow only
+  your own addresses in the server's firewall. Roolify opens it only while
+  the password variable has at least 16 characters with 10 or more different
+  ones, and never for a database with a custom command or an Advanced
+  `entrypoint` (either can start it without its password). Every deploy
+  checks again: a password weakened or a command set later keeps the port
+  closed, the deploy log says why, and the old container is removed rather
+  than stopped, so a failed deploy cannot start it again with the port.
+  The image must be the kind's official one (the repository of its default
+  image, such as `postgres` or `eqalpha/keydb`, at any tag), at open, at
+  every deploy and on a rollback, even for an Admin. While the port is open
+  every deploy and rollback pulls that image and starts the container by the
+  pulled image's ID, and only when its registry digest comes from the
+  official repository: a local build tagged with the same name never gets
+  the port. While the port is open, only an Admin acts on the database at
+  all, whatever the page or API: settings, variables (its own,
+  its App's and its environment's), volumes, deploys and rollbacks, the
+  terminal, backups, the password reveal, delete, move and clone answer a
+  Developer with 403. Once open, the card says so: anyone who has seen the
+  password can now reach the database from the internet, so change it
+  first if you are not sure who has.
+  Closing stops and removes the database's container first, then redeploys:
+  if that deploy fails, the database stays down, never published. Opening
+  or closing restarts the database. A database takes no `ports` in its
+  Advanced settings; a database saved with them keeps them until its next
+  save.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
   so a deploy has no downtime unless a component writes a volume. The other
@@ -286,7 +315,10 @@ calling it by name may reach either the old or the new container.
   not reach the server). Privileged mode, the host network, devices, the
   Docker socket and system paths are refused with the reason. A `healthcheck` makes
   Docker's healthy status the check; published `ports` stop the old
-  container first, like volumes.
+  container first, like volumes. Only an Admin publishes host ports:
+  a Developer's `ports` in Advanced settings, in a Compose file, or in a
+  catalog template are refused with the reason. A Developer can still save
+  the rest of a component an Admin gave ports.
 - **Config files.** A component can mount files the panel writes at each
   deploy, edited in Settings. Templates that ship config files use them.
 - **Deploy all.** Gets every image, runs the jobs, then switches components

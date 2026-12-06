@@ -207,10 +207,17 @@ async fn owner(ctx: &AppContext, slug: &str) -> Result<(Option<apps::Model>, Str
 
 async fn schedule(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     headers: HeaderMap,
     Form(form): Form<ScheduleForm>,
 ) -> Result<Response> {
     let (app, back) = owner(&ctx, form.app.trim()).await?;
+    if let Some(r) = app
+        .as_ref()
+        .and_then(|a| super::session::locked(member.0.role(), a))
+    {
+        return Ok(r);
+    }
     let job = job_for(&ctx.db, app.as_ref().map(|a| a.id)).await?;
     let (h, m) = form
         .time
@@ -249,10 +256,17 @@ pub struct NowForm {
 /// Start a backup and go back to the list, where it shows as running.
 async fn now(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     headers: HeaderMap,
     Form(form): Form<NowForm>,
 ) -> Result<Response> {
     let (app, back) = owner(&ctx, form.app.trim()).await?;
+    if let Some(r) = app
+        .as_ref()
+        .and_then(|a| super::session::locked(member.0.role(), a))
+    {
+        return Ok(r);
+    }
     let job = job_for(&ctx.db, app.as_ref().map(|a| a.id)).await?;
     let ctx2 = ctx.clone();
     tokio::spawn(async move {
@@ -274,6 +288,7 @@ async fn restore(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
+    member: super::session::Member,
     headers: HeaderMap,
     Form(form): Form<RestoreForm>,
 ) -> Result<Response> {
@@ -289,6 +304,9 @@ async fn restore(
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let notice = if form.confirm.trim() != app.slug {
         Some(format!("Type {} to restore this backup.", app.slug))
     } else {

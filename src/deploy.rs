@@ -1193,7 +1193,9 @@ async fn prepare(
 ) -> Result<()> {
     match d.source.as_str() {
         "git" => build(deps, app, d, at).await,
-        "rollback" => Ok(()),
+        // An open database port runs only what the registry has under the
+        // official name, so even a rollback pulls it again.
+        "rollback" if app.public_port.is_none() => Ok(()),
         _ => pull(deps, d, at).await,
     }
 }
@@ -1217,7 +1219,30 @@ async fn swap(
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
     let env = env(deps, app).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
-    let advanced = resolved_advanced(app, &vars)?;
+    let mut advanced = resolved_advanced(app, &vars)?;
+    // A database's public port is checked again on every deploy: a
+    // password weakened after it was opened keeps it closed.
+    // When it stays closed, the old container (which may hold it) is
+    // removed, never stopped: a failed deploy must not start it again.
+    let mut image = d.image.clone();
+    let public = match crate::models::databases::public_port(app, &d.image, &vars) {
+        Ok(Some(p)) => pinned(deps, app, &d.image).await?.map(|at| Some((p, at))),
+        other => other.map(|_| None),
+    };
+    let closing = match public {
+        Ok(Some((p, at))) => {
+            log(deps, id, &format!("public port {} open", p.host)).await?;
+            advanced.ports.push(p);
+            // By ID: a build that takes the name later changes nothing.
+            image = at;
+            false
+        }
+        Ok(None) => false,
+        Err(why) => {
+            log(deps, id, &format!("public port stays closed: {why}")).await?;
+            true
+        }
+    };
     let files = write_files(deps, app, &vars).await?;
     let short = app.name.clone().unwrap_or_else(|| app.slug.clone());
     let names: Vec<String> = std::iter::once(short)
@@ -1233,14 +1258,19 @@ async fn swap(
         for old in deps.engine.containers_for_app(&app.slug).await? {
             if old != name {
                 deps.engine.stop_graceful(&old, grace).await?;
-                log(deps, id, &format!("stopped {old} before starting")).await?;
-                stopped.push(old);
+                if closing {
+                    deps.engine.remove(&old).await?;
+                    log(deps, id, &format!("removed {old}: its public port closes")).await?;
+                } else {
+                    log(deps, id, &format!("stopped {old} before starting")).await?;
+                    stopped.push(old);
+                }
             }
         }
     }
     let spec = ContainerSpec {
         name: name.to_string(),
-        image: d.image.clone(),
+        image,
         env,
         labels: [
             ("roolify.app".to_string(), app.slug.clone()),
@@ -1585,7 +1615,10 @@ async fn compose_steps(
 /// A component's environment: its environment's vars, its App's on top,
 /// then its own. As Compose resolves from `.env`, every reference reads
 /// the shared variables, so a component's `X=${X}` takes the App's X.
-async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
+///
+/// # Errors
+/// Database failure, or a value that cannot be opened.
+pub async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
     let (group, own) = sealed_vars(deps, app).await?;
     let resolved: BTreeMap<String, String> = group
         .iter()
@@ -1647,6 +1680,26 @@ async fn sealed_vars(
         own.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
     }
     Ok((group, own))
+}
+
+/// The ID of `image` when the registry's official image of the database's
+/// kind is what this host has under that name; otherwise why its public
+/// port stays closed. A local build that took the name has no registry
+/// digest.
+async fn pinned(
+    deps: &Deps,
+    app: &apps::Model,
+    image: &str,
+) -> Result<std::result::Result<String, String>> {
+    let Some(kind) = crate::models::databases::find(&app.kind) else {
+        return Ok(Err("only a database has a public port".into()));
+    };
+    Ok(match deps.engine.image_digests(image).await? {
+        Some((at, digests)) if kind.has_official_digest(&digests) => Ok(at),
+        _ => Err(format!(
+            "{image} on this host is not the official image from the registry"
+        )),
+    })
 }
 
 /// The container's command: the component's own, split like a shell
