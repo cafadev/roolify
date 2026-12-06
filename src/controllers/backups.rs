@@ -314,8 +314,8 @@ async fn restore(
     }
     let notice = if form.confirm.trim() != app.slug {
         Some(format!("Type {} to restore this backup.", app.slug))
-    } else if let Some(_held) = backup::Restoring::begin(app.id) {
-        match backup::restore(&ctx, id).await {
+    } else if let Some(claim) = backup::Restoring::begin(app.id) {
+        match backup::restore_detached(&ctx, id, claim).await {
             Ok(()) => None,
             Err(e) => Some(format!("The restore failed: {e}")),
         }
