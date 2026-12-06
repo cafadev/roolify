@@ -282,8 +282,9 @@ pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<
             .image_from
             .and_then(|src| rows.get(&src))
             .map(|d| d.image.clone())
+            // The caller can fix it: say so, not as an internal failure.
             .ok_or_else(|| {
-                Error::string(&format!("{} runs the image of a missing component", a.slug))
+                Error::BadRequest(format!("{} runs the image of a missing component", a.slug))
             })?;
         let d = deployments::ActiveModel {
             app_id: Set(a.id),
