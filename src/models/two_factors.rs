@@ -237,6 +237,13 @@ pub async fn verify(
 /// # Errors
 /// Database failure.
 pub async fn reset(db: &DatabaseConnection, user_id: i64) -> Result<(), DbErr> {
+    // A reset says the account may be in other hands: its API tokens go
+    // first, so a failure below still leaves none working.
+    use super::_entities::api_tokens;
+    api_tokens::Entity::delete_many()
+        .filter(api_tokens::Column::UserId.eq(user_id))
+        .exec(db)
+        .await?;
     let mut a: ActiveModel = match for_user(db, user_id).await? {
         Some(r) => r.into(),
         None => ActiveModel {
