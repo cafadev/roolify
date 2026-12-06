@@ -1,10 +1,31 @@
 # Roolify
 
-Roolify is a self-hosted PaaS that runs on a $4 server next to the apps it
-deploys. It covers the features most people use from Coolify and Dokploy:
-Git and image deploys, Docker Compose, databases, domains with HTTPS, backups
-and alerts. The panel is a single Rust binary with SQLite, so it leaves most
-of a 512 MiB server to your apps. Open source under Apache-2.0.
+**A self-hosted PaaS whose panel idles in under 30 MiB.** It covers the
+features most people use from Coolify and Dokploy (Git and image deploys,
+Docker Compose, databases, domains with HTTPS, previews, backups and alerts)
+and fits on a $4 server with 512 MB of memory. One signed Rust binary with
+SQLite. Open source under Apache-2.0.
+
+```sh
+curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash
+```
+
+- **Small.** The panel uses 12 to 28 MiB and Caddy 9 to 24 MiB, measured on
+  a 512 MB droplet. CI fails the build if the idle panel passes 40 MiB. See
+  [Resource use](#resource-use).
+- **Fast.** Install in 96 s; an image deploy in 2 s.
+- **Upgrades undo themselves.** Releases and self-updates are
+  minisign-signed, and an update that does not start puts the previous
+  binary, config and database back. See [Updating](#updating).
+- **No web sign-up race.** The admin is created in the terminal, and the
+  panel listens on a Unix socket behind Caddy, not on a public port.
+- **Every feature free.** SSO, 2FA, roles, previews, Swarm and log drains are
+  in the same Apache-2.0 code. There is no paid edition and no license key.
+
+Roolify is young: the first release was v0.1.0 in December 2026, with one
+maintainer. How it compares, including what it does not do yet:
+[Roolify and Coolify](docs/compare/coolify.md),
+[Roolify and Dokploy](docs/compare/dokploy.md).
 
 ## Install
 
