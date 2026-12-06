@@ -151,6 +151,41 @@ impl Model {
     }
 }
 
+/// Why `host` cannot be added as a server: it is the panel's own machine
+/// (its public IP, its domain, or a loopback name), or another server's
+/// host. Names are compared as typed; a DNS alias of the same machine is
+/// not caught.
+///
+/// # Errors
+/// Database failure.
+pub async fn host_refused<C: ConnectionTrait>(
+    db: &C,
+    settings: &crate::settings::Settings,
+    host: &str,
+) -> Result<Option<String>, DbErr> {
+    let host = host.trim().to_ascii_lowercase();
+    let panel = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+        || settings.public_ip.is_some_and(|ip| ip.to_string() == host)
+        || settings
+            .panel_domain
+            .as_deref()
+            .is_some_and(|d| d.eq_ignore_ascii_case(&host));
+    if panel {
+        return Ok(Some(
+            "That is the panel host, which runs Apps without being added.".into(),
+        ));
+    }
+    Ok(Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .find(|s| s.host.eq_ignore_ascii_case(&host))
+        .map(|s| format!("That machine is already added as {}.", s.name)))
+}
+
 /// Put App `g` on `server` (`None`: the panel host), or say why not: a
 /// preview follows its App, a deployed App stays where it runs (moving it
 /// would leave its containers and data behind), and a server takes no

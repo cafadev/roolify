@@ -4,7 +4,7 @@ use sea_orm_migration::prelude::*;
 pub struct Migration;
 
 /// The panel host is a server like any other here: `server_id IS NULL`.
-const PER_SERVER: &str = "CREATE TRIGGER apps_public_port_per_server
+const PER_SERVER: &str = "CREATE TRIGGER IF NOT EXISTS apps_public_port_per_server
 BEFORE UPDATE OF public_port ON apps
 WHEN NEW.public_port IS NOT NULL
 BEGIN
@@ -30,6 +30,25 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, m: &SchemaManager) -> Result<(), DbErr> {
         let db = m.get_connection();
+        // While two servers publish the same port, a panel-wide index cannot
+        // be built: keep the per-server rule rather than drop it and fail
+        // halfway with no rule at all. `up` runs again over it.
+        let shared = db
+            .query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS n FROM (SELECT public_port FROM apps
+                 WHERE public_port IS NOT NULL GROUP BY public_port HAVING COUNT(*) > 1)",
+            ))
+            .await?
+            .and_then(|r| r.try_get::<i64>("", "n").ok())
+            .unwrap_or(0);
+        if shared > 0 {
+            eprintln!(
+                "m20261212_000009: {shared} public port(s) are published on more than one server; \
+                 keeping the per-server rule. Close those ports to roll back to a panel-wide one."
+            );
+            return Ok(());
+        }
         db.execute_unprepared("DROP TRIGGER IF EXISTS apps_public_port_per_server")
             .await?;
         db.execute_unprepared(

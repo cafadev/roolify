@@ -275,6 +275,13 @@ pub fn public_port(
 /// migration `m20261212_000009_public_port_per_server`.
 pub const PORT_TAKEN: &str = "public port taken on this server";
 
+/// Whether `e` is the database refusing a port already published on the
+/// same server.
+#[must_use]
+pub fn port_taken(e: &sea_orm::DbErr) -> bool {
+    e.to_string().contains(PORT_TAKEN)
+}
+
 /// The slug of the other database publishing `port` on `app`'s server, if
 /// any. The panel host counts as one server.
 ///
