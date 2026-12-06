@@ -61,7 +61,13 @@ pub struct Site {
     pub auth: Option<BasicAuth>,
     /// Served for this host instead of one from Let's Encrypt.
     pub cert: Option<Cert>,
+    /// Reached only through a Cloudflare Tunnel: served over HTTP on
+    /// `TUNNEL_PORT`, which is not published, and never on 80 or 443.
+    pub tunnel: bool,
 }
+
+/// The port inside the Caddy container that `cloudflared` sends requests to.
+pub const TUNNEL_PORT: u16 = 8080;
 
 /// `blog.203-0-113-7.sslip.io`, or `203-0-113-7.sslip.io` for the panel.
 #[must_use]
@@ -116,10 +122,10 @@ fn handlers(s: &Site) -> Vec<Value> {
 pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Path) -> Value {
     let mut sites = sites.to_vec();
     sites.sort_by(|a, b| a.host.cmp(&b.host));
-    let routes = |tls: bool| -> Vec<Value> {
+    let routes = |tls: bool, tunnel: bool| -> Vec<Value> {
         sites
             .iter()
-            .filter(|s| s.tls == tls)
+            .filter(|s| s.tls == tls && s.tunnel == tunnel)
             .map(|s| {
                 json!({
                     "match": [{"host": [s.host]}],
@@ -131,7 +137,7 @@ pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Pat
     };
     let skip: Vec<&str> = sites
         .iter()
-        .filter(|s| !s.tls)
+        .filter(|s| !s.tls && !s.tunnel)
         .map(|s| s.host.as_str())
         .collect();
     // Port 80 serves the HTTP-only sslip hosts (Caddy adds redirects there
@@ -139,12 +145,21 @@ pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Pat
     // plain-HTTP answer on 443 breaks browsers that try HTTPS first.
     let mut servers = json!({"http": {
         "listen": [":80"],
-        "routes": routes(false),
+        "routes": routes(false, false),
         "automatic_https": {"skip": skip},
     }});
-    let tls_routes = routes(true);
+    let tls_routes = routes(true, false);
     if !tls_routes.is_empty() {
         servers["https"] = json!({"listen": [":443"], "routes": tls_routes});
+    }
+    // Cloudflare terminates TLS; nobody but `cloudflared` reaches this port.
+    let tunnel_routes = routes(false, true);
+    if !tunnel_routes.is_empty() {
+        servers["tunnel"] = json!({
+            "listen": [format!(":{TUNNEL_PORT}")],
+            "routes": tunnel_routes,
+            "automatic_https": {"disable": true},
+        });
     }
     let mut cfg = json!({
         "admin": {"listen": format!("unix/{}", admin_socket.display())},
@@ -245,6 +260,7 @@ pub async fn sites<C: ConnectionTrait>(
             host: d.clone(),
             upstream: panel.clone(),
             tls: true,
+            tunnel: false,
             auth: None,
             cert: None,
         });
@@ -254,6 +270,7 @@ pub async fn sites<C: ConnectionTrait>(
             host: sslip_host(None, ip),
             upstream: panel,
             tls: false,
+            tunnel: false,
             auth: None,
             cert: None,
         });
@@ -289,11 +306,22 @@ pub async fn sites<C: ConnectionTrait>(
             .clone()
             .zip(app.basic_auth_hash.clone())
             .map(|(user, hash)| BasicAuth { user, hash });
-        if let Some(ip) = ip {
+        // A tunnelled domain has no public route at all: going around
+        // Cloudflare would skip its Access rules and firewall.
+        // Only an Admin turning the tunnel off brings a public route back,
+        // even when the domain is cleared.
+        let tunnel = app.tunnel_token.is_some();
+        // The tunnel ends at the panel host's Caddy (:8080), so a server's
+        // Caddy never serves a tunnelled App.
+        if tunnel && here.is_some() {
+            continue;
+        }
+        if let (Some(ip), false) = (ip, tunnel) {
             sites.push(Site {
                 host: sslip_host(Some(&app.slug), ip),
                 upstream: upstream.clone(),
                 tls: false,
+                tunnel: false,
                 auth: auth.clone(),
                 cert: None,
             });
@@ -305,13 +333,14 @@ pub async fn sites<C: ConnectionTrait>(
             sites.push(Site {
                 host: alias,
                 upstream: Upstream::Redirect(format!("https://{d}")),
-                tls: true,
+                tls: !tunnel,
+                tunnel,
                 auth: None,
                 cert: None,
             });
         }
         let cert = match (&app.tls_cert, &app.tls_key) {
-            (Some(pem), Some(sealed)) => {
+            (Some(pem), Some(sealed)) if !tunnel => {
                 let key = key
                     .get_or_insert_with(|| SecretKey::load(&settings.data_dir.join("secret.key")));
                 if let Some(key) = key.as_ref().ok().and_then(|k| k.open(sealed).ok()) {
@@ -331,7 +360,8 @@ pub async fn sites<C: ConnectionTrait>(
         sites.push(Site {
             host: d,
             upstream,
-            tls: true,
+            tls: !tunnel,
+            tunnel,
             auth,
             cert,
         });

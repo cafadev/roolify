@@ -102,7 +102,14 @@ Set these variables to skip the questions or change the source:
   own network, each deployed with zero downtime, without a compose file.
   See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
-  `roolify` network as `<app>-<service>`.
+  `roolify` network as `<app>-<service>` only, never by its bare service
+  name, so two Apps with a `web` service never answer for each other.
+  Every service, databases included, is reachable from other Apps by that
+  name, so a component name that would clash with it is refused. Services
+  in another's network namespace (`network_mode: host`, `service:x`) stay
+  off the network.
+  Inside the App, services reach each other by their bare names on the
+  App's own network.
 - **One-click databases.** Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB,
   Dragonfly and ClickHouse, with a volume, generated credentials and the
   image version you pick. KeyDB offers only `latest`: the project has had
@@ -111,6 +118,35 @@ Set these variables to skip the questions or change the source:
   `DFLY_*` variable that is not one of its flags, so do not set shared
   (environment or App-level) variables with that prefix. The ClickHouse URL uses the
   native protocol on port 9000; HTTP clients connect on port 8123.
+- **Public database port.** Off by default: a database has no public
+  address. An Admin can open its port from Public port on its Overview, on a
+  host port from 1024 to 65535 that no other database uses, after ticking a
+  warning. Anyone on the internet can then try the password, so allow only
+  your own addresses in the server's firewall. Roolify opens it only while
+  the password variable has at least 16 characters with 10 or more different
+  ones, and never for a database with a custom command or an Advanced
+  `entrypoint` (either can start it without its password). Every deploy
+  checks again: a password weakened or a command set later keeps the port
+  closed, the deploy log says why, and the old container is removed rather
+  than stopped, so a failed deploy cannot start it again with the port.
+  The image must be the kind's official one (the repository of its default
+  image, such as `postgres` or `eqalpha/keydb`, at any tag), at open, at
+  every deploy and on a rollback, even for an Admin. While the port is open
+  every deploy and rollback pulls that image and starts the container by the
+  pulled image's ID, and only when its registry digest comes from the
+  official repository: a local build tagged with the same name never gets
+  the port. While the port is open, only an Admin acts on the database at
+  all, whatever the page or API: settings, variables (its own,
+  its App's and its environment's), volumes, deploys and rollbacks, the
+  terminal, backups, the password reveal, delete, move and clone answer a
+  Developer with 403. Once open, the card says so: anyone who has seen the
+  password can now reach the database from the internet, so change it
+  first if you are not sure who has.
+  Closing stops and removes the database's container first, then redeploys:
+  if that deploy fails, the database stays down, never published. Opening
+  or closing restarts the database. A database takes no `ports` in its
+  Advanced settings; a database saved with them keeps them until its next
+  save.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
   so a deploy has no downtime unless a component writes a volume. The other
@@ -138,6 +174,29 @@ Set these variables to skip the questions or change the source:
   the page says so. Caddy holds the key in plaintext in memory and in its
   autosave, in the root-only `roolify-caddy-config` volume, the same way it
   keeps its own Let's Encrypt keys in `roolify-caddy-data`.
+- **Cloudflare Tunnel.** Reach a public component through Cloudflare with
+  no port open on the server. In Cloudflare Zero Trust, create a tunnel and
+  add a public hostname: the hostname is the component's domain, the
+  service is `http://roolify-caddy:8080`. An Admin pastes the tunnel's token
+  (or the install command that holds it) on the component's Settings page.
+  The panel seals the token, runs `roolify_tunnel_<slug>`
+  (`cloudflare/cloudflared:2026.12.0`, token in its environment only) on the
+  `roolify-tunnel` network, which only Caddy also joins, and serves the
+  domain on Caddy's port 8080, which is not published. A hostname added in
+  Cloudflare therefore reaches Caddy and nothing else: no App or database
+  directly. While the tunnel is on, the component has no route on ports 80
+  and 443 and no `sslip.io` address, even if its domain is cleared, and
+  Advanced cannot publish its ports, so nobody goes around Cloudflare's
+  Access rules or firewall; Cloudflare serves the certificate. Basic auth
+  and the redirect still apply. A Compose file's own `ports:` are not
+  checked; leave them out of a tunnelled component. An empty token turns the
+  tunnel off and removes the container. A token change that Docker cannot
+  start puts the previous tunnel back, and the card says when `cloudflared`
+  is not running, when Docker has restarted it (Cloudflare refusing the
+  token makes it exit), and when a cleared domain leaves no route. A redeploy keeps the tunnel; deleting the component
+  removes it first. Clones and previews never copy the token, and a preview
+  cannot have one. Developers can see the card but not change it. Other
+  containers on the `roolify` network can still reach port 8080 directly.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
 - **Two-factor login.** Any member turns it on in Settings > Security with
@@ -159,6 +218,20 @@ Set these variables to skip the questions or change the source:
   Workflows or incoming webhook URL), Pushover, ntfy (ntfy.sh or your own
   server, with an optional access token) or Gotify. Tokens and webhook URLs
   are stored encrypted and never shown again.
+- **Log drains.** An admin adds a drain in Settings > Log drains: Axiom
+  (dataset and API token), New Relic (license key, US or EU) or a custom
+  HTTP endpoint (URL and an optional `Authorization` header). While one
+  exists, every line an App container prints goes to every drain within
+  about 10 seconds, as JSON with the time, message, App slug, container and
+  stream (stdout or stderr). The panel reads Docker's logs itself every 5 s,
+  four containers at a time; nothing extra runs on the server. Each drain
+  posts from its own queue, so a slow drain only holds up itself. Logs are
+  best effort, Docker keeps the originals: a post a drain refuses is not
+  retried (the drain shows the error), one read keeps at most 1 MiB or 5000
+  lines per container and says how much it skipped past that, a drain that
+  falls behind drops its oldest lines and says how many, and after a panel
+  restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
+  containers on the panel host are drained for now, not remote servers.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
   dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
   rest, taken while the database runs. A ClickHouse tarball can catch a
@@ -267,7 +340,10 @@ calling it by name may reach either the old or the new container.
   not reach the server). Privileged mode, the host network, devices, the
   Docker socket and system paths are refused with the reason. A `healthcheck` makes
   Docker's healthy status the check; published `ports` stop the old
-  container first, like volumes.
+  container first, like volumes. Only an Admin publishes host ports:
+  a Developer's `ports` in Advanced settings, in a Compose file, or in a
+  catalog template are refused with the reason. A Developer can still save
+  the rest of a component an Admin gave ports.
 - **Config files.** A component can mount files the panel writes at each
   deploy, edited in Settings. Templates that ship config files use them.
 - **Deploy all.** Gets every image, runs the jobs, then switches components
@@ -319,10 +395,11 @@ shown.
   settings, config files and, in Compose files, `environment`, `command`,
   `entrypoint`, `healthcheck.test`, `extra_hosts` and `links` get the same
   rewrite; if one still names something outside the copy, the clone is
-  refused and says where, so you edit it or clone by hand. A Compose App's
-  public service also answers by its bare name on the shared network, for
-  the original and the copy alike, so only its `<app>-<service>` name
-  follows the copy. Not detected: container IP
+  refused and says where, so you edit it or clone by hand. A Compose App
+  deployed before Roolify stopped publishing bare service names keeps its
+  bare name on the shared network until its next deploy, so the clone
+  treats a Compose App's bare service name as outside the copy for its
+  other components. Not detected: container IP
   addresses, the server's public IP with a published port, and services
   outside Roolify.
 - **Moving an App to another project** moves all its components and its
@@ -556,7 +633,10 @@ The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
-`415` or `422`, including a body that is not the JSON a call expects.
+`415` or `422`, including a body that is not the JSON a call expects. A
+failure inside the panel (database, Docker, Caddy) answers `500` with
+`{"error": "internal error"}`, and over MCP the tool text `internal error`;
+the cause goes to the panel's log only.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \

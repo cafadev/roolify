@@ -7,6 +7,7 @@ use loco_rs::prelude::*;
 use crate::views::Views;
 use serde::Deserialize;
 
+use super::session::Member;
 use crate::{
     deploy,
     models::{
@@ -15,6 +16,7 @@ use crate::{
         databases::{self, KINDS},
         env_vars, projects,
         projects::DEFAULT_ID,
+        users::Role,
     },
     secrets::SecretKey,
 };
@@ -140,7 +142,7 @@ async fn create(
     }
     if let Err(e) = validate_slug(slug) {
         errors.insert("slug", e.to_string());
-    } else if apps::Model::find_by_slug(&ctx.db, slug).await?.is_some()
+    } else if apps::Model::slug_taken(&ctx.db, slug, None).await?
         || (group.is_none()
             && crate::models::groups::find_by_slug(&ctx.db, slug)
                 .await?
@@ -212,8 +214,163 @@ async fn create(
     super::navigate(&headers, &format!("/apps/{}", app.slug))
 }
 
+#[derive(Deserialize, Default)]
+pub struct PublicPortForm {
+    #[serde(default)]
+    pub port: String,
+    /// The warning's checkbox; present only when ticked.
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+/// The database named in the URL, for an Admin; otherwise the 403 page.
+async fn admin_database(
+    ctx: &AppContext,
+    member: &Member,
+    slug: &str,
+) -> Result<std::result::Result<app_rows::Model, Response>> {
+    if let Err(r) = member.require(Role::Admin) {
+        return Ok(Err(r));
+    }
+    let app = apps::Model::find_by_slug(&ctx.db, slug)
+        .await?
+        .filter(|a| databases::find(&a.kind).is_some())
+        .ok_or(Error::NotFound)?;
+    Ok(Ok(app))
+}
+
+/// Open a database's port on every interface of its server, after the
+/// warning is ticked and the password holds up.
+async fn open_public_port(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    member: Member,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<PublicPortForm>,
+) -> Result<Response> {
+    let app = match admin_database(&ctx, &member, &slug).await? {
+        Ok(app) => app,
+        Err(forbidden) => return Ok(forbidden),
+    };
+    let port = form
+        .port
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p >= 1024)
+        .map(i64::from);
+    let taken = match port {
+        Some(p) => app_rows::Entity::find()
+            .filter(app_rows::Column::PublicPort.eq(p))
+            .filter(app_rows::Column::Id.ne(app.id))
+            .one(&ctx.db)
+            .await?
+            .map(|a| a.slug),
+        None => None,
+    };
+    let vars = deploy::env(&deploy::Deps::from_ctx(&ctx)?, &app)
+        .await?
+        .into_iter()
+        .collect();
+    // ponytail: unique across the panel; scope it to the server once Apps
+    // can run on remote servers.
+    let refusal = if form.confirm.is_none() {
+        Some("Tick the box to confirm you understand the risk.".to_string())
+    } else if port.is_none() {
+        Some("The port must be between 1024 and 65535.".into())
+    } else if let Some(other) = taken {
+        Some(format!("That port is already published by {other}."))
+    } else {
+        databases::public_port_refusal(&app, &app.image, &vars)
+    };
+    if let Some(why) = refusal {
+        return refused(&ctx, &v, &slug, form.port.trim(), &why).await;
+    }
+    let id = app.id;
+    let mut row: app_rows::ActiveModel = app.into();
+    row.public_port = Set(port);
+    // Two Admins opening the same port at once: the index decides.
+    match row.update(&ctx.db).await {
+        Err(e)
+            if matches!(
+                e.sql_err(),
+                Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+            ) =>
+        {
+            return refused(
+                &ctx,
+                &v,
+                &slug,
+                form.port.trim(),
+                "That port is already published by another database.",
+            )
+            .await;
+        }
+        r => r?,
+    };
+    tracing::info!(
+        user = %member.0.email,
+        app = %slug,
+        port = port.unwrap_or_default(),
+        "database public port opened"
+    );
+    deploy::enqueue(&ctx, id, None).await?;
+    super::navigate(&headers, &format!("/apps/{slug}"))
+}
+
+/// The Overview again, with why the port did not open.
+async fn refused(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    typed: &str,
+    why: &str,
+) -> Result<Response> {
+    let page = super::apps::overview_typed(ctx, v, slug, false, Some(why), Some(typed)).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+}
+
+async fn close_public_port(
+    State(ctx): State<AppContext>,
+    member: Member,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let app = match admin_database(&ctx, &member, &slug).await? {
+        Ok(app) => app,
+        Err(forbidden) => return Ok(forbidden),
+    };
+    // Fail closed: the container holding the port goes first, so a failed
+    // redeploy leaves the database stopped, never published. If Docker
+    // refuses, the row still says open, which is the truth.
+    let engine = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
+        .ok_or_else(|| Error::string("engine missing"))?;
+    let grace = std::time::Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
+    for name in engine.containers_for_app(&app.slug).await? {
+        engine.stop_graceful(&name, grace).await?;
+        engine.remove(&name).await?;
+    }
+    tracing::info!(
+        user = %member.0.email,
+        app = %app.slug,
+        port = app.public_port.unwrap_or_default(),
+        "database public port closed"
+    );
+    let id = app.id;
+    let mut row: app_rows::ActiveModel = app.into();
+    row.public_port = Set(None);
+    row.update(&ctx.db).await?;
+    deploy::enqueue(&ctx, id, None).await?;
+    super::navigate(&headers, &format!("/apps/{slug}"))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/projects/{slug}/databases/new", get(new))
         .add("/databases", post(create))
+        .add("/apps/{slug}/public-port", post(open_public_port))
+        .add("/apps/{slug}/public-port/close", post(close_public_port))
 }

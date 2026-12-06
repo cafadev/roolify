@@ -10,7 +10,7 @@ use std::{
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use roolify::{
-    engine::{ContainerSpec, Engine, Tty},
+    engine::{ContainerSpec, Engine, LogLine, Logs, Tty},
     registry::Login,
 };
 
@@ -27,6 +27,9 @@ struct State {
     slow_inspect: Option<std::time::Duration>,
     /// Images no longer on disk; every other image exists.
     pruned: Vec<String>,
+    /// Images a local build tagged: no registry digest, and a pull does
+    /// not replace them (the build lands right after it).
+    shadowed: Vec<String>,
     job_exit: i64,
     job_hang: bool,
     /// Every one-shot container run, in order.
@@ -42,6 +45,10 @@ struct State {
     tty_exits: bool,
     /// What a TTY prints first instead of the PID line `42`.
     tty_first_line: Option<String>,
+    /// What each container printed, oldest first.
+    logs: BTreeMap<String, Vec<LogLine>>,
+    /// Containers whose log read never ends after handing over its lines.
+    hang_logs: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -84,8 +91,30 @@ impl FakeEngine {
     pub fn tty_exits(&self) {
         self.0.lock().unwrap().tty_exits = true;
     }
+    /// `name` prints `line` to stdout at `at`.
+    pub fn print(&self, name: &str, at: chrono::DateTime<chrono::Utc>, line: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .logs
+            .entry(name.into())
+            .or_default()
+            .push(LogLine {
+                at,
+                stderr: false,
+                text: line.into(),
+            });
+    }
+    /// Reading `name`'s logs hands over its lines, then never ends.
+    pub fn hang_logs(&self, name: &str) {
+        self.0.lock().unwrap().hang_logs.push(name.into());
+    }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
+    }
+    /// A local build takes `image`'s name.
+    pub fn shadow(&self, image: &str) {
+        self.0.lock().unwrap().shadowed.push(image.into());
     }
     pub fn fail_pull(&self, msg: &str) {
         self.0.lock().unwrap().fail_pull = Some(msg.into());
@@ -131,6 +160,10 @@ impl FakeEngine {
     }
     pub fn names(&self) -> Vec<String> {
         self.0.lock().unwrap().containers.keys().cloned().collect()
+    }
+    /// Record a call made elsewhere (Compose), to check the order.
+    pub fn note(&self, call: String) {
+        self.record(call);
     }
     fn record(&self, call: String) {
         self.0.lock().unwrap().calls.push(call);
@@ -226,6 +259,24 @@ impl Engine for FakeEngine {
             .map(|c| c.name.clone())
             .collect())
     }
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
+            .values()
+            .filter(|c| {
+                c.labels
+                    .get("com.docker.compose.project")
+                    .map(String::as_str)
+                    == Some(project)
+                    // The fake keeps a container's network mode as its network.
+                    && !roolify::engine::shares_namespace(&c.network)
+            })
+            .filter_map(|c| {
+                let svc = c.labels.get("com.docker.compose.service")?;
+                Some((c.name.clone(), svc.clone()))
+            })
+            .collect())
+    }
     async fn is_running(&self, name: &str) -> Result<bool> {
         self.record(format!("is_running {name}"));
         let slow = self.0.lock().unwrap().slow_inspect;
@@ -250,22 +301,41 @@ impl Engine for FakeEngine {
     async fn image_exists(&self, image: &str) -> Result<bool> {
         Ok(!self.0.lock().unwrap().pruned.iter().any(|p| p == image))
     }
+    /// A pulled image's ID is `sha256:id-<image>` with its repository's
+    /// registry digest; a shadowed one has a local ID and no digest.
+    async fn image_digests(&self, image: &str) -> Result<Option<(String, Vec<String>)>> {
+        let s = self.0.lock().unwrap();
+        if s.pruned.iter().any(|p| p == image) {
+            return Ok(None);
+        }
+        if s.shadowed.iter().any(|p| p == image) {
+            return Ok(Some((format!("sha256:local-{image}"), Vec::new())));
+        }
+        let repo = match image.rsplit_once(':') {
+            Some((r, tag)) if !tag.contains('/') => r,
+            _ => image,
+        };
+        Ok(Some((
+            format!("sha256:id-{image}"),
+            vec![format!("{repo}@sha256:0123")],
+        )))
+    }
     async fn stop(&self, name: &str) -> Result<()> {
         self.record(format!("stop {name}"));
         Ok(())
     }
     async fn start(&self, name: &str) -> Result<()> {
         self.record(format!("start {name}"));
+        self.0.lock().unwrap().exited.retain(|e| e != name);
         Ok(())
     }
-    /// Every container with a `roolify.app` label, its name standing in for the id.
+    /// Every running container with a `roolify.app` label, its name
+    /// standing in for the id.
     async fn running_apps(&self) -> Result<Vec<(String, String)>> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .containers
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
             .iter()
+            .filter(|(n, _)| !s.exited.contains(n))
             .filter_map(|(n, c)| Some((n.clone(), c.labels.get("roolify.app")?.clone())))
             .collect())
     }
@@ -381,5 +451,28 @@ impl Engine for FakeEngine {
             Some(m) => Err(Error::string(&m)),
             None => Ok("29.0.0".into()),
         }
+    }
+    async fn logs_since(
+        &self,
+        id: &str,
+        since: chrono::DateTime<chrono::Utc>,
+        max_bytes: usize,
+        into: &mut Logs,
+    ) -> Result<()> {
+        self.record(format!("logs {id}"));
+        let (lines, hang) = {
+            let s = self.0.lock().unwrap();
+            (
+                s.logs.get(id).cloned().unwrap_or_default(),
+                s.hang_logs.iter().any(|h| h == id),
+            )
+        };
+        for l in lines {
+            into.push(l, since, max_bytes);
+        }
+        if hang {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
     }
 }

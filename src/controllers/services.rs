@@ -5,6 +5,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 
+use super::session::Member;
 use crate::{
     catalog::{self, Entry, Template},
     convert::{self, Plan},
@@ -14,6 +15,7 @@ use crate::{
         apps::{self, validate_slug, FormErrors},
         env_vars, groups, projects,
         projects::DEFAULT_ID,
+        users::Role,
     },
     secrets::SecretKey,
     settings::Settings,
@@ -281,7 +283,7 @@ async fn check(
         return Ok(None);
     }
     if groups::find_by_slug(&ctx.db, slug).await?.is_some()
-        || apps::Model::find_by_slug(&ctx.db, slug).await?.is_some()
+        || apps::Model::slug_taken(&ctx.db, slug, None).await?
     {
         errors.insert("slug", format!("{slug} is already taken."));
         return Ok(None);
@@ -315,7 +317,7 @@ async fn check(
         } else if validate_slug(&full).is_err() {
             errors.insert("slug", format!("{full} is too long; pick a shorter name."));
         } else if !seen.insert(full.clone())
-            || apps::Model::find_by_slug(&ctx.db, &full).await?.is_some()
+            || apps::Model::slug_taken(&ctx.db, &full, None).await?
         {
             errors.insert("slug", format!("{full} is already taken."));
         }
@@ -326,6 +328,7 @@ async fn check(
 async fn create(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
     headers: HeaderMap,
     Form(form): Form<ServiceForm>,
 ) -> Result<Response> {
@@ -342,7 +345,20 @@ async fn create(
         errors.insert("slug", "Pick a project.".into());
     }
     let plan = check(&ctx, &t, &form, &settings, &mut errors).await?;
-    let (Some(project), Some(plan)) = (project, plan) else {
+    let ports = plan.as_ref().and_then(|p| {
+        p.components.iter().find(|c| {
+            c.advanced
+                .as_deref()
+                .is_some_and(crate::advanced::publishes_ports)
+        })
+    });
+    if let (Some(c), true) = (ports, me.role() < Role::Admin) {
+        errors.insert(
+            "template",
+            format!("{}: {}", c.name, crate::advanced::PORTS_ADMIN_ONLY),
+        );
+    }
+    let (Some(project), Some(plan), true) = (project, plan, errors.is_empty()) else {
         return form_view(
             &ctx,
             &v,

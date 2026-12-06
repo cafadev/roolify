@@ -584,10 +584,17 @@ async fn guard_vars(
     e: &Environment,
     member: &Member,
 ) -> Result<Option<Response>> {
+    if member.require(crate::models::users::Role::Admin).is_ok() {
+        return Ok(None);
+    }
+    if environments::public_port_open(&ctx.db, e.id).await? {
+        return Ok(Some(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        )));
+    }
     Ok(environments::admin_only(&ctx.db, e.id)
         .await?
-        .then(|| member.require(crate::models::users::Role::Admin).err())
-        .flatten())
+        .then(super::session::forbidden))
 }
 
 async fn environment_env_upsert(

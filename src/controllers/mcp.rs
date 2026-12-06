@@ -129,7 +129,7 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
     match t.name {
         "list_apps" => api::apps_list(ctx).await,
         "list_components" => api::components(ctx, Some(s("app")).filter(|x| !x.is_empty())).await,
-        "deploy" => api::deploy(ctx, s("app"), b("all")).await,
+        "deploy" => api::deploy(ctx, role, s("app"), b("all")).await,
         "get_deployment" => {
             let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
             api::deployment(ctx, id).await
@@ -139,7 +139,7 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
             api::set_variable(ctx, role, s("app"), b("shared"), s("key"), s("value")).await
         }
         "delete_variable" => api::delete_variable(ctx, role, s("app"), b("shared"), s("key")).await,
-        "set_domain" => api::set_domain(ctx, s("app"), s("domain")).await,
+        "set_domain" => api::set_domain(ctx, role, s("app"), s("domain")).await,
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
 }
@@ -181,11 +181,7 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     }
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.
-    let (status, body) = match run(ctx, role, tool, &args).await {
-        Ok(reply) => reply,
-        Err(Error::BadRequest(msg)) => return Ok(text(msg, true)),
-        Err(e) => return Ok(text(e.to_string(), true)),
-    };
+    let (status, body) = api::answer(run(ctx, role, tool, &args).await);
     Ok(if status.is_success() {
         text(body.to_string(), false)
     } else {

@@ -32,6 +32,7 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
     std::fs::write(caddy_dir.join("bootstrap.json"), BOOTSTRAP)?;
 
     engine.ensure_network(NETWORK).await?;
+    engine.ensure_network(crate::tunnel::NETWORK).await?;
     match engine.image_of(CADDY_NAME).await? {
         Some(image) if image == CADDY_IMAGE => {}
         existing => {
@@ -116,12 +117,15 @@ pub fn remote_caddy_spec() -> ContainerSpec {
     }
 }
 
+/// The Caddy container: on `roolify` with the Apps, and on the tunnel
+/// network with `cloudflared`.
 #[must_use]
 pub fn caddy_spec(caddy_dir: &Path) -> ContainerSpec {
     ContainerSpec {
         name: CADDY_NAME.into(),
         image: CADDY_IMAGE.into(),
         network: NETWORK.into(),
+        extra_networks: vec![(crate::tunnel::NETWORK.into(), vec![])],
         ports: vec![80, 443],
         binds: vec![
             "roolify-caddy-data:/data".into(),
