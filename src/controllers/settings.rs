@@ -13,6 +13,80 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
     view(&ctx, &v, None, axum::http::StatusCode::OK).await
 }
 
+/// A settings form on a page of its own (`settings/_form.html`), which its
+/// settings page opens in the drawer. `data` carries what the form shows;
+/// `notice` says why it came back.
+///
+/// # Errors
+/// Template failure.
+pub fn form_page(
+    v: &Views,
+    view: &str,
+    section: &str,
+    mut data: serde_json::Value,
+    notice: Option<&str>,
+    status: axum::http::StatusCode,
+) -> Result<Response> {
+    data["section"] = serde_json::json!(section);
+    data["notice"] = serde_json::json!(notice);
+    let html = format::render().view(v, view, data)?;
+    Ok((status, html).into_response())
+}
+
+/// The backup bucket's form, with the saved values and an optional notice.
+///
+/// # Errors
+/// Database or template failure.
+pub async fn bucket_form(
+    ctx: &AppContext,
+    v: &Views,
+    notice: Option<&str>,
+    status: axum::http::StatusCode,
+) -> Result<Response> {
+    let backups = super::backups::section(ctx, None).await?;
+    form_page(
+        v,
+        "settings/bucket.html",
+        "general",
+        serde_json::json!({"backups": backups}),
+        notice,
+        status,
+    )
+}
+
+async fn bucket(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    bucket_form(&ctx, &v, None, axum::http::StatusCode::OK).await
+}
+
+async fn github_form(
+    ctx: &AppContext,
+    v: &Views,
+    notice: Option<&str>,
+    status: axum::http::StatusCode,
+) -> Result<Response> {
+    let saved = crate::github::token(&ctx.db, &key(ctx)?)
+        .await
+        .is_ok_and(|t| t.is_some());
+    form_page(
+        v,
+        "settings/github.html",
+        "general",
+        serde_json::json!({"github_saved": saved}),
+        notice,
+        status,
+    )
+}
+
+async fn github(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    github_form(&ctx, &v, None, axum::http::StatusCode::OK).await
+}
+
 /// The Settings page, with an optional notice about the backup bucket.
 ///
 /// # Errors
@@ -23,7 +97,7 @@ pub async fn view(
     notice: Option<&str>,
     status: axum::http::StatusCode,
 ) -> Result<Response> {
-    page(ctx, v, notice, None, status).await
+    page(ctx, v, notice, status).await
 }
 
 fn key(ctx: &AppContext) -> Result<SecretKey> {
@@ -36,7 +110,6 @@ async fn page(
     ctx: &AppContext,
     v: &Views,
     notice: Option<&str>,
-    github_notice: Option<&str>,
     status: axum::http::StatusCode,
 ) -> Result<Response> {
     let github_saved = crate::github::token(&ctx.db, &key(ctx)?)
@@ -61,7 +134,6 @@ async fn page(
             "health_timeout_secs": s.health_timeout_secs,
             "version": env!("CARGO_PKG_VERSION"),
             "github_saved": github_saved,
-            "github_notice": github_notice,
         }),
     )?;
     Ok((status, html).into_response())
@@ -82,7 +154,7 @@ async fn save_github(
     if token.is_empty() {
         let msg = "Paste a token to save.";
         let status = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
-        return page(&ctx, &v, None, Some(msg), status).await;
+        return github_form(&ctx, &v, Some(msg), status).await;
     }
     crate::github::save_token(&ctx.db, &key(&ctx)?, token).await?;
     format::redirect("/settings")
@@ -96,6 +168,8 @@ async fn delete_github(State(ctx): State<AppContext>) -> Result<Response> {
 pub fn routes() -> Routes {
     Routes::new()
         .add("/settings", get(show))
+        .add("/settings/bucket", get(bucket))
+        .add("/settings/github", get(github))
         .add("/settings/github", post(save_github))
         .add("/settings/github/delete", post(delete_github))
 }

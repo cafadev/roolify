@@ -46,6 +46,41 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
     page(&ctx, &v, None, StatusCode::OK).await
 }
 
+/// A form of the Alerts page on a page of its own, which the Alerts page
+/// opens in the drawer.
+async fn form_page(
+    ctx: &AppContext,
+    v: &Views,
+    view: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let rules = crate::alerts::rules(&ctx.db).await?;
+    let html = format::render().view(
+        v,
+        view,
+        data!({"section": "alerts", "rules": rules, "notice": notice}),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn thresholds(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    form_page(&ctx, &v, THRESHOLDS, None, StatusCode::OK).await
+}
+
+async fn new_channel(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    form_page(&ctx, &v, NEW_CHANNEL, None, StatusCode::OK).await
+}
+
+const THRESHOLDS: &str = "settings/thresholds.html";
+const NEW_CHANNEL: &str = "settings/channel_new.html";
+
 #[derive(Debug, Deserialize)]
 struct RulesForm {
     cpu_threshold: String,
@@ -76,9 +111,10 @@ async fn save(
     let mut parsed = Vec::new();
     for (metric, raw, on) in rows {
         let Some(p) = percent(raw) else {
-            return page(
+            return form_page(
                 &ctx,
                 &v,
+                THRESHOLDS,
                 Some("Each threshold is a percent from 1 to 100."),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
@@ -104,7 +140,16 @@ async fn add_channel(
     Form(f): Form<ChannelForm>,
 ) -> Result<Response> {
     match f.parse() {
-        Err(e) => page(&ctx, &v, Some(e.0), StatusCode::UNPROCESSABLE_ENTITY).await,
+        Err(e) => {
+            form_page(
+                &ctx,
+                &v,
+                NEW_CHANNEL,
+                Some(e.0),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
         Ok((name, config)) => {
             let on = f.deploy_success.is_some();
             crate::notify::create(&ctx.db, &key(&ctx)?, &name, &config, on).await?;
@@ -163,6 +208,8 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/alerts", get(show))
         .add("/settings/alerts", post(save))
+        .add("/settings/alerts/thresholds", get(thresholds))
+        .add("/settings/channels/new", get(new_channel))
         .add("/settings/channels", post(add_channel))
         .add("/settings/channels/{id}/test", post(test_channel))
         .add("/settings/channels/{id}/delete", post(delete_channel))

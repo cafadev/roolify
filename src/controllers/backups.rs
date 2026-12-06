@@ -137,8 +137,13 @@ async fn save_target(
     }
     if !errors.is_empty() {
         let first = errors.values().next().cloned().unwrap_or_default();
-        return super::settings::view(&ctx, &v, Some(&first), StatusCode::UNPROCESSABLE_ENTITY)
-            .await;
+        return super::settings::bucket_form(
+            &ctx,
+            &v,
+            Some(&first),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
     }
     let region = match form.region.trim() {
         "" => "us-east-1",

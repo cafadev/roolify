@@ -30,8 +30,11 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let page = server.get("/settings").await.text();
-        assert!(page.contains("name=\"github_token\""));
         assert!(page.contains("No token saved"));
+        // The token's form opens in the drawer, and works as a page.
+        assert!(page.contains("href=\"/settings/github\" data-drawer"));
+        let form = server.get("/settings/github").await.text();
+        assert!(form.contains("name=\"github_token\""));
 
         let res = server
             .post("/settings/github")
@@ -39,6 +42,7 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
             .await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("Paste a token"));
+        assert!(res.text().contains("action=\"/settings/github\""));
 
         server
             .post("/settings/github")
@@ -76,9 +80,11 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
             1
         );
         let page = server.get("/settings").await.text();
-        assert!(page.contains("Token saved"));
-        assert!(page.contains("public repo"), "the link's reach is said");
+        assert!(page.contains("Replace token"));
         assert!(!page.contains("ghp_secret123"));
+        let form = server.get("/settings/github").await.text();
+        assert!(form.contains("public repo"), "the link's reach is said");
+        assert!(!form.contains("ghp_secret123"));
 
         server
             .post("/settings/github/delete")

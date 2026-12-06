@@ -1,0 +1,21 @@
+{% extends "settings/_form.html" %}
+{% block title %}Thresholds · Alerts · Settings · Roolify{% endblock title %}
+{% block back %}/settings/alerts{% endblock back %}
+{% block back_label %}Alerts{% endblock back_label %}
+{% block heading %}Thresholds{% endblock heading %}
+{% block sub %}<p class="page-sub">An alert opens when a value stays at or over its threshold for 5 minutes. CPU and memory apply to the server and to each app; disk applies to the server.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/alerts">
+  {{ csrf_field() | safe }}
+  <div class="cols cols-3">
+    {% for r in rules %}
+    <fieldset class="field">
+      <legend>{% if r.metric == "cpu" %}CPU{% elif r.metric == "mem" %}Memory{% else %}Disk{% endif %}</legend>
+      <label><span class="visually-hidden">Threshold in percent</span><input class="input" type="number" name="{{ r.metric }}_threshold" min="1" max="100" step="1" value="{{ r.threshold | round | int }}" required> %</label>
+      <label class="check"><input type="checkbox" name="{{ r.metric }}_enabled" value="on"{% if r.enabled %} checked{% endif %}> On</label>
+    </fieldset>
+    {% endfor %}
+  </div>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save thresholds</button><a class="btn btn-ghost" href="/settings/alerts" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

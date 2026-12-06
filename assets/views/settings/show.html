@@ -13,32 +13,24 @@
   <div class="mtile mtile--wide"><span class="k">Certificate email</span><span class="v">{{ acme_email }}</span><span class="foot">Let's Encrypt writes here about expiring certificates.</span></div>
   <div class="mtile"><span class="k">Health check limit</span><span class="v">{{ health_timeout_secs }} s</span></div>
   <div class="mtile"><span class="k">Version</span><span class="v">{{ version }}</span></div>
-  <form class="mtile mtile--full form" id="bucket" method="post" action="/settings/backups/target">
+  <div class="mtile mtile--wide{% if backups.target %} mtile--ok{% endif %}" id="bucket">
     <span class="k">Backup bucket</span>
-    <p class="help">Any S3-compatible bucket: AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO. The secret is stored encrypted and never shown again.</p>
-    {{ csrf_field() | safe }}
-    <div class="cols">
-      <label class="field"><span>Endpoint</span><input class="input" name="endpoint" value="{% if backups.target %}{{ backups.target.endpoint }}{% endif %}" placeholder="https://nyc3.digitaloceanspaces.com" required></label>
-      <label class="field"><span>Region</span><input class="input" name="region" value="{% if backups.target %}{{ backups.target.region }}{% endif %}" placeholder="us-east-1"></label>
-      <label class="field"><span>Bucket</span><input class="input" name="bucket" value="{% if backups.target %}{{ backups.target.bucket }}{% endif %}" required></label>
-      <label class="field"><span>Access key</span><input class="input" name="access_key" value="{% if backups.target %}{{ backups.target.access_key }}{% endif %}" autocomplete="off" required></label>
-      <label class="field"><span>Secret key</span><input class="input" type="password" name="secret" autocomplete="new-password" placeholder="{% if backups.target %}Stored. Leave empty to keep it.{% endif %}"></label>
+    <span class="v">{% if backups.target %}{{ backups.target.bucket }}{% else %}None yet{% endif %}</span>
+    <span class="foot">{% if backups.target %}<span class="mono">{{ backups.target.endpoint }}</span> · {{ backups.target.region }}{% else %}Any S3-compatible bucket: AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO.{% endif %}</span>
+    <div class="acts">
+      <a class="btn btn-sm" href="/settings/bucket" data-drawer>{% if backups.target %}Edit bucket{% else %}Set up a bucket{% endif %}</a>
+      {% if backups.has_target %}<form method="post" action="/settings/backups/check">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Test the bucket</button></form>{% endif %}
     </div>
-    <button class="btn btn-primary" type="submit">Save bucket</button>
-  </form>
-  {% if backups.has_target %}<form method="post" action="/settings/backups/check">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Test the bucket</button></form>{% endif %}
-  {% set owner = "" %}{% include "backups/_section.html" %}
-  <section class="mtile mtile--full" id="github">
+  </div>
+  <div class="mtile mtile--wide{% if github_saved %} mtile--ok{% endif %}" id="github">
     <span class="k">GitHub commit status</span>
-    <p class="help">With a token, Git deploys of GitHub repos mark their commit pending, then success or failure, linked to the deploy. Use a fine-grained token with Commit statuses: read and write on the repos. It is stored encrypted and never shown again. Anyone who can read a public repo sees its statuses, and so the panel's address in their links.</p>
-    {% if github_notice %}<p class="notice" role="alert">{{ github_notice }}</p>{% endif %}
-    <p class="muted">{% if github_saved %}Token saved.{% else %}No token saved: nothing is sent to GitHub.{% endif %}</p>
-    <form class="form" method="post" action="/settings/github">
-      {{ csrf_field() | safe }}
-      <label class="field"><span>Token</span><input class="input" type="password" name="github_token" autocomplete="new-password" required></label>
-      <button class="btn btn-primary" type="submit">{% if github_saved %}Replace token{% else %}Save token{% endif %}</button>
-    </form>
-    {% if github_saved %}<form method="post" action="/settings/github/delete">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove token</button></form>{% endif %}
-  </section>
+    <span class="v">{% if github_saved %}On{% else %}Off{% endif %}</span>
+    <span class="foot">{% if github_saved %}Git deploys of GitHub repos mark their commit pending, then success or failure.{% else %}No token saved: nothing is sent to GitHub.{% endif %}</span>
+    <div class="acts">
+      <a class="btn btn-sm" href="/settings/github" data-drawer>{% if github_saved %}Replace token{% else %}Add a token{% endif %}</a>
+      {% if github_saved %}<form method="post" action="/settings/github/delete">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove token</button></form>{% endif %}
+    </div>
+  </div>
+  {% set owner = "" %}{% include "backups/_section.html" %}
 </div>
 {% endblock body %}

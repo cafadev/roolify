@@ -73,7 +73,8 @@
   let downOutside = false;
   dlg.addEventListener('mousedown', (e) => { downOutside = outside(e); });
   dlg.addEventListener('click', (e) => {
-    if (e.target.closest('[data-close]') || (downOutside && outside(e))) close();
+    // A Cancel link closes the drawer; on its own page it goes back.
+    if (e.target.closest('[data-close]')) { e.preventDefault(); close(); } else if (downOutside && outside(e)) close();
     downOutside = false;
   });
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });

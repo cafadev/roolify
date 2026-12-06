@@ -493,7 +493,29 @@ async fn put_domain(
     Ok(send(set_domain(&ctx, &slug, &d.domain).await?))
 }
 
-async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
+/// The new-token form, opened in the drawer from the API page. Once made,
+/// it shows the token once, with no-store so no cache keeps it.
+fn token_form(v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
+    let mut res = super::settings::form_page(
+        v,
+        "settings/token_new.html",
+        "api",
+        json!({"fresh_name": fresh.map(|f| f.0), "fresh_token": fresh.map(|f| f.1)}),
+        None,
+        StatusCode::OK,
+    )?;
+    if fresh.is_some() {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    Ok(res)
+}
+
+async fn new_token(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    token_form(&v, None)
+}
+
+async fn tokens_page(ctx: &AppContext, v: &Views) -> Result<Response> {
     let tokens = api_tokens::list(&ctx.db).await?;
     // Whose each token is, so a member's can be revoked on their own.
     let owners: std::collections::HashMap<i64, String> = users::Entity::find()
@@ -513,23 +535,15 @@ async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -
             })
         })
         .collect();
-    let mut res = format::render().view(
+    format::render().view(
         v,
         "settings/api.html",
-        data!({
-            "section": "api", "tokens": rows,
-            "fresh_name": fresh.map(|f| f.0), "fresh_token": fresh.map(|f| f.1),
-        }),
-    )?;
-    if fresh.is_some() {
-        res.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    }
-    Ok(res)
+        data!({"section": "api", "tokens": rows}),
+    )
 }
 
 async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    tokens_page(&ctx, &v, None).await
+    tokens_page(&ctx, &v).await
 }
 
 #[derive(serde::Deserialize)]
@@ -566,7 +580,7 @@ async fn create(
         },
     };
     let (_, token) = api_tokens::issue(&ctx.db, name, role, me.id).await?;
-    tokens_page(&ctx, &v, Some((name, &token))).await
+    token_form(&v, Some((name, &token)))
 }
 
 async fn revoke(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
@@ -589,5 +603,6 @@ pub fn routes() -> Routes {
         .add("/api/mcp", post(super::mcp::rpc))
         .add("/settings/api", get(show))
         .add("/settings/api/tokens", post(create))
+        .add("/settings/api/tokens/new", get(new_token))
         .add("/settings/api/tokens/{id}/delete", post(revoke))
 }
