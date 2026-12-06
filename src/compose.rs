@@ -116,8 +116,12 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
 /// When the Compose file is not valid.
 pub fn override_file(text: &str, slug: &str, public: Option<&str>) -> Result<String> {
     let names = services(text).map_err(|e| Error::string(&e))?;
-    let parsed: serde_yaml_ng::Value =
+    let mut parsed: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(text).map_err(|e| Error::string(&e.to_string()))?;
+    // `<<: *anchor` can bring a service its `logging`; resolve it first.
+    parsed
+        .apply_merge()
+        .map_err(|e| Error::string(&e.to_string()))?;
     let services: serde_yaml_ng::Mapping = names
         .iter()
         .map(|s| {

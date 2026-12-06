@@ -206,3 +206,11 @@ fn the_override_caps_each_services_log_unless_it_sets_its_own() {
     assert_eq!(web["options"]["max-file"].as_str(), Some("3"));
     assert!(doc["services"]["db"].get("logging").is_none(), "{out}");
 }
+
+#[test]
+fn a_logging_set_through_a_merge_key_is_kept() {
+    let compose = "x-logging: &logging\n  logging:\n    driver: syslog\nservices:\n  web:\n    image: nginx\n    <<: *logging\n";
+    let out = roolify::compose::override_file(compose, "blog", Some("web")).unwrap();
+    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
+    assert!(doc["services"]["web"].get("logging").is_none(), "{out}");
+}
