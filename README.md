@@ -196,7 +196,8 @@ Set these variables to skip the questions or change the source:
   is not running, when Docker has restarted it (Cloudflare refusing the
   token makes it exit), and when a cleared domain leaves no route. A redeploy keeps the tunnel; deleting the component
   removes it first. Clones and previews never copy the token, and a preview
-  cannot have one. Developers can see the card but not change it. Other
+  cannot have one. Tunnels run on the panel host only: a component of an App
+  on a remote server cannot have one. Developers can see the card but not change it. Other
   containers on the `roolify` network can still reach port 8080 directly.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.

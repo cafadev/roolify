@@ -210,6 +210,12 @@ pub async fn place_app<C: ConnectionTrait>(
         )));
     }
     if server.is_some() {
+        // `cloudflared` and Caddy's tunnel port run on the panel host.
+        if members.iter().any(|c| c.tunnel_token.is_some()) {
+            return Ok(Err(
+                "Cloudflare tunnels run on the panel host only; turn the tunnel off first.".into(),
+            ));
+        }
         if members.iter().any(|c| c.kind == "compose") {
             return Ok(Err(crate::deploy::REMOTE_COMPOSE.into()));
         }
