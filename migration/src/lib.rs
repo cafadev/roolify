@@ -25,6 +25,7 @@ mod m20261210_000006_environments;
 mod m20261210_000007_routing_options;
 mod m20261210_000008_api_token_role;
 mod m20261210_000010_deploy_controls;
+mod m20261211_000005_log_drains;
 mod m20261211_000009_public_db_port;
 mod m20261211_000099_previews_admin;
 pub struct Migrator;
@@ -56,8 +57,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000007_routing_options::Migration),
             Box::new(m20261210_000008_api_token_role::Migration),
             Box::new(m20261210_000010_deploy_controls::Migration),
-            Box::new(m20261211_000099_previews_admin::Migration),
+            Box::new(m20261211_000005_log_drains::Migration),
             Box::new(m20261211_000009_public_db_port::Migration),
+            Box::new(m20261211_000099_previews_admin::Migration),
             // inject-above (do not remove this comment)
         ]
     }

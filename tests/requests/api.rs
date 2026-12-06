@@ -755,11 +755,9 @@ async fn mcp_errors_stay_in_the_envelope() {
             json!({"app": "blog", "domain": "blog.example.com"}),
         )
         .await;
+        // Caddy's own words are the panel's internals: logged, not sent.
         assert_eq!(refused["result"]["isError"], true, "{refused}");
-        assert!(refused["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("caddy said no"));
+        assert_eq!(refused["result"]["content"][0]["text"], "internal error");
 
         let bad_id = call("get_deployment", json!({"id": "42"})).await;
         assert_eq!(bad_id["error"]["code"], -32602, "{bad_id}");
@@ -860,6 +858,111 @@ async fn a_token_acts_with_at_most_its_owners_role() {
         assert_eq!(gone.status_code(), 401);
     })
     .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_internal_failure_never_reaches_the_caller() {
+    use sea_orm::ConnectionTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (app, _) = blog(&ctx).await;
+        let d = deployments::ActiveModel {
+            app_id: Set(app.id),
+            status: Set("succeeded".into()),
+            image: Set("img:1".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let tok = token(&server, &t, "ci").await;
+        // Reading a deploy now fails inside the database.
+        ctx.db
+            .execute_unprepared("DROP TABLE deployment_logs")
+            .await
+            .unwrap();
+
+        let rest = server
+            .get(&format!("/api/deployments/{}", d.id))
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(rest.status_code(), 500);
+        assert_eq!(rest.json::<Value>(), json!({"error": "internal error"}));
+
+        let mcp = rpc(
+            &server,
+            &tok,
+            "tools/call",
+            json!({"name": "get_deployment", "arguments": {"id": d.id}}),
+        )
+        .await;
+        assert_eq!(mcp["result"]["isError"], true, "{mcp}");
+        assert_eq!(mcp["result"]["content"][0]["text"], "internal error");
+        assert!(!mcp.to_string().contains("deployment_logs"), "{mcp}");
+
+        // Expected refusals keep their words and status.
+        let missing = server
+            .get("/api/deployments/999")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(missing.status_code(), 404);
+        assert_eq!(
+            missing.json::<Value>(),
+            json!({"error": "no such deployment"})
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failure_the_caller_can_fix_keeps_its_words() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (blog, _) = blog(&ctx).await;
+        let lib = apps::ActiveModel {
+            slug: Set("lib".into()),
+            image: Set("img:lib".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // A component of `blog` runs the image of a component outside it.
+        apps::ActiveModel {
+            slug: Set("blog-w".into()),
+            name: Set(Some("w".into())),
+            image: Set(String::new()),
+            port: Set(0),
+            role: Set("worker".into()),
+            group_id: Set(blog.group_id),
+            image_from: Set(Some(lib.id)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let tok = token(&server, &t, "ci").await;
+        let res = server
+            .post("/api/apps/blog/deploy?all=true")
+            .authorization_bearer(&tok)
+            .await;
+        assert_eq!(res.status_code(), 400);
+        assert_eq!(
+            res.json::<Value>(),
+            json!({"error": "blog-w runs the image of a missing component"})
+        );
+    })
+    .await;
+}
+
+#[test]
+fn a_vanished_record_answers_404() {
+    let (status, body) = roolify::controllers::api::answer(Err(loco_rs::Error::NotFound));
+    assert_eq!(status, 404);
+    assert_eq!(body, json!({"error": "not found"}));
 }
 
 #[tokio::test]

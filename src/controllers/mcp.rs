@@ -181,11 +181,7 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     }
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.
-    let (status, body) = match run(ctx, role, tool, &args).await {
-        Ok(reply) => reply,
-        Err(Error::BadRequest(msg)) => return Ok(text(msg, true)),
-        Err(e) => return Ok(text(e.to_string(), true)),
-    };
+    let (status, body) = api::answer(run(ctx, role, tool, &args).await);
     Ok(if status.is_success() {
         text(body.to_string(), false)
     } else {

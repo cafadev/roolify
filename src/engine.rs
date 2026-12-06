@@ -10,8 +10,8 @@ use bollard::{
     exec::{ResizeExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, EndpointSettings, ExecConfig, HealthConfig, HostConfig,
-        NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig, PortBinding,
-        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
+        HostConfigLogConfig, NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig,
+        PortBinding, ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -20,10 +20,28 @@ use bollard::{
     },
     Docker,
 };
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use loco_rs::{Error, Result};
 
 use crate::registry::Login;
+
+/// Docker's json-file options for every container the panel creates, and
+/// for every Compose service: at most 3 files of 10 MB, so a container that
+/// floods its output cannot fill the disk. `scripts/install.sh` writes the
+/// same values as the daemon default.
+pub const LOG_OPTS: [(&str, &str); 2] = [("max-size", "10m"), ("max-file", "3")];
+
+/// [`LOG_OPTS`] as `docker run` flags.
+#[must_use]
+pub fn log_flags() -> Vec<String> {
+    let mut flags = vec!["--log-driver".to_string(), "json-file".to_string()];
+    for (k, v) in LOG_OPTS {
+        flags.push("--log-opt".into());
+        flags.push(format!("{k}={v}"));
+    }
+    flags
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerSpec {
@@ -58,6 +76,16 @@ pub struct Tty {
     pub input: std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
 }
 
+/// Whether a container with this network mode lives in the host's or
+/// another container's network namespace, or in none: it cannot join
+/// another network.
+#[must_use]
+pub fn shares_namespace(mode: &str) -> bool {
+    matches!(mode, "host" | "none")
+        || mode.starts_with("container:")
+        || mode.starts_with("service:")
+}
+
 #[async_trait]
 pub trait Engine: Send + Sync {
     async fn ensure_network(&self, name: &str) -> Result<()>;
@@ -76,6 +104,11 @@ pub trait Engine: Send + Sync {
     /// Delete a network no container uses. A missing network is fine.
     async fn remove_network(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
+    /// Every container of Compose project `project` that can join another
+    /// network, with its service name, read from Compose's own labels.
+    /// Containers in the host's or another container's network namespace
+    /// are left out: Docker refuses to connect them.
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>>;
     /// Every name a container on `network` answers to (its name, aliases
     /// and DNS names), with the App slug its `roolify.app` label names.
     async fn network_names(&self, network: &str) -> Result<Vec<(String, Option<String>)>>;
@@ -119,6 +152,77 @@ pub trait Engine: Send + Sync {
     async fn exec_tty(&self, name: &str, cmd: &[&str], cols: u16, rows: u16) -> Result<Tty>;
     /// Resize the TTY of a process from `exec_tty`.
     async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()>;
+    /// Add what container `id` printed after `since` to `into`, oldest
+    /// first, through [`Logs::push`]. Lines land as they are read, so a
+    /// caller that gives up on a slow read keeps what came so far.
+    async fn logs_since(
+        &self,
+        id: &str,
+        since: DateTime<Utc>,
+        max_bytes: usize,
+        into: &mut Logs,
+    ) -> Result<()>;
+}
+
+/// What one kept line costs beyond its text (the line, its tags, the
+/// vectors holding it), so empty lines count too.
+pub const LINE_COST: usize = 128;
+/// At most this many lines are kept from one read, whatever their size.
+pub const MAX_READ_LINES: usize = 5000;
+
+/// One line a container printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLine {
+    pub at: DateTime<Utc>,
+    pub stderr: bool,
+    pub text: String,
+}
+
+/// Lines read from a container, bounded in size.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Logs {
+    pub lines: Vec<LogLine>,
+    /// What `lines` cost: their text plus [`LINE_COST`] each.
+    pub kept_bytes: usize,
+    /// Lines past the limits, not kept.
+    pub skipped: usize,
+    pub skipped_bytes: usize,
+    /// The newest time read, kept or not: where the next read starts.
+    pub last: Option<DateTime<Utc>>,
+}
+
+impl Logs {
+    /// Keep `line` if it is newer than `since` and fits in `max_bytes`
+    /// and [`MAX_READ_LINES`]; once one line does not fit, count the rest.
+    pub fn push(&mut self, line: LogLine, since: DateTime<Utc>, max_bytes: usize) {
+        if line.at <= since {
+            return;
+        }
+        self.last = Some(self.last.map_or(line.at, |l| l.max(line.at)));
+        let cost = line.text.len() + LINE_COST;
+        if self.skipped == 0
+            && self.lines.len() < MAX_READ_LINES
+            && self.kept_bytes + cost <= max_bytes
+        {
+            self.kept_bytes += cost;
+            self.lines.push(line);
+        } else {
+            self.skipped += 1;
+            self.skipped_bytes += line.text.len();
+        }
+    }
+}
+
+/// A line of `docker logs --timestamps`: an RFC 3339 time, a space, the text.
+#[must_use]
+pub fn parse_log_line(raw: &str, stderr: bool) -> Option<LogLine> {
+    let (at, text) = raw.split_once(' ').unwrap_or((raw, ""));
+    let at = DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc);
+    Some(LogLine {
+        at,
+        stderr,
+        text: text.trim_end_matches(['\r', '\n']).to_string(),
+    })
 }
 
 pub struct DockerEngine(Docker);
@@ -330,6 +434,35 @@ impl Engine for DockerEngine {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>> {
+        let filters = HashMap::from([(
+            "label",
+            vec![format!("com.docker.compose.project={project}")],
+        )]);
+        let opts = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        Ok(self
+            .0
+            .list_containers(Some(opts))
+            .await
+            .map_err(message)?
+            .into_iter()
+            .filter(|c| {
+                !c.host_config
+                    .as_ref()
+                    .and_then(|h| h.network_mode.as_deref())
+                    .is_some_and(shares_namespace)
+            })
+            .filter_map(|c| {
+                let name = c.names?.into_iter().next()?;
+                let service = c.labels?.remove("com.docker.compose.service")?;
+                Some((name.trim_start_matches('/').to_string(), service))
+            })
+            .collect())
     }
 
     async fn is_running(&self, name: &str) -> Result<bool> {
@@ -575,9 +708,42 @@ impl Engine for DockerEngine {
         };
         self.0.resize_exec(id, opts).await.map_err(message)
     }
+
+    async fn logs_since(
+        &self,
+        id: &str,
+        since: DateTime<Utc>,
+        max_bytes: usize,
+        into: &mut Logs,
+    ) -> Result<()> {
+        use bollard::container::LogOutput;
+        // Docker's `since` is whole seconds; `push` drops what came before.
+        let opts = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .since(i32::try_from(since.timestamp()).unwrap_or(i32::MAX))
+            .build();
+        let mut stream = self.0.logs(id, Some(opts));
+        while let Some(chunk) = stream.next().await {
+            let (stderr, bytes) = match chunk.map_err(message)? {
+                LogOutput::StdErr { message } => (true, message),
+                LogOutput::StdOut { message } | LogOutput::Console { message } => (false, message),
+                LogOutput::StdIn { .. } => continue,
+            };
+            for raw in String::from_utf8_lossy(&bytes).lines() {
+                if let Some(line) = parse_log_line(raw, stderr) {
+                    into.push(line, since, max_bytes);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
-fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
+/// What Docker is asked to create for `spec`.
+#[must_use]
+pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
     // `hostname` = container name, so an app (and a log line) can tell
     // which deployment answered.
     let a = &spec.advanced;
@@ -622,6 +788,15 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
         }),
         exposed_ports: (!exposed.is_empty()).then_some(exposed),
         host_config: Some(HostConfig {
+            log_config: Some(HostConfigLogConfig {
+                typ: Some("json-file".into()),
+                config: Some(
+                    LOG_OPTS
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                        .collect(),
+                ),
+            }),
             restart_policy: Some(RestartPolicy {
                 name: Some(if spec.one_shot {
                     RestartPolicyNameEnum::NO

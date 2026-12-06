@@ -155,6 +155,65 @@ impl Model {
     pub async fn find_by_slug(db: &DatabaseConnection, slug: &str) -> Result<Option<Self>, DbErr> {
         Entity::find().filter(Column::Slug.eq(slug)).one(db).await
     }
+
+    /// Whether `slug` already answers on Roolify's network, other than as
+    /// component `except`: a component's slug, or a Compose App's service,
+    /// which answers there as `<app>-<service>`.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn slug_taken(
+        db: &DatabaseConnection,
+        slug: &str,
+        except: Option<i64>,
+    ) -> Result<bool, DbErr> {
+        let other = |m: &Self| Some(m.id) != except;
+        if Self::find_by_slug(db, slug)
+            .await?
+            .is_some_and(|m| other(&m))
+        {
+            return Ok(true);
+        }
+        Ok(Entity::find()
+            .filter(Column::Kind.eq("compose"))
+            .all(db)
+            .await?
+            .iter()
+            .filter(|c| other(c))
+            .any(|c| {
+                compose_names(&c.slug, c.compose.as_deref().unwrap_or_default())
+                    .iter()
+                    .any(|n| n == slug)
+            }))
+    }
+}
+
+/// The names the services of Compose file `text` answer to on Roolify's
+/// network for App `slug`.
+fn compose_names(slug: &str, text: &str) -> Vec<String> {
+    crate::compose::services(text)
+        .unwrap_or_default()
+        .iter()
+        .map(|s| format!("{slug}-{s}"))
+        .collect()
+}
+
+/// Refuse a Compose file of component `slug` (`except` when editing) whose
+/// `<slug>-<service>` name something else already answers to.
+async fn check_compose_names(
+    db: &DatabaseConnection,
+    slug: &str,
+    text: &str,
+    except: Option<i64>,
+    errors: &mut FormErrors,
+) -> Result<(), DbErr> {
+    for name in compose_names(slug, text) {
+        if Model::slug_taken(db, &name, except).await? {
+            errors.insert("compose", format!("{name} is already taken."));
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// The app form as typed, for create and edit. Empty optional fields mean
@@ -548,7 +607,7 @@ impl AppForm {
         if group.is_none() {
             if let Err(e) = validate_slug(slug) {
                 errors.insert("slug", e.to_string());
-            } else if Model::find_by_slug(db, slug).await.map_err(Err)?.is_some()
+            } else if Model::slug_taken(db, slug, None).await.map_err(Err)?
                 || super::groups::find_by_slug(db, slug)
                     .await
                     .map_err(Err)?
@@ -563,6 +622,11 @@ impl AppForm {
             .map_err(Err)?;
         if screen {
             refuse_host_ports(&row, &mut errors);
+        }
+        if self.is_compose() && !slug.is_empty() {
+            check_compose_names(db, slug, &self.compose, None, &mut errors)
+                .await
+                .map_err(Err)?;
         }
         self.check_component(
             db,
@@ -628,7 +692,7 @@ impl AppForm {
         let slug = format!("{}-{}", g.slug, name.replace('_', "-"));
         if validate_slug(&slug).is_err() {
             errors.insert("name", format!("{slug} is too long for a component."));
-        } else if Model::find_by_slug(db, &slug).await?.is_some() {
+        } else if Model::slug_taken(db, &slug, None).await? {
             errors.insert("name", format!("{slug} is already taken."));
         }
         Ok(slug)
@@ -661,6 +725,11 @@ impl AppForm {
             )
             .await
             .map_err(Err)?;
+        if form.is_compose() && !unchanged {
+            check_compose_names(db, &app.slug, &form.compose, Some(app.id), &mut errors)
+                .await
+                .map_err(Err)?;
+        }
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
         // Ports an Admin set stay when a Developer saves the rest.
