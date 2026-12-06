@@ -324,7 +324,8 @@ async fn delete_app(
         );
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
     }
-    let deps = Deps::from_ctx(&ctx)?.for_app(&app).await?;
+    let panel = Deps::from_ctx(&ctx)?;
+    let deps = panel.for_app(&app).await?;
     if app.kind == "compose" {
         // Containers go; named volumes stay, like every app's volumes.
         let dir = deploy::compose_dir(&deps.settings, &app.slug);
@@ -337,9 +338,10 @@ async fn delete_app(
         }
     }
     // Before the row goes: a container left holding the token would have
-    // nothing pointing at it.
+    // nothing pointing at it. `cloudflared` always runs on the panel host.
     if app.tunnel_token.is_some() {
-        deps.engine
+        panel
+            .engine
             .remove(&crate::tunnel::container_name(&app.slug))
             .await?;
     }
