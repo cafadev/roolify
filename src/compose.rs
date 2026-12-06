@@ -116,8 +116,12 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
 /// When the Compose file is not valid.
 pub fn override_file(text: &str, slug: &str, public: Option<&str>) -> Result<String> {
     let names = services(text).map_err(|e| Error::string(&e))?;
-    let parsed: serde_yaml_ng::Value =
+    let mut parsed: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(text).map_err(|e| Error::string(&e.to_string()))?;
+    // `<<: *anchor` can bring a service its `logging`; resolve it first.
+    parsed
+        .apply_merge()
+        .map_err(|e| Error::string(&e.to_string()))?;
     let services: serde_yaml_ng::Mapping = names
         .iter()
         .map(|s| {
@@ -129,6 +133,18 @@ pub fn override_file(text: &str, slug: &str, public: Option<&str>) -> Result<Str
                 }))
                 .unwrap_or_default();
                 svc.insert("networks".into(), networks);
+            }
+            // Cap the log like every other container, unless the file
+            // chose its own logging.
+            if parsed["services"][s.as_str()].get("logging").is_none() {
+                let options: serde_yaml_ng::Mapping = crate::engine::LOG_OPTS
+                    .iter()
+                    .map(|(k, v)| ((*k).into(), (*v).into()))
+                    .collect();
+                let mut logging = serde_yaml_ng::Mapping::new();
+                logging.insert("driver".into(), "json-file".into());
+                logging.insert("options".into(), serde_yaml_ng::Value::Mapping(options));
+                svc.insert("logging".into(), serde_yaml_ng::Value::Mapping(logging));
             }
             // The metrics sampler finds an app's containers by this label.
             let mut labels = serde_yaml_ng::Mapping::new();

@@ -2463,3 +2463,47 @@ async fn a_closing_preview_whose_removal_failed_is_removed_by_hand() {
             .is_none()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn every_container_the_panel_creates_caps_its_log() {
+    use roolify::engine::create_body;
+    let capped = |spec: &ContainerSpec| {
+        let log = create_body(spec).host_config.unwrap().log_config.unwrap();
+        assert_eq!(log.typ.as_deref(), Some("json-file"), "{}", spec.name);
+        assert_eq!(
+            log.config.unwrap(),
+            std::collections::HashMap::from([
+                ("max-size".to_string(), "10m".to_string()),
+                ("max-file".to_string(), "3".to_string()),
+            ]),
+            "{}",
+            spec.name
+        );
+    };
+    let w = world(healthy_port().await).await;
+    // An App component and its job run.
+    sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    assert!(!w.engine.jobs().is_empty());
+    w.engine.jobs().iter().for_each(capped);
+    let running = |w: &World| {
+        let names = w.engine.names();
+        assert!(!names.is_empty());
+        names
+            .iter()
+            .map(|n| w.engine.container(n).unwrap())
+            .collect::<Vec<_>>()
+    };
+    running(&w).iter().for_each(capped);
+    // A database.
+    let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+    a.kind = Set("redis".into());
+    a.update(&w.ctx.db).await.unwrap();
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    running(&w).iter().for_each(capped);
+    // Caddy.
+    capped(&roolify::boot::caddy_spec(std::path::Path::new(
+        "/etc/caddy",
+    )));
+}
