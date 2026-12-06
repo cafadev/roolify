@@ -15,7 +15,7 @@
   <div class="mtile mtile--wide mtile--run"><span class="k">Updating</span><span class="v">{{ updating }}</span>
     <p class="live" role="status" data-reconnect="/settings/update">Restarting the panel… this page reconnects by itself.</p></div>
   {% elif available %}
-  <form class="mtile mtile--wide mtile--ok form" method="post" action="/settings/update">
+  <form class="mtile mtile--wide mtile--ok form" data-hold method="post" action="/settings/update">
     <span class="k">New release</span>
     <span class="v">{{ available }} is available</span>
     {{ csrf_field() | safe }}

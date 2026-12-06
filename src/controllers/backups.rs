@@ -314,11 +314,13 @@ async fn restore(
     }
     let notice = if form.confirm.trim() != app.slug {
         Some(format!("Type {} to restore this backup.", app.slug))
-    } else {
+    } else if let Some(_held) = backup::Restoring::begin(app.id) {
         match backup::restore(&ctx, id).await {
             Ok(()) => None,
             Err(e) => Some(format!("The restore failed: {e}")),
         }
+    } else {
+        Some(format!("A restore is already running for {}.", app.slug))
     };
     match notice {
         None => super::navigate(&headers, &format!("/apps/{}/settings#backups", app.slug)),

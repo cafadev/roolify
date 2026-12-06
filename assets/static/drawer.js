@@ -17,7 +17,10 @@
       const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       const main = doc.querySelector('main#page') || doc.querySelector('main') || doc.body;
       // The drawer submits its forms itself; htmx must not take them over.
+      // A form's confirm question stays, and the drawer asks it.
       main.querySelectorAll('*').forEach((el) => {
+        const question = el.getAttribute('hx-confirm');
+        if (question) el.dataset.confirm = question;
         [...el.attributes].filter((a) => a.name.startsWith('hx-')).forEach((a) => el.removeAttribute(a.name));
       });
       body.replaceChildren(...main.childNodes);
@@ -56,6 +59,16 @@
     if (busy) return;
     busy = true;
     try {
+      const question = f.dataset.confirm;
+      if (question) {
+        // Set before the first await: busy.js waits for the answer.
+        f.dataset.asking = '1';
+        const label = e.submitter?.textContent.trim();
+        const yes = window.roolifyConfirm ? await window.roolifyConfirm(question, label) : window.confirm(question);
+        delete f.dataset.asking;
+        if (!yes) return;
+        window.roolifyBusy?.(f, e.submitter);
+      }
       await load(f.action, { method: 'POST', body: new URLSearchParams(new FormData(f, e.submitter)) });
       body.querySelector('[aria-invalid="true"]')?.focus();
     } catch {

@@ -56,10 +56,12 @@
   window.addEventListener('pagehide', () => { leaving = true; });
   document.addEventListener('submit', (e) => {
     const f = e.target;
-    if (f.method === 'dialog' || f.matches('[hx-post], [hx-get], [hx-delete]')) return;
+    if (f.method === 'dialog' || f.dataset.asking || f.matches('[hx-post], [hx-get], [hx-delete]')) return;
     if (f.dataset.busy) { e.preventDefault(); return; }
     busy(f, e.submitter);
-    setTimeout(() => { if (!leaving && f.isConnected) idle(f); }, 15000);
+    // A long action (data-hold: restore, update, clone) stays locked until
+    // the page changes, so it can never run twice at once.
+    if (!f.hasAttribute('data-hold')) setTimeout(() => { if (!leaving && f.isConnected) idle(f); }, 15000);
   });
   document.addEventListener('htmx:before:request', (e) => {
     const el = e.target;
@@ -71,6 +73,7 @@
     if (el instanceof Element) idle(el.form || el);
   });
   window.addEventListener('pageshow', () => { leaving = false; idle(document); });
+  window.roolifyBusy = busy;
 
   // While a long job runs, swap in a fresh copy of the page every few
   // seconds. Not while a drawer is open, a field has focus or holds a

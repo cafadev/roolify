@@ -1019,6 +1019,28 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
             .await;
         assert_eq!(wrong.status_code(), 422);
         assert!(wrong.text().contains("Type db to restore this backup."));
+        // While a restore of db runs, a second one is refused and nothing
+        // is touched.
+        let calls = dumper.calls().len();
+        let db_id = b.job_id;
+        let app_id = roolify::models::_entities::backup_jobs::Entity::find_by_id(db_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .app_id
+            .unwrap();
+        let running = roolify::backup::Restoring::begin(app_id).unwrap();
+        let second = server
+            .post(&format!("/backups/{}/restore", b.id))
+            .form(&with_token(&t, &[("confirm", "db")]))
+            .await;
+        assert_eq!(second.status_code(), 422);
+        assert!(second
+            .text()
+            .contains("A restore is already running for db."));
+        assert_eq!(dumper.calls().len(), calls);
+        drop(running);
         server
             .post(&format!("/backups/{}/restore", b.id))
             .form(&with_token(&t, &[("confirm", "db")]))

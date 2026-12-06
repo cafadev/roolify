@@ -27,7 +27,7 @@
         <td>{% if b.size %}{{ b.size }}{% else %}—{% endif %}</td>
         <td>{{ b.at }}</td>
         <td class="row-acts">{% if b.status == "done" and owner %}
-          <form class="restore" method="post" action="/backups/{{ b.id }}/restore">{{ csrf_field() | safe }}
+          <form class="restore" data-hold method="post" action="/backups/{{ b.id }}/restore">{{ csrf_field() | safe }}
             <input class="input" name="confirm" placeholder="type {{ owner }}" aria-label="Type {{ owner }} to restore" autocomplete="off">
             {% if can(role="developer") %}<button class="btn btn-danger btn-sm" type="submit">Restore</button>{% endif %}</form>{% endif %}</td>
       </tr>
