@@ -1252,3 +1252,271 @@ async fn a_clone_without_a_domain_drops_its_redirect_and_certificate() {
     })
     .await;
 }
+
+/// An admin's Compose App "stack" whose file reads `${DATA_DIR}` into a host
+/// bind: only an admin may set what reaches it.
+async fn admin_compose(ctx: &AppContext) -> apps::Model {
+    apps::ActiveModel {
+        slug: Set("stack".into()),
+        kind: Set("compose".into()),
+        image: Set(String::new()),
+        port: Set(0),
+        compose: Set(Some(
+            "services:\n  x:\n    image: alpine\n    volumes: [\"${DATA_DIR:-./data}:/data\"]\n"
+                .into(),
+        )),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+}
+
+/// Sign in as a fresh member with `role`; returns an authenticity token.
+async fn as_role(
+    server: &mut axum_test::TestServer,
+    ctx: &AppContext,
+    role: roolify::models::users::Role,
+) -> String {
+    let m = roolify::models::users::Model::create_member(
+        &ctx.db,
+        &roolify::models::users::RegisterParams {
+            email: format!("{}-{}@example.com", role.as_str(), uuid::Uuid::new_v4()),
+            password: "correct-horse-battery".into(),
+            name: role.as_str().into(),
+        },
+        role,
+    )
+    .await
+    .unwrap();
+    sign_in(server, ctx, m.pid.to_string()).await.unwrap();
+    let html = server.get("/projects").await.text();
+    let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
+    html[start..].split('"').next().unwrap().to_string()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_cannot_set_environment_variables_an_admins_compose_file_reads() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        admin_compose(&ctx).await;
+        let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
+        let res = server
+            .post("/projects/default/environments/production/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "DATA_DIR"),
+                ("value", "/"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 403);
+        let del = server
+            .delete("/projects/default/environments/production/env/DATA_DIR")
+            .add_header("X-CSRF-Token", &t)
+            .await;
+        assert_eq!(del.status_code(), 403);
+        assert!(environment_env_vars::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
+        // Another environment of the project holds no such App: allowed.
+        let t2 = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t2, "staging")
+            .await
+            .assert_status_see_other();
+        let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
+        server
+            .post("/projects/default/environments/staging/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "DATA_DIR"),
+                ("value", "/"),
+            ])
+            .await
+            .assert_status_ok();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_cannot_move_an_admins_compose_app() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let stack = admin_compose(&ctx).await;
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/projects")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "Sandbox"),
+                ("slug", "sandbox"),
+            ])
+            .await
+            .assert_status_see_other();
+        let sandbox = roolify::models::projects::Model::find_by_slug(&ctx.db, "sandbox")
+            .await
+            .unwrap()
+            .unwrap();
+        let id = sandbox.id.to_string();
+        let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
+        let res = server
+            .post("/apps/stack/project")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("project_id", id.as_str()),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 403);
+        assert_ne!(group_of(&ctx, &stack).await.project_id, sandbox.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn moving_an_app_takes_its_previews() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/projects")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("name", "Other"),
+                ("slug", "other"),
+            ])
+            .await
+            .assert_status_see_other();
+        let other = roolify::models::projects::Model::find_by_slug(&ctx.db, "other")
+            .await
+            .unwrap()
+            .unwrap();
+        let shop = component(&ctx, "shop").await;
+        let preview = component(&ctx, "shop-pr-5").await;
+        let mut p: app_groups::ActiveModel = group_of(&ctx, &preview).await.into();
+        p.preview_of = Set(shop.group_id);
+        p.preview_number = Set(Some(5));
+        p.update(&ctx.db).await.unwrap();
+        let id = other.id.to_string();
+        server
+            .post("/apps/shop/project")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("project_id", id.as_str()),
+            ])
+            .await
+            .assert_status_see_other();
+        let env = environments::default_for(&ctx.db, other.id).await.unwrap();
+        let p = group_of(&ctx, &preview).await;
+        assert_eq!((p.project_id, p.environment_id), (other.id, Some(env.id)));
+        let c = apps::Entity::find_by_id(preview.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.project_id, other.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn only_a_deploy_of_the_apps_services_clears_the_redeploy_mark() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = component(&ctx, "shop").await;
+        let job = apps::ActiveModel {
+            slug: Set("shop-nightly".into()),
+            name: Set(Some("nightly".into())),
+            image: Set("img".into()),
+            port: Set(0),
+            role: Set("job".into()),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let row = |app_id: i64, status: &str, source: &str, ago: i64| deployments::ActiveModel {
+            app_id: Set(app_id),
+            status: Set(status.into()),
+            source: Set(source.into()),
+            image: Set("img:1".into()),
+            created_at: Set((chrono::Utc::now() - chrono::Duration::seconds(ago)).into()),
+            ..Default::default()
+        };
+        row(shop.id, "succeeded", "image", 600)
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        server
+            .post("/projects/default/environments/production/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("key", "K"),
+                ("value", "v"),
+            ])
+            .await
+            .assert_status_ok();
+        // A skipped push, a scheduled job run and a failed deploy apply nothing.
+        for (app_id, status, source) in [
+            (shop.id, "skipped", "git"),
+            (job.id, "succeeded", "schedule"),
+            (job.id, "failed", "manual"),
+            (shop.id, "failed", "image"),
+        ] {
+            row(app_id, status, source, -5)
+                .insert(&ctx.db)
+                .await
+                .unwrap();
+        }
+        let page = server.get("/projects/default").await.text();
+        assert!(page.contains("Redeploy to apply"), "{page}");
+        row(shop.id, "succeeded", "image", -10)
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        let page = server.get("/projects/default").await.text();
+        assert!(!page.contains("Redeploy to apply"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_clone_drops_a_jobs_schedule() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        engine(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        add_env(&server, &t, "staging")
+            .await
+            .assert_status_see_other();
+        let shop = component(&ctx, "shop").await;
+        apps::ActiveModel {
+            slug: Set("shop-nightly".into()),
+            name: Set(Some("nightly".into())),
+            image: Set("img".into()),
+            port: Set(0),
+            role: Set("job".into()),
+            schedule: Set(Some("0 3 * * *".into())),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        clone_shop(&server, &t).await;
+        let copy = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("shop-staging-nightly"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("the job's copy");
+        assert_eq!(copy.schedule, None);
+    })
+    .await;
+}

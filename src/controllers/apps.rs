@@ -373,8 +373,13 @@ async fn show(
 async fn reveal(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
+    member: Member,
     Path(slug): Path<String>,
 ) -> Result<Response> {
+    // An open port makes the password reachable from the internet.
+    if let Some(r) = super::session::locked(member.0.role(), &app_or_404(&ctx, &slug).await?) {
+        return Ok(r);
+    }
     let mut res = overview(&ctx, &v, &slug, true, None).await?;
     res.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
@@ -416,13 +421,34 @@ pub async fn overview(
     reveal: bool,
     notice: Option<&str>,
 ) -> Result<Response> {
+    overview_typed(ctx, v, slug, reveal, notice, None).await
+}
+
+/// The Overview with the public port the Admin typed kept in its field.
+///
+/// # Errors
+/// Not found, database or template failure.
+pub async fn overview_typed(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    reveal: bool,
+    notice: Option<&str>,
+    typed_port: Option<&str>,
+) -> Result<Response> {
     let ctx = ctx.clone();
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
     data["revealed"] = serde_json::json!(reveal);
-    let address = settings(&ctx)?
-        .public_ip
-        .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
+    let public_ip = settings(&ctx)?.public_ip;
+    let address = public_ip.map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
+    if let Some(kind) = crate::models::databases::find(&app.kind) {
+        data["public_port"] = serde_json::json!({
+            "open": app.public_port,
+            "suggested": typed_port.map_or_else(|| kind.port.to_string(), str::to_string),
+            "address": app.public_port.zip(public_ip).map(|(p, ip)| format!("{ip}:{p}")),
+        });
+    }
     let engine = ctx
         .shared_store
         .get::<std::sync::Arc<dyn crate::engine::Engine>>()
@@ -663,6 +689,9 @@ async fn update(
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(me.role(), &app) {
+        return Ok(r);
+    }
     let settings = settings(&ctx)?;
     let screen = me.role() < users::Role::Admin;
     // The source never changes on edit, and the form does not post it: an
@@ -765,12 +794,16 @@ fn routing_data(
 /// Save the Routing card and give Caddy the new routes now.
 async fn routing(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
     Form(form): Form<RoutingForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if app.role() != Role::Public {
         return Err(Error::NotFound);
     }
@@ -839,10 +872,14 @@ pub(crate) async fn follow_address(
 /// Replace the webhook secret and show the new one, this once.
 async fn rotate_secret(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if !app.is_git() {
         return Err(Error::NotFound);
     }
@@ -884,12 +921,16 @@ struct FileForm {
 /// Replace a config file's content; it is written on the next deploy.
 async fn save_file(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     Path((slug, id)): Path<(String, i64)>,
     headers: axum::http::HeaderMap,
     Form(form): Form<FileForm>,
 ) -> Result<Response> {
     use crate::models::component_files;
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let file = component_files::Entity::find_by_id(id)
         .one(&ctx.db)
         .await?
@@ -904,6 +945,7 @@ async fn save_file(
 
 async fn add_volume(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
@@ -911,6 +953,9 @@ async fn add_volume(
 ) -> Result<Response> {
     use crate::models::app_volumes;
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let (name, path) = (form.name.trim(), form.mount_path.trim());
     let error = if let Err(e) = app_volumes::validate_name(name) {
         Some(e.to_string())
@@ -955,12 +1000,16 @@ async fn add_volume(
 /// Stop mounting a volume. Its data stays in Docker.
 async fn remove_volume(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     Path((slug, name)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response> {
     use crate::models::app_volumes::{Column, Entity};
     use sea_orm::{ColumnTrait, QueryFilter};
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     Entity::delete_many()
         .filter(Column::AppId.eq(app.id))
         .filter(Column::Name.eq(name))
@@ -1015,6 +1064,9 @@ async fn env_upsert(
     Form(form): Form<EnvForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if app.admin_only() {
         if let Err(r) = member.require(users::Role::Admin) {
             return Ok(r);
@@ -1049,6 +1101,9 @@ async fn env_delete(
     member: Member,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     if app.admin_only() {
         if let Err(r) = member.require(users::Role::Admin) {
             return Ok(r);
@@ -1205,10 +1260,24 @@ pub struct MoveForm {
 async fn move_app(
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
+    member: Member,
     headers: axum::http::HeaderMap,
     Form(form): Form<MoveForm>,
 ) -> Result<Response> {
     let app = app_or_404(&ctx, &slug).await?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
+    // The target environment's variables reach an admin's Compose file.
+    let admin_only = match app.group_id {
+        Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
+        None => app.admin_only(),
+    };
+    if admin_only {
+        if let Err(r) = member.require(users::Role::Admin) {
+            return Ok(r);
+        }
+    }
     let target = project_rows::Entity::find_by_id(form.project_id)
         .one(&ctx.db)
         .await?
@@ -1216,25 +1285,39 @@ async fn move_app(
     // The whole App moves, into the target's first environment, so it
     // shows there and takes that environment's variables.
     let env = crate::models::environments::default_for(&ctx.db, target.id).await?;
-    let txn = ctx.db.begin().await?;
+    // Its previews move with it: they run with the App's environment.
+    let mut groups = Vec::new();
     if let Some(group_id) = app.group_id {
-        crate::models::groups::ActiveModel {
-            id: sea_orm::ActiveValue::Unchanged(group_id),
-            project_id: sea_orm::ActiveValue::Set(target.id),
-            environment_id: sea_orm::ActiveValue::Set(Some(env.id)),
-            ..Default::default()
-        }
-        .update(&txn)
-        .await?;
+        groups.push(group_id);
+        groups.extend(
+            crate::preview::of(&ctx.db, group_id)
+                .await?
+                .into_iter()
+                .map(|p| p.id),
+        );
     }
+    let txn = ctx.db.begin().await?;
+    crate::models::groups::Entity::update_many()
+        .col_expr(
+            crate::models::groups::Column::ProjectId,
+            sea_orm::sea_query::Expr::value(target.id),
+        )
+        .col_expr(
+            crate::models::groups::Column::EnvironmentId,
+            sea_orm::sea_query::Expr::value(env.id),
+        )
+        .filter(crate::models::groups::Column::Id.is_in(groups.clone()))
+        .exec(&txn)
+        .await?;
     apps::Entity::update_many()
         .col_expr(
             apps::Column::ProjectId,
             sea_orm::sea_query::Expr::value(target.id),
         )
-        .filter(match app.group_id {
-            Some(g) => apps::Column::GroupId.eq(g),
-            None => apps::Column::Id.eq(app.id),
+        .filter(if groups.is_empty() {
+            apps::Column::Id.eq(app.id)
+        } else {
+            apps::Column::GroupId.is_in(groups)
         })
         .exec(&txn)
         .await?;

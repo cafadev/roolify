@@ -9,6 +9,7 @@ use crate::views::Views;
 use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
 
+use super::session::Member;
 use crate::{
     engine::Engine,
     models::{
@@ -581,14 +582,38 @@ async fn environment_env_list(
     Ok((status, html).into_response())
 }
 
+/// The 403 page when an App in `e` runs an admin's Compose file as written
+/// and `member` is not an admin: environment variables reach it too.
+async fn guard_vars(
+    ctx: &AppContext,
+    e: &Environment,
+    member: &Member,
+) -> Result<Option<Response>> {
+    if member.require(crate::models::users::Role::Admin).is_ok() {
+        return Ok(None);
+    }
+    if environments::public_port_open(&ctx.db, e.id).await? {
+        return Ok(Some(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        )));
+    }
+    Ok(environments::admin_only(&ctx.db, e.id)
+        .await?
+        .then(super::session::forbidden))
+}
+
 async fn environment_env_upsert(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path((slug, name)): Path<(String, String)>,
+    member: Member,
     Form(form): Form<super::apps::EnvForm>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, Some(&name)).await?;
+    if let Some(r) = guard_vars(&ctx, &e, &member).await? {
+        return Ok(r);
+    }
     let key = form.key.trim();
     if let Err(err) = crate::models::env_vars::validate_key(key) {
         let why = Some(err.to_string());
@@ -615,9 +640,13 @@ async fn environment_env_delete(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path((slug, name, key)): Path<(String, String, String)>,
+    member: Member,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, Some(&name)).await?;
+    if let Some(r) = guard_vars(&ctx, &e, &member).await? {
+        return Ok(r);
+    }
     environments::env_remove(&ctx.db, e.id, &key).await?;
     environment_env_list(&ctx, &v, (&p, &e), StatusCode::OK, None, "").await
 }

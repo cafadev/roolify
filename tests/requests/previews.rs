@@ -569,6 +569,8 @@ async fn a_preview_copies_its_apps_environment_compose_file_and_routing_guards()
             .unwrap()
             .into_active_model();
         g.environment_id = Set(Some(staging.id));
+        // An Admin turned previews on: the App holds an admin's Compose file.
+        g.previews_admin = Set(true);
         g.update(&ctx.db).await.unwrap();
         let mut web_row = app.clone().into_active_model();
         web_row.basic_auth_user = Set(Some("team".into()));
@@ -612,6 +614,80 @@ async fn a_preview_copies_its_apps_environment_compose_file_and_routing_guards()
             (web.cpu_limit.as_deref(), web.mem_limit.as_deref()),
             (Some("0.5"), Some("256m"))
         );
+    })
+    .await;
+}
+
+/// web gets an admin's Compose component bound to a host path.
+async fn admin_compose_in(ctx: &AppContext, app: &apps::Model) {
+    apps::ActiveModel {
+        slug: Set("web-cache".into()),
+        kind: Set("compose".into()),
+        image: Set(String::new()),
+        port: Set(0),
+        compose: Set(Some(
+            "services:\n  cache:\n    image: redis\n    volumes: [\"/srv/cache:/data\"]\n".into(),
+        )),
+        compose_service: Set(Some("cache".into())),
+        group_id: Set(app.group_id),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn previews_of_an_admins_compose_file_need_an_admin() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let app = web(&ctx, false).await;
+        admin_compose_in(&ctx, &app).await;
+        let dev = roolify::models::users::Model::create_member(
+            &ctx.db,
+            &roolify::models::users::RegisterParams {
+                email: "dev@example.com".into(),
+                password: "correct-horse-battery".into(),
+                name: "dev".into(),
+            },
+            roolify::models::users::Role::Developer,
+        )
+        .await
+        .unwrap();
+        sign_in(&mut server, &ctx, dev.pid.to_string())
+            .await
+            .unwrap();
+        let html = server.get("/groups/web").await.text();
+        let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
+        let t = html[start..].split('"').next().unwrap().to_string();
+        let res = server
+            .post("/groups/web/previews")
+            .form(&[("authenticity_token", t.as_str()), ("previews", "on")])
+            .await;
+        assert_eq!(res.status_code(), 403);
+        assert!(!group(&ctx, "web").await.unwrap().previews);
+
+        // Turned on before the file arrived, or by a non-admin: a pull
+        // request opens nothing.
+        let mut g = group(&ctx, "web").await.unwrap().into_active_model();
+        g.previews = Set(true);
+        g.update(&ctx.db).await.unwrap();
+        let (status, body) = hook(&server, pr("opened", 7), "s3cret").await;
+        assert_eq!(status, 202, "{body}");
+        assert!(body.contains("ignored"), "{body}");
+        assert!(group(&ctx, "web-pr-7").await.is_none());
+
+        // An Admin turns them on: previews open.
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/groups/web/previews")
+            .form(&[("authenticity_token", t.as_str()), ("previews", "on")])
+            .await
+            .assert_status_see_other();
+        assert!(group(&ctx, "web").await.unwrap().previews_admin);
+        assert_eq!(hook(&server, pr("opened", 7), "s3cret").await.0, 202);
+        assert!(group(&ctx, "web-pr-7").await.is_some());
     })
     .await;
 }

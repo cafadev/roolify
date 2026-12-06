@@ -79,6 +79,8 @@ pub struct Model {
     /// through `cloudflared` over plain HTTP.
     #[serde(skip)]
     pub tunnel_token: Option<Vec<u8>>,
+    /// The host port a database is published on; `None` keeps it private.
+    pub public_port: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

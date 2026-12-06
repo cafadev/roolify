@@ -4,7 +4,7 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label">Overview</p><h1 class="page-title">Projects</h1></div>
-  <div class="page-actions"><a class="btn btn-primary" href="/projects/new" data-drawer>New project</a></div>
+  <div class="page-actions">{% if can(role="developer") %}<a class="btn btn-primary" href="/projects/new" data-drawer>New project</a>{% endif %}</div>
 </header>
 {% include "projects/_overview_tiles.html" %}
 {% endblock body %}

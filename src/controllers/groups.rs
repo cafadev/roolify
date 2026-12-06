@@ -14,7 +14,7 @@ use crate::{
             app_volumes, apps as app_rows, component_files, deployments, group_deployments,
             group_env_vars, projects,
         },
-        apps::{validate_slug, AppForm, DATABASE_KINDS},
+        apps::{validate_slug, AppForm},
         databases, env_vars, environments, groups,
     },
     preview,
@@ -33,13 +33,17 @@ async fn guard_vars(
     g: &groups::Model,
     member: &Member,
 ) -> Result<Option<Response>> {
-    let admin_only = groups::components(&ctx.db, g.id)
+    if member.require(crate::models::users::Role::Admin).is_ok() {
+        return Ok(None);
+    }
+    if groups::public_port_open(&ctx.db, g.id).await? {
+        return Ok(Some(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        )));
+    }
+    Ok(groups::admin_only(&ctx.db, g.id)
         .await?
-        .iter()
-        .any(crate::models::apps::Model::admin_only);
-    Ok(admin_only
-        .then(|| member.require(crate::models::users::Role::Admin).err())
-        .flatten())
+        .then(super::session::forbidden))
 }
 
 async fn group_or_404(ctx: &AppContext, slug: &str) -> Result<groups::Model> {
@@ -228,6 +232,12 @@ async fn clone_app(
     let new_slug = form.slug.trim();
     let env = environments::find(&ctx.db, g.project_id, form.environment.trim()).await?;
     let members = groups::components(&ctx.db, g.id).await?;
+    if let Some(r) = members
+        .iter()
+        .find_map(|c| super::session::locked(me.role(), c))
+    {
+        return Ok(r);
+    }
     let slugs: Vec<String> = members
         .iter()
         .map(|c| match c.slug.strip_prefix(&g.slug) {
@@ -350,9 +360,8 @@ async fn clone_app(
     }
     let mut own_vars = Vec::new();
     for c in &members {
-        let kind = DATABASE_KINDS
-            .contains(&c.kind.as_str())
-            .then_some(c.kind.as_str());
+        // `fresh` only treats a database kind's password var as one.
+        let kind = Some(c.kind.as_str());
         let name = c.name.as_deref().unwrap_or(&c.slug);
         let mut vars = Vec::new();
         for r in env_vars::for_app(&ctx.db, c.id).await? {
@@ -362,9 +371,9 @@ async fn clone_app(
         }
         own_vars.push(vars);
     }
-    // A Compose App's public service also answers by its bare name on the
-    // shared network, for the original and the copy alike: outside its own
-    // Compose file, that name could reach either.
+    // A Compose App deployed before its services left the shared
+    // network under their bare names still answers by them until its next
+    // deploy: outside its own Compose file, that name could reach either.
     let mut plain = rw.clone();
     for c in members.iter().filter(|c| c.kind == "compose") {
         if let Some(svc) = &c.compose_service {
@@ -501,6 +510,11 @@ async fn clone_app(
         row.slug = Set(s.clone());
         row.group_id = Set(Some(copy.id));
         row.domain = Set(None);
+        // A copied job runs with its deploys only, like a preview's: a
+        // nightly run in staging is the person's choice to make again.
+        row.schedule = Set(None);
+        // A copy never faces the internet until an Admin opens it.
+        row.public_port = Set(None);
         // No domain: no redirect, and no certificate for one.
         row.domain_redirect = Set(None);
         row.tls_cert = Set(None);
@@ -816,8 +830,19 @@ async fn new_component(
     super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK, None).await
 }
 
-async fn deploy_all(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+async fn deploy_all(
+    State(ctx): State<AppContext>,
+    member: Member,
+    Path(slug): Path<String>,
+) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    if let Some(r) = groups::components(&ctx.db, g.id)
+        .await?
+        .iter()
+        .find_map(|c| super::session::locked(member.0.role(), c))
+    {
+        return Ok(r);
+    }
     deploy::enqueue_group(&ctx, g.id).await?;
     format::redirect(&format!("/groups/{}", g.slug))
 }
@@ -833,6 +858,7 @@ struct PreviewsForm {
 async fn set_previews(
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
+    member: Member,
     headers: HeaderMap,
     Form(form): Form<PreviewsForm>,
 ) -> Result<Response> {
@@ -845,9 +871,17 @@ async fn set_previews(
             .into_response());
     }
     let on = matches!(form.previews.as_deref(), Some("on" | "true" | "1"));
+    // A preview runs an admin's Compose file a second time, host binds and
+    // all: only an admin turns that on.
+    if on && groups::admin_only(&ctx.db, g.id).await? {
+        if let Err(r) = member.require(crate::models::users::Role::Admin) {
+            return Ok(r);
+        }
+    }
     // Saved first: a pull request event meanwhile finds previews off.
     let mut row: groups::ActiveModel = g.clone().into();
     row.previews = Set(on);
+    row.previews_admin = Set(on && member.0.role() >= crate::models::users::Role::Admin);
     row.update(&ctx.db).await?;
     if !on {
         for p in preview::of(&ctx.db, g.id).await? {

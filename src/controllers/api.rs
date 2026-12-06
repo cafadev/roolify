@@ -26,7 +26,7 @@ use crate::{
 
 /// A JSON answer: its status and body. REST sends it as is; MCP turns it
 /// into tool text.
-pub(crate) type Reply = (StatusCode, Value);
+pub type Reply = (StatusCode, Value);
 
 /// What a viewer token hears when it tries to change something.
 pub(crate) const READ_ONLY: &str = "this token can only read";
@@ -37,6 +37,27 @@ fn fail(status: StatusCode, msg: impl Into<String>) -> Reply {
 
 fn send((status, body): Reply) -> Response {
     (status, Json(body)).into_response()
+}
+
+/// What the caller hears when a call breaks inside the panel.
+pub(crate) const INTERNAL: &str = "internal error";
+
+/// The answer to a call that returned an error rather than a status, for
+/// REST and MCP alike. A refusal (`BadRequest`) keeps its words as a 400,
+/// a record gone mid-call (`NotFound`) is a 404.
+/// Anything else is the panel's own failure: its text can name tables,
+/// paths or Docker and Caddy internals, so it goes to the log and the
+/// caller gets [`INTERNAL`]. The log line carries the error only, never
+/// the request, whose body can hold a variable's value.
+pub fn answer(result: Result<Reply>) -> Reply {
+    result.unwrap_or_else(|e| match e {
+        Error::BadRequest(msg) => fail(StatusCode::BAD_REQUEST, msg),
+        Error::NotFound => fail(StatusCode::NOT_FOUND, "not found"),
+        e => {
+            tracing::error!(error = %e, "api call failed");
+            fail(StatusCode::INTERNAL_SERVER_ERROR, INTERNAL)
+        }
+    })
 }
 
 /// The role the caller's token acts with, or the 401 (no token, or its
@@ -120,7 +141,14 @@ pub(crate) async fn components(ctx: &AppContext, app: Option<&str>) -> Result<Re
     Ok((StatusCode::OK, json!({"components": rows})))
 }
 
-pub(crate) async fn deploy(ctx: &AppContext, slug: &str, all: bool) -> Result<Reply> {
+/// A 403 reply when `role` may not act on `c`: a database with an open
+/// public port.
+fn locked(role: Role, c: &crate::models::apps::Model) -> Option<Reply> {
+    c.locked_for(role)
+        .then(|| fail(StatusCode::FORBIDDEN, super::session::PUBLIC_PORT_OPEN))
+}
+
+pub(crate) async fn deploy(ctx: &AppContext, role: Role, slug: &str, all: bool) -> Result<Reply> {
     // A component slug wins, so CI calls made before Apps behave as
     // before; `?all=true` deploys the whole App that component is in.
     let component = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await?;
@@ -131,6 +159,13 @@ pub(crate) async fn deploy(ctx: &AppContext, slug: &str, all: bool) -> Result<Re
             .map(|g| g.id),
         (Some(_), false) => None,
     };
+    let reached = match group {
+        Some(g) => crate::models::groups::components(&ctx.db, g).await?,
+        None => component.iter().cloned().collect(),
+    };
+    if let Some(r) = reached.iter().find_map(|c| locked(role, c)) {
+        return Ok(r);
+    }
     if let Some(g) = group {
         let (id, rows) = deploy::enqueue_group(ctx, g).await?;
         return Ok((
@@ -194,16 +229,22 @@ async fn owner(ctx: &AppContext, slug: &str, app: bool) -> Result<Option<Owner>>
 
 /// Whether an admin's Compose file reaches these variables, so only an
 /// admin may change them, as in the panel.
-async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<bool> {
-    Ok(match owner {
+/// Why only an admin may change `owner`'s variables, if only an admin may.
+async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<Option<&'static str>> {
+    let reached = match owner {
         Owner::Component(id) => crate::models::apps::Entity::find_by_id(*id)
             .one(&ctx.db)
             .await?
-            .is_some_and(|c| c.admin_only()),
-        Owner::App(id) => crate::models::groups::components(&ctx.db, *id)
-            .await?
-            .iter()
-            .any(crate::models::apps::Model::admin_only),
+            .into_iter()
+            .collect(),
+        Owner::App(id) => crate::models::groups::components(&ctx.db, *id).await?,
+    };
+    Ok(if reached.iter().any(|c| c.public_port.is_some()) {
+        Some(super::session::PUBLIC_PORT_OPEN)
+    } else if reached.iter().any(crate::models::apps::Model::admin_only) {
+        Some(ADMIN_COMPOSE)
+    } else {
+        None
     })
 }
 
@@ -239,8 +280,8 @@ pub(crate) async fn set_variable(
     let Some(owner) = owner(ctx, slug, app).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
     };
-    if role < Role::Admin && admin_only(ctx, &owner).await? {
-        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+        return Ok(fail(StatusCode::FORBIDDEN, why));
     }
     let key = key.trim();
     if let Err(e) = env_vars::validate_key(key) {
@@ -268,8 +309,8 @@ pub(crate) async fn delete_variable(
     let Some(owner) = owner(ctx, slug, app).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
     };
-    if role < Role::Admin && admin_only(ctx, &owner).await? {
-        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+        return Ok(fail(StatusCode::FORBIDDEN, why));
     }
     match owner {
         Owner::Component(id) => env_vars::remove(&ctx.db, id, key).await?,
@@ -280,10 +321,18 @@ pub(crate) async fn delete_variable(
 
 /// Give component `slug` a domain, or none when `domain` is empty. Caddy
 /// serves it at once, as when saved in the panel.
-pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Result<Reply> {
+pub(crate) async fn set_domain(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    domain: &str,
+) -> Result<Reply> {
     let Some(before) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such component"));
     };
+    if let Some(r) = locked(role, &before) {
+        return Ok(r);
+    }
     let settings = ctx
         .shared_store
         .get::<Settings>()
@@ -334,10 +383,15 @@ pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Re
     }
     Ok((
         StatusCode::OK,
-        json!({"component": {
-            "slug": after.slug, "domain": after.domain,
-            "url": crate::proxy::app_url(&after, &settings),
-        }}),
+        json!({
+            "component": {
+                "slug": after.slug, "domain": after.domain,
+                "url": crate::proxy::app_url(&after, &settings),
+            },
+            // What the domain change did to the redirect and the uploaded
+            // certificate, as the form says it.
+            "notices": crate::models::apps::routing_notices(&before, &after),
+        }),
     ))
 }
 
@@ -367,7 +421,7 @@ async fn list_apps(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
     }
-    Ok(send(apps_list(&ctx).await?))
+    Ok(send(answer(apps_list(&ctx).await)))
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -382,10 +436,11 @@ async fn deploy_app(
     Path(slug): Path<String>,
     Query(q): Query<DeployQuery>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, true).await {
-        return Ok(r);
-    }
-    Ok(send(deploy(&ctx, &slug, q.all).await?))
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(deploy(&ctx, role, &slug, q.all).await)))
 }
 
 async fn read_deployment(
@@ -396,7 +451,7 @@ async fn read_deployment(
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
     }
-    Ok(send(deployment(&ctx, id).await?))
+    Ok(send(answer(deployment(&ctx, id).await)))
 }
 
 #[derive(serde::Deserialize)]
@@ -412,7 +467,7 @@ async fn list_components(
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
     }
-    Ok(send(components(&ctx, q.app.as_deref()).await?))
+    Ok(send(answer(components(&ctx, q.app.as_deref()).await)))
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -430,7 +485,7 @@ async fn list_variables(
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
     }
-    Ok(send(variables(&ctx, &slug, q.app).await?))
+    Ok(send(answer(variables(&ctx, &slug, q.app).await)))
 }
 
 #[derive(serde::Deserialize)]
@@ -451,9 +506,9 @@ async fn put_variable(
         Ok(role) => role,
         Err(r) => return Ok(r),
     };
-    Ok(send(
-        set_variable(&ctx, role, &slug, q.app, &v.key, &v.value).await?,
-    ))
+    Ok(send(answer(
+        set_variable(&ctx, role, &slug, q.app, &v.key, &v.value).await,
+    )))
 }
 
 async fn remove_variable(
@@ -466,7 +521,9 @@ async fn remove_variable(
         Ok(role) => role,
         Err(r) => return Ok(r),
     };
-    Ok(send(delete_variable(&ctx, role, &slug, q.app, &key).await?))
+    Ok(send(answer(
+        delete_variable(&ctx, role, &slug, q.app, &key).await,
+    )))
 }
 
 /// `domain` is required: a typo in the field name must not take a site
@@ -482,19 +539,28 @@ async fn put_domain(
     Path(slug): Path<String>,
     Body(d): Body<NewDomain>,
 ) -> Result<Response> {
-    if let Err(r) = authorized(&ctx, &headers, true).await {
-        return Ok(r);
-    }
-    Ok(send(set_domain(&ctx, &slug, &d.domain).await?))
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(set_domain(&ctx, role, &slug, &d.domain).await)))
 }
 
 async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
     let tokens = api_tokens::list(&ctx.db).await?;
+    // Whose each token is, so a member's can be revoked on their own.
+    let owners: std::collections::HashMap<i64, String> = users::Entity::find()
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u.email))
+        .collect();
     let rows: Vec<_> = tokens
         .iter()
         .map(|t| {
             json!({
                 "id": t.id, "name": t.name, "role": t.role,
+                "owner": t.user_id.and_then(|id| owners.get(&id)),
                 "created": t.created_at.format("%Y-%m-%d").to_string(),
                 "used": t.last_used_at.map(|u| u.format("%Y-%m-%d %H:%M").to_string()),
             })

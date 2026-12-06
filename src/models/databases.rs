@@ -13,9 +13,13 @@ pub struct Kind {
     pub data_path: &'static str,
     /// The env var that holds the generated password.
     pub password_var: &'static str,
+    /// A shell line the container runs when its image reads no password
+    /// variable: it passes `$password_var` from the container's own
+    /// environment, so the password never lands in the stored command.
+    pub command: Option<&'static str>,
 }
 
-pub const KINDS: [Kind; 4] = [
+pub const KINDS: [Kind; 8] = [
     Kind {
         kind: "postgres",
         label: "PostgreSQL",
@@ -24,6 +28,7 @@ pub const KINDS: [Kind; 4] = [
         port: 5432,
         data_path: "/var/lib/postgresql/data",
         password_var: "POSTGRES_PASSWORD",
+        command: None,
     },
     Kind {
         kind: "mysql",
@@ -33,6 +38,7 @@ pub const KINDS: [Kind; 4] = [
         port: 3306,
         data_path: "/var/lib/mysql",
         password_var: "MYSQL_ROOT_PASSWORD",
+        command: None,
     },
     Kind {
         kind: "redis",
@@ -42,6 +48,7 @@ pub const KINDS: [Kind; 4] = [
         port: 6379,
         data_path: "/data",
         password_var: "REDIS_PASSWORD",
+        command: Some("exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes"),
     },
     Kind {
         kind: "mongodb",
@@ -51,6 +58,53 @@ pub const KINDS: [Kind; 4] = [
         port: 27017,
         data_path: "/data/db",
         password_var: "MONGO_INITDB_ROOT_PASSWORD",
+        command: None,
+    },
+    Kind {
+        kind: "mariadb",
+        label: "MariaDB",
+        image: "mariadb:11.8",
+        tags: &["11.8", "11.4", "10.11"],
+        port: 3306,
+        data_path: "/var/lib/mysql",
+        password_var: "MARIADB_ROOT_PASSWORD",
+        command: None,
+    },
+    Kind {
+        kind: "clickhouse",
+        label: "ClickHouse",
+        image: "clickhouse/clickhouse-server:26.8",
+        tags: &["26.8", "26.3", "25.8"],
+        port: 9000,
+        data_path: "/var/lib/clickhouse",
+        password_var: "CLICKHOUSE_PASSWORD",
+        command: None,
+    },
+    // ponytail: KeyDB publishes no multi-arch version tag, only `latest`
+    // (6.3.4, unmaintained since 2023).
+    Kind {
+        kind: "keydb",
+        label: "KeyDB",
+        image: "eqalpha/keydb:latest",
+        tags: &["latest"],
+        port: 6379,
+        data_path: "/data",
+        password_var: "KEYDB_PASSWORD",
+        command: Some(
+            "exec keydb-server --requirepass \"$KEYDB_PASSWORD\" --appendonly yes --dir /data",
+        ),
+    },
+    // Dragonfly reads any flag from a DFLY_<flag> variable, so the image's
+    // own command runs and the password never reaches argv.
+    Kind {
+        kind: "dragonfly",
+        label: "Dragonfly",
+        image: "docker.dragonflydb.io/dragonflydb/dragonfly:v2.1.0",
+        tags: &["v2.1.0", "v1.40.2"],
+        port: 6379,
+        data_path: "/data",
+        password_var: "DFLY_requirepass",
+        command: None,
     },
 ];
 
@@ -60,14 +114,59 @@ pub fn find(kind: &str) -> Option<&'static Kind> {
 }
 
 impl Kind {
+    /// Whether the password reaches the server through `command`, so a
+    /// custom command can start it without one.
+    #[must_use]
+    pub const fn password_by_command(&self) -> bool {
+        self.command.is_some()
+    }
+
     /// The env vars a fresh database starts with.
     #[must_use]
     pub fn env(&self, password: &str) -> Vec<(String, String)> {
         let mut env = vec![(self.password_var.to_string(), password.to_string())];
-        if self.kind == "mongodb" {
-            env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "root".into()));
+        match self.kind {
+            "mongodb" => env.push(("MONGO_INITDB_ROOT_USERNAME".into(), "root".into())),
+            // No append-only file: one snapshot every five minutes, under a
+            // fixed name so each overwrites the last (the default name has
+            // a timestamp and fills the disk).
+            "dragonfly" => env.extend([
+                ("DFLY_dbfilename".into(), "dump".into()),
+                ("DFLY_snapshot_cron".into(), "*/5 * * * *".into()),
+            ]),
+            _ => {}
         }
         env
+    }
+
+    /// The official image's repository, as in `postgres`.
+    #[must_use]
+    pub fn repository(&self) -> &'static str {
+        self.image.split_once(':').map_or(self.image, |(r, _)| r)
+    }
+
+    /// Whether `image` is the official image of this kind, at any tag or
+    /// digest. Another registry or a look-alike name is not.
+    #[must_use]
+    pub fn is_official(&self, image: &str) -> bool {
+        let name = image.split('@').next().unwrap_or(image);
+        let name = match name.rsplit_once(':') {
+            Some((repo, tag)) if !tag.contains('/') => repo,
+            _ => name,
+        };
+        let name = name.strip_prefix("docker.io/").unwrap_or(name);
+        let name = name.strip_prefix("library/").unwrap_or(name);
+        name == self.repository()
+    }
+
+    /// Whether one of an image's registry digests (`repo@sha256:…`) comes
+    /// from the official repository. A local build has none.
+    #[must_use]
+    pub fn has_official_digest(&self, digests: &[String]) -> bool {
+        digests.iter().any(|d| {
+            d.split_once('@')
+                .is_some_and(|(repo, _)| self.is_official(repo))
+        })
     }
 
     /// How an app on the Roolify network connects, with `password` in it.
@@ -76,8 +175,9 @@ impl Kind {
         let port = self.port;
         match self.kind {
             "postgres" => format!("postgres://postgres:{password}@{host}:{port}/postgres"),
-            "mysql" => format!("mysql://root:{password}@{host}:{port}/mysql"),
-            "redis" => format!("redis://default:{password}@{host}:{port}"),
+            "mysql" | "mariadb" => format!("mysql://root:{password}@{host}:{port}/mysql"),
+            "redis" | "keydb" | "dragonfly" => format!("redis://default:{password}@{host}:{port}"),
+            "clickhouse" => format!("clickhouse://default:{password}@{host}:{port}/default"),
             _ => format!("mongodb://root:{password}@{host}:{port}/?authSource=admin"),
         }
     }
@@ -87,4 +187,86 @@ impl Kind {
 #[must_use]
 pub fn new_password() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Shortest password a database may face the internet with.
+pub const PUBLIC_MIN_LEN: usize = 16;
+/// Fewest different characters in it.
+pub const PUBLIC_MIN_DISTINCT: usize = 10;
+
+/// Why a database `app` running `image` may not be published on its public
+/// port, given its resolved variables; `None` when it may. Never names the
+/// password.
+#[must_use]
+pub fn public_port_refusal(
+    app: &super::apps::Model,
+    image: &str,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let Some(kind) = find(&app.kind) else {
+        return Some("Only a database has a public port.".into());
+    };
+    // Another image may serve the port without asking for the password.
+    if !kind.is_official(image) {
+        return Some(format!(
+            "Only the official {} image ({}) may face the internet.",
+            kind.label,
+            kind.repository()
+        ));
+    }
+    // Whether a database asks for the password is decided by how it
+    // starts: a custom command or entrypoint can start it without one
+    // (Redis without --requirepass, Postgres with trust in pg_hba.conf).
+    let custom_command = app.command.as_deref().is_some_and(|c| !c.trim().is_empty());
+    // Settings that do not parse count as custom: fail closed.
+    let custom_entrypoint = app
+        .advanced
+        .as_deref()
+        .is_some_and(|a| crate::advanced::parse(a).map_or(true, |a| a.entrypoint.is_some()));
+    if custom_command || custom_entrypoint {
+        return Some(format!(
+            "This {} has a custom command or entrypoint, which may start it without its password. Clear them first.",
+            kind.label
+        ));
+    }
+    let Some(password) = vars.get(kind.password_var).filter(|p| !p.is_empty()) else {
+        return Some(format!(
+            "The database has no {} variable.",
+            kind.password_var
+        ));
+    };
+    let distinct = password
+        .chars()
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    (password.chars().count() < PUBLIC_MIN_LEN || distinct < PUBLIC_MIN_DISTINCT).then(|| {
+        format!(
+            "The password is too weak to face the internet: use at least {PUBLIC_MIN_LEN} characters with {PUBLIC_MIN_DISTINCT} or more different ones in {}.",
+            kind.password_var
+        )
+    })
+}
+
+/// The host port to publish for a database `app`, or why it stays closed.
+///
+/// # Errors
+/// The reason from [`public_port_refusal`].
+pub fn public_port(
+    app: &super::apps::Model,
+    image: &str,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<crate::advanced::PortMap>, String> {
+    let (Some(host), Some(kind)) = (app.public_port, find(&app.kind)) else {
+        return Ok(None);
+    };
+    if let Some(why) = public_port_refusal(app, image, vars) {
+        return Err(why);
+    }
+    Ok(u16::try_from(host)
+        .ok()
+        .map(|host| crate::advanced::PortMap {
+            host,
+            container: kind.port,
+            udp: false,
+        }))
 }

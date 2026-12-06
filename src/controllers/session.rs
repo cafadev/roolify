@@ -24,7 +24,7 @@ use crate::{
 
 const WRONG: &str = "Wrong email or password.";
 const WRONG_CODE: &str = "Wrong code.";
-const LOCKED: &str = "Too many failed attempts. Try again in 15 minutes.";
+pub const LOCKED: &str = "Too many failed attempts. Try again in 15 minutes.";
 
 /// Session key holding `[pid, unix seconds]` between the password and the
 /// code. No user id is set until the code checks out.
@@ -53,17 +53,32 @@ pub struct LoginForm {
     pub password: String,
 }
 
-fn page(v: &Views, status: StatusCode, error: Option<&str>, email: &str) -> Result<Response> {
+/// The login page, with a button per sign-in provider an Admin set up.
+///
+/// # Errors
+/// Database or template failure.
+pub async fn page(
+    ctx: &AppContext,
+    v: &Views,
+    status: StatusCode,
+    error: Option<&str>,
+    email: &str,
+) -> Result<Response> {
+    let providers: Vec<_> = crate::sso::configured(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|p| data!({"slug": p.slug(), "label": p.label()}))
+        .collect();
     let html = format::render().view(
         v,
         "session/login.html",
-        data!({"error": error, "email": email}),
+        data!({"error": error, "email": email, "providers": providers}),
     )?;
     Ok((status, html).into_response())
 }
 
-async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    page(&v, StatusCode::OK, None, "")
+async fn new(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    page(&ctx, &v, StatusCode::OK, None, "").await
 }
 
 async fn create(
@@ -76,7 +91,14 @@ async fn create(
     // Counted before the password is checked, so a concurrent burst cannot
     // slip extra guesses past the limit.
     if lockout.attempt(&form.email).is_err() {
-        return page(&v, StatusCode::TOO_MANY_REQUESTS, Some(LOCKED), &form.email);
+        return page(
+            &ctx,
+            &v,
+            StatusCode::TOO_MANY_REQUESTS,
+            Some(LOCKED),
+            &form.email,
+        )
+        .await;
     }
     let user = users::Model::find_by_email(&ctx.db, &form.email).await.ok();
     let password = form.password.clone();
@@ -86,9 +108,23 @@ async fn create(
             .await
             .map_err(Error::wrap)?;
     let Some(u) = verified else {
-        return page(&v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email);
+        return page(&ctx, &v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email).await;
     };
     lockout.reset(&form.email);
+    after_first_factor(&ctx, session, &u).await
+}
+
+/// What follows a first factor that checked out, a password or a sign-in
+/// provider: the code step when 2FA is on, the setup hold after a reset,
+/// else a fresh session.
+///
+/// # Errors
+/// Database failure, or a session that no longer fits its cookie.
+pub async fn after_first_factor(
+    ctx: &AppContext,
+    session: Session,
+    u: &users::Model,
+) -> Result<Response> {
     let second = two_factors::for_user(&ctx.db, u.id).await?;
     let pid = u.pid.to_string();
     let now = two_factors::now_ms();
@@ -191,6 +227,8 @@ pub fn routes() -> Routes {
 fn is_public(path: &str) -> bool {
     matches!(path, "/login" | "/login/two-factor" | "/_ping" | "/_health" | "/_readiness")
         || path.starts_with("/static/")
+        // Sign in with GitHub, Google or SSO; the callback checks its state.
+        || path.starts_with("/login/sso/")
         // The link's token is the credential; the page checks it.
         || path.starts_with("/invite/")
         // Git hosts sign each push; the hook checks the signature itself.
@@ -230,7 +268,7 @@ const FORBIDDEN_PAGE: &str = r#"<!doctype html>
 <link rel="stylesheet" href="/static/vendor/evoheim-1.1.0.css">
 <link rel="stylesheet" href="/static/flat.css"></head>
 <body class="evh-base"><main class="login"><div class="panel">
-<h1>Not allowed</h1><p>Your role cannot do this. Ask an admin of this panel.</p>
+<h1>Not allowed</h1><p>{why}</p>
 <a class="btn" href="/projects">Back to Projects</a>
 </div></main></body></html>"#;
 
@@ -239,6 +277,12 @@ const FORBIDDEN_PAGE: &str = r#"<!doctype html>
 /// nothing still says why; a plain request ignores the `HX-` headers.
 #[must_use]
 pub fn forbidden() -> Response {
+    forbidden_because("Your role cannot do this. Ask an admin of this panel.")
+}
+
+/// The 403 page, saying `why`.
+#[must_use]
+pub fn forbidden_because(why: &str) -> Response {
     (
         StatusCode::FORBIDDEN,
         [
@@ -247,9 +291,44 @@ pub fn forbidden() -> Response {
             ("hx-reselect", "main"),
             ("hx-reswap", "outerHTML"),
         ],
-        FORBIDDEN_PAGE,
+        FORBIDDEN_PAGE.replace("{why}", why),
     )
         .into_response()
+}
+
+tokio::task_local! {
+    /// The signed-in member's role while their request runs.
+    static ROLE: Role;
+}
+
+/// `can(role="developer")` in a template: whether the member whose request
+/// renders it has at least that role, so a page shows only the controls
+/// they can use. False outside a member's request. The server still checks
+/// every request; this only hides what would be refused.
+pub fn register_template_functions(tera: &mut tera::Tera) {
+    tera.register_function(
+        "can",
+        |kwargs: tera::Kwargs, _: &tera::State<'_>| -> tera::TeraResult<tera::Value> {
+            let want: &str = kwargs.must_get("role")?;
+            let min = Role::parse(want)
+                .ok_or_else(|| tera::Error::message(format!("can(): unknown role {want}")))?;
+            Ok(tera::Value::from(
+                ROLE.try_with(|r| *r >= min).unwrap_or(false),
+            ))
+        },
+    );
+}
+
+/// Why a Developer is refused a change to a database with an open port.
+pub const PUBLIC_PORT_OPEN: &str =
+    "The public port is open; only an Admin can change this database.";
+
+/// The 403 page when `role` may not act on `app`; see
+/// [`crate::models::apps::Model::locked_for`].
+#[must_use]
+pub fn locked(role: Role, app: &crate::models::apps::Model) -> Option<Response> {
+    app.locked_for(role)
+        .then(|| forbidden_because(PUBLIC_PORT_OPEN))
 }
 
 /// The signed-in member, for handlers behind [`require_member`].
@@ -310,8 +389,10 @@ pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Respon
     if user.role() < required_role(&parts.method, parts.uri.path()) {
         return forbidden();
     }
+    let role = user.role();
     parts.extensions.insert(user);
-    next.run(Request::from_parts(parts, body)).await
+    ROLE.scope(role, next.run(Request::from_parts(parts, body)))
+        .await
 }
 
 /// False for a session signed in before the member's 2FA was reset or

@@ -83,6 +83,16 @@ pub struct Advanced {
     pub ignored: Vec<String>,
 }
 
+/// Why a Developer's `ports` are refused: a host port skips Caddy, its
+/// basic auth and every check, so only an Admin publishes one.
+pub const PORTS_ADMIN_ONLY: &str = "Only an Admin can publish host ports (ports).";
+
+/// Whether advanced settings publish a host port.
+#[must_use]
+pub fn publishes_ports(yaml: &str) -> bool {
+    parse(yaml).is_ok_and(|a| !a.ports.is_empty())
+}
+
 /// Parse settings typed in the panel.
 ///
 /// # Errors
@@ -383,6 +393,9 @@ fn screen_service(svc: &Mapping) -> Result<(), String> {
         }
     }
     let a = from_service(svc)?;
+    if !a.ports.is_empty() {
+        return Err(PORTS_ADMIN_ONLY.into());
+    }
     for (k, v) in svc {
         let key = k.as_str().unwrap_or_default();
         if key == "privileged" && v.as_bool() != Some(false) {

@@ -92,16 +92,61 @@ Set these variables to skip the questions or change the source:
   with a copy of the App's variables. A variable pointing outside the App,
   like a `DATABASE_URL` for an external or managed database, lets a pull
   request's migrations run against that database. Point such variables at
-  a component of the App before turning previews on.
+  a component of the App before turning previews on. An App that runs an
+  admin's unscreened Compose file (host paths, fixed names or ports) needs
+  an Admin to turn previews on, since a preview runs that file a second
+  time; until one does, pull requests open no preview of it.
 - **Image deploys.** Pull and run any Docker image, public or from a
   private registry with a login saved in Settings > Registries.
 - **Apps with components.** Several containers in one App, on the App's
   own network, each deployed with zero downtime, without a compose file.
   See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
-  `roolify` network as `<app>-<service>`.
-- **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
-  generated credentials and the image version you pick.
+  `roolify` network as `<app>-<service>` only, never by its bare service
+  name, so two Apps with a `web` service never answer for each other.
+  Every service, databases included, is reachable from other Apps by that
+  name, so a component name that would clash with it is refused. Services
+  in another's network namespace (`network_mode: host`, `service:x`) stay
+  off the network.
+  Inside the App, services reach each other by their bare names on the
+  App's own network.
+- **One-click databases.** Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB,
+  Dragonfly and ClickHouse, with a volume, generated credentials and the
+  image version you pick. KeyDB offers only `latest`: the project has had
+  no release since 2023. Dragonfly writes a snapshot every five minutes, so
+  a crash loses up to five minutes of writes. It refuses to start on any
+  `DFLY_*` variable that is not one of its flags, so do not set shared
+  (environment or App-level) variables with that prefix. The ClickHouse URL uses the
+  native protocol on port 9000; HTTP clients connect on port 8123.
+- **Public database port.** Off by default: a database has no public
+  address. An Admin can open its port from Public port on its Overview, on a
+  host port from 1024 to 65535 that no other database uses, after ticking a
+  warning. Anyone on the internet can then try the password, so allow only
+  your own addresses in the server's firewall. Roolify opens it only while
+  the password variable has at least 16 characters with 10 or more different
+  ones, and never for a database with a custom command or an Advanced
+  `entrypoint` (either can start it without its password). Every deploy
+  checks again: a password weakened or a command set later keeps the port
+  closed, the deploy log says why, and the old container is removed rather
+  than stopped, so a failed deploy cannot start it again with the port.
+  The image must be the kind's official one (the repository of its default
+  image, such as `postgres` or `eqalpha/keydb`, at any tag), at open, at
+  every deploy and on a rollback, even for an Admin. While the port is open
+  every deploy and rollback pulls that image and starts the container by the
+  pulled image's ID, and only when its registry digest comes from the
+  official repository: a local build tagged with the same name never gets
+  the port. While the port is open, only an Admin acts on the database at
+  all, whatever the page or API: settings, variables (its own,
+  its App's and its environment's), volumes, deploys and rollbacks, the
+  terminal, backups, the password reveal, delete, move and clone answer a
+  Developer with 403. Once open, the card says so: anyone who has seen the
+  password can now reach the database from the internet, so change it
+  first if you are not sure who has.
+  Closing stops and removes the database's container first, then redeploys:
+  if that deploy fails, the database stays down, never published. Opening
+  or closing restarts the database. A database takes no `ports` in its
+  Advanced settings; a database saved with them keeps them until its next
+  save.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
   so a deploy has no downtime unless a component writes a volume. The other
@@ -158,7 +203,8 @@ Set these variables to skip the questions or change the source:
   an authenticator app (TOTP) and gets 10 one-time recovery codes. Login
   then asks for a code after the password. Turning it on ends your other
   sessions. An admin can reset a member's 2FA: that ends their open
-  sessions, and they set it up again at their next sign-in. Codes and
+  sessions, revokes their API tokens, and they set it up again at their
+  next sign-in. Codes and
   passwords each allow 5 wrong tries per 15 minutes; the count is kept in
   memory, so a restart clears it. That leaves an attacker who already has
   the password about a 4% chance of guessing a code in 30 days.
@@ -172,10 +218,26 @@ Set these variables to skip the questions or change the source:
   Workflows or incoming webhook URL), Pushover, ntfy (ntfy.sh or your own
   server, with an optional access token) or Gotify. Tokens and webhook URLs
   are stored encrypted and never shown again.
+- **Log drains.** An admin adds a drain in Settings > Log drains: Axiom
+  (dataset and API token), New Relic (license key, US or EU) or a custom
+  HTTP endpoint (URL and an optional `Authorization` header). While one
+  exists, every line an App container prints goes to every drain within
+  about 10 seconds, as JSON with the time, message, App slug, container and
+  stream (stdout or stderr). The panel reads Docker's logs itself every 5 s,
+  four containers at a time; nothing extra runs on the server. Each drain
+  posts from its own queue, so a slow drain only holds up itself. Logs are
+  best effort, Docker keeps the originals: a post a drain refuses is not
+  retried (the drain shows the error), one read keeps at most 1 MiB or 5000
+  lines per container and says how much it skipped past that, a drain that
+  falls behind drops its oldest lines and says how many, and after a panel
+  restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
+  containers on the panel host are drained for now, not remote servers.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
-  dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
-  the panel database. Apps restore from the panel; the panel itself restores
-  with a CLI task (see below).
+  dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
+  rest, taken while the database runs. A ClickHouse tarball can catch a
+  merge in progress: for a consistent copy, stop it first or use ClickHouse
+  `BACKUP`. The panel database too. Apps restore from the panel; the panel
+  itself restores with a CLI task (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
@@ -192,8 +254,23 @@ Set these variables to skip the questions or change the source:
   once) sets their password. It goes out through the first email channel in
   Settings > Alerts; without one, the page shows the link to copy. A Viewer
   reads every App page, a Developer also deploys and edits Apps, and only an
-  Admin opens Settings, Members and Update. Removing a member ends their
+  Admin opens Settings, Members and Update. Pages show each member only the
+  buttons and forms their role can use; Settings in the sidebar takes a
+  Developer or Viewer to their own Security page. Removing a member ends their
   sessions and revokes their API tokens; the last admin cannot be removed.
+- **Sign in with GitHub, Google or SSO.** An admin adds an OAuth client in
+  Settings > Sign-in (any OpenID Connect provider takes its authorize, token
+  and userinfo URLs, all https) and registers the callback URL the page
+  shows, which needs a panel domain or public IP. The login page then shows
+  a button per provider. The provider's verified email decides who signs
+  in: the member with that email, or someone with a pending invite to it,
+  who joins with the invite's role. Anyone else is refused, so a provider
+  never creates a member on its own. 2FA, the reset hold and the 5-tries
+  lockout apply as with a password. The client secret is sealed and never
+  shown back. A provider can sign in any member whose email it verifies,
+  Admins included, even members who never use it: turn on 2FA for Admins
+  and list each provider's allowed email domains (with one domain, Google's
+  account picker shows only that Workspace).
 - **JSON API and MCP server.** List apps, trigger a deploy, read its status
   and logs, set variables and domains, from a script or an AI agent.
 - **Environments.** Keep production and staging apart inside one project,
@@ -261,7 +338,10 @@ calling it by name may reach either the old or the new container.
   not reach the server). Privileged mode, the host network, devices, the
   Docker socket and system paths are refused with the reason. A `healthcheck` makes
   Docker's healthy status the check; published `ports` stop the old
-  container first, like volumes.
+  container first, like volumes. Only an Admin publishes host ports:
+  a Developer's `ports` in Advanced settings, in a Compose file, or in a
+  catalog template are refused with the reason. A Developer can still save
+  the rest of a component an Admin gave ports.
 - **Config files.** A component can mount files the panel writes at each
   deploy, edited in Settings. Templates that ship config files use them.
 - **Deploy all.** Gets every image, runs the jobs, then switches components
@@ -287,7 +367,10 @@ shown.
   Variables on the project page. Every App in it receives them, sealed like
   App variables. A component resolves the environment's variables first,
   then its App's, then its own, so the App and the component win. After a
-  change, the Apps deployed before it show "Redeploy to apply".
+  change, the Apps deployed before it show "Redeploy to apply" until a
+  deploy of their services succeeds; a skipped push or a job run does not
+  count. When an App in the environment runs an admin's unscreened Compose
+  file, only an Admin changes its environment variables.
 - **Clone into another environment.** From the App page, copy an App with
   its components, settings and variables, never its data. The copy is
   named after the original and its environment, as `shop (staging)`, and
@@ -302,21 +385,24 @@ shown.
   the copy's page lists them to set for the new environment, until you
   dismiss the list,
   and lists the ones copied unchanged so you can rotate signing keys. Git
-  components keep the deploy key and get a new webhook secret. Nothing
-  deploys until you deploy the copy.
+  components keep the deploy key and get a new webhook secret. A job's
+  cron schedule is not copied: set it again on the copy if it should run
+  there. Nothing deploys until you deploy the copy.
   A bare word such as `redis` counts as an address only under a key that
   names one (`*_HOST`, `*_URL`, `*_DSN`, `*_ADDR`...). Commands, Advanced
   settings, config files and, in Compose files, `environment`, `command`,
   `entrypoint`, `healthcheck.test`, `extra_hosts` and `links` get the same
   rewrite; if one still names something outside the copy, the clone is
-  refused and says where, so you edit it or clone by hand. A Compose App's
-  public service also answers by its bare name on the shared network, for
-  the original and the copy alike, so only its `<app>-<service>` name
-  follows the copy. Not detected: container IP
+  refused and says where, so you edit it or clone by hand. A Compose App
+  deployed before Roolify stopped publishing bare service names keeps its
+  bare name on the shared network until its next deploy, so the clone
+  treats a Compose App's bare service name as outside the copy for its
+  other components. Not detected: container IP
   addresses, the server's public IP with a published port, and services
   outside Roolify.
-- **Moving an App to another project** moves all its components and puts
-  it in that project's first environment.
+- **Moving an App to another project** moves all its components and its
+  previews and puts them in that project's first environment. An App that
+  runs an admin's unscreened Compose file needs an Admin to move it.
 
 ## Architecture
 
@@ -358,6 +444,14 @@ Ubuntu 24.04):
 The panel itself fits anywhere. What sizes the server is building from Git:
 a Node build needs about 2.6 GB of build cache while it runs, plus swap on
 512 MB of memory. On the 10 GB server it worked with 1.2 GB to spare.
+
+Container logs are capped: every container the panel creates (App
+components, job runs, previews, databases, Caddy, backup runs) and every
+Compose service keeps at most 3 log files of 10 MB, so about 30 MB each. A
+Compose service that sets its own `logging` keeps it. The installer writes
+the same default to `/etc/docker/daemon.json` when that file does not exist
+yet, so other containers on the server are capped too; an existing file is
+left alone.
 
 ## Server size
 
@@ -471,12 +565,17 @@ To move the panel to a new server:
 ## API
 
 Create a token in Settings > API. The token is shown once and can be
-revoked. Every call sends it as `Authorization: Bearer <token>`. A token acts
-with its owner's role: a Viewer's token reads, a deploy needs a Developer's.
+revoked. Every call sends it as `Authorization: Bearer <token>`. Settings >
+API shows each token's owner.
 
-A token has a role. Admin and Developer tokens read and change; a Viewer
-token only reads, and any change answers `403`. Tokens made before roles
-existed are Admin tokens.
+A token has a role, and acts with the lower of its role and its owner's.
+Admin and Developer tokens read and change; a Viewer token, or any token of
+a Viewer, only reads, and any change answers `403`. A token whose owner was
+removed answers `401`, and resetting a member's 2FA revokes their tokens
+(tokens with no owner, made before roles existed, are not touched).
+Tokens made before roles existed are Admin tokens. The variables of an App
+that runs an admin's unscreened Compose file answer `403` to a token that
+is not Admin, as in the panel.
 
 | Method | Path | Does |
 | --- | --- | --- |
@@ -488,14 +587,17 @@ existed are Admin tokens.
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
-| `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it |
+| `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
-`415` or `422`, including a body that is not the JSON a call expects.
+`415` or `422`, including a body that is not the JSON a call expects. A
+failure inside the panel (database, Docker, Caddy) answers `500` with
+`{"error": "internal error"}`, and over MCP the tool text `internal error`;
+the cause goes to the panel's log only.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \

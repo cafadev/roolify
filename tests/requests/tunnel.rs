@@ -177,6 +177,8 @@ async fn a_developer_cannot_change_the_tunnel() {
             .unwrap();
         let html = server.get("/apps/shop/settings").await.text();
         assert!(html.contains("Only an Admin can change it."));
+        assert!(html.contains("Cloudflare Tunnel"), "the state is shown");
+        assert!(!html.contains("name=\"token\""), "the controls are not");
         let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
         let t = html[start..].split('"').next().unwrap().to_string();
         let res = save(&server, &t, &token("one")).await;

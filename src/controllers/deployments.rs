@@ -135,10 +135,17 @@ async fn find(ctx: &AppContext, id: i64) -> Result<deployments::Model> {
         .ok_or(Error::NotFound)
 }
 
-async fn deploy(State(ctx): State<AppContext>, Path(slug): Path<String>) -> Result<Response> {
+async fn deploy(
+    State(ctx): State<AppContext>,
+    member: super::session::Member,
+    Path(slug): Path<String>,
+) -> Result<Response> {
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let id = deploy::enqueue(&ctx, app.id, None).await?;
     format::redirect(&format!("/deployments/{id}"))
 }
@@ -293,12 +300,16 @@ async fn stream_logs(
 /// without the app before the rows are committed.
 async fn delete_app(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let users: Vec<String> = apps::Entity::find()
         .filter(apps::Column::ImageFrom.eq(app.id))
         .all(&ctx.db)
@@ -435,6 +446,7 @@ async fn deployments_view(
 /// Serve an earlier successful deploy's image again, without a rebuild.
 async fn rollback(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
     headers: HeaderMap,
@@ -444,6 +456,19 @@ async fn rollback(
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
+    // An open port faces the internet with the official image only.
+    if let (Some(_), Some(kind)) = (app.public_port, crate::models::databases::find(&app.kind)) {
+        if !kind.is_official(&d.image) {
+            let why = format!(
+                "The public port is open: only the official {} image may run. Close the port first.",
+                kind.label
+            );
+            return deployments_view(&ctx, &v, &app.slug, Some(&why)).await;
+        }
+    }
     // A job run leaves nothing behind to go back to.
     if d.status != Status::Succeeded.as_str()
         || app.current_deployment_id == Some(d.id)
@@ -476,6 +501,7 @@ async fn rollback(
 /// (the skip is recorded), or a source never deployed.
 async fn run_now(
     State(ctx): State<AppContext>,
+    member: super::session::Member,
     session: Session,
     Path(slug): Path<String>,
     headers: HeaderMap,
@@ -483,6 +509,9 @@ async fn run_now(
     let app = App::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
     let deps = Deps::from_ctx(&ctx)?;
     let notice = match deploy::record_run(&deps, app.id, "manual").await {
         Ok(Some(id)) => {
