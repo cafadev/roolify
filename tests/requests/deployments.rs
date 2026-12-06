@@ -1216,3 +1216,98 @@ async fn settings_saves_watch_paths_and_refuses_a_bad_pattern() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn mariadb_clickhouse_keydb_and_dragonfly_are_one_click_databases() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        fakes(&ctx);
+        let key = ctx
+            .shared_store
+            .get::<roolify::secrets::SecretKey>()
+            .unwrap();
+        // kind, image, port, data path, password var, URL with `{pw}`.
+        let cases = [
+            (
+                "mariadb",
+                "mariadb:11.8",
+                3306,
+                "/var/lib/mysql",
+                "MARIADB_ROOT_PASSWORD",
+                "mysql://root:{pw}@maria:3306/mysql",
+            ),
+            (
+                "clickhouse",
+                "clickhouse/clickhouse-server:26.8",
+                9000,
+                "/var/lib/clickhouse",
+                "CLICKHOUSE_PASSWORD",
+                "clickhouse://default:{pw}@click:9000/default",
+            ),
+            (
+                "keydb",
+                "eqalpha/keydb:latest",
+                6379,
+                "/data",
+                "KEYDB_PASSWORD",
+                "redis://default:{pw}@kdb:6379",
+            ),
+            (
+                "dragonfly",
+                "docker.dragonflydb.io/dragonflydb/dragonfly:v2.1.0",
+                6379,
+                "/data",
+                "DFLY_requirepass",
+                "redis://default:{pw}@dfly:6379",
+            ),
+        ];
+        let slugs = ["maria", "click", "kdb", "dfly"];
+        for ((kind, image, port, path, var, url), slug) in cases.into_iter().zip(slugs) {
+            server
+                .post("/databases")
+                .form(&with_token(
+                    &t,
+                    &[("slug", slug), ("kind", kind), ("project_id", "1")],
+                ))
+                .await
+                .assert_status_see_other();
+            let app = apps::Entity::find()
+                .filter(apps::Column::Slug.eq(slug))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (app.kind.as_str(), app.image.as_str(), app.port),
+                (kind, image, port)
+            );
+            assert_eq!(app.role(), roolify::models::apps::Role::Internal, "{kind}");
+            assert!(app.stops_first(false), "{kind} stops first");
+            let vols = roolify::models::app_volumes::for_app(&ctx.db, app.id)
+                .await
+                .unwrap();
+            assert_eq!(vols[0].mount_path, path, "{kind}");
+            let sealed = env_vars::Entity::find()
+                .filter(env_vars::Column::AppId.eq(app.id))
+                .filter(env_vars::Column::Key.eq(var))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap_or_else(|| panic!("{kind} has {var}"));
+            let pw = key.open(&sealed.value_sealed).unwrap();
+            assert_ne!(sealed.value_sealed, pw.as_bytes(), "sealed");
+            let page = server.get(&format!("/apps/{slug}")).await.text();
+            assert!(page.contains(&url.replace("{pw}", "••••")), "{kind}");
+            assert!(!page.contains(&pw));
+            let shown = server
+                .post(&format!("/apps/{slug}/reveal"))
+                .form(&with_token(&t, &[]))
+                .await
+                .text();
+            assert!(shown.contains(&url.replace("{pw}", &pw)), "{kind}");
+        }
+        assert_eq!(deploys(&ctx).await.len(), 4, "each first deploy is queued");
+    })
+    .await;
+}

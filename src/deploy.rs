@@ -1639,7 +1639,7 @@ async fn sealed_vars(
 }
 
 /// The container's command: the component's own, split like a shell
-/// would (no shell runs), or the Redis default.
+/// would (no shell runs), or its database's default.
 fn command(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Option<Vec<String>>> {
     if let Some(c) = app.command.as_deref().filter(|c| !c.trim().is_empty()) {
         // Split as typed, then resolve each word: a value with a quote in
@@ -1655,15 +1655,11 @@ fn command(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Option<
             })
             .ok_or_else(|| Error::string(&format!("command has unbalanced quotes: {c}")));
     }
-    // The official Redis image takes no password variable: the server
-    // reads it from its own environment, never from the panel's argv.
-    Ok((app.kind == "redis").then(|| {
-        vec![
-            "sh".into(),
-            "-c".into(),
-            "exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes".into(),
-        ]
-    }))
+    // Images that take no password variable: the server reads it from its
+    // own environment, never from the panel's argv.
+    Ok(crate::models::databases::find(&app.kind)
+        .and_then(|k| k.command)
+        .map(|line| vec!["sh".into(), "-c".into(), line.into()]))
 }
 
 /// The component's advanced settings with variable references resolved

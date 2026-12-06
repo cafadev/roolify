@@ -10,8 +10,8 @@ use bollard::{
     exec::{ResizeExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, EndpointSettings, ExecConfig, HealthConfig, HostConfig,
-        NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig, PortBinding,
-        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
+        HostConfigLogConfig, NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig,
+        PortBinding, ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -24,6 +24,23 @@ use futures_util::StreamExt;
 use loco_rs::{Error, Result};
 
 use crate::registry::Login;
+
+/// Docker's json-file options for every container the panel creates, and
+/// for every Compose service: at most 3 files of 10 MB, so a container that
+/// floods its output cannot fill the disk. `scripts/install.sh` writes the
+/// same values as the daemon default.
+pub const LOG_OPTS: [(&str, &str); 2] = [("max-size", "10m"), ("max-file", "3")];
+
+/// [`LOG_OPTS`] as `docker run` flags.
+#[must_use]
+pub fn log_flags() -> Vec<String> {
+    let mut flags = vec!["--log-driver".to_string(), "json-file".to_string()];
+    for (k, v) in LOG_OPTS {
+        flags.push("--log-opt".into());
+        flags.push(format!("{k}={v}"));
+    }
+    flags
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerSpec {
@@ -559,7 +576,9 @@ impl Engine for DockerEngine {
     }
 }
 
-fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
+/// What Docker is asked to create for `spec`.
+#[must_use]
+pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
     // `hostname` = container name, so an app (and a log line) can tell
     // which deployment answered.
     let a = &spec.advanced;
@@ -604,6 +623,15 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
         }),
         exposed_ports: (!exposed.is_empty()).then_some(exposed),
         host_config: Some(HostConfig {
+            log_config: Some(HostConfigLogConfig {
+                typ: Some("json-file".into()),
+                config: Some(
+                    LOG_OPTS
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                        .collect(),
+                ),
+            }),
             restart_policy: Some(RestartPolicy {
                 name: Some(if spec.one_shot {
                     RestartPolicyNameEnum::NO

@@ -72,6 +72,20 @@ if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1 ||
   curl -fsSL https://get.docker.com | sh >/dev/null
 fi
 systemctl enable --now docker >/dev/null
+# Cap every container's log by default, as the panel does on the containers
+# it creates (engine::LOG_OPTS). A daemon.json that exists is never touched.
+daemon_json=/etc/docker/daemon.json
+if [ ! -s "$daemon_json" ]; then
+  mkdir -p /etc/docker
+  printf '{\n  "log-driver": "json-file",\n  "log-opts": { "max-size": "10m", "max-file": "3" }\n}\n' >"$daemon_json"
+  # The default reaches new containers after a Docker restart: restart now
+  # only while nothing runs, else at the next reboot.
+  if [ -z "$(docker ps -q 2>/dev/null)" ]; then
+    systemctl restart docker
+  fi
+elif ! grep -q '"log-opts"' "$daemon_json"; then
+  say "Note: $daemon_json sets no log-opts; only the containers Roolify creates have a capped log"
+fi
 apt-get clean
 
 mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
