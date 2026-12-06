@@ -168,39 +168,71 @@ fn display_name(who: &sso::Identity) -> String {
         .collect()
 }
 
-async fn settings_page(
+/// One provider as the Sign-in page and its form show it.
+async fn provider_view(
     ctx: &AppContext,
-    v: &Views,
-    status: StatusCode,
-    notice: Option<&str>,
-) -> Result<Response> {
+    key: &SecretKey,
+    p: Provider,
+) -> Result<serde_json::Value> {
+    let c = sso::load(&ctx.db, key, p).await?;
+    Ok(data!({
+        "slug": p.slug(),
+        "label": p.label(),
+        "oidc": p == Provider::Oidc,
+        "saved": c.is_some(),
+        "client_id": c.as_ref().map(|c| c.client_id.clone()),
+        "authorize_url": c.as_ref().map(|c| c.authorize_url.clone()),
+        "token_url": c.as_ref().map(|c| c.token_url.clone()),
+        "userinfo_url": c.as_ref().map(|c| c.userinfo_url.clone()),
+        "allowed_domains": c.as_ref().map(|c| c.allowed_domains.join(", ")),
+        "callback": callback_url(ctx, p),
+    }))
+}
+
+async fn settings_page(ctx: &AppContext, v: &Views) -> Result<Response> {
     let key = key(ctx)?;
     let mut providers = Vec::new();
     for p in Provider::ALL {
-        let c = sso::load(&ctx.db, &key, p).await?;
-        providers.push(data!({
-            "slug": p.slug(),
-            "label": p.label(),
-            "oidc": p == Provider::Oidc,
-            "saved": c.is_some(),
-            "client_id": c.as_ref().map(|c| c.client_id.clone()),
-            "authorize_url": c.as_ref().map(|c| c.authorize_url.clone()),
-            "token_url": c.as_ref().map(|c| c.token_url.clone()),
-            "userinfo_url": c.as_ref().map(|c| c.userinfo_url.clone()),
-            "allowed_domains": c.as_ref().map(|c| c.allowed_domains.join(", ")),
-            "callback": callback_url(ctx, p),
-        }));
+        providers.push(provider_view(ctx, &key, p).await?);
     }
-    let html = format::render().view(
+    format::render().view(
         v,
         "settings/sign_in.html",
-        data!({"section": "sign-in", "providers": providers, "notice": notice, "no_panel_url": NO_PANEL_URL}),
+        data!({"section": "sign-in", "providers": providers, "no_panel_url": NO_PANEL_URL}),
+    )
+}
+
+/// A provider's form: a page of its own, which the Sign-in page opens in
+/// the drawer.
+async fn form_page(
+    ctx: &AppContext,
+    v: &Views,
+    p: Provider,
+    status: StatusCode,
+    notice: Option<&str>,
+) -> Result<Response> {
+    let provider = provider_view(ctx, &key(ctx)?, p).await?;
+    let html = format::render().view(
+        v,
+        "settings/sign_in_form.html",
+        data!({"section": "sign-in", "p": provider, "notice": notice, "no_panel_url": NO_PANEL_URL}),
     )?;
     Ok((status, html).into_response())
 }
 
 async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    settings_page(&ctx, &v, StatusCode::OK, None).await
+    settings_page(&ctx, &v).await
+}
+
+async fn edit(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let Some(p) = Provider::parse(&slug) else {
+        return not_found();
+    };
+    form_page(&ctx, &v, p, StatusCode::OK, None).await
 }
 
 /// No `Debug`: it carries the client secret.
@@ -260,7 +292,7 @@ async fn save(
             sso::save(&ctx.db, &key, p, &c).await?;
             format::redirect("/settings/sign-in")
         }
-        Err(msg) => settings_page(&ctx, &v, StatusCode::UNPROCESSABLE_ENTITY, Some(msg)).await,
+        Err(msg) => form_page(&ctx, &v, p, StatusCode::UNPROCESSABLE_ENTITY, Some(msg)).await,
     }
 }
 
@@ -277,6 +309,7 @@ pub fn routes() -> Routes {
         .add("/login/sso/{provider}", get(start))
         .add("/login/sso/{provider}/callback", get(callback))
         .add("/settings/sign-in", get(show))
+        .add("/settings/sign-in/{provider}", get(edit))
         .add("/settings/sign-in/{provider}", post(save))
         .add("/settings/sign-in/{provider}/delete", post(remove))
 }

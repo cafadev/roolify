@@ -397,7 +397,7 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
         }
         let _ = tokio::fs::remove_dir_all(deploy::files_dir(&deps.settings, &c.slug)).await;
         if c.git_url.is_some() {
-            if let Err(e) = deps.builder.prune(&c.slug, &[]).await {
+            if let Err(e) = deps.builder.prune(&c.image_prefix(), &[]).await {
                 tracing::warn!(error = %e, slug = c.slug, "could not remove a preview's images");
             }
         }

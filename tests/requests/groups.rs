@@ -94,6 +94,13 @@ async fn deploy_all_queues_every_component() {
         let rows = deployments::Entity::find().all(&ctx.db).await.unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|d| d.group_deployment_id == Some(g[0].id)));
+        // The App page says the deploy is under way and keeps itself fresh.
+        fakes(&ctx);
+        let page = server.get("/groups/shop").await.text();
+        assert!(
+            page.contains("class=\"live\" role=\"status\" data-live"),
+            "{page}"
+        );
         assert_eq!(
             server
                 .post("/groups/nope/deploy")
@@ -518,6 +525,11 @@ async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
         assert!(home.contains("href=\"/projects/new\" data-drawer"));
         assert!(home.contains("<dialog class=\"drawer\""));
         assert!(home.contains("/static/drawer.js"));
+        // Destructive actions confirm in the panel's own dialog, not window.confirm.
+        assert!(home.contains("<dialog class=\"confirm\""));
+        assert!(home.contains("/static/confirm.js"));
+        // Every action shows that it is on its way the instant it is sent.
+        assert!(home.contains("/static/busy.js"));
     })
     .await;
 }
@@ -733,6 +745,39 @@ async fn a_job_runs_now_from_the_panel_and_lists_its_last_50_runs() {
         let log = server.get(&format!("/deployments/{}", run.id)).await.text();
         assert!(log.contains(&format!("Run #{}", run.id)), "{log}");
         assert!(!log.contains(&format!("Deploy #{}", run.id)));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_job_that_ran_reads_as_idle_and_names_the_image_it_runs() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        let (shop, job) = nightly(&ctx).await;
+        deployments::ActiveModel {
+            app_id: Set(job.id),
+            status: Set("succeeded".into()),
+            image: Set("img:1".into()),
+            source: Set("schedule".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // A job serves nothing: after a good run it waits, it is not "Up".
+        let page = server.get("/apps/shop-nightly").await.text();
+        assert!(page.contains("last run succeeded"), "{page}");
+        assert!(!page.contains("status status-up\">Up<"), "{page}");
+        // It runs shop's image, so it names shop instead of an empty image.
+        let image_of = format!(
+            "Image of <a href=\"/apps/shop\">shop</a> · <code>{}</code>",
+            shop.image
+        );
+        assert!(page.contains(&image_of), "{page}");
+        let group = server.get("/groups/shop").await.text();
+        assert!(group.contains("last run succeeded"), "{group}");
     })
     .await;
 }

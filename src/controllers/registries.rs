@@ -34,6 +34,14 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
     page(&ctx, &v, None, StatusCode::OK).await
 }
 
+const FORM: &str = "settings/registry_new.html";
+
+/// The login form, opened in the drawer from the Registries page.
+async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    let form = serde_json::json!({"host": "", "username": ""});
+    super::settings::form_page(&v, FORM, "registries", form, None, StatusCode::OK)
+}
+
 #[derive(Deserialize)]
 struct NewLogin {
     #[serde(default)]
@@ -49,14 +57,24 @@ async fn save(
     ViewEngine(v): ViewEngine<Views>,
     Form(f): Form<NewLogin>,
 ) -> Result<Response> {
+    // The form comes back with what was typed, the password aside.
+    let back = |msg: &str| {
+        let form = serde_json::json!({"host": f.host, "username": f.username});
+        super::settings::form_page(
+            &v,
+            FORM,
+            "registries",
+            form,
+            Some(msg),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+    };
     let Some(host) = registry::normalize_host(&f.host) else {
-        let msg = "The registry is a host name, such as ghcr.io or registry.example.com:5000.";
-        return page(&ctx, &v, Some(msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+        return back("The registry is a host name, such as ghcr.io or registry.example.com:5000.");
     };
     let username = f.username.trim();
     if username.is_empty() || f.password.is_empty() {
-        let msg = "A login needs a username and a password or token.";
-        return page(&ctx, &v, Some(msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+        return back("A login needs a username and a password or token.");
     }
     let key = ctx
         .shared_store
@@ -75,5 +93,6 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/registries", get(show))
         .add("/settings/registries", post(save))
+        .add("/settings/registries/new", get(new))
         .add("/settings/registries/{id}/delete", post(remove))
 }

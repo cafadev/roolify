@@ -391,6 +391,37 @@ async fn prune(ctx: &AppContext, op: &Operator, job: &backup_jobs::Model) -> Res
     Ok(())
 }
 
+/// Components with a restore under way. A second restore of the same one
+/// would write over the first while it runs.
+static RESTORING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Held while a component's restore runs; dropping it frees the component.
+#[derive(Debug)]
+pub struct Restoring(i64);
+
+impl Restoring {
+    /// Claims `app_id` for a restore; `None` while another one runs.
+    #[must_use]
+    pub fn begin(app_id: i64) -> Option<Self> {
+        let claimed = RESTORING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(app_id);
+        // Built only once claimed: dropping a Restoring frees its component.
+        claimed.then(|| Self(app_id))
+    }
+}
+
+impl Drop for Restoring {
+    fn drop(&mut self) {
+        RESTORING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
 /// Put backup `id` back into its app: load the dump into the running
 /// database, or stop the app, refill its volumes and start it again.
 ///

@@ -74,6 +74,8 @@ impl Hooks for App {
         let key = crate::secrets::SecretKey::load_or_create(&settings.data_dir.join("secret.key"))
             .map_err(|e| loco_rs::Error::string(&e.to_string()))?;
         ctx.shared_store.insert(key);
+        // Logins a push cut short left behind.
+        let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::builder::PUSH_DIR));
         let builder: Arc<dyn crate::builder::Builder> = Arc::new(
             crate::builder::CliBuilder::local(settings.data_dir.join("known_hosts")),
         );
@@ -170,6 +172,7 @@ impl Hooks for App {
             .add_route(controllers::terminal::routes())
             .add_route(controllers::two_factor::routes())
             .add_route(controllers::members::routes())
+            .add_route(controllers::swarm::routes())
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;

@@ -23,6 +23,8 @@ pub struct Model {
     pub status: String,
     pub last_error: Option<String>,
     pub checked_at: Option<DateTimeWithTimeZone>,
+    /// A Swarm manager: components that can run as services do.
+    pub swarm: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

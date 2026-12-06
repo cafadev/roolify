@@ -1,0 +1,12 @@
+{#- A form of a component's Settings tab on a page of its own. The tab
+    opens it in the drawer; without JavaScript it is a plain page. -#}
+{% extends "layout.html" %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/apps/{{ app.slug }}">{{ app.slug }}</a> / <a href="/apps/{{ app.slug }}/settings">Settings</a> /</p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
+  {% block sub %}{% endblock sub %}</div>
+</header>
+{% block form %}{% endblock form %}
+{% endblock body %}

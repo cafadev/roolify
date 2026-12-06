@@ -345,8 +345,12 @@ async fn admins_set_up_providers_and_the_secret_never_comes_back() {
         assert!(!server.get("/login").await.text().contains("Sign in with"));
         let t = super::support::signed_in(&mut server, &ctx).await;
         let html = server.get("/settings/sign-in").await.text();
-        assert!(html.contains(CALLBACK));
         assert!(html.contains("href=\"/settings/sign-in\""));
+        // Each provider's form opens in the drawer, and works as a page.
+        assert!(html.contains("href=\"/settings/sign-in/github\" data-drawer"));
+        let form = server.get("/settings/sign-in/github").await.text();
+        assert!(form.contains(CALLBACK));
+        assert!(form.contains("action=\"/settings/sign-in/github\""));
 
         server
             .post("/settings/sign-in/github")
@@ -357,7 +361,7 @@ async fn admins_set_up_providers_and_the_secret_never_comes_back() {
             ])
             .await
             .assert_status_see_other();
-        let html = server.get("/settings/sign-in").await.text();
+        let html = server.get("/settings/sign-in/github").await.text();
         assert!(html.contains("(saved)"));
         assert!(!html.contains("shh-client-secret"));
         let row = panel_secrets::Entity::find()
@@ -401,6 +405,8 @@ async fn admins_set_up_providers_and_the_secret_never_comes_back() {
             .await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("must be full https:// URLs"));
+        // The error comes back on the form, ready to fix in the drawer.
+        assert!(res.text().contains("action=\"/settings/sign-in/oidc\""));
 
         server
             .post("/logout")

@@ -95,6 +95,38 @@ async fn show(
     page(&ctx, &v, &me, Notice::default(), StatusCode::OK).await
 }
 
+/// The invite form, opened in the drawer from the Members page. After an
+/// invite it says what happened: emailed, or the link to copy.
+fn invite_page(v: &Views, f: &InviteForm, n: &Notice<'_>, status: StatusCode) -> Result<Response> {
+    let roles: Vec<_> = Role::ALL.iter().map(|r| r.as_str()).collect();
+    let done = n.error.is_none() && (n.sent.is_some() || n.link.is_some());
+    let mut res = super::settings::form_page(
+        v,
+        "settings/invite_new.html",
+        "members",
+        json!({
+            "roles": roles, "email": f.email, "role": if f.role.is_empty() { "developer" } else { f.role.as_str() },
+            "done": done, "sent": n.sent, "replaced": n.replaced,
+            "link": n.link.map(|l| l.0), "link_reason": n.link.map(|l| l.1),
+        }),
+        n.error,
+        status,
+    )?;
+    if n.link.is_some() {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    Ok(res)
+}
+
+async fn new_invite(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    let f = InviteForm {
+        email: String::new(),
+        role: String::new(),
+    };
+    invite_page(&v, &f, &Notice::default(), StatusCode::OK)
+}
+
 #[derive(Deserialize)]
 struct InviteForm {
     #[serde(default)]
@@ -127,25 +159,20 @@ async fn invite(
 ) -> Result<Response> {
     let email = f.email.trim().to_lowercase();
     let refuse = |msg| {
-        page(
-            &ctx,
-            &v,
-            &me,
-            Notice {
-                error: Some(msg),
-                ..Default::default()
-            },
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
+        let n = Notice {
+            error: Some(msg),
+            ..Default::default()
+        };
+        invite_page(&v, &f, &n, StatusCode::UNPROCESSABLE_ENTITY)
     };
     if email.parse::<lettre::Address>().is_err() {
-        return refuse("Enter a valid email address.").await;
+        return refuse("Enter a valid email address.");
     }
     let Some(role) = Role::parse(&f.role) else {
-        return refuse("Choose Admin, Developer or Viewer.").await;
+        return refuse("Choose Admin, Developer or Viewer.");
     };
     if users::Model::find_by_email(&ctx.db, &email).await.is_ok() {
-        return refuse("That person is already a member.").await;
+        return refuse("That person is already a member.");
     }
     let (_, token, replaced) = invites::create(&ctx.db, &email, role).await?;
     let link = format!("{}/invite/{token}", base_url(&ctx, &headers));
@@ -178,7 +205,7 @@ async fn invite(
         }
     };
     n.replaced = replaced.then_some(email.as_str());
-    page(&ctx, &v, &me, n, StatusCode::OK).await
+    invite_page(&v, &f, &n, StatusCode::OK)
 }
 
 async fn revoke_invite(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
@@ -285,6 +312,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/members", get(show))
         .add("/settings/members/invites", post(invite))
+        .add("/settings/members/invites/new", get(new_invite))
         .add("/settings/members/invites/{id}/delete", post(revoke_invite))
         .add("/settings/members/{pid}/delete", post(remove))
         .add("/invite/{token}", get(open))

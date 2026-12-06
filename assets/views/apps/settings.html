@@ -29,39 +29,32 @@
     {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Save</button>{% endif %}
   </form>
   {% if routing.shown %}
-  <form class="mtile mtile--full form" id="routing" method="post" action="/apps/{{ app.slug }}/routing">
+  <div class="mtile mtile--wide" id="routing">
     <span class="k">Routing</span>
-    {{ csrf_field() | safe }}
-    <p class="help">Applies when you save.</p>
-    <div class="cols">
-    <label class="field"><span>Redirect</span>
-      <select class="input" name="redirect"{% if routing.errors.redirect %} aria-invalid="true"{% endif %}>
-        <option value="">None</option>
-        <option value="www_to_apex"{% if routing.redirect == "www_to_apex" %} selected{% endif %}>www to apex</option>
-        <option value="apex_to_www"{% if routing.redirect == "apex_to_www" %} selected{% endif %}>apex to www</option>
-      </select>
-      {% if routing.errors.redirect %}<span class="err">{{ routing.errors.redirect }}</span>{% else %}<span class="help">Both names get a certificate. The other name answers with a permanent redirect that keeps the path and query.</span>{% endif %}
-    </label>
-    <span></span>
-    <label class="field"><span>Basic auth user</span>
-      <input class="input" name="auth_user" value="{{ routing.auth_user }}" autocomplete="off"{% if routing.errors.auth_user %} aria-invalid="true"{% endif %}>
-      {% if routing.errors.auth_user %}<span class="err">{{ routing.errors.auth_user }}</span>{% else %}<span class="help">Asked before any request reaches this component through its domain or sslip.io address. Set it on each public component of the App. Ports published on the host (Advanced ports, Compose) skip it. Empty turns it off.</span>{% endif %}
-    </label>
-    <label class="field"><span>Basic auth password</span>
-      <input class="input" type="password" name="auth_password" autocomplete="new-password"{% if routing.has_password %} placeholder="Unchanged"{% endif %}{% if routing.errors.auth_password %} aria-invalid="true"{% endif %}>
-      {% if routing.errors.auth_password %}<span class="err">{{ routing.errors.auth_password }}</span>{% else %}<span class="help">Stored hashed and never shown again. Empty keeps the current one.</span>{% endif %}
-    </label>
-    </div>
-    <label class="field"><span>Certificate (PEM)</span>
-      <textarea class="input mono" name="tls_cert" rows="{% if routing.tls_cert %}6{% else %}3{% endif %}" spellcheck="false"{% if routing.errors.tls_cert %} aria-invalid="true"{% endif %}>{{ routing.tls_cert }}</textarea>
-      {% if routing.errors.tls_cert %}<span class="err">{{ routing.errors.tls_cert }}</span>{% else %}<span class="help">{% if routing.expires %}Expires {{ routing.expires }}. {% endif %}It must name the domain and the redirect's other name. The domain's certificate first, then its intermediates. Empty uses Let's Encrypt.</span>{% endif %}
-    </label>
-    <label class="field"><span>Private key (PEM)</span>
-      <textarea class="input mono" name="tls_key" rows="3" spellcheck="false" autocomplete="off"{% if routing.has_key %} placeholder="Sealed. Empty keeps it."{% endif %}{% if routing.errors.tls_key %} aria-invalid="true"{% endif %}></textarea>
-      {% if routing.errors.tls_key %}<span class="err">{{ routing.errors.tls_key }}</span>{% else %}<span class="help">Stored sealed and never shown again.</span>{% endif %}
-    </label>
-    {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Save routing</button>{% endif %}
-  </form>
+    <dl class="kv">
+      <dt>Redirect</dt><dd>{% if routing.redirect == "www_to_apex" %}www to apex{% elif routing.redirect == "apex_to_www" %}apex to www{% else %}None{% endif %}</dd>
+      <dt>Basic auth</dt><dd>{% if routing.auth_user %}On, as <code>{{ routing.auth_user }}</code>{% else %}Off{% endif %}</dd>
+      <dt>Certificate</dt><dd>{% if routing.tls_cert %}Your own{% if routing.expires %}, expires {{ routing.expires }}{% endif %}{% else %}Let's Encrypt{% endif %}</dd>
+    </dl>
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/routing" data-drawer>Edit routing</a></div>{% endif %}
+  </div>
+  {% endif %}
+  {% if app.kind != "compose" %}
+  <section class="mtile mtile--wide" id="storage">
+    <span class="k">Storage</span>
+    <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
+    {% if volumes | length > 0 %}
+    <ul class="rows">
+      {% for vol in volumes %}
+      <li><code>{{ vol.mount_path }}</code><span class="m mono">{{ vol.docker }}</span>
+        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-ghost btn-sm" type="submit">Remove</button>{% endif %}</form></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/volumes/new" data-drawer>Add volume</a></div>{% endif %}
+  </section>
+  {% endif %}
+  {% if routing.shown %}
   <form class="mtile mtile--full form" id="tunnel" method="post" action="/apps/{{ app.slug }}/tunnel">
     <span class="k">Cloudflare Tunnel</span>
     {{ csrf_field() | safe }}
@@ -76,39 +69,15 @@
     {% endif %}
   </form>
   {% endif %}
-  {% if app.kind != "compose" %}
-  <section class="mtile mtile--full" id="storage">
-    <span class="k">Storage</span>
-    <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
-    {% if volumes | length > 0 %}
-    <ul class="rows">
-      {% for vol in volumes %}
-      <li><code>{{ vol.mount_path }}</code><span class="m mono">{{ vol.docker }}</span>
-        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-ghost btn-sm" type="submit">Remove</button>{% endif %}</form></li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    {% if can(role="developer") %}<form class="env-form" method="post" action="/apps/{{ app.slug }}/volumes">
-      {{ csrf_field() | safe }}
-      <label class="field"><span>Name</span><input class="input" name="name" value="{{ volume_name | default(value="") }}" placeholder="data" required></label>
-      <label class="field"><span>Mount path</span><input class="input" name="mount_path" value="{{ volume_path | default(value="") }}" placeholder="/data" required{% if volume_error %} aria-invalid="true"{% endif %}>
-        {% if volume_error %}<span class="err">{{ volume_error }}</span>{% endif %}</label>
-      {% if can(role="developer") %}<button class="btn" type="submit">Add volume</button>{% endif %}
-    </form>{% endif %}
-  </section>
-  {% endif %}
   {% if files | length > 0 %}
   <section class="mtile mtile--full" id="files">
     <span class="k">Config files</span>
     <p class="help">Written next to the panel and mounted into the container. Changes apply on the next deploy.</p>
-    {% for file in files %}
-    <form class="form" method="post" action="/apps/{{ app.slug }}/files/{{ file.id }}">
-      {{ csrf_field() | safe }}
-      <label class="field"><span class="mono">{{ file.path }}</span>
-        <textarea class="input mono" name="content" rows="8" spellcheck="false">{{ file.content }}</textarea></label>
-      {% if can(role="developer") %}<button class="btn" type="submit">Save file</button>{% endif %}
-    </form>
-    {% endfor %}
+    <ul class="rows">
+      {% for file in files %}
+      <li><code>{{ file.path }}</code><span class="m">{{ file.content | length }} characters</span>{% if can(role="developer") %}<a class="btn btn-ghost btn-sm" href="/apps/{{ app.slug }}/files/{{ file.id }}" data-drawer>Edit</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
   </section>
   {% endif %}
   {% if backups %}{% set owner = app.slug %}{% include "backups/_section.html" %}{% endif %}
@@ -120,6 +89,24 @@
     <textarea class="input mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
     {% else %}<p class="muted">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
   </div>
+  <form class="mtile mtile--full form" id="build-server" method="post" action="/apps/{{ app.slug }}/build-server">
+    <span class="k">Build server</span>
+    {{ csrf_field() | safe }}
+    <p class="help">Build on another server instead of where this component runs. The build is pushed to the repository with its login from Settings &gt; Registries, and the server that runs it pulls it. Applies on the next deploy.</p>
+    <div class="cols">
+    <label class="field"><span>Build on</span>
+      <select class="input" name="server_id">
+        <option value="">Where it runs</option>
+        {% for s in build.servers %}<option value="{{ s.id }}"{% if s.selected %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field"><span>Image repository</span>
+      <input class="input mono" name="build_image" value="{{ build.image }}" placeholder="ghcr.io/acme/web" autocomplete="off"{% if build.error %} aria-invalid="true"{% endif %}>
+      {% if build.error %}<span class="err">{{ build.error }}</span>{% else %}<span class="help">No tag: each build is tagged &lt;name&gt;_&lt;deployment&gt;. Old tags stay in the registry.</span>{% endif %}
+    </label>
+    </div>
+    <button class="btn" type="submit">Save build server</button>
+  </form>
   <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/webhook-secret">
     <span class="k">Push webhook</span>
     {{ csrf_field() | safe }}
@@ -128,10 +115,10 @@
     {% if new_secret %}
     <p class="notice notice--ok" role="status">New secret, shown once: <code>{{ new_secret }}</code></p>
     {% else %}<p class="muted">The secret is never shown again. Make a new one to see it.</p>{% endif %}
-    {% if can(role="developer") %}<button class="btn" type="submit">New secret</button>{% endif %}
+    {% if can(role="developer") %}<button class="btn" type="submit" data-busy="Making a new secret…">New secret</button>{% endif %}
   </form>
   {% endif %}
-  {% if can(role="developer") %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
+  {% if can(role=move_role) %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
     <span class="k">Project</span>
     {{ csrf_field() | safe }}
     <select class="input" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>

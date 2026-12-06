@@ -34,8 +34,11 @@ impl sea_orm::ActiveModelBehavior for ActiveModel {
 /// by their short names.
 #[must_use]
 pub fn network(group_id: i64) -> String {
-    format!("roolify-app-{group_id}")
+    format!("{NETWORK_PREFIX}{group_id}")
 }
+
+/// What every App network's name starts with.
+pub const NETWORK_PREFIX: &str = "roolify-app-";
 
 /// # Errors
 /// Database failure.

@@ -274,6 +274,9 @@ Set these variables to skip the questions or change the source:
   account picker shows only that Workspace).
 - **JSON API and MCP server.** List apps, trigger a deploy, read its status
   and logs, set variables and domains, from a script or an AI agent.
+- **Docker Swarm.** Turn a remote server into a Swarm manager, join worker
+  nodes, and run a component as a Swarm service with several replicas. See
+  [Docker Swarm](#docker-swarm).
 - **Environments.** Keep production and staging apart inside one project,
   with variables shared by every App in one, and clone an App from one into
   another. See [Environments](#environments).
@@ -444,6 +447,52 @@ key stays in `authorized_keys` until you remove that line. Deleting an App
 on a server removes its containers but leaves its images there; prune them
 with `docker image prune -a` on the server.
 
+## Docker Swarm
+
+A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**
+button. It makes the server a Swarm manager, and the page then shows the
+`docker swarm join` command to run on each machine you add as a worker
+node, and lists the nodes. The command carries the cluster's join token:
+the panel reads it from the manager when the page loads and never stores
+or logs it. Nodes need TCP 2377, TCP and UDP 7946 and UDP 4789 open
+between them, and only between them: never open these ports to the
+internet. Traffic between nodes on the panel's overlay networks is
+encrypted. The server must be saved by its IP address, which Swarm
+advertises to the nodes. Add only clean Docker hosts as workers: a
+machine that served as a Roolify server keeps a local `roolify` network,
+and Docker rejects every replica placed on it. Turn on Swarm removes the
+manager's unused App networks left from earlier Apps, and a deploy
+replaces a leftover local network that no container uses with an
+overlay, or fails naming the containers that still use it.
+
+Turn Swarm on before the server runs any App: the panel refuses
+otherwise. It rebuilds the server's Caddy and its `roolify` network, and
+from then on every network it creates there is an attachable overlay, so
+services on any node, containers on the manager and Caddy reach each other
+by name.
+
+On a Swarm server, an image component with role public, internal or
+worker runs as a Swarm service named after the component, with the
+**Replicas** of its Settings (1 to 20). Caddy routes its domain to the
+service, and Swarm spreads requests over the replicas. A deploy starts
+new replicas before stopping old ones, replaces every replica even when
+the image tag did not change, gives the old ones the component's grace
+period, and succeeds once every replica of that deploy runs within the
+health timeout; with a healthcheck in
+Advanced, a replica counts only once Docker says it is healthy. The
+health path is not probed for a service. A deploy that does not get
+there, or whose replica a node rejects, fails with Docker's reason, the service goes back to its previous version (a service
+the deploy created is removed), and that version keeps serving. Deleting
+the component removes the service, and so does a deploy that turns it
+back into a container.
+
+Everything else stays a container on the manager, and its Settings say
+why: Git builds (worker nodes cannot pull an image built on the manager),
+jobs, databases, Compose, components with volumes, config files,
+published ports or One at a time, and Advanced settings a service does
+not take (`shm_size`, `tmpfs`, `security_opt`, `extra_hosts`). Logs,
+metrics and the terminal do not cover a service's replicas yet.
+
 ## Architecture
 
 The panel runs on the host as a systemd service and listens on a Unix
@@ -552,6 +601,31 @@ Each deploy pulls the tag again. For a private image, add a login in
 Settings > Registries: the registry host (`ghcr.io`), a username and a
 token that can read packages. A deploy sends the login only to the
 registry its image comes from. Compose apps do not use these logins yet.
+
+### Build on a build server
+
+A Git component can build on one of your servers instead of where it runs,
+so a 512 MB panel deploys Git apps without building them. In the
+component's Settings > Build server, pick the server and an image
+repository such as `ghcr.io/acme/web` (no tag). The repository's registry
+needs a login in Settings > Registries with push rights. A Developer can
+pick any repository that login can write to, so save a login scoped to one
+repository or namespace (a fine-grained token) rather than one for the whole
+account.
+
+A deploy then clones on the panel, builds on the build server (it only
+needs Docker; Railpack plans on the panel), tags the image
+`<repository>:<component>_<deployment>`, pushes it, and the server the
+component runs on pulls it with the same login. The push logs in through a
+throwaway Docker config in the panel's data directory, removed after the
+push (and at the next start if the panel stopped mid-push), so the password
+never lands on the build server. A deploy builds where it was queued to
+build: one queued for a build server that was cleared since fails and asks
+to deploy again. The build server keeps its build cache under 2 GB and drops
+the pushed tag; the server that runs the component keeps the last three
+tags for rollbacks. Pushed images stay in the registry: Roolify does not
+delete them there. A server something builds on cannot be deleted until
+those components build elsewhere.
 
 CI enforces a RAM gate (`scripts/ram-gate.sh`): with five apps registered,
 the panel must idle within 40 MiB and Caddy within 24 MiB.

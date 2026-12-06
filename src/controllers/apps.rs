@@ -140,6 +140,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.watch_paths,
         ),
         (
+            "replicas",
+            "Replicas",
+            "number",
+            "Copies of this component Swarm spreads over the nodes, 1 to 20. Applies on the next deploy.",
+            &form.replicas,
+        ),
+        (
             "cpu_limit",
             "CPU limit (cores, optional)",
             "text",
@@ -193,7 +200,21 @@ pub async fn component_data(
         "" => "public",
         r => r,
     };
+    // On a Swarm server, a saved component says whether it runs as a
+    // service (then it takes replicas) or why it stays a container.
+    let swarm = match editing {
+        Some(id) if crate::swarm::group_on_swarm(&ctx.db, group_id).await? => {
+            match apps::Entity::find_by_id(id).one(&ctx.db).await? {
+                Some(app) => serde_json::json!({
+                    "reason": crate::swarm::reason_for(&ctx.db, &app).await?,
+                }),
+                None => serde_json::Value::Null,
+            }
+        }
+        _ => serde_json::Value::Null,
+    };
     Ok(serde_json::json!({
+        "swarm": swarm,
         "role": role, "roles": Role::ALL.map(Role::as_str),
         "reuse": form.is_reuse(), "sources": sources,
         "one_at_a_time": form.one_at_a_time.is_some(),
@@ -542,6 +563,13 @@ pub async fn overview_typed(
     if app.role() == Role::Job {
         data["job"] = job_data(&ctx, &app).await?;
     }
+    // A component that runs another's image has none of its own to show.
+    if let Some(id) = app.image_from {
+        let source = apps::Entity::find_by_id(id).one(&ctx.db).await?;
+        data["image_source"] = serde_json::json!(
+            source.map(|s| serde_json::json!({"slug": s.slug, "image": s.image}))
+        );
+    }
     format::render().view(v, "apps/show.html", data)
 }
 
@@ -576,7 +604,19 @@ async fn environment(
     data["env_error"] = serde_json::Value::Null;
     data["env_key"] = serde_json::json!("");
     data["env_base"] = serde_json::json!(format!("/apps/{}", app.slug));
+    data["env_role"] = serde_json::json!(role_for(app.admin_only()));
     format::render().view(&v, "apps/environment.html", data)
+}
+
+/// The least role a template's `can()` asks for to show a control: "admin"
+/// when the server would refuse anyone else, because a component runs an
+/// admin's Compose file as written.
+pub(super) fn role_for(admin_only: bool) -> &'static str {
+    if admin_only {
+        "admin"
+    } else {
+        "developer"
+    }
 }
 
 /// A fresh webhook secret: 256 bits from two random UUIDs, as hex.
@@ -666,6 +706,9 @@ async fn settings_view(
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
     data["routing"] = routing_data(app, None, &FormErrors::new());
     data["tunnel"] = tunnel_data(ctx, app).await;
+    if app.is_git() {
+        data["build"] = build_data(ctx, app, None, None).await?;
+    }
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
         .iter()
@@ -680,6 +723,11 @@ async fn settings_view(
     if app.kind != "compose" && (app.kind != "app" || !volumes.is_empty()) {
         data["backups"] = super::backups::section(ctx, Some(app.id)).await?;
     }
+    // Moving an App that runs an admin's Compose file is for admins (move_app).
+    data["move_role"] = serde_json::json!(role_for(match app.group_id {
+        Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
+        None => app.admin_only(),
+    }));
     if let serde_json::Value::Object(extra) = extra {
         for (k, v) in extra {
             data[k] = v;
@@ -843,6 +891,84 @@ fn routing_data(
     })
 }
 
+/// A form of the Settings tab on a page of its own (`apps/_form.html`),
+/// which the tab opens in the drawer.
+async fn form_page(
+    ctx: &AppContext,
+    v: &Views,
+    app: &apps::Model,
+    view: &str,
+    extra: serde_json::Value,
+    status: StatusCode,
+) -> Result<Response> {
+    let mut data = frame(ctx, app, "settings").await?;
+    if let serde_json::Value::Object(extra) = extra {
+        for (k, val) in extra {
+            data[k] = val;
+        }
+    }
+    let html = format::render().view(v, view, data)?;
+    Ok((status, html).into_response())
+}
+
+async fn routing_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if app.role() != Role::Public {
+        return Err(Error::NotFound);
+    }
+    let routing = routing_data(&app, None, &FormErrors::new());
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        ROUTING,
+        serde_json::json!({"routing": routing}),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn volume_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    let blank = serde_json::json!({"volume_name": "", "volume_path": ""});
+    form_page(&ctx, &v, &app, NEW_VOLUME, blank, StatusCode::OK).await
+}
+
+async fn file_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path((slug, id)): Path<(String, i64)>,
+) -> Result<Response> {
+    use crate::models::component_files;
+    let app = app_or_404(&ctx, &slug).await?;
+    let file = component_files::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .filter(|f| f.app_id == app.id)
+        .ok_or(Error::NotFound)?;
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        FILE,
+        serde_json::json!({"file": file}),
+        StatusCode::OK,
+    )
+    .await
+}
+
+const ROUTING: &str = "apps/routing.html";
+const NEW_VOLUME: &str = "apps/volume_new.html";
+const FILE: &str = "apps/file.html";
+
 /// Save the Routing card and give Caddy the new routes now.
 async fn routing(
     State(ctx): State<AppContext>,
@@ -880,6 +1006,80 @@ async fn routing(
             super::navigate(&headers, &format!("/apps/{}/settings#routing", app.slug))
         }
         Err(Ok(errors)) => {
+            let routing = routing_data(&app, Some(&form), &errors);
+            form_page(
+                &ctx,
+                &v,
+                &app,
+                ROUTING,
+                serde_json::json!({"routing": routing}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+        Err(Err(db)) => Err(db.into()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BuildServerForm {
+    #[serde(default)]
+    server_id: String,
+    #[serde(default)]
+    build_image: String,
+}
+
+/// The Build server card: the servers to pick from and the repository,
+/// as saved or as typed when refused.
+async fn build_data(
+    ctx: &AppContext,
+    app: &apps::Model,
+    typed: Option<&BuildServerForm>,
+    error: Option<&str>,
+) -> Result<serde_json::Value> {
+    let picked = typed.map_or(app.build_server_id, |f| f.server_id.trim().parse().ok());
+    let servers: Vec<_> = crate::models::servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "selected": Some(s.id) == picked}))
+        .collect();
+    let image = typed.map_or_else(
+        || app.build_image.clone().unwrap_or_default(),
+        |f| f.build_image.clone(),
+    );
+    Ok(serde_json::json!({"servers": servers, "image": image, "error": error}))
+}
+
+/// Save where a Git component builds. Applies on the next deploy.
+async fn build_server(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<BuildServerForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let server_id = match form.server_id.trim() {
+        "" => Ok(None),
+        id => id
+            .parse()
+            .map(Some)
+            .map_err(|_| "Pick one of the servers.".to_string()),
+    };
+    let saved = match server_id {
+        Ok(id) => app.set_build_server(&ctx.db, id, &form.build_image).await?,
+        Err(e) => Err(e),
+    };
+    match saved {
+        Ok(_) => super::navigate(
+            &headers,
+            &format!("/apps/{}/settings#build-server", app.slug),
+        ),
+        Err(why) => {
+            let build = build_data(&ctx, &app, Some(&form), Some(&why)).await?;
             settings_view(
                 &ctx,
                 &v,
@@ -887,11 +1087,10 @@ async fn routing(
                 &app.form(),
                 &FormErrors::new(),
                 StatusCode::UNPROCESSABLE_ENTITY,
-                serde_json::json!({"routing": routing_data(&app, Some(&form), &errors)}),
+                serde_json::json!({ "build": build }),
             )
             .await
         }
-        Err(Err(db)) => Err(db.into()),
     }
 }
 
@@ -1028,14 +1227,13 @@ async fn add_volume(
         None
     };
     if let Some(error) = error {
-        return settings_view(
+        return form_page(
             &ctx,
             &v,
             &app,
-            &app.form(),
-            &FormErrors::new(),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            NEW_VOLUME,
             serde_json::json!({"volume_error": error, "volume_name": name, "volume_path": path}),
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
     }
@@ -1104,7 +1302,7 @@ async fn env_list(
     let html = format::render().view(
         v,
         "apps/_env_list.html",
-        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug)}),
+        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug), "env_role": role_for(app.admin_only())}),
     )?;
     Ok((status, html).into_response())
 }
@@ -1391,10 +1589,14 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/reveal", post(reveal))
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
+        .add("/apps/{slug}/routing", get(routing_form))
         .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/tunnel", post(tunnel))
+        .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
+        .add("/apps/{slug}/volumes/new", get(volume_form))
+        .add("/apps/{slug}/files/{id}", get(file_form))
         .add("/apps/{slug}/files/{id}", post(save_file))
         .add("/apps/{slug}/volumes/{name}/delete", post(remove_volume))
         .add("/apps/{slug}/env", post(env_upsert))

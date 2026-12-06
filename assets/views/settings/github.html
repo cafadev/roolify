@@ -1,0 +1,12 @@
+{% extends "settings/_form.html" %}
+{% block title %}GitHub commit status · Settings · Roolify{% endblock title %}
+{% block heading %}GitHub commit status{% endblock heading %}
+{% block sub %}<p class="page-sub">With a token, Git deploys of GitHub repos mark their commit pending, then success or failure, linked to the deploy. Use a fine-grained token with Commit statuses: read and write on the repos. It is stored encrypted and never shown again. Anyone who can read a public repo sees its statuses, and so the panel's address in their links.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/github">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Token</span><input class="input" type="password" name="github_token" autocomplete="new-password" required>
+    <span class="help">{% if github_saved %}A token is saved; this one replaces it.{% else %}No token saved: nothing is sent to GitHub.{% endif %}</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">{% if github_saved %}Replace token{% else %}Save token{% endif %}</button><a class="btn btn-ghost" href="/settings" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

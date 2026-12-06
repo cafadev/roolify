@@ -16,6 +16,7 @@ pub mod services;
 pub mod session;
 pub mod settings;
 pub mod sso;
+pub mod swarm;
 pub mod terminal;
 pub mod two_factor;
 pub mod update;

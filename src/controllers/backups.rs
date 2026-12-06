@@ -137,8 +137,13 @@ async fn save_target(
     }
     if !errors.is_empty() {
         let first = errors.values().next().cloned().unwrap_or_default();
-        return super::settings::view(&ctx, &v, Some(&first), StatusCode::UNPROCESSABLE_ENTITY)
-            .await;
+        return super::settings::bucket_form(
+            &ctx,
+            &v,
+            Some(&first),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
     }
     let region = match form.region.trim() {
         "" => "us-east-1",
@@ -309,11 +314,13 @@ async fn restore(
     }
     let notice = if form.confirm.trim() != app.slug {
         Some(format!("Type {} to restore this backup.", app.slug))
-    } else {
+    } else if let Some(_held) = backup::Restoring::begin(app.id) {
         match backup::restore(&ctx, id).await {
             Ok(()) => None,
             Err(e) => Some(format!("The restore failed: {e}")),
         }
+    } else {
+        Some(format!("A restore is already running for {}.", app.slug))
     };
     match notice {
         None => super::navigate(&headers, &format!("/apps/{}/settings#backups", app.slug)),

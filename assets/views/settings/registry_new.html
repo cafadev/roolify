@@ -1,0 +1,16 @@
+{% extends "settings/_form.html" %}
+{% block title %}Add a login · Registries · Settings · Roolify{% endblock title %}
+{% block back %}/settings/registries{% endblock back %}
+{% block back_label %}Registries{% endblock back_label %}
+{% block heading %}Add or replace a login{% endblock heading %}
+{% block sub %}<p class="page-sub">A deploy sends this login only to the registry its image comes from. A login for a host that already has one replaces it.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/registries">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Registry</span><input class="input mono" name="host" value="{{ host }}" placeholder="ghcr.io" required></label>
+  <label class="field"><span>Username</span><input class="input" name="username" value="{{ username }}" autocomplete="off" required></label>
+  <label class="field"><span>Password or token</span><input class="input" type="password" name="password" autocomplete="new-password" required>
+    <span class="help">For GHCR, use a personal access token with <code>read:packages</code>. The token is stored encrypted.</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save login</button><a class="btn btn-ghost" href="/settings/registries" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

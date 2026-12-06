@@ -489,7 +489,16 @@ async fn settings_edits_a_component_file() {
         .await
         .unwrap();
         let page = server.get("/apps/blog/settings").await.text();
-        assert!(page.contains("/etc/app.conf") && page.contains("a = 1"));
+        assert!(page.contains("/etc/app.conf"));
+        assert!(page.contains(&format!(
+            "href=\"/apps/blog/files/{}\" data-drawer",
+            file.id
+        )));
+        let file_page = server
+            .get(&format!("/apps/blog/files/{}", file.id))
+            .await
+            .text();
+        assert!(file_page.contains("a = 1"));
         server
             .post(&format!("/apps/blog/files/{}", file.id))
             .form(&form(&t, &[("content", "a = 2\r\n")]))

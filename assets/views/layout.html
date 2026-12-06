@@ -14,6 +14,8 @@
   <script src="/static/vendor/htmx-4.0.2.min.js" defer></script>
   <script src="/static/vendor/hx-sse-4.0.2.min.js" defer></script>
   <script src="/static/drawer.js" defer></script>
+  <script src="/static/confirm.js" defer></script>
+  <script src="/static/busy.js" defer></script>
   <script src="/static/theme.js" defer></script>
   {% block head %}{% endblock head %}
 </head>
@@ -39,6 +41,12 @@
 <dialog class="drawer" id="drawer" aria-label="Form">
   <button class="btn btn-ghost drawer-x" type="button" data-close aria-label="Close">&#x2715;</button>
   <div class="drawer-body"></div>
+</dialog>
+<dialog class="confirm" id="confirm" aria-labelledby="confirm-q">
+  <form method="dialog">
+    <p class="confirm-q" id="confirm-q"></p>
+    <div class="form-acts"><button class="btn" value="cancel" autofocus>Cancel</button><button class="btn btn-danger" value="ok">Confirm</button></div>
+  </form>
 </dialog>
 </body>
 </html>

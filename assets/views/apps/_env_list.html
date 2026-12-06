@@ -1,17 +1,17 @@
-<section id="env" class="mtile mtile--full">
+{% set env_role = env_role | default(value="developer") %}<section id="env" class="mtile mtile--full">
   <span class="k">{% if env_title %}{{ env_title }}{% else %}Environment variables{% endif %}</span>
-  <p class="help">Values are encrypted and never shown again. Changes apply on the next deploy.</p>
+  <p class="help">Values are encrypted and never shown again. Changes apply on the next deploy.{% if can(role="developer") and not can(role=env_role) %} Only an admin changes them: a component here runs an admin's Compose file as written.{% endif %}</p>
   {% if env | length > 0 %}
   <ul class="rows">
     {% for e in env %}
     <li>
       <code>{{ e.key }}</code><span class="faint" aria-label="hidden value">••••••</span><span class="m">updated {{ e.updated_at }}</span>
-      {% if can(role="developer") %}<button class="btn btn-ghost btn-sm" hx-delete="{{ env_base }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>{% endif %}
+      {% if can(role=env_role) %}<button class="btn btn-ghost btn-sm" hx-delete="{{ env_base }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>{% endif %}
     </li>
     {% endfor %}
   </ul>
   {% endif %}
-  {% if can(role="developer") %}<form class="env-form" hx-post="{{ env_base }}/env" hx-target="#env" hx-swap="outerHTML">
+  {% if can(role=env_role) %}<form class="env-form" hx-post="{{ env_base }}/env" hx-target="#env" hx-swap="outerHTML">
     {{ csrf_field() | safe }}
     <label class="field"><span>Key</span>
       <input class="input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>

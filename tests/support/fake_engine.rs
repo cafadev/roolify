@@ -10,9 +10,12 @@ use std::{
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use roolify::{
-    engine::{ContainerSpec, Engine, LogLine, Logs, Tty},
+    engine::{ContainerSpec, Engine, LogLine, Logs, ServiceState, SwarmNode, SwarmState, Tty},
     registry::Login,
 };
+
+/// The worker join token every fake Swarm hands out.
+pub const FAKE_JOIN_TOKEN: &str = "SWMTKN-1-fake-join-token";
 
 #[derive(Default)]
 struct State {
@@ -49,6 +52,13 @@ struct State {
     logs: BTreeMap<String, Vec<LogLine>>,
     /// Containers whose log read never ends after handing over its lines.
     hang_logs: Vec<String>,
+    /// The Swarm this engine manages: (advertised address, nodes).
+    swarm: Option<(String, Vec<SwarmNode>)>,
+    /// Services by name, with their replica count.
+    services: BTreeMap<String, (ContainerSpec, u32)>,
+    /// States `service_state` reports, in order; the last one sticks.
+    /// Unset: every replica runs at once.
+    service_states: Vec<ServiceState>,
 }
 
 #[derive(Clone, Default)]
@@ -164,6 +174,33 @@ impl FakeEngine {
     /// Record a call made elsewhere (Compose), to check the order.
     pub fn note(&self, call: String) {
         self.record(call);
+    }
+    /// A service that already runs, as from an earlier deploy.
+    pub fn add_service(&self, spec: &ContainerSpec) {
+        self.0
+            .lock()
+            .unwrap()
+            .services
+            .insert(spec.name.clone(), (spec.clone(), 1));
+    }
+    /// The log driver Docker would get for the service as last deployed.
+    pub fn service_log_driver(&self, name: &str) -> Option<bollard::models::TaskSpecLogDriver> {
+        let (spec, replicas) = self.service(name)?;
+        roolify::engine::service_spec(&spec, replicas, 1)
+            .task_template?
+            .log_driver
+    }
+    /// A service as last created or updated, with its replica count.
+    pub fn service(&self, name: &str) -> Option<(ContainerSpec, u32)> {
+        self.0.lock().unwrap().services.get(name).cloned()
+    }
+    /// Report these service states, one per call, the last one from then on.
+    pub fn set_service_states(&self, states: &[ServiceState]) {
+        self.0.lock().unwrap().service_states = states.to_vec();
+    }
+    /// This engine is already a Swarm manager with these nodes.
+    pub fn set_swarm(&self, addr: &str, nodes: Vec<SwarmNode>) {
+        self.0.lock().unwrap().swarm = Some((addr.into(), nodes));
     }
     fn record(&self, call: String) {
         self.0.lock().unwrap().calls.push(call);
@@ -287,7 +324,8 @@ impl Engine for FakeEngine {
         if let Some(m) = s.fail_inspect.clone() {
             return Err(Error::string(&m));
         }
-        Ok(s.containers.contains_key(name) && !s.exited.iter().any(|e| e == name))
+        Ok(s.services.contains_key(name)
+            || (s.containers.contains_key(name) && !s.exited.iter().any(|e| e == name)))
     }
     async fn image_of(&self, name: &str) -> Result<Option<String>> {
         Ok(self
@@ -443,6 +481,81 @@ impl Engine for FakeEngine {
     }
     async fn resize_tty(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
         self.record(format!("resize_tty {id} {cols}x{rows}"));
+        Ok(())
+    }
+    async fn swarm_init(&self, addr: &str) -> Result<()> {
+        self.record(format!("swarm_init {addr}"));
+        let mut s = self.0.lock().unwrap();
+        if s.swarm.is_none() {
+            let me = SwarmNode {
+                hostname: "manager-1".into(),
+                role: "manager".into(),
+                status: "ready".into(),
+                availability: "active".into(),
+            };
+            s.swarm = Some((addr.into(), vec![me]));
+        }
+        Ok(())
+    }
+    async fn swarm(&self) -> Result<Option<SwarmState>> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .swarm
+            .clone()
+            .map(|(addr, nodes)| SwarmState {
+                token: FAKE_JOIN_TOKEN.into(),
+                addr: format!("{addr}:2377"),
+                nodes,
+            }))
+    }
+    async fn run_service(
+        &self,
+        spec: &ContainerSpec,
+        replicas: u32,
+        generation: u64,
+        login: Option<&Login>,
+    ) -> Result<bool> {
+        let call = format!("run_service {} x{replicas} gen {generation}", spec.name);
+        match login {
+            Some(l) => self.record(format!("{call} as {}", l.username)),
+            None => self.record(call),
+        }
+        let mut s = self.0.lock().unwrap();
+        if let Some(m) = s.fail_run.clone() {
+            return Err(Error::string(&m));
+        }
+        Ok(s.services
+            .insert(spec.name.clone(), (spec.clone(), replicas))
+            .is_none())
+    }
+    async fn service_state(&self, name: &str, _generation: u64) -> Result<ServiceState> {
+        let mut s = self.0.lock().unwrap();
+        let Some((_, replicas)) = s.services.get(name).cloned() else {
+            return Err(Error::string(&format!("service {name} not found")));
+        };
+        Ok(match s.service_states.len() {
+            0 => ServiceState {
+                running: replicas,
+                settled: true,
+                ..ServiceState::default()
+            },
+            1 => s.service_states[0].clone(),
+            _ => s.service_states.remove(0),
+        })
+    }
+    async fn undo_service(&self, name: &str) -> Result<()> {
+        self.record(format!("undo_service {name}"));
+        Ok(())
+    }
+    async fn remove_unused_networks(&self, prefix: &str) -> Result<Vec<String>> {
+        self.record(format!("remove_unused_networks {prefix}"));
+        Ok(Vec::new())
+    }
+    async fn remove_service(&self, name: &str) -> Result<()> {
+        self.record(format!("remove_service {name}"));
+        self.0.lock().unwrap().services.remove(name);
         Ok(())
     }
     async fn version(&self) -> Result<String> {
