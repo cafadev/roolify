@@ -103,8 +103,14 @@ Set these variables to skip the questions or change the source:
   See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
   `roolify` network as `<app>-<service>`.
-- **One-click databases.** Postgres, MySQL, Redis and MongoDB, with a volume,
-  generated credentials and the image version you pick.
+- **One-click databases.** Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB,
+  Dragonfly and ClickHouse, with a volume, generated credentials and the
+  image version you pick. KeyDB offers only `latest`: the project has had
+  no release since 2023. Dragonfly writes a snapshot every five minutes, so
+  a crash loses up to five minutes of writes. It refuses to start on any
+  `DFLY_*` variable that is not one of its flags, so do not set shared
+  (environment or App-level) variables with that prefix. The ClickHouse URL uses the
+  native protocol on port 9000; HTTP clients connect on port 8123.
 - **Service catalog.** Coolify's 359 compose templates. 324 install as an App
   with one component per service, every image editable; Compose never runs,
   so a deploy has no downtime unless a component writes a volume. The other
@@ -154,9 +160,11 @@ Set these variables to skip the questions or change the source:
   server, with an optional access token) or Gotify. Tokens and webhook URLs
   are stored encrypted and never shown again.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
-  dumps for Postgres, MySQL and MongoDB, volume tarballs for the rest, and
-  the panel database. Apps restore from the panel; the panel itself restores
-  with a CLI task (see below).
+  dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
+  rest, taken while the database runs. A ClickHouse tarball can catch a
+  merge in progress: for a consistent copy, stop it first or use ClickHouse
+  `BACKUP`. The panel database too. Apps restore from the panel; the panel
+  itself restores with a CLI task (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
