@@ -140,6 +140,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.watch_paths,
         ),
         (
+            "replicas",
+            "Replicas",
+            "number",
+            "Copies of this component Swarm spreads over the nodes, 1 to 20. Applies on the next deploy.",
+            &form.replicas,
+        ),
+        (
             "cpu_limit",
             "CPU limit (cores, optional)",
             "text",
@@ -193,7 +200,21 @@ pub async fn component_data(
         "" => "public",
         r => r,
     };
+    // On a Swarm server, a saved component says whether it runs as a
+    // service (then it takes replicas) or why it stays a container.
+    let swarm = match editing {
+        Some(id) if crate::swarm::group_on_swarm(&ctx.db, group_id).await? => {
+            match apps::Entity::find_by_id(id).one(&ctx.db).await? {
+                Some(app) => serde_json::json!({
+                    "reason": crate::swarm::reason_for(&ctx.db, &app).await?,
+                }),
+                None => serde_json::Value::Null,
+            }
+        }
+        _ => serde_json::Value::Null,
+    };
     Ok(serde_json::json!({
+        "swarm": swarm,
         "role": role, "roles": Role::ALL.map(Role::as_str),
         "reuse": form.is_reuse(), "sources": sources,
         "one_at_a_time": form.one_at_a_time.is_some(),

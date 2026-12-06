@@ -11,6 +11,10 @@
   <label class="check"><input type="checkbox" name="one_at_a_time"{% if component.one_at_a_time %} checked{% endif %}> One at a time</label>
   <p class="help">Stop the old container before starting the new one. Use it for anything that must never run twice at the same time.</p>
   {% set f = fields.grace_secs %}{% include "apps/_field.html" %}
+  {% if component.swarm %}
+  {% if component.swarm.reason %}<p class="help">Runs as a container on the Swarm manager: {{ component.swarm.reason }}</p>
+  {% else %}<p class="help">Runs as a Swarm service.</p>{% set f = fields.replicas %}{% include "apps/_field.html" %}{% endif %}
+  {% endif %}
   {% set f = fields.cpu_limit %}{% include "apps/_field.html" %}
   {% set f = fields.mem_limit %}{% include "apps/_field.html" %}
   <p class="help">Wins over cpus and mem_limit in Advanced. Applies on the next deploy.</p>

@@ -354,6 +354,10 @@ async fn delete_app(
     for name in deps.engine.containers_for_app(&app.slug).await? {
         deps.engine.remove(&name).await?;
     }
+    // Before its network: a service holds the network until it goes.
+    if deps.server.as_ref().is_some_and(|s| s.swarm) {
+        deps.engine.remove_service(&app.slug).await?;
+    }
     // The App's own network goes with its last component, on the server it
     // ran on. Best effort: Docker keeps a network a container still uses.
     if let Some(g) = app.group_id {

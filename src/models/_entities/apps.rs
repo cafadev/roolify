@@ -85,6 +85,8 @@ pub struct Model {
     pub build_server_id: Option<i64>,
     /// The registry repository a build on `build_server_id` is pushed to.
     pub build_image: Option<String>,
+    /// Copies of the component when it runs as a Swarm service.
+    pub replicas: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
