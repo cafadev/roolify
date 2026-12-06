@@ -11,9 +11,9 @@
     <input class="input" type="time" name="time" value="{{ backups.time }}" aria-label="Time (UTC)">
     <span class="muted">UTC, keep</span>
     <input class="input" type="number" name="keep" min="1" max="90" value="{{ backups.job.keep }}" aria-label="Backups to keep">
-    <button class="btn btn-sm" type="submit">Save schedule</button>
+    {% if can(role="developer") %}<button class="btn btn-sm" type="submit">Save schedule</button>{% endif %}
   </form>
-  <form method="post" action="/backups/now">{{ csrf_field() | safe }}<input type="hidden" name="app" value="{{ owner }}"><button class="btn btn-sm" type="submit">Back up now</button></form>
+  <form method="post" action="/backups/now">{{ csrf_field() | safe }}<input type="hidden" name="app" value="{{ owner }}">{% if can(role="developer") %}<button class="btn btn-sm" type="submit">Back up now</button>{% endif %}</form>
   {% if backups.list | length > 0 %}
   <div class="scroll"><table class="data">
     <thead><tr><th>Backup</th><th>Status</th><th>Size</th><th>Started (UTC)</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -27,7 +27,7 @@
         <td class="row-acts">{% if b.status == "done" and owner %}
           <form class="restore" method="post" action="/backups/{{ b.id }}/restore">{{ csrf_field() | safe }}
             <input class="input" name="confirm" placeholder="type {{ owner }}" aria-label="Type {{ owner }} to restore" autocomplete="off">
-            <button class="btn btn-danger btn-sm" type="submit">Restore</button></form>{% endif %}</td>
+            {% if can(role="developer") %}<button class="btn btn-danger btn-sm" type="submit">Restore</button>{% endif %}</form>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

@@ -24,7 +24,7 @@
     {{ csrf_field() | safe }}
     <p class="help">Apps on this server connect with this URL. It has no public address.</p>
     <input class="input mono" readonly value="{{ connection }}" aria-label="Connection URL">
-    {% if not revealed %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}
+    {% if not revealed %}{% if can(role="developer") %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}{% endif %}
   </form>
   {% endif %}
   {% if status and status.latest %}

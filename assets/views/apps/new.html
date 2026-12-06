@@ -46,6 +46,6 @@
   {% set f = fields.domain %}{% include "apps/_field.html" %}
   {% set f = fields.health_path %}{% include "apps/_field.html" %}
   </div>
-  <div class="form-acts"><button class="btn btn-primary" type="submit">{% if group %}Add component{% else %}Create app{% endif %}</button></div>
+  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">{% if group %}Add component{% else %}Create app{% endif %}</button></div>{% endif %}
 </form>
 {% endblock body %}
