@@ -424,6 +424,32 @@ async fn settings(
     settings_view(&ctx, &v, &p, state).await
 }
 
+/// The project's name, slug and description on a page of its own, which
+/// its Settings page opens in the drawer.
+fn edit_page(
+    v: &Views,
+    p: &Project,
+    form: &ProjectForm,
+    errors: &FormErrors,
+    status: StatusCode,
+) -> Result<Response> {
+    let html = format::render().view(
+        v,
+        "projects/edit.html",
+        data!({"project": p, "form": form, "errors": errors, "section": "settings"}),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn edit(
+    ViewEngine(v): ViewEngine<Views>,
+    State(ctx): State<AppContext>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let p = project_or_404(&ctx, &slug).await?;
+    edit_page(&v, &p, &form_of(&p), &FormErrors::new(), StatusCode::OK)
+}
+
 async fn update(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -438,16 +464,7 @@ async fn update(
             let saved = row.update(&ctx.db).await?;
             super::navigate(&headers, &format!("/projects/{}/settings", saved.slug))
         }
-        Err(Ok(errors)) => {
-            let state = SettingsState {
-                form: &form,
-                errors: &errors,
-                notice: None,
-                status: StatusCode::UNPROCESSABLE_ENTITY,
-                env_refused: None,
-            };
-            settings_view(&ctx, &v, &p, state).await
-        }
+        Err(Ok(errors)) => edit_page(&v, &p, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY),
         Err(Err(db)) => Err(db.into()),
     }
 }
@@ -545,6 +562,8 @@ async fn environment_view(
         "project": p, "environment": e, "section": "settings",
         "env": env, "env_base": format!("/projects/{}/environments/{}", p.slug, e.name),
         "env_title": format!("Variables of {}", e.name),
+        // The same check guard_vars makes.
+        "env_role": super::apps::role_for(environments::admin_only(&ctx.db, e.id).await?),
         "env_error": null, "env_key": "",
     }))
 }
@@ -660,6 +679,7 @@ pub fn routes() -> Routes {
         .add("/projects/{slug}", get(show))
         .add("/projects/{slug}", post(update))
         .add("/projects/{slug}/settings", get(settings))
+        .add("/projects/{slug}/edit", get(edit))
         .add("/projects/{slug}/delete", post(delete))
         .add("/projects/{slug}/tiles", get(project_tiles))
         .add("/projects/{slug}/environments", post(add_environment))

@@ -20,7 +20,7 @@
   </div>
   {% endif %}
   {% if a.status.deploying %}
-  <div class="alert alert--run" role="status">
+  <div class="alert alert--run" role="status" data-live>
     <span class="mark" aria-hidden="true"></span>
     <div><b>Deploying {{ a.app.slug }} #{{ a.status.deploying }}{% if a.status.step %} · step {{ a.status.step }}{% endif %}</b><small>Project {{ a.project }} · {% if a.status.serving %}the previous version is still serving{% else %}first deploy{% endif %}</small></div>
     <div class="acts"><a class="btn btn-sm" href="/deployments/{{ a.status.deploying }}">Watch the live log</a></div>

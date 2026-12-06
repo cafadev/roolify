@@ -23,6 +23,7 @@ mod settings;
 mod shell;
 mod sso;
 mod support;
+mod swarm;
 mod terminal;
 mod tunnel;
 mod two_factor;

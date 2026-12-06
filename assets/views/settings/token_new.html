@@ -1,0 +1,22 @@
+{% extends "settings/_form.html" %}
+{% block title %}New token · API · Settings · Roolify{% endblock title %}
+{% block back %}/settings/api{% endblock back %}
+{% block back_label %}API{% endblock back_label %}
+{% block heading %}New token{% endblock heading %}
+{% block sub %}<p class="page-sub">A script, CI or an AI agent sends it as <code>Authorization: Bearer &lt;token&gt;</code>. A viewer token only reads.</p>{% endblock sub %}
+{% block form %}
+{% if fresh_token %}
+<div class="panel form">
+  <label class="field"><span>New token · {{ fresh_name }}</span><input class="input mono" readonly value="{{ fresh_token }}" aria-label="New API token">
+    <span class="help">Copy it now: it is not shown again.</span></label>
+</div>
+<div class="form-acts"><a class="btn btn-primary" href="/settings/api">Done</a></div>
+{% else %}
+<form class="panel form" method="post" action="/settings/api/tokens">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Name</span><input class="input" name="name" placeholder="GitHub Actions"></label>
+  <label class="field"><span>Role</span><select class="input" name="role"><option value="admin">Admin: reads and changes</option><option value="developer">Developer: reads and changes</option><option value="viewer">Viewer: reads only</option></select></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Create token</button><a class="btn btn-ghost" href="/settings/api" data-close>Cancel</a></div>
+</form>
+{% endif %}
+{% endblock form %}

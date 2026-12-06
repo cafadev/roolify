@@ -192,6 +192,12 @@ pub async fn place_app<C: ConnectionTrait>(
         .filter(apps::Column::GroupId.eq(g.id))
         .all(db)
         .await?;
+    // Its port belongs to the server it was opened on.
+    if members.iter().any(|c| c.public_port.is_some()) {
+        return Ok(Err(
+            "Close its public port before moving this App to another server.".into(),
+        ));
+    }
     let live: Vec<&str> = members
         .iter()
         .filter(|c| c.current_deployment_id.is_some())

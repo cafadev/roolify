@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% block title %}Swarm · {{ server.name }} · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings · Servers · {{ server.name }}</p><h1 class="page-title">Swarm</h1>
+  <p class="page-sub">With Swarm on, this server is a Swarm manager. Image components of its Apps run as Swarm services, with as many replicas as their Settings ask for, spread over every node that joined. Everything else runs as a container on this server.</p></div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  {% if not server.swarm %}
+  <form class="mtile mtile--full form" method="post" action="/settings/servers/{{ server.id }}/swarm">
+    <span class="k">Swarm is off</span>
+    {{ csrf_field() | safe }}
+    <span class="foot">Turn it on before the server runs any App: the panel rebuilds this server's Caddy and its <code>roolify</code> network as an overlay network that every node reaches. Nodes join on TCP 2377, and talk on TCP and UDP 7946 and UDP 4789; open those between them.</span>
+    <button class="btn btn-primary" type="submit">Turn on Swarm</button>
+  </form>
+  {% elif error %}
+  <div class="mtile mtile--full"><span class="k">Swarm</span><span class="foot">{{ error }}</span></div>
+  {% else %}
+  <div class="mtile mtile--full">
+    <span class="k">Add a worker node</span>
+    <span class="foot">Run this on the machine to add, with Docker installed. Anyone with this command can join the cluster: keep it private.</span>
+    <span class="foot">Add only a clean Docker host. A machine that ever served as a Roolify server keeps a local <code>roolify</code> network, and every replica placed on it is rejected: remove that network and its <code>roolify-caddy</code> container first.</span>
+    <pre class="mono">{{ join }}</pre>
+  </div>
+  <div class="mtile mtile--full scroll"><table class="data">
+    <thead><tr><th>Node</th><th>Role</th><th>Status</th><th>Availability</th></tr></thead>
+    <tbody>
+    {% for n in nodes %}<tr><td class="mono">{{ n.hostname }}</td><td>{{ n.role }}</td><td>{{ n.status }}</td><td>{{ n.availability }}</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endblock body %}

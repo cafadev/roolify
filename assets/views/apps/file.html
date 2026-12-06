@@ -1,0 +1,12 @@
+{% extends "apps/_form.html" %}
+{% block title %}{{ file.path }} · {{ app.slug }} · Roolify{% endblock title %}
+{% block heading %}<span class="mono">{{ file.path }}</span>{% endblock heading %}
+{% block sub %}<p class="page-sub">Written next to the panel and mounted into the container. Changes apply on the next deploy.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/apps/{{ app.slug }}/files/{{ file.id }}">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Content</span>
+    <textarea class="input mono" name="content" rows="18" spellcheck="false">{{ file.content }}</textarea></label>
+  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Save file</button><a class="btn btn-ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
+</form>
+{% endblock form %}

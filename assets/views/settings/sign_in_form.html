@@ -1,0 +1,22 @@
+{% extends "settings/_form.html" %}
+{% block title %}{{ p.label }} · Sign-in · Settings · Roolify{% endblock title %}
+{% block back %}/settings/sign-in{% endblock back %}
+{% block back_label %}Sign-in{% endblock back_label %}
+{% block heading %}{% if p.oidc %}SSO (OpenID Connect){% else %}{{ p.label }}{% endif %}{% endblock heading %}
+{% block sub %}<p class="page-sub">{% if p.callback %}Callback URL to register with the provider: <code>{{ p.callback }}</code>{% else %}{{ no_panel_url }}{% endif %}</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/sign-in/{{ p.slug }}">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Client ID</span><input class="input mono" name="client_id" value="{{ p.client_id | default(value='') }}" autocomplete="off" required></label>
+  <label class="field"><span>Client secret{% if p.saved %} (saved){% endif %}</span><input class="input" type="password" name="client_secret" autocomplete="new-password" {% if p.saved %}placeholder="Leave empty to keep the saved secret"{% else %}required{% endif %}></label>
+  <label class="field"><span>Allowed email domains</span><input class="input mono" name="allowed_domains" value="{{ p.allowed_domains | default(value='') }}" placeholder="company.com, example.org" autocomplete="off">
+    <span class="help">Empty allows any domain.{% if p.slug == "google" %} With one domain, Google shows only accounts of that Workspace.{% endif %}</span></label>
+  {% if p.oidc %}
+  <label class="field"><span>Authorize URL</span><input class="input mono" name="authorize_url" value="{{ p.authorize_url | default(value='') }}" placeholder="https://id.example.com/authorize" required></label>
+  <label class="field"><span>Token URL</span><input class="input mono" name="token_url" value="{{ p.token_url | default(value='') }}" placeholder="https://id.example.com/token" required></label>
+  <label class="field"><span>Userinfo URL</span><input class="input mono" name="userinfo_url" value="{{ p.userinfo_url | default(value='') }}" placeholder="https://id.example.com/userinfo" required>
+    <span class="help">Your provider lists these three in its <code>.well-known/openid-configuration</code>. It must send <code>email_verified</code>.</span></label>
+  {% endif %}
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save {{ p.label }}</button><a class="btn btn-ghost" href="/settings/sign-in" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

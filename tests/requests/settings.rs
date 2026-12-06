@@ -30,8 +30,11 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let page = server.get("/settings").await.text();
-        assert!(page.contains("name=\"github_token\""));
         assert!(page.contains("No token saved"));
+        // The token's form opens in the drawer, and works as a page.
+        assert!(page.contains("href=\"/settings/github\" data-drawer"));
+        let form = server.get("/settings/github").await.text();
+        assert!(form.contains("name=\"github_token\""));
 
         let res = server
             .post("/settings/github")
@@ -39,6 +42,7 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
             .await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("Paste a token"));
+        assert!(res.text().contains("action=\"/settings/github\""));
 
         server
             .post("/settings/github")
@@ -76,9 +80,11 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
             1
         );
         let page = server.get("/settings").await.text();
-        assert!(page.contains("Token saved"));
-        assert!(page.contains("public repo"), "the link's reach is said");
+        assert!(page.contains("Replace token"));
         assert!(!page.contains("ghp_secret123"));
+        let form = server.get("/settings/github").await.text();
+        assert!(form.contains("public repo"), "the link's reach is said");
+        assert!(!form.contains("ghp_secret123"));
 
         server
             .post("/settings/github/delete")
@@ -86,6 +92,95 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
             .await
             .assert_status_see_other();
         assert_eq!(roolify::github::token(&ctx.db, &key).await.unwrap(), None);
+    })
+    .await;
+}
+
+/// Each form that opens in the drawer: the page that links to it, the
+/// form's own page, and where it posts.
+const DRAWER_FORMS: [(&str, &str, &str); 11] = [
+    ("/settings", "/settings/bucket", "/settings/backups/target"),
+    ("/settings", "/settings/github", "/settings/github"),
+    (
+        "/settings/alerts",
+        "/settings/alerts/thresholds",
+        "/settings/alerts",
+    ),
+    (
+        "/settings/alerts",
+        "/settings/channels/new",
+        "/settings/channels",
+    ),
+    (
+        "/settings/registries",
+        "/settings/registries/new",
+        "/settings/registries",
+    ),
+    (
+        "/settings/members",
+        "/settings/members/invites/new",
+        "/settings/members/invites",
+    ),
+    (
+        "/settings/api",
+        "/settings/api/tokens/new",
+        "/settings/api/tokens",
+    ),
+    (
+        "/settings/sign-in",
+        "/settings/sign-in/google",
+        "/settings/sign-in/google",
+    ),
+    (
+        "/projects/default/settings",
+        "/projects/default/edit",
+        "/projects/default",
+    ),
+    (
+        "/apps/blog/settings",
+        "/apps/blog/volumes/new",
+        "/apps/blog/volumes",
+    ),
+    (
+        "/apps/blog/settings",
+        "/apps/blog/routing",
+        "/apps/blog/routing",
+    ),
+];
+
+#[tokio::test]
+#[serial]
+async fn every_drawer_form_is_a_page_of_its_own() {
+    use sea_orm::ActiveModelTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        roolify::models::_entities::apps::ActiveModel {
+            slug: sea_orm::Set("blog".into()),
+            image: sea_orm::Set("traefik/whoami:v1.11.0".into()),
+            port: sea_orm::Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        for (list, form, action) in DRAWER_FORMS {
+            let page = server.get(list).await.text();
+            assert!(
+                page.contains(&format!("href=\"{form}\" data-drawer")),
+                "{list} links {form}"
+            );
+            let res = server.get(form).await;
+            res.assert_status_ok();
+            let html = res.text();
+            assert!(
+                html.contains(&format!("action=\"{action}\"")),
+                "{form} posts to {action}"
+            );
+            // On its own page it is a full page with the sidebar, and its
+            // actions sit in the footer the drawer pins.
+            assert!(html.contains("class=\"rail\""), "{form}");
+            assert!(html.contains("class=\"form-acts\""), "{form}");
+        }
     })
     .await;
 }

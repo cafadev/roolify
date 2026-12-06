@@ -22,6 +22,7 @@
     <span class="foot">{% if s.apps | length > 0 %}Used by: {{ s.apps | join(sep=", ") }}{% else %}No App uses it{% endif %}</span>
     <div class="page-actions">
       <form method="post" action="/settings/servers/{{ s.id }}/check">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Check</button></form>
+      <a class="btn btn-sm" href="/settings/servers/{{ s.id }}/swarm">{% if s.swarm %}Swarm{% else %}Swarm: off{% endif %}</a>
       {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Forget host key</button></form>{% endif %}
       <form method="post" action="/settings/servers/{{ s.id }}/delete" hx-post="/settings/servers/{{ s.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete server {{ s.name }}? Roolify's Caddy and network there are removed; App containers keep running. Remove the panel's key from authorized_keys by hand.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
     </div>
