@@ -1232,6 +1232,7 @@ async fn a_clone_without_a_domain_drops_its_redirect_and_certificate() {
         w.tls_key = Set(Some(vec![1, 2, 3]));
         w.tls_not_after = Set(Some(4_102_444_800));
         w.basic_auth_user = Set(Some("team".into()));
+        w.tunnel_token = Set(Some(vec![4, 5, 6]));
         w.update(&ctx.db).await.unwrap();
         clone_shop(&server, &t).await;
         let copy = apps::Entity::find()
@@ -1246,6 +1247,8 @@ async fn a_clone_without_a_domain_drops_its_redirect_and_certificate() {
             (copy.tls_cert, copy.tls_key, copy.tls_not_after),
             (None, None, None)
         );
+        // Two `cloudflared` on one token would split production's traffic.
+        assert_eq!(copy.tunnel_token, None);
         // Basic auth keeps guarding the copy.
         assert_eq!(copy.basic_auth_user.as_deref(), Some("team"));
     })

@@ -139,6 +139,36 @@ impl Kind {
         env
     }
 
+    /// The official image's repository, as in `postgres`.
+    #[must_use]
+    pub fn repository(&self) -> &'static str {
+        self.image.split_once(':').map_or(self.image, |(r, _)| r)
+    }
+
+    /// Whether `image` is the official image of this kind, at any tag or
+    /// digest. Another registry or a look-alike name is not.
+    #[must_use]
+    pub fn is_official(&self, image: &str) -> bool {
+        let name = image.split('@').next().unwrap_or(image);
+        let name = match name.rsplit_once(':') {
+            Some((repo, tag)) if !tag.contains('/') => repo,
+            _ => name,
+        };
+        let name = name.strip_prefix("docker.io/").unwrap_or(name);
+        let name = name.strip_prefix("library/").unwrap_or(name);
+        name == self.repository()
+    }
+
+    /// Whether one of an image's registry digests (`repo@sha256:…`) comes
+    /// from the official repository. A local build has none.
+    #[must_use]
+    pub fn has_official_digest(&self, digests: &[String]) -> bool {
+        digests.iter().any(|d| {
+            d.split_once('@')
+                .is_some_and(|(repo, _)| self.is_official(repo))
+        })
+    }
+
     /// How an app on the Roolify network connects, with `password` in it.
     #[must_use]
     pub fn url(&self, host: &str, password: &str) -> String {
@@ -157,4 +187,86 @@ impl Kind {
 #[must_use]
 pub fn new_password() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Shortest password a database may face the internet with.
+pub const PUBLIC_MIN_LEN: usize = 16;
+/// Fewest different characters in it.
+pub const PUBLIC_MIN_DISTINCT: usize = 10;
+
+/// Why a database `app` running `image` may not be published on its public
+/// port, given its resolved variables; `None` when it may. Never names the
+/// password.
+#[must_use]
+pub fn public_port_refusal(
+    app: &super::apps::Model,
+    image: &str,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let Some(kind) = find(&app.kind) else {
+        return Some("Only a database has a public port.".into());
+    };
+    // Another image may serve the port without asking for the password.
+    if !kind.is_official(image) {
+        return Some(format!(
+            "Only the official {} image ({}) may face the internet.",
+            kind.label,
+            kind.repository()
+        ));
+    }
+    // Whether a database asks for the password is decided by how it
+    // starts: a custom command or entrypoint can start it without one
+    // (Redis without --requirepass, Postgres with trust in pg_hba.conf).
+    let custom_command = app.command.as_deref().is_some_and(|c| !c.trim().is_empty());
+    // Settings that do not parse count as custom: fail closed.
+    let custom_entrypoint = app
+        .advanced
+        .as_deref()
+        .is_some_and(|a| crate::advanced::parse(a).map_or(true, |a| a.entrypoint.is_some()));
+    if custom_command || custom_entrypoint {
+        return Some(format!(
+            "This {} has a custom command or entrypoint, which may start it without its password. Clear them first.",
+            kind.label
+        ));
+    }
+    let Some(password) = vars.get(kind.password_var).filter(|p| !p.is_empty()) else {
+        return Some(format!(
+            "The database has no {} variable.",
+            kind.password_var
+        ));
+    };
+    let distinct = password
+        .chars()
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    (password.chars().count() < PUBLIC_MIN_LEN || distinct < PUBLIC_MIN_DISTINCT).then(|| {
+        format!(
+            "The password is too weak to face the internet: use at least {PUBLIC_MIN_LEN} characters with {PUBLIC_MIN_DISTINCT} or more different ones in {}.",
+            kind.password_var
+        )
+    })
+}
+
+/// The host port to publish for a database `app`, or why it stays closed.
+///
+/// # Errors
+/// The reason from [`public_port_refusal`].
+pub fn public_port(
+    app: &super::apps::Model,
+    image: &str,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<crate::advanced::PortMap>, String> {
+    let (Some(host), Some(kind)) = (app.public_port, find(&app.kind)) else {
+        return Ok(None);
+    };
+    if let Some(why) = public_port_refusal(app, image, vars) {
+        return Err(why);
+    }
+    Ok(u16::try_from(host)
+        .ok()
+        .map(|host| crate::advanced::PortMap {
+            host,
+            container: kind.port,
+            udp: false,
+        }))
 }

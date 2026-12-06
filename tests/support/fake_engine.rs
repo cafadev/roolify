@@ -27,6 +27,9 @@ struct State {
     slow_inspect: Option<std::time::Duration>,
     /// Images no longer on disk; every other image exists.
     pruned: Vec<String>,
+    /// Images a local build tagged: no registry digest, and a pull does
+    /// not replace them (the build lands right after it).
+    shadowed: Vec<String>,
     job_exit: i64,
     job_hang: bool,
     /// Every one-shot container run, in order.
@@ -108,6 +111,10 @@ impl FakeEngine {
     }
     pub fn prune_image(&self, image: &str) {
         self.0.lock().unwrap().pruned.push(image.into());
+    }
+    /// A local build takes `image`'s name.
+    pub fn shadow(&self, image: &str) {
+        self.0.lock().unwrap().shadowed.push(image.into());
     }
     pub fn fail_pull(&self, msg: &str) {
         self.0.lock().unwrap().fail_pull = Some(msg.into());
@@ -293,6 +300,25 @@ impl Engine for FakeEngine {
     }
     async fn image_exists(&self, image: &str) -> Result<bool> {
         Ok(!self.0.lock().unwrap().pruned.iter().any(|p| p == image))
+    }
+    /// A pulled image's ID is `sha256:id-<image>` with its repository's
+    /// registry digest; a shadowed one has a local ID and no digest.
+    async fn image_digests(&self, image: &str) -> Result<Option<(String, Vec<String>)>> {
+        let s = self.0.lock().unwrap();
+        if s.pruned.iter().any(|p| p == image) {
+            return Ok(None);
+        }
+        if s.shadowed.iter().any(|p| p == image) {
+            return Ok(Some((format!("sha256:local-{image}"), Vec::new())));
+        }
+        let repo = match image.rsplit_once(':') {
+            Some((r, tag)) if !tag.contains('/') => r,
+            _ => image,
+        };
+        Ok(Some((
+            format!("sha256:id-{image}"),
+            vec![format!("{repo}@sha256:0123")],
+        )))
     }
     async fn stop(&self, name: &str) -> Result<()> {
         self.record(format!("stop {name}"));

@@ -2526,6 +2526,271 @@ async fn a_closing_preview_whose_removal_failed_is_removed_by_hand() {
 
 #[tokio::test]
 #[serial]
+async fn a_database_publishes_its_public_port_only_while_its_password_is_strong() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.kind = Set("postgres".into());
+        a.image = Set("postgres:17-alpine".into());
+        a.public_port = Set(Some(15432));
+    })
+    .await;
+    own_var(&w, "POSTGRES_PASSWORD", "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d").await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert_eq!(
+        c.advanced.ports,
+        [roolify::advanced::PortMap {
+            host: 15432,
+            container: 5432,
+            udp: false
+        }]
+    );
+
+    // Another image may serve the port without the password.
+    set_component(&w.ctx, w.app_id, |a| {
+        a.image = Set("bitnami/postgresql:17".into());
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert!(c.advanced.ports.is_empty(), "{:?}", c.advanced.ports);
+    set_component(&w.ctx, w.app_id, |a| {
+        a.image = Set("postgres:17-alpine".into());
+    })
+    .await;
+
+    // A weak password, set after the port was opened, keeps it closed.
+    let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+    let mut v: env_vars::ActiveModel = env_vars::Entity::find()
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    v.value_sealed = Set(key.seal("postgres"));
+    v.update(&w.ctx.db).await.unwrap();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert!(c.advanced.ports.is_empty(), "{:?}", c.advanced.ports);
+    let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.line)
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("public port stays closed:")),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("postgres\"")));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_database_with_a_custom_command_or_entrypoint_publishes_no_port() {
+    let cases = [
+        (
+            "redis",
+            "REDIS_PASSWORD",
+            Some("redis-server --protected-mode no"),
+            None,
+        ),
+        (
+            "redis",
+            "REDIS_PASSWORD",
+            None,
+            Some("entrypoint: ['sh', '-c', 'exec redis-server --protected-mode no', 'x']"),
+        ),
+        (
+            "postgres",
+            "POSTGRES_PASSWORD",
+            Some("sh -c 'exec postgres'"),
+            None,
+        ),
+        (
+            "postgres",
+            "POSTGRES_PASSWORD",
+            None,
+            Some("entrypoint: ['postgres']"),
+        ),
+        (
+            "keydb",
+            "KEYDB_PASSWORD",
+            Some("keydb-server --protected-mode no"),
+            None,
+        ),
+    ];
+    for (kind, var, command, advanced) in cases {
+        let w = world(healthy_port().await).await;
+        set_component(&w.ctx, w.app_id, |a| {
+            a.kind = Set(kind.into());
+            a.image = Set(roolify::models::databases::find(kind).unwrap().image.into());
+            a.public_port = Set(Some(15432));
+            a.command = Set(command.map(Into::into));
+            a.advanced = Set(advanced.map(Into::into));
+        })
+        .await;
+        own_var(&w, var, "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d").await;
+        let d = deploy_once(&w).await;
+        assert_eq!(d.status, "succeeded", "{kind}: {:?}", d.error);
+        let c = w
+            .engine
+            .container(&format!("roolify-blog-{}", d.id))
+            .unwrap();
+        assert!(
+            c.advanced.ports.is_empty(),
+            "{kind} {command:?} {advanced:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_that_closes_the_port_never_starts_the_old_container_again() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.kind = Set("postgres".into());
+        a.public_port = Set(Some(15432));
+    })
+    .await;
+    // The password was weakened after the port was opened.
+    own_var(&w, "POSTGRES_PASSWORD", "postgres").await;
+    w.engine.fail_run("no start");
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    let calls = w.engine.calls();
+    assert!(
+        calls.contains(&"remove roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.contains(&"start roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+}
+
+/// A database with its port open on the official Postgres image.
+async fn open_postgres(w: &World) {
+    set_component(&w.ctx, w.app_id, |a| {
+        a.kind = Set("postgres".into());
+        a.image = Set("postgres:17-alpine".into());
+        a.public_port = Set(Some(15432));
+    })
+    .await;
+    own_var(w, "POSTGRES_PASSWORD", "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d").await;
+}
+
+async fn rollback_once(w: &World, image: &str) -> deployments::Model {
+    let d = deployments::ActiveModel {
+        app_id: Set(w.app_id),
+        status: Set("queued".into()),
+        image: Set(image.into()),
+        source: Set("rollback".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), d.id)
+        .await
+        .unwrap();
+    deployment(&w.ctx, d.id).await
+}
+
+#[tokio::test]
+#[serial]
+async fn an_open_port_runs_the_pulled_official_image_by_its_id() {
+    let w = world(healthy_port().await).await;
+    open_postgres(&w).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert_eq!(
+        c.image, "sha256:id-postgres:17-alpine",
+        "started by the pulled ID"
+    );
+    assert_eq!(c.advanced.ports.len(), 1);
+
+    // A rollback pulls too, and runs by ID.
+    let d = rollback_once(&w, "postgres:17-alpine").await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert!(
+        w.engine
+            .calls()
+            .iter()
+            .filter(|c| *c == "pull postgres:17-alpine")
+            .count()
+            >= 2
+    );
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert_eq!(c.image, "sha256:id-postgres:17-alpine");
+    assert_eq!(c.advanced.ports.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_local_look_alike_of_the_official_image_never_gets_the_port() {
+    let w = world(healthy_port().await).await;
+    open_postgres(&w).await;
+    // A Compose build tagged its own image postgres:17-alpine on this host.
+    w.engine.shadow("postgres:17-alpine");
+    for rollback in [false, true] {
+        let d = if rollback {
+            rollback_once(&w, "postgres:17-alpine").await
+        } else {
+            deploy_once(&w).await
+        };
+        assert_eq!(d.status, "succeeded", "{:?}", d.error);
+        let c = w
+            .engine
+            .container(&format!("roolify-blog-{}", d.id))
+            .unwrap();
+        assert!(
+            c.advanced.ports.is_empty(),
+            "{} {:?}",
+            d.source,
+            c.advanced.ports
+        );
+        let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| l.line)
+            .collect();
+        assert!(
+            lines.iter().any(|l| l.contains("not the official image")),
+            "{lines:?}"
+        );
+    }
+
+    // A rollback whose pull fails does not run at all.
+    w.engine.fail_pull("registry down");
+    let d = rollback_once(&w, "postgres:17-alpine").await;
+    assert_eq!(d.status, "failed");
+}
+
+#[tokio::test]
+#[serial]
 async fn every_container_the_panel_creates_caps_its_log() {
     use roolify::engine::create_body;
     let capped = |spec: &ContainerSpec| {

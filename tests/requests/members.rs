@@ -15,7 +15,7 @@ use super::support::config;
 
 const PASSWORD: &str = "correct-horse-battery";
 
-async fn member(ctx: &AppContext, email: &str, role: Role) -> Model {
+pub(super) async fn member(ctx: &AppContext, email: &str, role: Role) -> Model {
     let params = RegisterParams {
         email: email.into(),
         password: PASSWORD.into(),
@@ -25,7 +25,7 @@ async fn member(ctx: &AppContext, email: &str, role: Role) -> Model {
 }
 
 /// Sign in as `m` and return an authenticity token for the session.
-async fn as_member(server: &mut TestServer, ctx: &AppContext, m: &Model) -> String {
+pub(super) async fn as_member(server: &mut TestServer, ctx: &AppContext, m: &Model) -> String {
     sign_in(server, ctx, m.pid.to_string()).await.unwrap();
     csrf(server, "/projects").await
 }
@@ -949,6 +949,99 @@ async fn a_viewer_gets_no_add_environment_form() {
             .await
             .text()
             .contains(form));
+    })
+    .await;
+}
+
+async fn image_app(
+    server: &TestServer,
+    t: &str,
+    slug: &str,
+    advanced: &str,
+) -> axum_test::TestResponse {
+    server
+        .post("/apps")
+        .form(&[
+            ("authenticity_token", t),
+            ("slug", slug),
+            ("image", "traefik/whoami:v1.11.0"),
+            ("port", "80"),
+            ("advanced", advanced),
+        ])
+        .await
+}
+
+#[tokio::test]
+#[serial]
+async fn only_an_admin_publishes_host_ports() {
+    use roolify::models::_entities::apps;
+    use sea_orm::PaginatorTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let ports = "ports: ['8080:80']";
+        let compose = "services:\n  x:\n    image: alpine\n    ports: ['8080:80']\n";
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let t = as_member(&mut server, &ctx, &dev).await;
+        let res = image_app(&server, &t, "web", ports).await;
+        assert_eq!(res.status_code(), 422);
+        let res = save_compose(&server, &t, "stack", compose).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res
+            .text()
+            .contains("x: Only an Admin can publish host ports"));
+        let res = server
+            .post("/services")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("template", "mailpit"),
+                ("slug", "mail"),
+                ("project_id", "1"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Only an Admin can publish host ports"));
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
+
+        // An Admin may, and a Developer then edits the rest of the component.
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        image_app(&server, &t, "web", ports)
+            .await
+            .assert_status_see_other();
+        save_compose(&server, &t, "stack", compose)
+            .await
+            .assert_status_see_other();
+        server
+            .post("/services")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("template", "mailpit"),
+                ("slug", "mail"),
+                ("project_id", "1"),
+            ])
+            .await
+            .assert_status_see_other();
+        let t = as_member(&mut server, &ctx, &dev).await;
+        server
+            .post("/apps/web/settings")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("image", "traefik/whoami:v1.11.1"),
+                ("port", "80"),
+                ("advanced", ports),
+            ])
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/apps/web/settings")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("image", "traefik/whoami:v1.11.1"),
+                ("port", "80"),
+                ("advanced", "ports: ['9090:80']"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Only an Admin can publish host ports"));
     })
     .await;
 }
