@@ -614,6 +614,7 @@ async fn settings_view(
     data["compose_error"] = serde_json::json!(errors.get("compose"));
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
     data["routing"] = routing_data(app, None, &FormErrors::new());
+    data["tunnel"] = tunnel_data(ctx, app).await;
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
         .iter()
@@ -1112,6 +1113,145 @@ async fn env_delete(
     env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
 }
 
+/// The Cloudflare Tunnel card. The token never comes back. While the
+/// tunnel is on, `running` says whether `cloudflared` is up and `restarts`
+/// how often Docker restarted it: it exits when Cloudflare refuses the
+/// token, so a running container is not proof it connected.
+async fn tunnel_data(ctx: &AppContext, app: &apps::Model) -> serde_json::Value {
+    let name = crate::tunnel::container_name(&app.slug);
+    let engine = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::engine::Engine>>();
+    let (running, restarts) = match (&app.tunnel_token, engine) {
+        (Some(_), Some(e)) => (
+            e.is_running(&name).await.unwrap_or(false),
+            e.restarts(&name).await.unwrap_or(0),
+        ),
+        _ => (true, 0),
+    };
+    serde_json::json!({
+        "on": app.tunnel_token.is_some(),
+        "running": running,
+        "restarts": restarts,
+        "container": name,
+        "service": format!("http://{}:{}", crate::boot::CADDY_NAME, crate::proxy::TUNNEL_PORT),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct TunnelForm {
+    #[serde(default)]
+    pub token: String,
+}
+
+/// Why `app` cannot have a tunnel with `pasted`, or the token to use.
+async fn tunnel_token(
+    ctx: &AppContext,
+    app: &apps::Model,
+    pasted: &str,
+) -> Result<Result<String, &'static str>> {
+    if app.domain.is_none() {
+        return Ok(Err(
+            "Set a domain first: Cloudflare sends it to the tunnel.",
+        ));
+    }
+    if crate::advanced::parse(app.advanced.as_deref().unwrap_or_default())
+        .is_ok_and(|a| !a.ports.is_empty())
+    {
+        return Ok(Err(
+            "Remove the ports in Advanced first: they go around the tunnel.",
+        ));
+    }
+    if let Some(g) = app.group_id {
+        let preview = crate::models::groups::Entity::find_by_id(g)
+            .one(&ctx.db)
+            .await?
+            .is_some_and(|g| g.preview_of.is_some());
+        if preview {
+            return Ok(Err(
+                "A preview cannot have a tunnel: it would share its App's domain.",
+            ));
+        }
+    }
+    Ok(crate::tunnel::read_token(pasted))
+}
+
+/// Turn the Cloudflare Tunnel of a public component on, change its token,
+/// or turn it off with an empty token. Admin only: it opens a way in.
+/// Docker goes first; on failure nothing is saved, so the domain stays off
+/// the public ports.
+async fn tunnel(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    member: Member,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<TunnelForm>,
+) -> Result<Response> {
+    use crate::tunnel;
+    if let Err(r) = member.require(users::Role::Admin) {
+        return Ok(r);
+    }
+    let app = app_or_404(&ctx, &slug).await?;
+    if app.role() != Role::Public {
+        return Err(Error::NotFound);
+    }
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let engine = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
+        .ok_or_else(|| Error::string("engine missing"))?;
+    let token = if form.token.trim().is_empty() {
+        Ok(None)
+    } else {
+        tunnel_token(&ctx, &app, &form.token).await?.map(Some)
+    };
+    let token = match token {
+        Ok(token) => {
+            let old = app.tunnel_token.as_deref().and_then(|t| key.open(t).ok());
+            tunnel::apply(engine.as_ref(), &app.slug, token.as_deref(), old.as_deref())
+                .await
+                .map(|()| token)
+                .map_err(|e| {
+                    tracing::warn!(app = %app.slug, error = %e, "could not change the tunnel");
+                    "Docker could not change the tunnel; see the panel log."
+                })
+        }
+        Err(why) => Err(why),
+    };
+    let token = match token {
+        Ok(token) => token,
+        Err(why) => {
+            return settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({"tunnel_error": why}),
+            )
+            .await;
+        }
+    };
+    apps::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(app.id),
+        tunnel_token: sea_orm::ActiveValue::Set(token.map(|t| key.seal(&t))),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
+    let proxy = ctx
+        .shared_store
+        .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
+        .ok_or_else(|| Error::string("proxy missing"))?;
+    crate::proxy::sync(&ctx.db, &settings(&ctx)?, proxy.as_ref()).await?;
+    super::navigate(&headers, &format!("/apps/{}/settings#tunnel", app.slug))
+}
+
 #[derive(Deserialize)]
 pub struct MoveForm {
     pub project_id: i64,
@@ -1198,6 +1338,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
         .add("/apps/{slug}/routing", post(routing))
+        .add("/apps/{slug}/tunnel", post(tunnel))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
         .add("/apps/{slug}/files/{id}", post(save_file))

@@ -22,4 +22,5 @@ mod shell;
 mod sso;
 mod support;
 mod terminal;
+mod tunnel;
 mod two_factor;

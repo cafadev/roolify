@@ -761,6 +761,17 @@ impl AppForm {
                 );
             }
         }
+        if app.tunnel_token.is_some() {
+            if let sea_orm::ActiveValue::Set(Some(text)) = &row.advanced {
+                if crate::advanced::publishes_ports(text) {
+                    errors.insert(
+                        "advanced",
+                        "Published ports go around the tunnel. An Admin turns the tunnel off first."
+                            .into(),
+                    );
+                }
+            }
+        }
         if !errors.is_empty() {
             return Err(Ok(errors));
         }
