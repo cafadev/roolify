@@ -186,6 +186,89 @@ impl Model {
                     .any(|n| n == slug)
             }))
     }
+
+    /// The start of every image a Git component builds: `roolify/<slug>:`,
+    /// or `<repository>:<slug>_` when it builds on a build server. A slug
+    /// has no `_`, so two components sharing a repository (`web`,
+    /// `web-api`) never prune each other's images.
+    #[must_use]
+    pub fn image_prefix(&self) -> String {
+        match (self.build_server_id, &self.build_image) {
+            (Some(_), Some(repo)) => format!("{repo}:{}_", self.slug),
+            _ => format!("roolify/{}:", self.slug),
+        }
+    }
+
+    /// The image the build of deployment `id` makes.
+    #[must_use]
+    pub fn build_tag(&self, id: i64) -> String {
+        format!("{}{id}", self.image_prefix())
+    }
+
+    /// Build on `server_id` and push to `repository`, or (`None`) build
+    /// where the component runs. Refused, with the reason, without a
+    /// repository, with a tag in it, or without a saved login for its
+    /// registry: pushing always needs one.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn set_build_server(
+        &self,
+        db: &DatabaseConnection,
+        server_id: Option<i64>,
+        repository: &str,
+    ) -> Result<Result<Self, String>, loco_rs::Error> {
+        let repo = repository.trim().to_ascii_lowercase();
+        let mut row: ActiveModel = self.clone().into();
+        let Some(server_id) = server_id else {
+            row.build_server_id = sea_orm::ActiveValue::Set(None);
+            row.build_image = sea_orm::ActiveValue::Set((!repo.is_empty()).then_some(repo));
+            return Ok(Ok(row.update(db).await?));
+        };
+        if super::servers::Entity::find_by_id(server_id)
+            .one(db)
+            .await?
+            .is_none()
+        {
+            return Ok(Err("Pick one of the servers.".into()));
+        }
+        if repo.is_empty() {
+            return Ok(Err(
+                "A build server needs an image repository, such as ghcr.io/acme/web.".into(),
+            ));
+        }
+        let valid = !repo.starts_with(['-', '/', ':'])
+            && repo
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':'));
+        if !valid {
+            return Ok(Err(
+                "The repository may hold letters, digits, dots, dashes, underscores, slashes and a registry port.".into(),
+            ));
+        }
+        if repo
+            .rsplit('/')
+            .next()
+            .is_some_and(|last| last.contains(':'))
+        {
+            return Ok(Err(
+                "Leave the tag out: each build is tagged with the component and deployment.".into(),
+            ));
+        }
+        let host = crate::registry::host_of(&repo);
+        if !crate::registry::list(db)
+            .await?
+            .iter()
+            .any(|r| r.host == host)
+        {
+            return Ok(Err(format!(
+                "No login for {host}: save one in Settings > Registries first. Pushing needs it."
+            )));
+        }
+        row.build_server_id = sea_orm::ActiveValue::Set(Some(server_id));
+        row.build_image = sea_orm::ActiveValue::Set(Some(repo));
+        Ok(Ok(row.update(db).await?))
+    }
 }
 
 /// The names the services of Compose file `text` answer to on Roolify's
