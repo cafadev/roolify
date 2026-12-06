@@ -42,6 +42,14 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
     page(&ctx, &v, None, StatusCode::OK).await
 }
 
+const NEW: &str = "settings/server_new.html";
+
+/// The add-a-server form, opened in the drawer from the Servers page.
+async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    let form = serde_json::json!({"name": "", "host": "", "port": "22", "user": "root"});
+    super::settings::form_page(&v, NEW, "servers", form, None, StatusCode::OK)
+}
+
 #[derive(Deserialize)]
 struct Add {
     #[serde(default)]
@@ -59,6 +67,19 @@ async fn add(
     ViewEngine(v): ViewEngine<Views>,
     Form(f): Form<Add>,
 ) -> Result<Response> {
+    // The form comes back with what was typed.
+    let back = |msg: &str| {
+        let form =
+            serde_json::json!({"name": f.name, "host": f.host, "port": f.port, "user": f.user});
+        super::settings::form_page(
+            &v,
+            NEW,
+            "servers",
+            form,
+            Some(msg),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+    };
     let new = NewServer {
         name: f.name.trim().to_string(),
         host: f.host.trim().to_string(),
@@ -72,7 +93,7 @@ async fn add(
         },
     };
     if let Err(e) = new.validate() {
-        return page(&ctx, &v, Some(e.0), StatusCode::UNPROCESSABLE_ENTITY).await;
+        return back(e.0);
     }
     let deps = Deps::from_ctx(&ctx)?;
     if let Some(why) = servers::host_refused(&ctx.db, &deps.settings, &new.host).await? {
@@ -86,8 +107,7 @@ async fn add(
         .await
         .is_err()
     {
-        let msg = "A server with that name already exists.";
-        return page(&ctx, &v, Some(msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+        return back("A server with that name already exists.");
     }
     format::redirect("/settings/servers")
 }
@@ -175,6 +195,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/servers", get(show))
         .add("/settings/servers", post(add))
+        .add("/settings/servers/new", get(new))
         .add("/settings/servers/{id}/check", post(check))
         .add(
             "/settings/servers/{id}/forget-host-key",

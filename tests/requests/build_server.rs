@@ -59,7 +59,10 @@ async fn a_build_server_needs_a_repository_with_a_saved_login() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let id = world(&ctx).await.to_string();
         let t = signed_in(&mut server, &ctx).await;
+        // The card opens its form in the drawer, a page of its own.
         let page = server.get("/apps/web/settings").await.text();
+        assert!(page.contains("href=\"/apps/web/build-server\" data-drawer"));
+        let page = server.get("/apps/web/build-server").await.text();
         assert!(page.contains("Build server") && page.contains(">builder</option>"));
 
         let post = |image: &'static str| {

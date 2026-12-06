@@ -95,8 +95,13 @@ async fn an_admin_turns_on_swarm_and_gets_the_join_command_and_the_nodes() {
         let (connector, edge) = edge(&ctx).await;
         let url = format!("/settings/servers/{}/swarm", edge.id);
         let page = server.get(&url).await.text();
-        assert!(page.contains("Turn on Swarm"), "{page}");
+        assert!(
+            page.contains(&format!("href=\"{url}/on\" data-drawer")),
+            "{page}"
+        );
         assert!(!page.contains(FAKE_JOIN_TOKEN));
+        let on = server.get(&format!("{url}/on")).await.text();
+        assert!(on.contains("Turn on Swarm</button>"), "{on}");
 
         server
             .post(&url)

@@ -1,0 +1,35 @@
+{% extends "settings/_form.html" %}
+{% block title %}Add a drain · Log drains · Settings · Roolify{% endblock title %}
+{% block back %}/settings/log-drains{% endblock back %}
+{% block back_label %}Log drains{% endblock back_label %}
+{% block heading %}Add a drain{% endblock heading %}
+{% block sub %}<p class="page-sub">Every line an App container on this server prints goes to it within about 10 seconds. Tokens and keys are stored encrypted and never shown again.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form drain" method="post" action="/settings/log-drains">
+  {{ csrf_field() | safe }}
+  <div class="cols">
+    <label class="field"><span>Kind</span>
+      <select class="input" name="kind">
+        <option value="axiom">Axiom</option>
+        <option value="newrelic">New Relic</option>
+        <option value="custom">Custom HTTP endpoint</option>
+      </select>
+    </label>
+    <label class="field"><span>Name</span><input class="input" name="name" placeholder="Production logs"></label>
+  </div>
+  <div class="cols k-axiom">
+    <label class="field"><span>Dataset</span><input class="input" name="dataset" placeholder="my-dataset"></label>
+    <label class="field"><span>API token</span><input class="input" type="password" name="token" autocomplete="new-password" placeholder="xaat-…"></label>
+  </div>
+  <div class="cols k-newrelic">
+    <label class="field"><span>License key</span><input class="input" type="password" name="license_key" autocomplete="new-password"></label>
+    <label class="field"><span>Region</span><select class="input" name="region"><option value="us">US</option><option value="eu">EU</option></select></label>
+  </div>
+  <div class="cols k-custom">
+    <label class="field"><span>URL</span><input class="input" name="url" type="url" autocomplete="off" placeholder="https://"></label>
+    <label class="field"><span>Authorization header (optional)</span><input class="input" type="password" name="authorization" autocomplete="new-password" placeholder="Bearer …"></label>
+  </div>
+  <p class="help">A custom endpoint gets a JSON array of <code>{"time", "message", "app", "container", "stream"}</code> objects per post.</p>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Add drain</button><a class="btn btn-ghost" href="/settings/log-drains" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

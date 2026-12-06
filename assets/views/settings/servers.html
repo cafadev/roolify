@@ -6,6 +6,7 @@
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">Servers</h1>
   <p class="page-sub">Other machines Apps can run on. The panel reaches each one over SSH with a key it makes; paste the public key into the user's <code>~/.ssh/authorized_keys</code>, then Check. The server needs Docker installed, and the user must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code> (root does). An App with no server runs on this one.</p></div>
+  <div class="page-actions"><a class="btn btn-primary" href="/settings/servers/new" data-drawer>Add a server</a></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
@@ -22,23 +23,13 @@
     <span class="foot">{% if s.apps | length > 0 %}Used by: {{ s.apps | join(sep=", ") }}{% else %}No App uses it{% endif %}</span>
     <div class="page-actions">
       <form method="post" action="/settings/servers/{{ s.id }}/check">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Check</button></form>
-      <a class="btn btn-sm" href="/settings/servers/{{ s.id }}/swarm">{% if s.swarm %}Swarm{% else %}Swarm: off{% endif %}</a>
-      {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Forget host key</button></form>{% endif %}
+      <a class="btn btn-sm btn-ghost" href="/settings/servers/{{ s.id }}/swarm">{% if s.swarm %}Swarm{% else %}Swarm: off{% endif %}</a>
+      {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-post="/settings/servers/{{ s.id }}/forget-host-key" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Forget host key</button></form>{% endif %}
       <form method="post" action="/settings/servers/{{ s.id }}/delete" hx-post="/settings/servers/{{ s.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete server {{ s.name }}? Roolify's Caddy and network there are removed; App containers keep running. Remove the panel's key from authorized_keys by hand.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
     </div>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Servers</span><span class="v">None yet</span></div>
+  <div class="mtile mtile--wide"><span class="k">Servers</span><span class="v">None yet</span><span class="foot">Every App runs on this server until you add one.</span></div>
   {% endfor %}
-  <form class="mtile mtile--full form" method="post" action="/settings/servers">
-    <span class="k">Add a server</span>
-    {{ csrf_field() | safe }}
-    <label class="field"><span>Name</span><input class="input" name="name" placeholder="edge-1" required maxlength="64"></label>
-    <label class="field"><span>Host</span><input class="input mono" name="host" placeholder="203.0.113.10" required></label>
-    <label class="field"><span>SSH port</span><input class="input mono" name="port" inputmode="numeric" value="22"></label>
-    <label class="field"><span>User</span><input class="input mono" name="user" value="root"></label>
-    <span class="foot">Apps on a server with an IPv4 host get an sslip.io address on it; with a host name, give them a domain.</span>
-    <button class="btn btn-primary" type="submit">Add server</button>
-  </form>
 </div>
 {% endblock body %}

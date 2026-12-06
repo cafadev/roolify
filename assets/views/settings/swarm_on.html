@@ -1,0 +1,13 @@
+{% extends "settings/_form.html" %}
+{% block title %}Turn on Swarm · {{ server.name }} · Settings · Roolify{% endblock title %}
+{% block back %}/settings/servers/{{ server.id }}/swarm{% endblock back %}
+{% block back_label %}{{ server.name }}{% endblock back_label %}
+{% block heading %}Turn on Swarm{% endblock heading %}
+{% block sub %}<p class="page-sub">This server becomes a Swarm manager. Do it before the server runs any App.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/servers/{{ server.id }}/swarm" data-hold>
+  {{ csrf_field() | safe }}
+  <p class="help">The panel rebuilds this server's Caddy and its <code>roolify</code> network as an overlay network that every node reaches. Nodes join on TCP 2377, and talk on TCP and UDP 7946 and UDP 4789; open those between them.</p>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Turning on Swarm…">Turn on Swarm</button><a class="btn btn-ghost" href="/settings/servers/{{ server.id }}/swarm" data-close>Cancel</a></div>
+</form>
+{% endblock form %}
