@@ -421,7 +421,12 @@ runs on the panel host, as before.
 2. In Settings > Servers (Admin only), add it with its name, host, SSH
    port (22) and user (root). The panel makes an ed25519 key for it,
    stores the private half encrypted, and shows the public key. Add that
-   line to the user's `~/.ssh/authorized_keys` on the server.
+   line to the user's `~/.ssh/authorized_keys` on the server. Each machine
+   is added once: a host another server already has, or the panel host
+   itself (its public IP, its domain, `localhost`, a loopback or `0.0.0.0`
+   address in any spelling), is refused, since two servers on one address
+   would clash on published ports. Names are compared as typed, not
+   resolved; add a machine under one name only.
 3. Click Check. The panel logs in, asks Docker for its version, starts
    the `roolify` network and a Caddy container on the server (ports 80
    and 443), and records the result and the time. The host key the server

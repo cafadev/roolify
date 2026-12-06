@@ -753,3 +753,99 @@ async fn the_card_shows_the_address_of_the_apps_server() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_database_refusal_of_a_taken_port_reads_as_taken() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        new_database(&server, &t, "db-b").await;
+        // Past the form's own check, as when two Admins open it at once.
+        let mut row: apps::ActiveModel = db(&ctx, "db-a").await.into();
+        row.public_port = Set(Some(15432));
+        row.update(&ctx.db).await.unwrap();
+        let mut row: apps::ActiveModel = db(&ctx, "db-b").await.into();
+        row.public_port = Set(Some(15432));
+        let e = row.update(&ctx.db).await.unwrap_err();
+        assert!(roolify::models::databases::port_taken(&e), "{e}");
+        assert!(!roolify::models::databases::port_taken(
+            &sea_orm::DbErr::Custom("public port".into())
+        ));
+    })
+    .await;
+}
+
+/// Whether the schema has an object named `name` (index or trigger).
+async fn has_object(ctx: &AppContext, name: &str) -> bool {
+    use sea_orm::{ConnectionTrait, Statement};
+    ctx.db
+        .query_one_raw(Statement::from_string(
+            ctx.db.get_database_backend(),
+            format!("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = '{name}'"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "n")
+        .unwrap()
+        > 0
+}
+
+#[tokio::test]
+#[serial]
+async fn rolling_back_per_server_ports_keeps_them_while_two_servers_share_one() {
+    use migration::{Migrator, MigratorTrait};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        let s = edge(&ctx).await;
+        database_on(&server, &t, "db-b", s.id).await;
+        for slug in ["db-a", "db-b"] {
+            open(&server, &t, slug, "15432", true)
+                .await
+                .assert_status_see_other();
+        }
+        let steps = || async {
+            let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+            let at = applied
+                .iter()
+                .position(|m| m.name() == "m20261212_000009_public_port_per_server")
+                .unwrap();
+            u32::try_from(applied.len() - at).unwrap()
+        };
+        // Two servers share 15432: a panel-wide index cannot come back.
+        Migrator::down(&ctx.db, Some(steps().await)).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        assert!(!has_object(&ctx, "apps_public_port").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        // A full rollback goes past the column's own migration too.
+        let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+        let at = applied
+            .iter()
+            .position(|m| m.name() == "m20261211_000009_public_db_port")
+            .unwrap();
+        Migrator::down(&ctx.db, Some(u32::try_from(applied.len() - at).unwrap()))
+            .await
+            .unwrap();
+        assert!(!has_object(&ctx, "apps_public_port_per_server").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        for slug in ["db-a", "db-b"] {
+            let mut row: apps::ActiveModel = db(&ctx, slug).await.into();
+            row.public_port = Set(Some(15432));
+            row.update(&ctx.db).await.unwrap();
+        }
+
+        // Once they no longer share it, the rollback is the old index.
+        let mut row: apps::ActiveModel = db(&ctx, "db-b").await.into();
+        row.public_port = Set(None);
+        row.update(&ctx.db).await.unwrap();
+        Migrator::down(&ctx.db, Some(steps().await)).await.unwrap();
+        assert!(!has_object(&ctx, "apps_public_port_per_server").await);
+        assert!(has_object(&ctx, "apps_public_port").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        assert!(!has_object(&ctx, "apps_public_port").await);
+    })
+    .await;
+}
