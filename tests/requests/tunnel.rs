@@ -439,3 +439,52 @@ async fn the_card_says_a_tunnel_without_a_domain_routes_nothing() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_component_on_a_remote_server_cannot_have_a_tunnel() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        use roolify::models::_entities::{app_groups, servers};
+        let (engine, proxy) = live_shop(&ctx, Some("shop.example.com")).await;
+        let t = signed_in(&mut server, &ctx).await;
+        let remote = servers::ActiveModel {
+            name: Set("edge".into()),
+            host: Set("203.0.113.9".into()),
+            port: Set(22),
+            user: Set("root".into()),
+            ssh_key: Set(vec![1, 2, 3]),
+            ssh_key_pub: Set("ssh-ed25519 AAAA".into()),
+            status: Set("ok".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let g = app_groups::ActiveModel {
+            project_id: Set(roolify::models::projects::DEFAULT_ID),
+            name: Set("shop".into()),
+            slug: Set("shop-app".into()),
+            previews: Set(false),
+            preview_closing: Set(false),
+            server_id: Set(Some(remote.id)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let mut a: apps::ActiveModel = shop(&ctx).await.into();
+        a.group_id = Set(Some(g.id));
+        a.update(&ctx.db).await.unwrap();
+        let configs = proxy.configs().len();
+
+        let res = save(&server, &t, &token("one")).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("tunnels run on the panel host only"));
+        // Nothing changes: no container, no token, no new Caddy config.
+        assert!(engine.container(NAME).is_none());
+        assert!(!engine.calls().iter().any(|c| c.contains(NAME)));
+        assert!(shop(&ctx).await.tunnel_token.is_none());
+        assert_eq!(proxy.configs().len(), configs);
+    })
+    .await;
+}

@@ -595,3 +595,76 @@ async fn a_machine_is_added_once_and_never_as_the_panel_host() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_tunnelled_app_does_not_move_to_a_server() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        let s = add_server(&ctx).await;
+        let (c, g) = app_on(&ctx, "shop").await;
+        // A tunnel needs a domain, not a deploy: an App can have one
+        // before it ever runs.
+        let mut a: apps::ActiveModel = c.into();
+        a.tunnel_token = Set(Some(vec![1, 2, 3]));
+        a.update(&ctx.db).await.unwrap();
+        let refused = server
+            .post("/groups/shop/server")
+            .form(&[
+                ("authenticity_token", t.clone()),
+                ("server", s.id.to_string()),
+            ])
+            .await;
+        assert_eq!(refused.status_code(), 422);
+        assert!(refused
+            .text()
+            .contains("Cloudflare tunnels run on the panel host only; turn the tunnel off first."));
+        let after = app_groups::Entity::find_by_id(g.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.server_id, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn deleting_a_tunnelled_app_on_a_server_removes_cloudflared_on_the_panel_host() {
+    use super::fakes::fake_engine::FakeEngine;
+    use roolify::engine::{ContainerSpec, Engine};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let connector = fakes(&ctx);
+        let local = FakeEngine::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Engine>>(Arc::new(local.clone()));
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(
+                super::fakes::fake_proxy::FakeProxy::default(),
+            ));
+        let t = signed_in(&mut server, &ctx).await;
+        // Paired from before tunnels were refused on servers.
+        let (s, c) = deployed_on_server(&ctx, &connector).await;
+        let mut a: apps::ActiveModel = c.clone().into();
+        a.tunnel_token = Set(Some(vec![1, 2, 3]));
+        a.update(&ctx.db).await.unwrap();
+        let name = roolify::tunnel::container_name("shop");
+        local.add(ContainerSpec {
+            name: name.clone(),
+            ..ContainerSpec::default()
+        });
+        server
+            .post(&format!("/apps/{}/delete", c.slug))
+            .form(&[("authenticity_token", t.as_str())])
+            .await
+            .assert_status_see_other();
+        assert!(local.container(&name).is_none(), "cloudflared runs here");
+        assert!(!connector
+            .engine(s.id)
+            .calls()
+            .contains(&format!("remove {name}")));
+    })
+    .await;
+}
