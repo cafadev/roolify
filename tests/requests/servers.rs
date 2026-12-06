@@ -546,3 +546,52 @@ async fn deleting_an_apps_last_component_removes_its_network_where_it_ran() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_machine_is_added_once_and_never_as_the_panel_host() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        let mut settings: roolify::settings::Settings = ctx.shared_store.get().unwrap();
+        settings.public_ip = Some("203.0.113.5".parse().unwrap());
+        settings.panel_domain = Some("panel.example.com".into());
+        ctx.shared_store.insert(settings);
+        let t = signed_in(&mut server, &ctx).await;
+        let add = |name: &'static str, host: &'static str| {
+            server.post("/settings/servers").form(&[
+                ("authenticity_token", t.clone()),
+                ("name", name.to_string()),
+                ("host", host.to_string()),
+            ])
+        };
+        add("edge", "198.51.100.9").await.assert_status_see_other();
+        for host in ["198.51.100.9", "198.51.100.9."] {
+            let again = add("edge-2", host).await;
+            assert_eq!(again.status_code(), 422, "{host}");
+            let text = again.text();
+            assert!(text.contains("already added as edge"), "{host}");
+            assert!(text.contains("would clash on published ports"), "{host}");
+        }
+        for host in [
+            "203.0.113.5",
+            "PANEL.example.com",
+            "panel.example.com.",
+            "localhost",
+            "localhost.",
+            "127.0.0.1",
+            "127.1",
+            "2130706433",
+            "0.0.0.0",
+            "::1",
+            "::",
+        ] {
+            let res = add("self", host).await;
+            assert_eq!(res.status_code(), 422, "{host}");
+            assert!(res.text().contains("the panel host"), "{host}");
+        }
+        // Brackets never pass the host rule, panel host or not.
+        assert_eq!(add("self", "[::1]").await.status_code(), 422);
+        assert_eq!(servers::Entity::find().all(&ctx.db).await.unwrap().len(), 1);
+    })
+    .await;
+}

@@ -151,6 +151,82 @@ impl Model {
     }
 }
 
+/// `host` as typed, compared the way `ssh` resolves it: lowercase, no
+/// brackets around an IPv6 address, no trailing dot.
+fn normal_host(host: &str) -> String {
+    let h = host.trim().to_ascii_lowercase();
+    let h = h
+        .strip_prefix('[')
+        .and_then(|x| x.strip_suffix(']'))
+        .unwrap_or(&h);
+    h.strip_suffix('.').unwrap_or(h).to_string()
+}
+
+/// An IP address as the system resolver reads it: std's forms, plus IPv4
+/// shorthand such as `127.1` (the last part fills the remaining bytes).
+fn resolver_ip(h: &str) -> Option<std::net::IpAddr> {
+    if let Ok(ip) = h.parse() {
+        return Some(ip);
+    }
+    let parts: Vec<u32> = h
+        .split('.')
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let (last, head) = parts.split_last()?;
+    if head.len() > 3 || head.iter().any(|b| *b > 255) {
+        return None;
+    }
+    let tail_bits = 8 * (4 - head.len());
+    if u64::from(*last) >> tail_bits != 0 {
+        return None;
+    }
+    let ip =
+        head.iter().fold(0u64, |acc, b| (acc << 8) | u64::from(*b)) << tail_bits | u64::from(*last);
+    let ip = u32::try_from(ip).ok()?;
+    Some(std::net::Ipv4Addr::from(ip).into())
+}
+
+/// Why `host` cannot be added as a server: it is the panel's own machine
+/// (its public IP, its domain, a loopback or unspecified address, or
+/// `localhost`), or another server's host. Names are compared as typed,
+/// not resolved: a DNS alias of the same machine is not caught.
+///
+/// # Errors
+/// Database failure.
+pub async fn host_refused<C: ConnectionTrait>(
+    db: &C,
+    settings: &crate::settings::Settings,
+    host: &str,
+) -> Result<Option<String>, DbErr> {
+    let host = normal_host(host);
+    let ip = resolver_ip(&host);
+    let panel = host == "localhost"
+        || ip.is_some_and(|ip| ip.is_loopback() || ip.is_unspecified())
+        || settings
+            .public_ip
+            .is_some_and(|p| ip == Some(std::net::IpAddr::V4(p)))
+        || settings
+            .panel_domain
+            .as_deref()
+            .is_some_and(|d| normal_host(d) == host);
+    if panel {
+        return Ok(Some(
+            "That is the panel host, which runs Apps without being added.".into(),
+        ));
+    }
+    Ok(Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .find(|s| normal_host(&s.host) == host)
+        .map(|s| {
+            format!(
+                "That machine is already added as {}. Two servers on one address would clash on published ports.",
+                s.name
+            )
+        }))
+}
+
 /// Put App `g` on `server` (`None`: the panel host), or say why not: a
 /// preview follows its App, a deployed App stays where it runs (moving it
 /// would leave its containers and data behind), and a server takes no
