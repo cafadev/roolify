@@ -10,12 +10,12 @@
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
   {% if not server.swarm %}
-  <form class="mtile mtile--full form" method="post" action="/settings/servers/{{ server.id }}/swarm">
-    <span class="k">Swarm is off</span>
-    {{ csrf_field() | safe }}
-    <span class="foot">Turn it on before the server runs any App: the panel rebuilds this server's Caddy and its <code>roolify</code> network as an overlay network that every node reaches. Nodes join on TCP 2377, and talk on TCP and UDP 7946 and UDP 4789; open those between them.</span>
-    <button class="btn btn-primary" type="submit">Turn on Swarm</button>
-  </form>
+  <div class="mtile mtile--full">
+    <span class="k">Swarm</span>
+    <span class="v">Off</span>
+    <span class="foot">Turn it on before the server runs any App.</span>
+    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/servers/{{ server.id }}/swarm/on" data-drawer>Turn on Swarm</a></div>
+  </div>
   {% elif error %}
   <div class="mtile mtile--full"><span class="k">Swarm</span><span class="foot">{{ error }}</span></div>
   {% else %}

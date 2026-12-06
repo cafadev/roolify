@@ -89,24 +89,15 @@
     <textarea class="input mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
     {% else %}<p class="muted">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
   </div>
-  <form class="mtile mtile--full form" id="build-server" method="post" action="/apps/{{ app.slug }}/build-server">
+  <div class="mtile mtile--wide" id="build-server">
     <span class="k">Build server</span>
-    {{ csrf_field() | safe }}
-    <p class="help">Build on another server instead of where this component runs. The build is pushed to the repository with its login from Settings &gt; Registries, and the server that runs it pulls it. Applies on the next deploy.</p>
-    <div class="cols">
-    <label class="field"><span>Build on</span>
-      <select class="input" name="server_id">
-        <option value="">Where it runs</option>
-        {% for s in build.servers %}<option value="{{ s.id }}"{% if s.selected %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
-      </select>
-    </label>
-    <label class="field"><span>Image repository</span>
-      <input class="input mono" name="build_image" value="{{ build.image }}" placeholder="ghcr.io/acme/web" autocomplete="off"{% if build.error %} aria-invalid="true"{% endif %}>
-      {% if build.error %}<span class="err">{{ build.error }}</span>{% else %}<span class="help">No tag: each build is tagged &lt;name&gt;_&lt;deployment&gt;. Old tags stay in the registry.</span>{% endif %}
-    </label>
-    </div>
-    <button class="btn" type="submit">Save build server</button>
-  </form>
+    {% set_global build_on = "Where it runs" %}{% for bs in build.servers %}{% if bs.selected %}{% set_global build_on = bs.name %}{% endif %}{% endfor %}
+    <dl class="kv">
+      <dt>Builds on</dt><dd>{{ build_on }}</dd>
+      {% if build.image %}<dt>Pushes to</dt><dd><code>{{ build.image }}</code></dd>{% endif %}
+    </dl>
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/build-server" data-drawer>Change build server</a></div>{% endif %}
+  </div>
   <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/webhook-secret">
     <span class="k">Push webhook</span>
     {{ csrf_field() | safe }}

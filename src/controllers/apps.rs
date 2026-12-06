@@ -1050,6 +1050,30 @@ async fn build_data(
     Ok(serde_json::json!({"servers": servers, "image": image, "error": error}))
 }
 
+const BUILD_SERVER: &str = "apps/build_server.html";
+
+/// Where a Git component builds, opened in the drawer from its Settings tab.
+async fn build_server_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let build = build_data(&ctx, &app, None, None).await?;
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        BUILD_SERVER,
+        serde_json::json!({ "build": build }),
+        StatusCode::OK,
+    )
+    .await
+}
+
 /// Save where a Git component builds. Applies on the next deploy.
 async fn build_server(
     State(ctx): State<AppContext>,
@@ -1080,14 +1104,13 @@ async fn build_server(
         ),
         Err(why) => {
             let build = build_data(&ctx, &app, Some(&form), Some(&why)).await?;
-            settings_view(
+            form_page(
                 &ctx,
                 &v,
                 &app,
-                &app.form(),
-                &FormErrors::new(),
-                StatusCode::UNPROCESSABLE_ENTITY,
+                BUILD_SERVER,
                 serde_json::json!({ "build": build }),
+                StatusCode::UNPROCESSABLE_ENTITY,
             )
             .await
         }
@@ -1592,6 +1615,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/routing", get(routing_form))
         .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/tunnel", post(tunnel))
+        .add("/apps/{slug}/build-server", get(build_server_form))
         .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
