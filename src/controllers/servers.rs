@@ -131,6 +131,18 @@ async fn remove(
         return page(&ctx, &v, Some(&msg), StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     let deps = Deps::from_ctx(&ctx)?;
+    // Best effort: Roolify's Caddy and network leave the machine too. A
+    // server that cannot be reached is deleted all the same.
+    let teardown = async {
+        let on = deps.on(Some(s.clone())).await?;
+        on.engine.remove(crate::boot::CADDY_NAME).await?;
+        on.engine.remove_network(crate::deploy::NETWORK).await
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(30), teardown).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!(server = s.name, error = %e, "could not remove Caddy there"),
+        Err(_) => tracing::warn!(server = s.name, "timed out removing Caddy there"),
+    }
     deps.connector.forget(id).await;
     servers::Entity::delete_by_id(id).exec(&ctx.db).await?;
     // Its host key goes too, unless another server is the same address:
@@ -147,7 +159,12 @@ async fn remove(
     }
     let _ = tokio::fs::remove_dir_all(deps.settings.data_dir.join("servers").join(id.to_string()))
         .await;
-    format::redirect("/settings/servers")
+    let msg = format!(
+        "Deleted {}. The panel's key is still in {}'s ~/.ssh/authorized_keys on {}: \
+         remove the line ending in roolify-{} by hand.",
+        s.name, s.user, s.host, s.name
+    );
+    page(&ctx, &v, Some(&msg), StatusCode::OK).await
 }
 
 pub fn routes() -> Routes {

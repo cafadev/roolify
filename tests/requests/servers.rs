@@ -223,8 +223,25 @@ async fn a_server_an_app_runs_on_cannot_be_deleted() {
             .unwrap();
         std::fs::write(&known, format!("198.51.100.9 {host_key}\n")).unwrap();
         assert!(roolify::servers::host_key(&known, &s).await.is_some());
-        delete().await.assert_status_see_other();
+        let deleted = delete().await;
+        assert_eq!(deleted.status_code(), 200);
+        // The panel cannot take its own key out of authorized_keys.
+        assert!(
+            deleted.text().contains("authorized_keys"),
+            "{}",
+            deleted.text()
+        );
         assert_eq!(roolify::servers::host_key(&known, &s).await, None);
+        // Roolify's Caddy and network leave the machine with it.
+        let calls = connector.engine(s.id).calls();
+        assert!(
+            calls.contains(&"remove roolify-caddy".to_string()),
+            "{calls:?}"
+        );
+        assert!(
+            calls.contains(&"remove_network roolify".to_string()),
+            "{calls:?}"
+        );
         let _ = std::fs::remove_file(&known);
         assert!(servers::Entity::find()
             .all(&ctx.db)
@@ -472,6 +489,60 @@ async fn status_and_terminal_read_the_apps_server_and_backups_refuse_it() {
         ));
         let err = roolify::backup::run(&ctx, &job).await.unwrap_err();
         assert!(err.to_string().contains("panel host only"), "{err}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn deleting_an_apps_last_component_removes_its_network_where_it_ran() {
+    use super::fakes::fake_engine::FakeEngine;
+    use roolify::engine::Engine;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let connector = fakes(&ctx);
+        let local = FakeEngine::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Engine>>(Arc::new(local.clone()));
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(
+                super::fakes::fake_proxy::FakeProxy::default(),
+            ));
+        let t = signed_in(&mut server, &ctx).await;
+        let delete = |slug: &str| {
+            server
+                .post(&format!("/apps/{slug}/delete"))
+                .form(&[("authenticity_token", t.as_str())])
+        };
+
+        // On the panel host: "shop" with two components.
+        let (web, g) = app_on(&ctx, "shop").await;
+        apps::ActiveModel {
+            slug: Set("shop-worker".into()),
+            name: Set(Some("worker".into())),
+            group_id: Set(Some(g.id)),
+            image: Set("img:1".into()),
+            port: Set(0),
+            role: Set("worker".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let net = format!("roolify-app-{}", g.id);
+        delete("shop-worker").await.assert_status_see_other();
+        assert!(!local.calls().contains(&format!("remove_network {net}")));
+        delete(&web.slug).await.assert_status_see_other();
+        assert!(local.calls().contains(&format!("remove_network {net}")));
+
+        // On a server: removed there, never on the panel host.
+        let (s, c) = deployed_on_server(&ctx, &connector).await;
+        let net = format!("roolify-app-{}", c.group_id.unwrap());
+        delete(&c.slug).await.assert_status_see_other();
+        assert!(connector
+            .engine(s.id)
+            .calls()
+            .contains(&format!("remove_network {net}")));
+        assert!(!local.calls().contains(&format!("remove_network {net}")));
     })
     .await;
 }

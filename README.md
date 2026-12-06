@@ -361,6 +361,10 @@ the original App's server.
 Not on a server yet: Compose Apps and components with config files (the
 panel refuses to place them there), backups (refused for an App on a
 server) and per-App metrics. A server an App runs on cannot be deleted.
+Deleting a server removes Roolify's Caddy and network there; the panel's
+key stays in `authorized_keys` until you remove that line. Deleting an App
+on a server removes its containers but leaves its images there; prune them
+with `docker image prune -a` on the server.
 
 ## Architecture
 

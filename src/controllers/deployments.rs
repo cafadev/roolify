@@ -336,6 +336,20 @@ async fn delete_app(
     for name in deps.engine.containers_for_app(&app.slug).await? {
         deps.engine.remove(&name).await?;
     }
+    // The App's own network goes with its last component, on the server it
+    // ran on. Best effort: Docker keeps a network a container still uses.
+    if let Some(g) = app.group_id {
+        if crate::models::groups::Entity::find_by_id(g)
+            .one(&ctx.db)
+            .await?
+            .is_none()
+        {
+            let net = crate::models::groups::network(g);
+            if let Err(e) = deps.engine.remove_network(&net).await {
+                tracing::warn!(network = net, error = %e, "could not remove the App's network");
+            }
+        }
+    }
     super::navigate(&headers, "/apps")
 }
 

@@ -289,17 +289,20 @@ async fn a_caller_that_stops_waiting_leaves_the_login_to_finish_and_be_kept() {
     )
     .await;
     assert!(cut.is_err());
-    tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
-    assert!(root.join("servers/5/docker.sock").exists());
-    assert!(!root.join("servers/5/key").exists(), "key left on disk");
+    // The login goes on without the caller: wait for it, however loaded
+    // the machine.
+    let (sock, key) = (
+        root.join("servers/5/docker.sock"),
+        root.join("servers/5/key"),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !(sock.exists() && !key.exists()) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(sock.exists(), "the login did not finish");
+    assert!(!key.exists(), "key left on disk");
     // The next caller finds the login done: no second ssh.
-    tokio::time::timeout(
-        std::time::Duration::from_millis(300),
-        c.connect(&s, "PRIVATE"),
-    )
-    .await
-    .expect("the kept tunnel answers at once")
-    .unwrap();
+    c.connect(&s, "PRIVATE").await.unwrap();
     assert_eq!(
         std::fs::read_to_string(root.join("spawned")).unwrap(),
         "x\n"

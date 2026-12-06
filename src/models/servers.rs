@@ -186,7 +186,7 @@ pub async fn place_app<C: ConnectionTrait>(
         .collect();
     if !live.is_empty() {
         return Ok(Err(format!(
-            "An App moves only before its first deploy: {} already run where it is.",
+            "An App moves only before its first deploy: {} already deployed.",
             live.join(", ")
         )));
     }
