@@ -95,6 +95,8 @@ impl Hooks for App {
         ctx.shared_store.insert(proxy);
         let notifier: Arc<dyn crate::notify::Notifier> = Arc::new(crate::notify::LiveNotifier);
         ctx.shared_store.insert(notifier);
+        let shipper: Arc<dyn crate::drains::Shipper> = Arc::new(crate::drains::LiveShipper);
+        ctx.shared_store.insert(shipper);
         let idp: Arc<dyn crate::sso::IdentityProvider> = Arc::new(crate::sso::LiveIdentityProvider);
         ctx.shared_store.insert(idp);
         Ok(ctx)
@@ -127,6 +129,7 @@ impl Hooks for App {
             crate::backup::spawn_scheduler(ctx.clone());
             crate::schedule::spawn_scheduler(ctx.clone());
             crate::metrics::spawn_sampler(ctx.clone());
+            crate::drains::spawn(ctx.clone());
         }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {
@@ -151,6 +154,7 @@ impl Hooks for App {
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())
             .add_route(controllers::alerts::routes())
+            .add_route(controllers::log_drains::routes())
             .add_route(controllers::update::routes())
             .add_route(controllers::api::routes())
             .add_route(controllers::registries::routes())
