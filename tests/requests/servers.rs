@@ -565,14 +565,32 @@ async fn a_machine_is_added_once_and_never_as_the_panel_host() {
             ])
         };
         add("edge", "198.51.100.9").await.assert_status_see_other();
-        let again = add("edge-2", "198.51.100.9").await;
-        assert_eq!(again.status_code(), 422);
-        assert!(again.text().contains("already added as edge"));
-        for host in ["203.0.113.5", "PANEL.example.com", "localhost", "127.0.0.1"] {
+        for host in ["198.51.100.9", "198.51.100.9."] {
+            let again = add("edge-2", host).await;
+            assert_eq!(again.status_code(), 422, "{host}");
+            let text = again.text();
+            assert!(text.contains("already added as edge"), "{host}");
+            assert!(text.contains("would clash on published ports"), "{host}");
+        }
+        for host in [
+            "203.0.113.5",
+            "PANEL.example.com",
+            "panel.example.com.",
+            "localhost",
+            "localhost.",
+            "127.0.0.1",
+            "127.1",
+            "2130706433",
+            "0.0.0.0",
+            "::1",
+            "::",
+        ] {
             let res = add("self", host).await;
             assert_eq!(res.status_code(), 422, "{host}");
             assert!(res.text().contains("the panel host"), "{host}");
         }
+        // Brackets never pass the host rule, panel host or not.
+        assert_eq!(add("self", "[::1]").await.status_code(), 422);
         assert_eq!(servers::Entity::find().all(&ctx.db).await.unwrap().len(), 1);
     })
     .await;
