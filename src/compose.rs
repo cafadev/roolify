@@ -1,14 +1,12 @@
 //! Docker Compose apps. Roolify writes the user's file plus an override
-//! that joins every service to its network under `<app>-<service>`, then
-//! runs `docker compose up`.
+//! that labels every service, then runs `docker compose up`. The deploy
+//! joins each service's containers to Roolify's network itself.
 
 use std::path::Path;
 
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use tokio::process::Command;
-
-use crate::deploy::NETWORK;
 
 pub const FILE: &str = "compose.yaml";
 pub const OVERRIDE: &str = "roolify.override.yaml";
@@ -72,6 +70,14 @@ fn named_volumes(doc: &serde_yaml_ng::Value) -> std::collections::BTreeSet<Strin
 
 #[async_trait]
 pub trait Compose: Send + Sync {
+    /// Create the project's containers without starting them, so the
+    /// deploy can join them to Roolify's network before they boot.
+    async fn create(
+        &self,
+        project: &str,
+        dir: &Path,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()>;
     /// `docker compose up -d` for the project in `dir`.
     async fn up(
         &self,
@@ -106,29 +112,38 @@ pub fn services(text: &str) -> std::result::Result<Vec<String>, String> {
     }
 }
 
-/// Join the routed service, and only it, to Roolify's network as
-/// `<slug>-<service>`; Compose also adds the bare service name as an alias,
-/// so a second app's `postgres` on that network would answer for this one.
-/// The rest stay on the project's default network. Every service gets the
-/// app's slug as a label.
+/// Label every service with the app's slug. No service joins Roolify's
+/// network here: Compose adds the bare service name as an alias on every
+/// network a service joins, so a second app's `web` would answer for this
+/// one. The deploy connects each service's containers under
+/// `<slug>-<service>` only; services keep the networks their file gives
+/// them.
 ///
 /// # Errors
 /// When the Compose file is not valid.
-pub fn override_file(text: &str, slug: &str, public: Option<&str>) -> Result<String> {
+pub fn override_file(text: &str, slug: &str) -> Result<String> {
     let names = services(text).map_err(|e| Error::string(&e))?;
-    let parsed: serde_yaml_ng::Value =
+    let mut parsed: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(text).map_err(|e| Error::string(&e.to_string()))?;
+    // `<<: *anchor` can bring a service its `logging`; resolve it first.
+    parsed
+        .apply_merge()
+        .map_err(|e| Error::string(&e.to_string()))?;
     let services: serde_yaml_ng::Mapping = names
         .iter()
         .map(|s| {
             let mut svc = serde_yaml_ng::Mapping::new();
-            if public == Some(s.as_str()) {
-                let networks = serde_yaml_ng::to_value(serde_json::json!({
-                    NETWORK: {"aliases": [format!("{slug}-{s}")]},
-                    "default": {},
-                }))
-                .unwrap_or_default();
-                svc.insert("networks".into(), networks);
+            // Cap the log like every other container, unless the file
+            // chose its own logging.
+            if parsed["services"][s.as_str()].get("logging").is_none() {
+                let options: serde_yaml_ng::Mapping = crate::engine::LOG_OPTS
+                    .iter()
+                    .map(|(k, v)| ((*k).into(), (*v).into()))
+                    .collect();
+                let mut logging = serde_yaml_ng::Mapping::new();
+                logging.insert("driver".into(), "json-file".into());
+                logging.insert("options".into(), serde_yaml_ng::Value::Mapping(options));
+                svc.insert("logging".into(), serde_yaml_ng::Value::Mapping(logging));
             }
             // The metrics sampler finds an app's containers by this label.
             let mut labels = serde_yaml_ng::Mapping::new();
@@ -137,13 +152,7 @@ pub fn override_file(text: &str, slug: &str, public: Option<&str>) -> Result<Str
             (s.as_str().into(), serde_yaml_ng::Value::Mapping(svc))
         })
         .collect();
-    let doc = serde_json::json!({
-        "networks": {NETWORK: {"external": true}},
-    });
-    let mut root: serde_yaml_ng::Mapping = serde_yaml_ng::from_value(
-        serde_yaml_ng::to_value(doc).map_err(|e| Error::string(&e.to_string()))?,
-    )
-    .map_err(|e| Error::string(&e.to_string()))?;
+    let mut root = serde_yaml_ng::Mapping::new();
     root.insert("services".into(), serde_yaml_ng::Value::Mapping(services));
     // Coolify templates mount volumes they never declare; Compose refuses that.
     let volumes: serde_yaml_ng::Mapping = named_volumes(&parsed)
@@ -181,6 +190,21 @@ async fn compose(
 
 #[async_trait]
 impl Compose for CliCompose {
+    async fn create(
+        &self,
+        project: &str,
+        dir: &Path,
+        on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()> {
+        compose(
+            project,
+            dir,
+            &["up", "--no-start", "--remove-orphans", "--pull", "missing"],
+            on_line,
+        )
+        .await
+    }
+
     async fn up(
         &self,
         project: &str,

@@ -8,6 +8,6 @@
 <form class="panel form" method="post" action="/projects" hx-post="/projects" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   {% include "projects/_fields.html" %}
-  <button class="btn btn-primary" type="submit">Create project</button>
+  {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Create project</button>{% endif %}
 </form>
 {% endblock body %}

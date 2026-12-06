@@ -355,10 +355,15 @@ pub(crate) async fn set_domain(ctx: &AppContext, slug: &str, domain: &str) -> Re
     }
     Ok((
         StatusCode::OK,
-        json!({"component": {
-            "slug": after.slug, "domain": after.domain,
-            "url": crate::proxy::app_url(&after, &settings),
-        }}),
+        json!({
+            "component": {
+                "slug": after.slug, "domain": after.domain,
+                "url": crate::proxy::app_url(&after, &settings),
+            },
+            // What the domain change did to the redirect and the uploaded
+            // certificate, as the form says it.
+            "notices": crate::models::apps::routing_notices(&before, &after),
+        }),
     ))
 }
 
@@ -513,11 +518,19 @@ async fn put_domain(
 
 async fn tokens_page(ctx: &AppContext, v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
     let tokens = api_tokens::list(&ctx.db).await?;
+    // Whose each token is, so a member's can be revoked on their own.
+    let owners: std::collections::HashMap<i64, String> = users::Entity::find()
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u.email))
+        .collect();
     let rows: Vec<_> = tokens
         .iter()
         .map(|t| {
             json!({
                 "id": t.id, "name": t.name, "role": t.role,
+                "owner": t.user_id.and_then(|id| owners.get(&id)),
                 "created": t.created_at.format("%Y-%m-%d").to_string(),
                 "used": t.last_used_at.map(|u| u.format("%Y-%m-%d %H:%M").to_string()),
             })

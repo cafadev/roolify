@@ -163,9 +163,32 @@ async fn changed(db: &DatabaseConnection, env_id: i64) -> Result<(), DbErr> {
     Ok(())
 }
 
+/// Whether an App in environment `env_id`, previews included, runs an
+/// admin's Compose file as written: its variables reach that file too.
+///
+/// # Errors
+/// Database failure.
+pub async fn admin_only(db: &DatabaseConnection, env_id: i64) -> Result<bool, DbErr> {
+    let groups: Vec<i64> = app_groups::Entity::find()
+        .filter(app_groups::Column::EnvironmentId.eq(env_id))
+        .select_only()
+        .column(app_groups::Column::Id)
+        .into_tuple()
+        .all(db)
+        .await?;
+    for g in groups {
+        if super::groups::admin_only(db, g).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The Apps of `env` deployed before its variables last changed: they run
 /// with old values until their next deploy. An App never deployed is not
-/// listed; its first deploy reads the new values.
+/// listed; its first deploy reads the new values. Only a deploy that
+/// replaced the App's running containers counts: a skipped push, a job run
+/// or a failed deploy applied nothing.
 ///
 /// # Errors
 /// Database failure.
@@ -191,6 +214,8 @@ pub async fn needs_redeploy(db: &DatabaseConnection, env: &Model) -> Result<Hash
             .await?;
         let last = deployments::Entity::find()
             .filter(deployments::Column::AppId.is_in(members))
+            .filter(deployments::Column::Status.eq("succeeded"))
+            .filter(deployments::Column::Source.is_not_in(crate::deploy::RUN_SOURCES))
             .order_by_desc(deployments::Column::CreatedAt)
             .one(db)
             .await?;

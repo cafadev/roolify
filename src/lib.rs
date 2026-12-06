@@ -30,6 +30,7 @@ pub mod routing;
 pub mod schedule;
 pub mod secrets;
 pub mod settings;
+pub mod sso;
 pub mod status;
 pub mod tasks;
 pub mod terminal;

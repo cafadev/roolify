@@ -10,8 +10,8 @@ use bollard::{
     exec::{ResizeExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, EndpointSettings, ExecConfig, HealthConfig, HostConfig,
-        NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig, PortBinding,
-        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
+        HostConfigLogConfig, NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig,
+        PortBinding, ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -24,6 +24,23 @@ use futures_util::StreamExt;
 use loco_rs::{Error, Result};
 
 use crate::registry::Login;
+
+/// Docker's json-file options for every container the panel creates, and
+/// for every Compose service: at most 3 files of 10 MB, so a container that
+/// floods its output cannot fill the disk. `scripts/install.sh` writes the
+/// same values as the daemon default.
+pub const LOG_OPTS: [(&str, &str); 2] = [("max-size", "10m"), ("max-file", "3")];
+
+/// [`LOG_OPTS`] as `docker run` flags.
+#[must_use]
+pub fn log_flags() -> Vec<String> {
+    let mut flags = vec!["--log-driver".to_string(), "json-file".to_string()];
+    for (k, v) in LOG_OPTS {
+        flags.push("--log-opt".into());
+        flags.push(format!("{k}={v}"));
+    }
+    flags
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerSpec {
@@ -58,6 +75,16 @@ pub struct Tty {
     pub input: std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
 }
 
+/// Whether a container with this network mode lives in the host's or
+/// another container's network namespace, or in none: it cannot join
+/// another network.
+#[must_use]
+pub fn shares_namespace(mode: &str) -> bool {
+    matches!(mode, "host" | "none")
+        || mode.starts_with("container:")
+        || mode.starts_with("service:")
+}
+
 #[async_trait]
 pub trait Engine: Send + Sync {
     async fn ensure_network(&self, name: &str) -> Result<()>;
@@ -76,6 +103,11 @@ pub trait Engine: Send + Sync {
     /// Delete a network no container uses. A missing network is fine.
     async fn remove_network(&self, name: &str) -> Result<()>;
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>>;
+    /// Every container of Compose project `project` that can join another
+    /// network, with its service name, read from Compose's own labels.
+    /// Containers in the host's or another container's network namespace
+    /// are left out: Docker refuses to connect them.
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>>;
     /// Every name a container on `network` answers to (its name, aliases
     /// and DNS names), with the App slug its `roolify.app` label names.
     async fn network_names(&self, network: &str) -> Result<Vec<(String, Option<String>)>>;
@@ -329,6 +361,35 @@ impl Engine for DockerEngine {
         Ok(names)
     }
 
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>> {
+        let filters = HashMap::from([(
+            "label",
+            vec![format!("com.docker.compose.project={project}")],
+        )]);
+        let opts = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        Ok(self
+            .0
+            .list_containers(Some(opts))
+            .await
+            .map_err(message)?
+            .into_iter()
+            .filter(|c| {
+                !c.host_config
+                    .as_ref()
+                    .and_then(|h| h.network_mode.as_deref())
+                    .is_some_and(shares_namespace)
+            })
+            .filter_map(|c| {
+                let name = c.names?.into_iter().next()?;
+                let service = c.labels?.remove("com.docker.compose.service")?;
+                Some((name.trim_start_matches('/').to_string(), service))
+            })
+            .collect())
+    }
+
     async fn is_running(&self, name: &str) -> Result<bool> {
         match self.0.inspect_container(name, None).await {
             Ok(info) => Ok(info.state.and_then(|s| s.running) == Some(true)),
@@ -559,7 +620,9 @@ impl Engine for DockerEngine {
     }
 }
 
-fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
+/// What Docker is asked to create for `spec`.
+#[must_use]
+pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
     // `hostname` = container name, so an app (and a log line) can tell
     // which deployment answered.
     let a = &spec.advanced;
@@ -604,6 +667,15 @@ fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
         }),
         exposed_ports: (!exposed.is_empty()).then_some(exposed),
         host_config: Some(HostConfig {
+            log_config: Some(HostConfigLogConfig {
+                typ: Some("json-file".into()),
+                config: Some(
+                    LOG_OPTS
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                        .collect(),
+                ),
+            }),
             restart_policy: Some(RestartPolicy {
                 name: Some(if spec.one_shot {
                     RestartPolicyNameEnum::NO

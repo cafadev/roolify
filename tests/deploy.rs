@@ -930,7 +930,7 @@ const COMPOSE: &str =
 #[serial]
 async fn a_compose_app_runs_up_and_routes_to_its_service() {
     let w = world(healthy_port().await).await;
-    let compose = support::fake_compose::FakeCompose::default();
+    let compose = support::fake_compose::FakeCompose::with_engine(w.engine.clone());
     w.ctx
         .shared_store
         .insert::<Arc<dyn roolify::compose::Compose>>(Arc::new(compose.clone()));
@@ -939,11 +939,42 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     a.compose = Set(Some(COMPOSE.into()));
     a.compose_service = Set(Some("web".into()));
     a.update(&w.ctx.db).await.unwrap();
-    // The routed service answers through the fake engine's IP.
-    w.engine.add(ContainerSpec {
-        name: "roolify-blog-web-1".into(),
-        ..spec("roolify-blog-web-1")
-    });
+    // The containers Compose made, found by its labels; `cache` runs two.
+    for (name, svc) in [
+        ("roolify-blog-web-1", "web"),
+        ("roolify-blog-cache-1", "cache"),
+        ("roolify-blog-cache-2", "cache"),
+    ] {
+        let mut c = spec(name);
+        c.labels
+            .insert("com.docker.compose.project".into(), "roolify-blog".into());
+        c.labels
+            .insert("com.docker.compose.service".into(), svc.into());
+        w.engine.add(c);
+    }
+    // A container in another's network namespace cannot join a network.
+    for (name, mode) in [
+        ("roolify-blog-vpn-1", "container:abc123"),
+        ("roolify-blog-exporter-1", "host"),
+        ("roolify-blog-off-1", "none"),
+    ] {
+        let mut c = spec(name);
+        c.network = mode.into();
+        c.labels
+            .insert("com.docker.compose.project".into(), "roolify-blog".into());
+        c.labels
+            .insert("com.docker.compose.service".into(), name.into());
+        w.engine.add(c);
+    }
+    // Another project's container is never touched.
+    let mut other = spec("roolify-shop-web-1");
+    other
+        .labels
+        .insert("com.docker.compose.project".into(), "roolify-shop".into());
+    other
+        .labels
+        .insert("com.docker.compose.service".into(), "web".into());
+    w.engine.add(other);
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
         .await
@@ -958,7 +989,36 @@ async fn a_compose_app_runs_up_and_routes_to_its_service() {
     let calls = compose.calls();
     assert!(calls[0].starts_with("up roolify-blog\n"), "{calls:?}");
     assert!(calls[0].contains("nginx:alpine"));
-    assert!(calls[0].contains("blog-web") && calls[0].contains("external: true"));
+    assert!(!calls[0].contains("aliases"), "{calls:?}");
+    // Every service's containers join the shared network under
+    // `<slug>-<service>` only, never the bare service name, between
+    // creating them and starting them.
+    let calls = w.engine.calls();
+    let at = |p: &str| calls.iter().position(|c| c.starts_with(p));
+    let mut joined: Vec<String> = calls
+        .iter()
+        .filter(|c| c.starts_with("connect "))
+        .cloned()
+        .collect();
+    let (created, first, last, up) = (
+        at("compose create roolify-blog").expect("compose create"),
+        at("connect ").expect("connect"),
+        calls
+            .iter()
+            .rposition(|c| c.starts_with("connect "))
+            .unwrap(),
+        at("compose up roolify-blog").expect("compose up"),
+    );
+    assert!(created < first && last < up, "{calls:?}");
+    joined.sort();
+    assert_eq!(
+        joined,
+        [
+            "connect roolify-blog-cache-1 roolify blog-cache",
+            "connect roolify-blog-cache-2 roolify blog-cache",
+            "connect roolify-blog-web-1 roolify blog-web",
+        ]
+    );
     let config = w.proxy.configs().last().unwrap().to_string();
     assert!(config.contains(&format!("blog-web:{}", w.port)), "{config}");
 }
@@ -1007,6 +1067,62 @@ async fn redis_checks_its_password_and_keeps_an_append_only_file() {
         cmd.contains("--requirepass \"$REDIS_PASSWORD\"") && cmd.contains("--appendonly yes"),
         "{cmd}"
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn keydb_and_dragonfly_require_their_password_and_keep_data() {
+    // Deploy `kind` with the variables a new database of it starts with.
+    async fn deployed(kind: &str) -> roolify::engine::ContainerSpec {
+        let w = world(healthy_port().await).await;
+        let key = w.ctx.shared_store.get::<SecretKey>().unwrap();
+        let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+        a.kind = Set(kind.into());
+        a.update(&w.ctx.db).await.unwrap();
+        let db = roolify::models::databases::find(kind).unwrap();
+        for (k, v) in db.env("s3cr3t-pw") {
+            env_vars::ActiveModel {
+                app_id: Set(w.app_id),
+                key: Set(k),
+                value_sealed: Set(key.seal(&v)),
+                ..Default::default()
+            }
+            .insert(&w.ctx.db)
+            .await
+            .unwrap();
+        }
+        let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+        deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+            .await
+            .unwrap();
+        w.engine.container(&format!("roolify-blog-{id}")).unwrap()
+    }
+    let has = |c: &roolify::engine::ContainerSpec, k: &str, v: &str| {
+        c.env.contains(&(k.to_string(), v.to_string()))
+    };
+
+    let keydb = deployed("keydb").await;
+    let cmd = keydb.cmd.clone().unwrap().join(" ");
+    for n in [
+        "keydb-server",
+        "--requirepass \"$KEYDB_PASSWORD\"",
+        "--appendonly yes",
+        "--dir /data",
+    ] {
+        assert!(cmd.contains(n), "{cmd}");
+    }
+    // The password reaches the server through its environment only.
+    assert!(!cmd.contains("s3cr3t-pw"), "{cmd}");
+    assert!(has(&keydb, "KEYDB_PASSWORD", "s3cr3t-pw"));
+
+    // Dragonfly reads its flags from DFLY_<flag> variables: the image's own
+    // command runs, and nothing reaches argv.
+    let dfly = deployed("dragonfly").await;
+    assert_eq!(dfly.cmd, None);
+    assert!(has(&dfly, "DFLY_requirepass", "s3cr3t-pw"));
+    // One snapshot file, overwritten every five minutes, not one per run.
+    assert!(has(&dfly, "DFLY_dbfilename", "dump"), "{:?}", dfly.env);
+    assert!(has(&dfly, "DFLY_snapshot_cron", "*/5 * * * *"));
 }
 
 #[tokio::test]
@@ -2406,4 +2522,48 @@ async fn a_closing_preview_whose_removal_failed_is_removed_by_hand() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn every_container_the_panel_creates_caps_its_log() {
+    use roolify::engine::create_body;
+    let capped = |spec: &ContainerSpec| {
+        let log = create_body(spec).host_config.unwrap().log_config.unwrap();
+        assert_eq!(log.typ.as_deref(), Some("json-file"), "{}", spec.name);
+        assert_eq!(
+            log.config.unwrap(),
+            std::collections::HashMap::from([
+                ("max-size".to_string(), "10m".to_string()),
+                ("max-file".to_string(), "3".to_string()),
+            ]),
+            "{}",
+            spec.name
+        );
+    };
+    let w = world(healthy_port().await).await;
+    // An App component and its job run.
+    sibling(&w, "migrate", "job", Some(w.app_id)).await;
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    assert!(!w.engine.jobs().is_empty());
+    w.engine.jobs().iter().for_each(capped);
+    let running = |w: &World| {
+        let names = w.engine.names();
+        assert!(!names.is_empty());
+        names
+            .iter()
+            .map(|n| w.engine.container(n).unwrap())
+            .collect::<Vec<_>>()
+    };
+    running(&w).iter().for_each(capped);
+    // A database.
+    let mut a: apps::ActiveModel = app(&w.ctx, w.app_id).await.into();
+    a.kind = Set("redis".into());
+    a.update(&w.ctx.db).await.unwrap();
+    assert_eq!(deploy_once(&w).await.status, "succeeded");
+    running(&w).iter().for_each(capped);
+    // Caddy.
+    capped(&roolify::boot::caddy_spec(std::path::Path::new(
+        "/etc/caddy",
+    )));
 }

@@ -24,11 +24,11 @@
     {{ csrf_field() | safe }}
     <p class="help">Apps on this server connect with this URL. It has no public address.</p>
     <input class="input mono" readonly value="{{ connection }}" aria-label="Connection URL">
-    {% if not revealed %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}
+    {% if not revealed %}{% if can(role="developer") %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}{% endif %}
   </form>
   {% endif %}
   {% if status and status.latest %}
-  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% else %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
+  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% elif status.latest.status != "skipped" %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
     <span class="k">{% if app.role == "job" %}Last run{% else %}Last deploy{% endif %}</span>
     <span class="v">#{{ status.latest.id }}</span>
     <span class="status status-{{ status.latest.status }}">{{ status.latest.status }}</span>

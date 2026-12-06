@@ -508,7 +508,7 @@ async fn a_viewer_token_only_reads() {
             .get("/settings/api")
             .await
             .text()
-            .contains("Viewer · created"));
+            .contains("Viewer · ops@example.com · created"));
 
         server
             .get("/api/apps")
@@ -963,4 +963,16 @@ fn a_vanished_record_answers_404() {
     let (status, body) = roolify::controllers::api::answer(Err(loco_rs::Error::NotFound));
     assert_eq!(status, 404);
     assert_eq!(body, json!({"error": "not found"}));
+}
+
+#[tokio::test]
+#[serial]
+async fn the_token_list_names_each_tokens_owner() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        token(&server, &t, "ci").await;
+        let page = server.get("/settings/api").await.text();
+        assert!(page.contains("Admin · ops@example.com · created"), "{page}");
+    })
+    .await;
 }

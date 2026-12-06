@@ -10,10 +10,17 @@ use async_trait::async_trait;
 use loco_rs::Result;
 use roolify::compose::Compose;
 
+use super::fake_engine::FakeEngine;
+
+/// Its calls, and an engine to note them in too, to check their order
+/// against Docker's.
 #[derive(Clone, Default)]
-pub struct FakeCompose(Arc<Mutex<Vec<String>>>);
+pub struct FakeCompose(Arc<Mutex<Vec<String>>>, Option<FakeEngine>);
 
 impl FakeCompose {
+    pub fn with_engine(engine: FakeEngine) -> Self {
+        Self(Arc::default(), Some(engine))
+    }
     pub fn calls(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
@@ -21,6 +28,17 @@ impl FakeCompose {
 
 #[async_trait]
 impl Compose for FakeCompose {
+    async fn create(
+        &self,
+        project: &str,
+        _dir: &Path,
+        _on_line: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<()> {
+        if let Some(e) = &self.1 {
+            e.note(format!("compose create {project}"));
+        }
+        Ok(())
+    }
     async fn up(
         &self,
         project: &str,
@@ -36,6 +54,9 @@ impl Compose for FakeCompose {
             .lock()
             .unwrap()
             .push(format!("up {project}\n{files}"));
+        if let Some(e) = &self.1 {
+            e.note(format!("compose up {project}"));
+        }
         on_line("Container started".into());
         Ok(())
     }

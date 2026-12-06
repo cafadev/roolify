@@ -614,6 +614,14 @@ async fn the_member_row_shows_2fa_and_the_reset_button() {
         let page = server.get("/settings/members").await.text();
         let reset = format!("/settings/members/{}/two-factor/reset", dev.pid);
         assert!(page.contains(&reset), "reset button in the member row");
+        // The reset revokes the member's tokens: the confirm says so, like Remove.
+        assert!(
+            page.contains(
+                "Reset two-factor login for dev@example.com? Their sessions end and their API \
+                 tokens stop working; they set it up again at their next sign-in."
+            ),
+            "{page}"
+        );
         assert_eq!(page.matches("2FA on").count(), 1, "only dev has 2FA");
     })
     .await;
@@ -704,6 +712,51 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
             .await
             .unwrap()
             .is_empty());
+
+        // App variables reach the file too: ?app=true, MCP "shared" and a
+        // bare App slug all go through the same rule.
+        let mut g: roolify::models::_entities::app_groups::ActiveModel =
+            roolify::models::_entities::app_groups::Entity::find_by_id(app.group_id.unwrap())
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        g.slug = Set("stackapp".into());
+        g.update(&ctx.db).await.unwrap();
+        for path in [
+            "/api/apps/stack/variables?app=true",
+            "/api/apps/stackapp/variables",
+        ] {
+            let put = server
+                .put(path)
+                .authorization_bearer(&tok)
+                .json(&serde_json::json!({"key": "DATA", "value": "/"}))
+                .await;
+            assert_eq!(put.status_code(), 403, "{path}");
+        }
+        for path in [
+            "/api/apps/stack/variables/DATA?app=true",
+            "/api/apps/stackapp/variables/DATA",
+        ] {
+            let del = server.delete(path).authorization_bearer(&tok).await;
+            assert_eq!(del.status_code(), 403, "{path}");
+        }
+        let shared: serde_json::Value = server
+            .post("/api/mcp")
+            .authorization_bearer(&tok)
+            .json(
+                &serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "set_variable", "arguments":
+                    {"app": "stack", "shared": true, "key": "DATA", "value": "/"}}}),
+            )
+            .await
+            .json();
+        assert_eq!(shared["result"]["isError"], true, "{shared}");
+        assert!(roolify::models::groups::env(&ctx.db, app.group_id.unwrap())
+            .await
+            .unwrap()
+            .is_empty());
         // The admin's own token still may.
         let own = token_for(&ctx, &admin).await;
         server
@@ -712,6 +765,116 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
             .json(&serde_json::json!({"key": "DATA", "value": "/srv"}))
             .await
             .assert_status_ok();
+    })
+    .await;
+}
+
+/// The App `blog` and fake Docker and Caddy, so its pages render.
+async fn blog(ctx: &AppContext) {
+    use std::sync::Arc;
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::engine::Engine>>(Arc::new(
+            super::fakes::fake_engine::FakeEngine::default(),
+        ));
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(
+            super::fakes::fake_proxy::FakeProxy::default(),
+        ));
+    roolify::models::_entities::apps::ActiveModel {
+        slug: Set("blog".into()),
+        image: Set("traefik/whoami:v1.11.0".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+}
+
+/// What a member's role decides on the pages: the controls that change
+/// something, and the Admin-only Settings tabs.
+const CHANGES: [&str; 6] = [
+    "href=\"/projects/new\"",
+    "action=\"/apps/blog/deploy\"",
+    "href=\"/apps/blog/terminal\"",
+    "action=\"/apps/blog/delete\"",
+    ">Save</button>",
+    "hx-post=\"/apps/blog/env\"",
+];
+const ADMIN_TABS: [&str; 3] = [
+    "href=\"/settings\"",
+    "href=\"/settings/members\"",
+    "href=\"/settings/sign-in\"",
+];
+
+async fn pages(server: &axum_test::TestServer) -> String {
+    let mut html = String::new();
+    for page in [
+        "/projects",
+        "/apps/blog",
+        "/apps/blog/settings",
+        "/apps/blog/environment",
+        "/settings/security",
+    ] {
+        let res = server.get(page).await;
+        res.assert_status_ok();
+        html.push_str(&res.text());
+    }
+    html
+}
+
+#[tokio::test]
+#[serial]
+async fn a_viewer_sees_no_control_their_role_cannot_use() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        let viewer = member(&ctx, "viewer@example.com", Role::Viewer).await;
+        let t = as_member(&mut server, &ctx, &viewer).await;
+        let html = pages(&server).await;
+        for c in CHANGES.iter().chain(&ADMIN_TABS) {
+            assert!(!html.contains(c), "a Viewer sees {c}");
+        }
+        // Settings in the sidebar leads to their own Security page.
+        assert!(html.contains("href=\"/settings/security\""));
+        // Hiding is not the check: the server still refuses.
+        let deploy = server
+            .post("/apps/blog/deploy")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(deploy.status_code(), 403);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_sees_the_controls_but_not_the_admin_settings() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        as_member(&mut server, &ctx, &dev).await;
+        let html = pages(&server).await;
+        for c in CHANGES {
+            assert!(html.contains(c), "a Developer misses {c}");
+        }
+        for c in ADMIN_TABS {
+            assert!(!html.contains(c), "a Developer sees {c}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_admin_sees_every_control() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        let admin = member(&ctx, "boss@example.com", Role::Admin).await;
+        as_member(&mut server, &ctx, &admin).await;
+        let html = pages(&server).await;
+        for c in CHANGES.iter().chain(&ADMIN_TABS) {
+            assert!(html.contains(c), "an Admin misses {c}");
+        }
     })
     .await;
 }
