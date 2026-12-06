@@ -50,11 +50,16 @@
     root.querySelectorAll('form[data-busy]').forEach((f) => delete f.dataset.busy);
   }
 
+  // A plain submit that never leaves the page (Stop, Esc, a lost
+  // connection) frees its form again after a while.
+  let leaving = false;
+  window.addEventListener('pagehide', () => { leaving = true; });
   document.addEventListener('submit', (e) => {
     const f = e.target;
     if (f.method === 'dialog' || f.matches('[hx-post], [hx-get], [hx-delete]')) return;
     if (f.dataset.busy) { e.preventDefault(); return; }
     busy(f, e.submitter);
+    setTimeout(() => { if (!leaving && f.isConnected) idle(f); }, 15000);
   });
   document.addEventListener('htmx:before:request', (e) => {
     const el = e.target;
@@ -65,25 +70,41 @@
     const el = e.target;
     if (el instanceof Element) idle(el.form || el);
   });
-  window.addEventListener('pageshow', () => idle(document));
+  window.addEventListener('pageshow', () => { leaving = false; idle(document); });
 
   // While a long job runs, swap in a fresh copy of the page every few
-  // seconds, unless a drawer is open or a field is being typed in.
+  // seconds. Not while a drawer is open, a field has focus or holds a
+  // change, or the last copy has not arrived yet.
+  const dirty = (root) => [...root.querySelectorAll('input, textarea, select')].some((el) => {
+    if (el.type === 'hidden') return false;
+    if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+    if (el.tagName === 'SELECT') return [...el.options].some((o) => o.selected !== o.defaultSelected);
+    return el.value !== el.defaultValue;
+  });
+  let fetching = false;
   setInterval(async () => {
-    if (!document.querySelector('[data-live]') || document.hidden) return;
-    if (document.querySelector('dialog[open]') || document.activeElement?.matches('input, textarea, select')) return;
+    const here = document.querySelector('main#page');
+    if (fetching || !here || !here.querySelector('[data-live]') || document.hidden) return;
+    if (document.querySelector('dialog[open]') || document.activeElement?.matches('input, textarea, select') || dirty(here)) return;
+    fetching = true;
     try {
       const r = await fetch(location.href, { headers: { 'X-Live': '1' } });
       if (!r.ok || r.redirected) return;
       const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       const next = doc.querySelector('main#page');
-      const here = document.querySelector('main#page');
-      if (next && here) here.replaceChildren(...next.childNodes);
-    } catch { /* the next tick tries again */ }
+      if (!next || dirty(here)) return;
+      here.replaceChildren(...next.childNodes);
+      // htmx wires hx-post and hx-confirm only on what it has processed:
+      // without this a destructive button would post with no confirm box.
+      window.htmx?.process(here);
+    } catch { /* the next tick tries again */ } finally {
+      fetching = false;
+    }
   }, 4000);
 
   // A restarting panel: wait until it stops answering, then until it
   // answers again, and open the page fresh.
+  // It gives up after five minutes and says so.
   const back = document.querySelector('[data-reconnect]');
   if (back) {
     let down = false;
@@ -93,6 +114,12 @@
       try { up = (await fetch('/_ping', { cache: 'no-store' })).ok; } catch { up = false; }
       if (!up) down = true;
       if (up && (down || Date.now() - started > 20000)) { location.href = back.dataset.reconnect; return; }
+      if (Date.now() - started > 5 * 60 * 1000) {
+        back.className = 'notice';
+        back.setAttribute('role', 'alert');
+        back.textContent = 'The panel has not come back yet. Refresh this page, or check the server.';
+        return;
+      }
       setTimeout(tick, 1500);
     };
     setTimeout(tick, 1500);
