@@ -208,16 +208,22 @@ async fn owner(ctx: &AppContext, slug: &str, app: bool) -> Result<Option<Owner>>
 
 /// Whether an admin's Compose file reaches these variables, so only an
 /// admin may change them, as in the panel.
-async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<bool> {
-    Ok(match owner {
+/// Why only an admin may change `owner`'s variables, if only an admin may.
+async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<Option<&'static str>> {
+    let reached = match owner {
         Owner::Component(id) => crate::models::apps::Entity::find_by_id(*id)
             .one(&ctx.db)
             .await?
-            .is_some_and(|c| c.admin_only()),
-        Owner::App(id) => crate::models::groups::components(&ctx.db, *id)
-            .await?
-            .iter()
-            .any(crate::models::apps::Model::admin_only),
+            .into_iter()
+            .collect(),
+        Owner::App(id) => crate::models::groups::components(&ctx.db, *id).await?,
+    };
+    Ok(if reached.iter().any(|c| c.public_port.is_some()) {
+        Some(super::session::PUBLIC_PORT_OPEN)
+    } else if reached.iter().any(crate::models::apps::Model::admin_only) {
+        Some(ADMIN_COMPOSE)
+    } else {
+        None
     })
 }
 
@@ -253,8 +259,8 @@ pub(crate) async fn set_variable(
     let Some(owner) = owner(ctx, slug, app).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
     };
-    if role < Role::Admin && admin_only(ctx, &owner).await? {
-        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+        return Ok(fail(StatusCode::FORBIDDEN, why));
     }
     let key = key.trim();
     if let Err(e) = env_vars::validate_key(key) {
@@ -282,8 +288,8 @@ pub(crate) async fn delete_variable(
     let Some(owner) = owner(ctx, slug, app).await? else {
         return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
     };
-    if role < Role::Admin && admin_only(ctx, &owner).await? {
-        return Ok(fail(StatusCode::FORBIDDEN, ADMIN_COMPOSE));
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+        return Ok(fail(StatusCode::FORBIDDEN, why));
     }
     match owner {
         Owner::Component(id) => env_vars::remove(&ctx.db, id, key).await?,

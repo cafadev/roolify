@@ -421,6 +421,21 @@ pub async fn overview(
     reveal: bool,
     notice: Option<&str>,
 ) -> Result<Response> {
+    overview_typed(ctx, v, slug, reveal, notice, None).await
+}
+
+/// The Overview with the public port the Admin typed kept in its field.
+///
+/// # Errors
+/// Not found, database or template failure.
+pub async fn overview_typed(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    reveal: bool,
+    notice: Option<&str>,
+    typed_port: Option<&str>,
+) -> Result<Response> {
     let ctx = ctx.clone();
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
@@ -430,7 +445,7 @@ pub async fn overview(
     if let Some(kind) = crate::models::databases::find(&app.kind) {
         data["public_port"] = serde_json::json!({
             "open": app.public_port,
-            "suggested": kind.port,
+            "suggested": typed_port.map_or_else(|| kind.port.to_string(), str::to_string),
             "address": app.public_port.zip(public_ip).map(|(p, ip)| format!("{ip}:{p}")),
         });
     }

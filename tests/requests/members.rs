@@ -821,22 +821,6 @@ async fn pages(server: &axum_test::TestServer) -> String {
         html.push_str(&res.text());
     }
     html
-async fn image_app(
-    server: &TestServer,
-    t: &str,
-    slug: &str,
-    advanced: &str,
-) -> axum_test::TestResponse {
-    server
-        .post("/apps")
-        .form(&[
-            ("authenticity_token", t),
-            ("slug", slug),
-            ("image", "traefik/whoami:v1.11.0"),
-            ("port", "80"),
-            ("advanced", advanced),
-        ])
-        .await
 }
 
 #[tokio::test]
@@ -891,6 +875,30 @@ async fn an_admin_sees_every_control() {
         for c in CHANGES.iter().chain(&ADMIN_TABS) {
             assert!(html.contains(c), "an Admin misses {c}");
         }
+    })
+    .await;
+}
+
+async fn image_app(
+    server: &TestServer,
+    t: &str,
+    slug: &str,
+    advanced: &str,
+) -> axum_test::TestResponse {
+    server
+        .post("/apps")
+        .form(&[
+            ("authenticity_token", t),
+            ("slug", slug),
+            ("image", "traefik/whoami:v1.11.0"),
+            ("port", "80"),
+            ("advanced", advanced),
+        ])
+        .await
+}
+
+#[tokio::test]
+#[serial]
 async fn only_an_admin_publishes_host_ports() {
     use roolify::models::_entities::apps;
     use sea_orm::PaginatorTrait;

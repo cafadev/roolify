@@ -85,6 +85,9 @@ pub trait Engine: Send + Sync {
     async fn is_running(&self, name: &str) -> Result<bool>;
     /// Whether the image is on this host.
     async fn image_exists(&self, image: &str) -> Result<bool>;
+    /// The image's ID and its registry digests (`repo@sha256:…`), or `None`
+    /// when it is not on this host. A local build has no digest.
+    async fn image_digests(&self, image: &str) -> Result<Option<(String, Vec<String>)>>;
     /// Stop a container, keeping it to start again.
     async fn stop(&self, name: &str) -> Result<()>;
     async fn start(&self, name: &str) -> Result<()>;
@@ -492,6 +495,21 @@ impl Engine for DockerEngine {
         {
             Ok(_) => Ok(true),
             Err(e) if not_found(&e) => Ok(false),
+            Err(e) => Err(message(e)),
+        }
+    }
+
+    async fn image_digests(&self, image: &str) -> Result<Option<(String, Vec<String>)>> {
+        match self
+            .0
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+        {
+            Ok(i) => Ok(i.id.map(|id| (id, i.repo_digests.unwrap_or_default()))),
+            Err(e) if not_found(&e) => Ok(None),
             Err(e) => Err(message(e)),
         }
     }

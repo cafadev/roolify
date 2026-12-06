@@ -159,6 +159,16 @@ impl Kind {
         name == self.repository()
     }
 
+    /// Whether one of an image's registry digests (`repo@sha256:…`) comes
+    /// from the official repository. A local build has none.
+    #[must_use]
+    pub fn has_official_digest(&self, digests: &[String]) -> bool {
+        digests.iter().any(|d| {
+            d.split_once('@')
+                .is_some_and(|(repo, _)| self.is_official(repo))
+        })
+    }
+
     /// How an app on the Roolify network connects, with `password` in it.
     #[must_use]
     pub fn url(&self, host: &str, password: &str) -> String {

@@ -598,3 +598,42 @@ async fn an_open_port_tells_the_admin_who_can_reach_it() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn every_refusal_of_an_open_database_says_why() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db").await;
+        // A refused open keeps the port the Admin typed.
+        let res = open(&server, &t, "db", "16000", false).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("value=\"16000\""));
+        let token = api_token(&server, &t, "developer").await;
+        open(&server, &t, "db", "15432", true)
+            .await
+            .assert_status_see_other();
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let td = as_member(&mut server, &ctx, &dev).await;
+        let auth = [
+            ("authenticity_token", td.as_str()),
+            ("key", "POSTGRES_HOST_AUTH_METHOD"),
+            ("value", "trust"),
+        ];
+        for path in [
+            "/groups/db/env",
+            "/projects/default/environments/production/env",
+        ] {
+            let res = server.post(path).form(&auth).await;
+            assert_eq!(res.status_code(), 403, "{path}");
+            assert!(res.text().contains("The public port is open"), "{path}");
+        }
+        let res = server
+            .put("/api/apps/db/variables")
+            .authorization_bearer(&token)
+            .json(&serde_json::json!({"key": "X", "value": "y"}))
+            .await;
+        assert_eq!(res.status_code(), 403);
+        assert!(res.text().contains("The public port is open"));
+    })
+    .await;
+}

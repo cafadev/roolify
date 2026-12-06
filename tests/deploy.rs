@@ -2616,3 +2616,109 @@ async fn a_deploy_that_closes_the_port_never_starts_the_old_container_again() {
         "{calls:?}"
     );
 }
+
+/// A database with its port open on the official Postgres image.
+async fn open_postgres(w: &World) {
+    set_component(&w.ctx, w.app_id, |a| {
+        a.kind = Set("postgres".into());
+        a.image = Set("postgres:17-alpine".into());
+        a.public_port = Set(Some(15432));
+    })
+    .await;
+    own_var(w, "POSTGRES_PASSWORD", "0f3a9c1d7e2b4a6f8c0d1e2f3a4b5c6d").await;
+}
+
+async fn rollback_once(w: &World, image: &str) -> deployments::Model {
+    let d = deployments::ActiveModel {
+        app_id: Set(w.app_id),
+        status: Set("queued".into()),
+        image: Set(image.into()),
+        source: Set("rollback".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), d.id)
+        .await
+        .unwrap();
+    deployment(&w.ctx, d.id).await
+}
+
+#[tokio::test]
+#[serial]
+async fn an_open_port_runs_the_pulled_official_image_by_its_id() {
+    let w = world(healthy_port().await).await;
+    open_postgres(&w).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert_eq!(
+        c.image, "sha256:id-postgres:17-alpine",
+        "started by the pulled ID"
+    );
+    assert_eq!(c.advanced.ports.len(), 1);
+
+    // A rollback pulls too, and runs by ID.
+    let d = rollback_once(&w, "postgres:17-alpine").await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert!(
+        w.engine
+            .calls()
+            .iter()
+            .filter(|c| *c == "pull postgres:17-alpine")
+            .count()
+            >= 2
+    );
+    let c = w
+        .engine
+        .container(&format!("roolify-blog-{}", d.id))
+        .unwrap();
+    assert_eq!(c.image, "sha256:id-postgres:17-alpine");
+    assert_eq!(c.advanced.ports.len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_local_look_alike_of_the_official_image_never_gets_the_port() {
+    let w = world(healthy_port().await).await;
+    open_postgres(&w).await;
+    // A Compose build tagged its own image postgres:17-alpine on this host.
+    w.engine.shadow("postgres:17-alpine");
+    for rollback in [false, true] {
+        let d = if rollback {
+            rollback_once(&w, "postgres:17-alpine").await
+        } else {
+            deploy_once(&w).await
+        };
+        assert_eq!(d.status, "succeeded", "{:?}", d.error);
+        let c = w
+            .engine
+            .container(&format!("roolify-blog-{}", d.id))
+            .unwrap();
+        assert!(
+            c.advanced.ports.is_empty(),
+            "{} {:?}",
+            d.source,
+            c.advanced.ports
+        );
+        let lines: Vec<String> = deployment_logs::since(&w.ctx.db, d.id, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|l| l.line)
+            .collect();
+        assert!(
+            lines.iter().any(|l| l.contains("not the official image")),
+            "{lines:?}"
+        );
+    }
+
+    // A rollback whose pull fails does not run at all.
+    w.engine.fail_pull("registry down");
+    let d = rollback_once(&w, "postgres:17-alpine").await;
+    assert_eq!(d.status, "failed");
+}

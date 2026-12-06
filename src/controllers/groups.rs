@@ -33,10 +33,17 @@ async fn guard_vars(
     g: &groups::Model,
     member: &Member,
 ) -> Result<Option<Response>> {
+    if member.require(crate::models::users::Role::Admin).is_ok() {
+        return Ok(None);
+    }
+    if groups::public_port_open(&ctx.db, g.id).await? {
+        return Ok(Some(super::session::forbidden_because(
+            super::session::PUBLIC_PORT_OPEN,
+        )));
+    }
     Ok(groups::admin_only(&ctx.db, g.id)
         .await?
-        .then(|| member.require(crate::models::users::Role::Admin).err())
-        .flatten())
+        .then(super::session::forbidden))
 }
 
 async fn group_or_404(ctx: &AppContext, slug: &str) -> Result<groups::Model> {

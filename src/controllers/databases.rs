@@ -285,7 +285,7 @@ async fn open_public_port(
         databases::public_port_refusal(&app, &app.image, &vars)
     };
     if let Some(why) = refusal {
-        return refused(&ctx, &v, &slug, &why).await;
+        return refused(&ctx, &v, &slug, form.port.trim(), &why).await;
     }
     let id = app.id;
     let mut row: app_rows::ActiveModel = app.into();
@@ -302,6 +302,7 @@ async fn open_public_port(
                 &ctx,
                 &v,
                 &slug,
+                form.port.trim(),
                 "That port is already published by another database.",
             )
             .await;
@@ -311,7 +312,7 @@ async fn open_public_port(
     tracing::info!(
         user = %member.0.email,
         app = %slug,
-        port = ?port,
+        port = port.unwrap_or_default(),
         "database public port opened"
     );
     deploy::enqueue(&ctx, id, None).await?;
@@ -319,8 +320,14 @@ async fn open_public_port(
 }
 
 /// The Overview again, with why the port did not open.
-async fn refused(ctx: &AppContext, v: &Views, slug: &str, why: &str) -> Result<Response> {
-    let page = super::apps::overview(ctx, v, slug, false, Some(why)).await?;
+async fn refused(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    typed: &str,
+    why: &str,
+) -> Result<Response> {
+    let page = super::apps::overview_typed(ctx, v, slug, false, Some(why), Some(typed)).await?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }
 
@@ -346,7 +353,12 @@ async fn close_public_port(
         engine.stop_graceful(&name, grace).await?;
         engine.remove(&name).await?;
     }
-    tracing::info!(user = %member.0.email, app = %app.slug, "database public port closed");
+    tracing::info!(
+        user = %member.0.email,
+        app = %app.slug,
+        port = app.public_port.unwrap_or_default(),
+        "database public port closed"
+    );
     let id = app.id;
     let mut row: app_rows::ActiveModel = app.into();
     row.public_port = Set(None);

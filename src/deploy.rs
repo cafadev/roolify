@@ -1192,7 +1192,9 @@ async fn prepare(
 ) -> Result<()> {
     match d.source.as_str() {
         "git" => build(deps, app, d, at).await,
-        "rollback" => Ok(()),
+        // An open database port runs only what the registry has under the
+        // official name, so even a rollback pulls it again.
+        "rollback" if app.public_port.is_none() => Ok(()),
         _ => pull(deps, d, at).await,
     }
 }
@@ -1221,10 +1223,17 @@ async fn swap(
     // password weakened after it was opened keeps it closed.
     // When it stays closed, the old container (which may hold it) is
     // removed, never stopped: a failed deploy must not start it again.
-    let closing = match crate::models::databases::public_port(app, &d.image, &vars) {
-        Ok(Some(p)) => {
+    let mut image = d.image.clone();
+    let public = match crate::models::databases::public_port(app, &d.image, &vars) {
+        Ok(Some(p)) => pinned(deps, app, &d.image).await?.map(|at| Some((p, at))),
+        other => other.map(|_| None),
+    };
+    let closing = match public {
+        Ok(Some((p, at))) => {
             log(deps, id, &format!("public port {} open", p.host)).await?;
             advanced.ports.push(p);
+            // By ID: a build that takes the name later changes nothing.
+            image = at;
             false
         }
         Ok(None) => false,
@@ -1260,7 +1269,7 @@ async fn swap(
     }
     let spec = ContainerSpec {
         name: name.to_string(),
-        image: d.image.clone(),
+        image,
         env,
         labels: [
             ("roolify.app".to_string(), app.slug.clone()),
@@ -1660,6 +1669,26 @@ async fn sealed_vars(
         own.insert(v.key.clone(), open(&v.key, &v.value_sealed)?);
     }
     Ok((group, own))
+}
+
+/// The ID of `image` when the registry's official image of the database's
+/// kind is what this host has under that name; otherwise why its public
+/// port stays closed. A local build that took the name has no registry
+/// digest.
+async fn pinned(
+    deps: &Deps,
+    app: &apps::Model,
+    image: &str,
+) -> Result<std::result::Result<String, String>> {
+    let Some(kind) = crate::models::databases::find(&app.kind) else {
+        return Ok(Err("only a database has a public port".into()));
+    };
+    Ok(match deps.engine.image_digests(image).await? {
+        Some((at, digests)) if kind.has_official_digest(&digests) => Ok(at),
+        _ => Err(format!(
+            "{image} on this host is not the official image from the registry"
+        )),
+    })
 }
 
 /// The container's command: the component's own, split like a shell
