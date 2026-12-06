@@ -818,6 +818,23 @@ async fn rolling_back_per_server_ports_keeps_them_while_two_servers_share_one() 
         assert!(!has_object(&ctx, "apps_public_port").await);
         Migrator::up(&ctx.db, None).await.unwrap();
         assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        // A full rollback goes past the column's own migration too.
+        let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+        let at = applied
+            .iter()
+            .position(|m| m.name() == "m20261211_000009_public_db_port")
+            .unwrap();
+        Migrator::down(&ctx.db, Some(u32::try_from(applied.len() - at).unwrap()))
+            .await
+            .unwrap();
+        assert!(!has_object(&ctx, "apps_public_port_per_server").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        for slug in ["db-a", "db-b"] {
+            let mut row: apps::ActiveModel = db(&ctx, slug).await.into();
+            row.public_port = Set(Some(15432));
+            row.update(&ctx.db).await.unwrap();
+        }
 
         // Once they no longer share it, the rollback is the old index.
         let mut row: apps::ActiveModel = db(&ctx, "db-b").await.into();
