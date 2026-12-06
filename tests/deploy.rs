@@ -2567,6 +2567,12 @@ async fn a_database_with_a_custom_command_or_entrypoint_publishes_no_port() {
             None,
             Some("entrypoint: ['postgres']"),
         ),
+        (
+            "keydb",
+            "KEYDB_PASSWORD",
+            Some("keydb-server --protected-mode no"),
+            None,
+        ),
     ];
     for (kind, var, command, advanced) in cases {
         let w = world(healthy_port().await).await;

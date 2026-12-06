@@ -122,13 +122,14 @@ Set these variables to skip the questions or change the source:
   checks again: a password weakened or a command set later keeps the port
   closed, the deploy log says why, and the old container is removed rather
   than stopped, so a failed deploy cannot start it again with the port.
-  The image must be the kind's official one (`postgres`, `mysql`, `redis`,
-  `mongo`, at any tag), at open, at every deploy and on a rollback, even
-  for an Admin. While the port is open every deploy and rollback pulls
-  that image and starts the container by the pulled image's ID, and only
-  when its registry digest comes from the official repository: a local
-  build tagged with the same name never gets the port. While the port is open, only an Admin acts on the
-  database at all, whatever the page or API: settings, variables (its own,
+  The image must be the kind's official one (the repository of its default
+  image, such as `postgres` or `eqalpha/keydb`, at any tag), at open, at
+  every deploy and on a rollback, even for an Admin. While the port is open
+  every deploy and rollback pulls that image and starts the container by the
+  pulled image's ID, and only when its registry digest comes from the
+  official repository: a local build tagged with the same name never gets
+  the port. While the port is open, only an Admin acts on the database at
+  all, whatever the page or API: settings, variables (its own,
   its App's and its environment's), volumes, deploys and rollbacks, the
   terminal, backups, the password reveal, delete, move and clone answer a
   Developer with 403. Once open, the card says so: anyone who has seen the

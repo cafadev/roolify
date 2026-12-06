@@ -257,8 +257,19 @@ async fn a_database_with_a_custom_command_or_entrypoint_keeps_its_port_closed() 
             ])
             .await
             .assert_status_see_other();
+        server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("slug", "kv"),
+                ("kind", "keydb"),
+                ("project_id", "1"),
+            ])
+            .await
+            .assert_status_see_other();
         let cases = [
             ("cache", Some("redis-server"), None),
+            ("kv", Some("keydb-server --protected-mode no"), None),
             ("pg", Some("postgres -c listen_addresses=*"), None),
             (
                 "pg",
@@ -489,6 +500,12 @@ async fn a_developer_changes_nothing_of_a_database_while_its_port_is_open() {
         for (what, status) in developer_changes(&server, &td, &token).await {
             assert_eq!(status, 403, "{what}");
         }
+        // Reveal is refused, and its button is gone.
+        assert!(!server
+            .get("/apps/db")
+            .await
+            .text()
+            .contains("Reveal password"));
         let res = server.get("/apps/db/terminal").await;
         assert_eq!(res.status_code(), 403);
         assert!(res.text().contains("The public port is open"));
@@ -530,6 +547,11 @@ async fn a_developer_changes_nothing_of_a_database_while_its_port_is_open() {
             .await
             .assert_status_see_other();
         let td = as_member(&mut server, &ctx, &dev).await;
+        assert!(server
+            .get("/apps/db")
+            .await
+            .text()
+            .contains("Reveal password"));
         for (what, status) in developer_changes(&server, &td, &token).await {
             assert!(status < 400, "{what}: {status}");
         }

@@ -684,7 +684,7 @@ impl AppForm {
         // A database's port opens only through its Public port, which
         // checks the password first.
         if let sea_orm::ActiveValue::Set(Some(text)) = &row.advanced {
-            if DATABASE_KINDS.contains(&app.kind.as_str()) && crate::advanced::publishes_ports(text)
+            if super::databases::find(&app.kind).is_some() && crate::advanced::publishes_ports(text)
             {
                 errors.insert(
                     "advanced",
