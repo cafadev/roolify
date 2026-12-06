@@ -53,7 +53,8 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
     wait_for_socket(Path::new(ADMIN_SOCKET), Duration::from_secs(10)).await
 }
 
-fn caddy_spec(caddy_dir: &Path) -> ContainerSpec {
+#[must_use]
+pub fn caddy_spec(caddy_dir: &Path) -> ContainerSpec {
     ContainerSpec {
         name: CADDY_NAME.into(),
         image: CADDY_IMAGE.into(),

@@ -84,6 +84,28 @@ async fn the_catalog_groups_by_category_with_databases_first() {
         assert!(!form.contains("type=\"radio\" name=\"kind\""));
         assert!(form.contains("value=\"redis:7-alpine\""));
         assert!(form.contains("data-tag=\"8-alpine\""));
+        // The newer engines too, each with its pinned image and tags.
+        for (kind, image, tag) in [
+            ("mariadb", "mariadb:11.8", "10.11"),
+            ("clickhouse", "clickhouse/clickhouse-server:26.8", "26.3"),
+            ("keydb", "eqalpha/keydb:latest", "latest"),
+            (
+                "dragonfly",
+                "docker.dragonflydb.io/dragonflydb/dragonfly:v2.1.0",
+                "v1.40.2",
+            ),
+        ] {
+            assert!(
+                html.contains(&format!("databases/new?kind={kind}\">")),
+                "{kind}"
+            );
+            let form = server
+                .get(&format!("/projects/default/databases/new?kind={kind}"))
+                .await
+                .text();
+            assert!(form.contains(&format!("value=\"{image}\"")), "{form}");
+            assert!(form.contains(&format!("data-tag=\"{tag}\"")), "{kind}");
+        }
         // An unknown one still offers the picker.
         let any = server
             .get("/projects/default/databases/new?kind=nope")

@@ -21,9 +21,6 @@ impl ActiveModelBehavior for ActiveModel {
     }
 }
 
-/// Database kinds: never two containers on one volume, never routed.
-pub const DATABASE_KINDS: [&str; 4] = ["postgres", "mysql", "redis", "mongodb"];
-
 /// What a component is for. Decides its check, its route and its port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -65,7 +62,7 @@ impl Role {
 /// The role a new component gets when none is given.
 fn default_role(kind: &str, compose_service: Option<&str>) -> Role {
     match kind {
-        k if DATABASE_KINDS.contains(&k) => Role::Internal,
+        k if super::databases::find(k).is_some() => Role::Internal,
         "compose" if compose_service.is_none() => Role::Internal,
         _ => Role::Public,
     }
@@ -138,7 +135,7 @@ impl Model {
     /// Whether a deploy stops the old container before starting the new one.
     #[must_use]
     pub fn stops_first(&self, has_volumes: bool) -> bool {
-        self.one_at_a_time || has_volumes || DATABASE_KINDS.contains(&self.kind.as_str())
+        self.one_at_a_time || has_volumes || super::databases::find(&self.kind).is_some()
     }
 
     /// # Errors
