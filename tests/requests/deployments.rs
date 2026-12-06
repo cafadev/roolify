@@ -840,7 +840,7 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
             .shared_store
             .get::<roolify::settings::Settings>()
             .unwrap();
-        roolify::proxy::sync(&ctx.db, &settings, &proxy)
+        roolify::proxy::sync(&ctx.db, &settings, &proxy, None)
             .await
             .unwrap();
         assert!(!proxy

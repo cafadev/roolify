@@ -1,7 +1,5 @@
 //! Projects: folders of apps. The home of the panel.
 
-use std::sync::Arc;
-
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 
@@ -11,7 +9,6 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    engine::Engine,
     models::{
         _entities::{apps, projects},
         apps::FormErrors,
@@ -102,18 +99,15 @@ pub async fn environment_or_404(
 }
 
 /// Where an app answers: its domain, else its sslip address.
-pub fn address(a: &apps::Model, settings: &Settings) -> Option<String> {
+/// `ip` is where its sslip host points: its server's, or the panel's.
+pub fn address(a: &apps::Model, ip: Option<std::net::Ipv4Addr>) -> Option<String> {
     if a.role() != crate::models::apps::Role::Public || a.kind == "compose" {
         return None;
     }
     a.domain
         .as_ref()
         .map(|d| format!("https://{d}"))
-        .or_else(|| {
-            settings
-                .public_ip
-                .map(|ip| format!("http://{}", sslip_host(Some(&a.slug), ip)))
-        })
+        .or_else(|| ip.map(|ip| format!("http://{}", sslip_host(Some(&a.slug), ip))))
 }
 
 /// The data behind a tile grid: the whole panel, or one environment of
@@ -125,10 +119,8 @@ async fn tiles(
 ) -> Result<serde_json::Value> {
     let env = only.map(|(_, e)| e);
     let only = only.map(|(p, _)| p);
-    let engine = ctx
-        .shared_store
-        .get::<Arc<dyn Engine>>()
-        .ok_or_else(|| Error::string("engine missing"))?;
+    let deps = crate::deploy::Deps::from_ctx(ctx)?;
+    let placed = status::placements(&ctx.db).await?;
     let settings = ctx
         .shared_store
         .get::<Settings>()
@@ -157,7 +149,8 @@ async fn tiles(
         })
         .collect();
     // A project page checks only its own apps; the overview checks them all.
-    let states = status::states(&ctx.db, engine.as_ref(), &here).await?;
+    let states = status::states_everywhere(&deps, &here).await?;
+    let ip = |a: &apps::Model| crate::proxy::public_ip(&settings, status::server_of(&placed, a));
     let row = |a: &apps::Model| {
         let s = states.get(&a.id);
         let project = groups
@@ -165,7 +158,7 @@ async fn tiles(
             .find(|(p, _)| p.id == a.project_id)
             .map(|(p, _)| p.name.as_str());
         serde_json::json!({
-            "app": a, "project": project, "status": s, "address": address(a, &settings),
+            "app": a, "project": project, "status": s, "address": address(a, ip(a)),
             "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
         })
     };
@@ -206,7 +199,7 @@ async fn tiles(
         .collect();
     // A project lists Apps; an App of one opens its component directly.
     let group_rows = match env {
-        Some(e) => app_rows(ctx, e, &here, &states, &settings).await?,
+        Some(e) => app_rows(ctx, e, &here, &states, &settings, &placed).await?,
         None => Vec::new(),
     };
     // A switcher only once there is something to switch to.
@@ -250,6 +243,7 @@ async fn app_rows(
     here: &[apps::Model],
     states: &std::collections::HashMap<i64, status::AppStatus>,
     settings: &Settings,
+    placed: &std::collections::HashMap<i64, crate::models::servers::Model>,
 ) -> Result<Vec<serde_json::Value>> {
     let list = crate::models::groups::Entity::find()
         .filter(crate::models::groups::Column::EnvironmentId.eq(env.id))
@@ -278,7 +272,8 @@ async fn app_rows(
                     })
                 })
                 .collect();
-            let address = members.iter().find_map(|a| address(a, settings));
+            let ip = crate::proxy::public_ip(settings, placed.get(&g.id));
+            let address = members.iter().find_map(|a| address(a, ip));
             let latest = members
                 .iter()
                 .filter_map(|a| states.get(&a.id).and_then(|s| s.latest.clone()))

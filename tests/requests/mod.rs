@@ -15,6 +15,7 @@ mod projects;
 mod public_port;
 mod registries;
 mod routing;
+mod servers;
 mod services;
 mod session;
 mod settings;

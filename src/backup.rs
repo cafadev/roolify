@@ -252,6 +252,20 @@ pub async fn forget_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<()> {
 ///
 /// # Errors
 /// No bucket set up, or a database failure.
+/// Why backups refuse a component on another server.
+pub const REMOTE_BACKUP: &str =
+    "Backups work on the panel host only: this App runs on another server.";
+
+/// Backups reach containers and volumes through the panel host's Docker:
+/// a component on another server is refused, never confused with a local
+/// container of the same name.
+async fn on_panel_host(ctx: &AppContext, app: &apps::Model) -> Result<()> {
+    match crate::deploy::Deps::server_of(&ctx.db, app).await? {
+        Some(_) => Err(Error::BadRequest(REMOTE_BACKUP.into())),
+        None => Ok(()),
+    }
+}
+
 pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::Model> {
     // Counted as a run even when it cannot start: a missing bucket is
     // reported once a day, not every minute.
@@ -274,6 +288,9 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
         ),
         None => None,
     };
+    if let Some(a) = &app {
+        on_panel_host(ctx, a).await?;
+    }
     let folder = app
         .as_ref()
         .map_or("panel", |a| a.slug.as_str())
@@ -429,6 +446,7 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
     .one(&ctx.db)
     .await?
     .ok_or(Error::NotFound)?;
+    on_panel_host(ctx, &app).await?;
     let dumper = dumper(ctx)?;
     let dir = data_dir(ctx)?.join("restores").join(id.to_string());
     tokio::fs::create_dir_all(&dir).await?;

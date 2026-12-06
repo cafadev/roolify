@@ -35,6 +35,8 @@ pub struct Model {
     /// Set on a preview whose pull request closed during its deploy: the
     /// deploy removes it when it ends.
     pub preview_closing: bool,
+    /// The server every component runs on; `None` is the panel host.
+    pub server_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -20,7 +20,17 @@
     {% if project_error %}<span class="err">{{ project_error }}</span>{% endif %}
   </label>
   {% set f = fields.slug %}{% include "apps/_field.html" %}
+  {% if servers | length > 0 %}
+  <label class="field"><span>Server</span>
+    <select class="input" name="server"{% if server_error %} aria-invalid="true"{% endif %}>
+      <option value="">This server (the panel's)</option>
+      {% for s in servers %}<option value="{{ s.id }}"{% if server == s.id ~ "" %} selected{% endif %}>{{ s.name }} · {{ s.host }}</option>{% endfor %}
+    </select>
+    {% if server_error %}<span class="err">{{ server_error }}</span>{% endif %}
+  </label>
   {% endif %}
+  {% endif %}
+  {% if group and server_error %}<p class="notice" role="alert">{{ server_error }}</p>{% endif %}
   <fieldset class="source">
     <legend>Source</legend>
     <label><input type="radio" name="source" value="image"{% if not git and not compose %} checked{% endif %}> Docker image</label>
