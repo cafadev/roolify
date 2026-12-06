@@ -1,0 +1,13 @@
+{% extends "apps/_form.html" %}
+{% block title %}Add a volume · {{ app.slug }} · Roolify{% endblock title %}
+{% block heading %}Add a volume{% endblock heading %}
+{% block sub %}<p class="page-sub">A named volume keeps data across deploys. An app with a volume stops its old container before starting the new one. Applies on the next deploy.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/apps/{{ app.slug }}/volumes">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Name</span><input class="input" name="name" value="{{ volume_name | default(value="") }}" placeholder="data" required></label>
+  <label class="field"><span>Mount path</span><input class="input" name="mount_path" value="{{ volume_path | default(value="") }}" placeholder="/data" required{% if volume_error %} aria-invalid="true"{% endif %}>
+    {% if volume_error %}<span class="err">{{ volume_error }}</span>{% else %}<span class="help">Where the container sees it.</span>{% endif %}</label>
+  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Add volume</button><a class="btn btn-ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
+</form>
+{% endblock form %}

@@ -1,0 +1,30 @@
+{% extends "settings/_form.html" %}
+{% block title %}Invite a member · Members · Settings · Roolify{% endblock title %}
+{% block back %}/settings/members{% endblock back %}
+{% block back_label %}Members{% endblock back_label %}
+{% block heading %}Invite a member{% endblock heading %}
+{% block sub %}<p class="page-sub">A Viewer reads every page. A Developer also deploys and edits Apps. An Admin also manages Settings and members.</p>{% endblock sub %}
+{% block form %}
+{% if sent %}<p class="notice notice--ok" role="status">Invite emailed to {{ sent }}.</p>{% endif %}
+{% if replaced %}<p class="notice notice--ok" role="status">Replaced the pending invite for {{ replaced }}; the old link no longer works.</p>{% endif %}
+{% if link %}
+<div class="panel form">
+  <label class="field"><span>Invite link</span><input class="input mono" readonly value="{{ link }}" aria-label="Invite link">
+    <span class="help">{{ link_reason }}: copy this link and send it yourself. It works once, for 7 days.</span></label>
+</div>
+{% endif %}
+{% if done %}
+<div class="form-acts"><a class="btn btn-primary" href="/settings/members">Done</a><a class="btn" href="/settings/members/invites/new" data-drawer>Invite another</a></div>
+{% else %}
+<form class="panel form" method="post" action="/settings/members/invites">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Email</span><input class="input" type="email" name="email" value="{{ email }}" required placeholder="dev@example.com"></label>
+  <label class="field"><span>Role</span>
+    <select class="input" name="role">
+      {% for r in roles %}<option value="{{ r }}"{% if r == role %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}
+    </select>
+  </label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Send invite</button><a class="btn btn-ghost" href="/settings/members" data-close>Cancel</a></div>
+</form>
+{% endif %}
+{% endblock form %}

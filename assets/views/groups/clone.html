@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}Clone · {{ group.name }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block appbar %}<aside class="appbar" aria-label="App">
+  {% if project %}<a class="back" href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}
+  <p class="name">{{ group.name }}</p>
+  <nav><a href="/groups/{{ group.slug }}">Overview</a></nav>
+</aside>{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/groups/{{ group.slug }}">{{ group.name }}</a> /</p><h1 class="page-title">Clone into another environment</h1>
+  <p class="page-sub">Copies the components, their settings and variables, never the data: the copy gets new volumes, new generated passwords and no domain, only its sslip address. Nothing is deployed until you deploy it.</p></div>
+</header>
+<form class="panel form" id="clone" data-hold method="post" action="/groups/{{ group.slug }}/clone">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Environment</span>
+    <select class="input" name="environment">
+      {% for t in clone_targets %}<option value="{{ t }}"{% if t == clone.environment %} selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field"><span>Name of the copy</span>
+    <input class="input" name="slug" value="{{ clone.slug }}" required{% if clone_error %} aria-invalid="true"{% endif %}>
+    {% if clone_error %}<span class="err">{{ clone_error }}</span>{% else %}<span class="help">Its components are named after it, as {{ clone.slug }}-name.</span>{% endif %}
+  </label>
+  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Clone App</button><a class="btn btn-ghost" href="/groups/{{ group.slug }}" data-close>Cancel</a></div>{% endif %}
+</form>
+{% endblock body %}

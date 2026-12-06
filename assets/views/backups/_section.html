@@ -2,7 +2,7 @@
   <span class="k">Backups</span>
   {% if backup_notice %}<p class="notice" role="alert">{{ backup_notice }}</p>{% endif %}
   {% if not backups.has_target %}
-  <p class="muted">Backups go to an S3-compatible bucket. <a href="/settings#backups">Set one up on Settings</a> first.</p>
+  <p class="muted">Backups go to an S3-compatible bucket. {% if can(role="admin") %}<a href="/settings/bucket" data-drawer>Set up the backup bucket</a> first.{% else %}An admin sets up the backup bucket first.{% endif %}</p>
   {% else %}
   <form class="sched" method="post" action="/backups/schedule">
     {{ csrf_field() | safe }}
@@ -14,6 +14,8 @@
     {% if can(role="developer") %}<button class="btn btn-sm" type="submit">Save schedule</button>{% endif %}
   </form>
   <form method="post" action="/backups/now">{{ csrf_field() | safe }}<input type="hidden" name="app" value="{{ owner }}">{% if can(role="developer") %}<button class="btn btn-sm" type="submit">Back up now</button>{% endif %}</form>
+  {% set_global backing_up = false %}{% for b in backups.list %}{% if b.status != "done" and b.status != "failed" %}{% set_global backing_up = true %}{% endif %}{% endfor %}
+  {% if backing_up %}<p class="live" role="status" data-live>Backing up… this page updates by itself when it is done.</p>{% endif %}
   {% if backups.list | length > 0 %}
   <div class="scroll"><table class="data">
     <thead><tr><th>Backup</th><th>Status</th><th>Size</th><th>Started (UTC)</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -25,7 +27,7 @@
         <td>{% if b.size %}{{ b.size }}{% else %}—{% endif %}</td>
         <td>{{ b.at }}</td>
         <td class="row-acts">{% if b.status == "done" and owner %}
-          <form class="restore" method="post" action="/backups/{{ b.id }}/restore">{{ csrf_field() | safe }}
+          <form class="restore" data-hold method="post" action="/backups/{{ b.id }}/restore">{{ csrf_field() | safe }}
             <input class="input" name="confirm" placeholder="type {{ owner }}" aria-label="Type {{ owner }} to restore" autocomplete="off">
             {% if can(role="developer") %}<button class="btn btn-danger btn-sm" type="submit">Restore</button>{% endif %}</form>{% endif %}</td>
       </tr>

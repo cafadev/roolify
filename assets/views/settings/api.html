@@ -6,15 +6,9 @@
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">API</h1>
   <p class="page-sub">A token lets a script, CI or an AI agent list apps and components, start a deploy, read its status and logs, and set variables and domains. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A viewer token only reads.</p></div>
+  <div class="page-actions"><a class="btn btn-primary" href="/settings/api/tokens/new" data-drawer>New token</a></div>
 </header>
 <div class="grid">
-  {% if fresh_token %}
-  <div class="mtile mtile--full mtile--ok">
-    <span class="k">New token · {{ fresh_name }}</span>
-    <input class="input mono" readonly value="{{ fresh_token }}" aria-label="New API token">
-    <span class="foot">Copy it now: it is not shown again.</span>
-  </div>
-  {% endif %}
   {% for t in tokens %}
   <div class="mtile mtile--wide">
     <span class="k">Token</span>
@@ -25,13 +19,6 @@
   {% else %}
   <div class="mtile mtile--wide"><span class="k">Tokens</span><span class="v">None yet</span></div>
   {% endfor %}
-  <form class="mtile mtile--full form" method="post" action="/settings/api/tokens">
-    <span class="k">New token</span>
-    {{ csrf_field() | safe }}
-    <label class="field"><span>Name</span><input class="input" name="name" placeholder="GitHub Actions"></label>
-    <label class="field"><span>Role</span><select class="input" name="role"><option value="admin">Admin: reads and changes</option><option value="developer">Developer: reads and changes</option><option value="viewer">Viewer: reads only</option></select></label>
-    <button class="btn btn-primary" type="submit">Create token</button>
-  </form>
   <div class="mtile mtile--full">
     <span class="k">Calls</span>
     <pre class="mono">GET    /api/apps

@@ -84,8 +84,11 @@ async fn www_redirects_to_the_apex_when_saved() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let proxy = live_shop(&ctx).await;
         let t = signed_in(&mut server, &ctx).await;
-        let page = server.get("/apps/shop/settings").await.text();
-        assert!(page.contains("www to apex"), "the card offers the modes");
+        // The Routing card opens its form in the drawer, a page of its own.
+        let settings = server.get("/apps/shop/settings").await.text();
+        assert!(settings.contains("href=\"/apps/shop/routing\" data-drawer"));
+        let page = server.get("/apps/shop/routing").await.text();
+        assert!(page.contains("www to apex"), "the form offers the modes");
 
         let res = server
             .post("/apps/shop/routing")
@@ -170,7 +173,7 @@ async fn basic_auth_is_hashed_and_turns_off() {
             json!({"username": "staff", "password": hash})
         );
         // Never shown again, not even hashed.
-        let page = server.get("/apps/shop/settings").await.text();
+        let page = server.get("/apps/shop/routing").await.text();
         assert!(!page.contains("open sesame") && !page.contains(&hash));
         assert!(page.contains("value=\"staff\""));
 
@@ -261,7 +264,7 @@ async fn an_uploaded_certificate_is_checked_sealed_and_loaded() {
             cfg["apps"]["tls"]["certificates"]["load_pem"][0]["key"],
             KEY.trim()
         );
-        let page = server.get("/apps/shop/settings").await.text();
+        let page = server.get("/apps/shop/routing").await.text();
         assert!(!page.contains("PRIVATE KEY"));
         assert!(page.contains("Expires 2036-12-02."));
 

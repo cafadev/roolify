@@ -879,6 +879,80 @@ async fn an_admin_sees_every_control() {
     .await;
 }
 
+async fn stack_pages(server: &TestServer) -> String {
+    let mut html = String::new();
+    for page in [
+        "/apps/stack/environment",
+        "/apps/stack/settings",
+        "/groups/stack",
+    ] {
+        let res = server.get(page).await;
+        res.assert_status_ok();
+        html.push_str(&res.text());
+    }
+    html
+}
+
+#[tokio::test]
+#[serial]
+async fn a_developer_sees_no_control_an_admins_compose_file_keeps_for_admins() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        blog(&ctx).await;
+        // ${DATA} reaches a bind mount: its variables are for admins only.
+        let file = "services:\n  x:\n    image: alpine\n    volumes: [\"${DATA}:/data\"]\n";
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        save_compose(&server, &t, "stack", file)
+            .await
+            .assert_status_see_other();
+        let admin_only = [
+            "hx-post=\"/apps/stack/env\"",
+            "hx-post=\"/groups/stack/env\"",
+            "action=\"/apps/stack/project\"",
+            ">Turn previews on</button>",
+        ];
+        let html = stack_pages(&server).await;
+        for c in admin_only {
+            assert!(html.contains(c), "an Admin misses {c}");
+        }
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        as_member(&mut server, &ctx, &dev).await;
+        let html = stack_pages(&server).await;
+        for c in admin_only {
+            assert!(!html.contains(c), "a Developer sees {c}");
+        }
+        assert!(html.contains("Only an admin changes them"));
+        // Other Apps keep their controls for a Developer.
+        let blog = server.get("/apps/blog/environment").await.text();
+        assert!(blog.contains("hx-post=\"/apps/blog/env\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_viewer_gets_no_add_environment_form() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let admin = member(&ctx, "admin@example.com", Role::Admin).await;
+        let t = as_member(&mut server, &ctx, &admin).await;
+        new_project(&server, &t, "shop").await;
+        let form = "action=\"/projects/shop/environments\"";
+        assert!(server
+            .get("/projects/shop/settings")
+            .await
+            .text()
+            .contains(form));
+        let viewer = member(&ctx, "viewer@example.com", Role::Viewer).await;
+        as_member(&mut server, &ctx, &viewer).await;
+        assert!(!server
+            .get("/projects/shop/settings")
+            .await
+            .text()
+            .contains(form));
+    })
+    .await;
+}
+
 async fn image_app(
     server: &TestServer,
     t: &str,

@@ -8,33 +8,17 @@
   <p class="page-sub">Let members sign in with GitHub, Google or your identity provider (OpenID Connect). A provider signs in only the member with the same verified email, or someone with a pending invite to it, who joins with the invite's role. Everyone else is refused. Passwords keep working.</p></div>
 </header>
 <p class="notice" role="note">A provider can sign in any member whose email it verifies, Admins included, even members who never use it. Turn on 2FA for Admins, and list the allowed email domains for each provider.</p>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
   {% for p in providers %}
-  <form class="mtile mtile--full form" method="post" action="/settings/sign-in/{{ p.slug }}">
+  <div class="mtile{% if p.saved %} mtile--ok{% endif %}">
     <span class="k">{% if p.oidc %}SSO (OpenID Connect){% else %}{{ p.label }}{% endif %}</span>
     <span class="v">{% if p.saved %}On{% else %}Off{% endif %}</span>
-    {{ csrf_field() | safe }}
-    {% if p.callback %}
-    <span class="foot">Callback URL to register with the provider: <code>{{ p.callback }}</code></span>
-    {% else %}
-    <span class="foot">{{ no_panel_url }}</span>
-    {% endif %}
-    <label class="field"><span>Client ID</span><input class="input mono" name="client_id" value="{{ p.client_id | default(value='') }}" autocomplete="off" required></label>
-    <label class="field"><span>Client secret{% if p.saved %} (saved){% endif %}</span><input class="input" type="password" name="client_secret" autocomplete="new-password" {% if p.saved %}placeholder="Leave empty to keep the saved secret"{% else %}required{% endif %}></label>
-    <label class="field"><span>Allowed email domains</span><input class="input mono" name="allowed_domains" value="{{ p.allowed_domains | default(value='') }}" placeholder="company.com, example.org" autocomplete="off"></label>
-    <span class="foot">Empty allows any domain.{% if p.slug == "google" %} With one domain, Google shows only accounts of that Workspace.{% endif %}</span>
-    {% if p.oidc %}
-    <label class="field"><span>Authorize URL</span><input class="input mono" name="authorize_url" value="{{ p.authorize_url | default(value='') }}" placeholder="https://id.example.com/authorize" required></label>
-    <label class="field"><span>Token URL</span><input class="input mono" name="token_url" value="{{ p.token_url | default(value='') }}" placeholder="https://id.example.com/token" required></label>
-    <label class="field"><span>Userinfo URL</span><input class="input mono" name="userinfo_url" value="{{ p.userinfo_url | default(value='') }}" placeholder="https://id.example.com/userinfo" required></label>
-    <span class="foot">Your provider lists these three in its <code>.well-known/openid-configuration</code>. It must send <code>email_verified</code>.</span>
-    {% endif %}
-    <button class="btn btn-primary" type="submit">Save {{ p.label }}</button>
-  </form>
-  {% if p.saved %}
-  <form method="post" action="/settings/sign-in/{{ p.slug }}/delete">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Turn off {{ p.label }}</button></form>
-  {% endif %}
+    <span class="foot">{% if p.saved %}{% if p.allowed_domains %}Only <span class="mono">{{ p.allowed_domains }}</span>{% else %}Any email domain{% endif %}{% elif p.callback %}Not set up{% else %}{{ no_panel_url }}{% endif %}</span>
+    <div class="acts">
+      <a class="btn btn-sm" href="/settings/sign-in/{{ p.slug }}" data-drawer>{% if p.saved %}Edit{% else %}Set up {{ p.label }}{% endif %}</a>
+      {% if p.saved %}<form method="post" action="/settings/sign-in/{{ p.slug }}/delete">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Turn off</button></form>{% endif %}
+    </div>
+  </div>
   {% endfor %}
 </div>
 {% endblock body %}

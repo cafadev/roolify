@@ -121,7 +121,10 @@ async fn open_alerts_show_on_the_overview_and_the_app() {
 async fn saves_alert_thresholds() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
-        let page = server.get("/settings/alerts").await;
+        // The thresholds open in the drawer, and the form works as a page.
+        let list = server.get("/settings/alerts").await.text();
+        assert!(list.contains("href=\"/settings/alerts/thresholds\" data-drawer"));
+        let page = server.get("/settings/alerts/thresholds").await;
         page.assert_status_ok();
         assert!(
             page.text()
@@ -230,7 +233,12 @@ async fn channels_are_added_tested_and_deleted_without_showing_secrets() {
 async fn push_and_teams_channels_are_added_without_showing_secrets() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
-        let page = server.get("/settings/alerts").await.text();
+        assert!(server
+            .get("/settings/alerts")
+            .await
+            .text()
+            .contains("href=\"/settings/channels/new\" data-drawer"));
+        let page = server.get("/settings/channels/new").await.text();
         for kind in ["teams", "pushover", "ntfy", "gotify"] {
             assert!(
                 page.contains(&format!("<option value=\"{kind}\">")),
@@ -324,6 +332,9 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
             "{}",
             page.text()
         );
+        // The click says at once that the update is starting.
+        assert!(page.text().contains("data-busy=\"Starting the update…\""));
+        assert!(page.text().contains("class=\"live busy-note\""));
         let refused = server
             .post("/settings/update")
             .form(&[("authenticity_token", t.as_str())])

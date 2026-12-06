@@ -11,12 +11,15 @@
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}" hx-post="/projects/{{ project.slug }}" hx-target="main" hx-select="main" hx-swap="outerHTML">
-    <span class="k">Edit project</span>
-    {{ csrf_field() | safe }}
-    {% include "projects/_fields.html" %}
-    {% if can(role="developer") %}<button class="btn" type="submit">Save</button>{% endif %}
-  </form>
+  <div class="mtile mtile--wide">
+    <span class="k">Project</span>
+    <span class="name">{{ project.name }}</span>
+    <dl class="kv">
+      <dt>Slug</dt><dd><code>{{ project.slug }}</code></dd>
+      <dt>Description</dt><dd>{% if project.description %}{{ project.description }}{% else %}<span class="faint">None</span>{% endif %}</dd>
+    </dl>
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/projects/{{ project.slug }}/edit" data-drawer>Edit project</a></div>{% endif %}
+  </div>
   <section class="panel form mtile--wide" id="environments">
     <span class="k">Environments</span>
     <p class="muted">Apps in one environment never see another's. New apps land in the first one.</p>
@@ -25,14 +28,14 @@
       <li><code>{{ e.name }}</code><a class="m" href="/projects/{{ project.slug }}?env={{ e.name }}">Apps</a><a class="m" href="/projects/{{ project.slug }}/environments/{{ e.name }}">Variables</a></li>
       {% endfor %}
     </ul>
-    <form method="post" action="/projects/{{ project.slug }}/environments" hx-post="/projects/{{ project.slug }}/environments" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    {% if can(role="developer") %}<form class="form" method="post" action="/projects/{{ project.slug }}/environments" hx-post="/projects/{{ project.slug }}/environments" hx-target="main" hx-select="main" hx-swap="outerHTML">
       {{ csrf_field() | safe }}
       <label class="field"><span>New environment</span>
         <input class="input" name="name" value="{{ env_name | default(value="") }}" placeholder="staging" required{% if env_error %} aria-invalid="true"{% endif %}>
         {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
       </label>
-      {% if can(role="developer") %}<button class="btn" type="submit">Add environment</button>{% endif %}
-    </form>
+      <button class="btn" type="submit">Add environment</button>
+    </form>{% endif %}
   </section>
   {% if not is_default %}
   {% if can(role="developer") %}<form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
