@@ -282,8 +282,9 @@ pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<
             .image_from
             .and_then(|src| rows.get(&src))
             .map(|d| d.image.clone())
+            // The caller can fix it: say so, not as an internal failure.
             .ok_or_else(|| {
-                Error::string(&format!("{} runs the image of a missing component", a.slug))
+                Error::BadRequest(format!("{} runs the image of a missing component", a.slug))
             })?;
         let d = deployments::ActiveModel {
             app_id: Set(a.id),
@@ -1537,11 +1538,7 @@ async fn compose_steps(
     step(deps, id, Step::Start, &format!("compose up {project}")).await?;
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::write(dir.join(FILE), &text).await?;
-    tokio::fs::write(
-        dir.join(OVERRIDE),
-        override_file(&text, &app.slug, app.compose_service.as_deref())?,
-    )
-    .await?;
+    tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
     // The URL variables are set from the address at deploy time, so a new
     // domain reaches the next deploy.
     let url = proxy::app_url(app, &deps.settings);
@@ -1549,6 +1546,20 @@ async fn compose_steps(
     write_private(&dir.join(ENV), &env_file(&vars)).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();
+    streamed(deps, id, |on| {
+        let (project, dir, compose) = (project.clone(), dir.clone(), compose.clone());
+        async move { compose.create(&project, &dir, &*on).await }
+    })
+    .await?;
+    // Joined here rather than in the override, where Compose would add the
+    // bare service name as an alias: two Apps' `web` would answer as one.
+    // Before the start, so a service reaches other Apps as it boots; Compose
+    // recreates for a missing network it expects, never for an extra one.
+    for (container, service) in deps.engine.compose_containers(&project).await? {
+        deps.engine
+            .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)])
+            .await?;
+    }
     streamed(deps, id, |on| {
         let (project, dir) = (project.clone(), dir.clone());
         async move { compose.up(&project, &dir, &*on).await }
@@ -1639,7 +1650,7 @@ async fn sealed_vars(
 }
 
 /// The container's command: the component's own, split like a shell
-/// would (no shell runs), or the Redis default.
+/// would (no shell runs), or its database's default.
 fn command(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Option<Vec<String>>> {
     if let Some(c) = app.command.as_deref().filter(|c| !c.trim().is_empty()) {
         // Split as typed, then resolve each word: a value with a quote in
@@ -1655,15 +1666,11 @@ fn command(app: &apps::Model, vars: &BTreeMap<String, String>) -> Result<Option<
             })
             .ok_or_else(|| Error::string(&format!("command has unbalanced quotes: {c}")));
     }
-    // The official Redis image takes no password variable: the server
-    // reads it from its own environment, never from the panel's argv.
-    Ok((app.kind == "redis").then(|| {
-        vec![
-            "sh".into(),
-            "-c".into(),
-            "exec redis-server --requirepass \"$REDIS_PASSWORD\" --appendonly yes".into(),
-        ]
-    }))
+    // Images that take no password variable: the server reads it from its
+    // own environment, never from the panel's argv.
+    Ok(crate::models::databases::find(&app.kind)
+        .and_then(|k| k.command)
+        .map(|line| vec!["sh".into(), "-c".into(), line.into()]))
 }
 
 /// The component's advanced settings with variable references resolved

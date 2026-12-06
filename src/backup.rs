@@ -34,7 +34,7 @@ use crate::{
 const CHUNK: usize = 8 * 1024 * 1024;
 
 /// Databases saved with their own dump tool; other kinds save volumes.
-const DUMPED: [&str; 3] = ["postgres", "mysql", "mongodb"];
+const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"];
 
 #[async_trait]
 pub trait Dumper: Send + Sync {
@@ -474,7 +474,12 @@ pub struct CliDumper;
 async fn docker(args: &[&str], stdin: Option<&Path>, stdout: Option<&Path>) -> Result<()> {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("docker");
-    cmd.args(args).stderr(Stdio::piped());
+    // A dump's output also passes through the log driver: cap it too.
+    match args.split_first() {
+        Some((&"run", rest)) => cmd.arg("run").args(crate::engine::log_flags()).args(rest),
+        _ => cmd.args(args),
+    };
+    cmd.stderr(Stdio::piped());
     cmd.stdin(match stdin {
         Some(p) => Stdio::from(std::fs::File::open(p)?),
         None => Stdio::null(),
@@ -507,6 +512,7 @@ fn dump_script(kind: &str) -> &'static str {
     match kind {
         "postgres" => "pg_dump -Fc -U postgres postgres",
         "mysql" => "mysqldump -uroot -p\"$MYSQL_ROOT_PASSWORD\" --single-transaction --all-databases",
+        "mariadb" => "mariadb-dump -uroot -p\"$MARIADB_ROOT_PASSWORD\" --single-transaction --all-databases",
         _ => "mongodump --username root --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --archive",
     }
 }
@@ -515,6 +521,7 @@ fn restore_script(kind: &str) -> &'static str {
     match kind {
         "postgres" => "pg_restore --clean --if-exists -U postgres -d postgres",
         "mysql" => "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\"",
+        "mariadb" => "mariadb -uroot -p\"$MARIADB_ROOT_PASSWORD\"",
         _ => "mongorestore --username root --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --archive --drop",
     }
 }
@@ -655,4 +662,15 @@ pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
         .open(&key_path)?;
     std::io::Write::write_all(&mut f, &key)?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mariadb_uses_its_own_client_names() {
+        // MariaDB 11 images no longer ship the mysqldump and mysql names.
+        assert!(super::dump_script("mariadb").starts_with("mariadb-dump "));
+        assert!(super::restore_script("mariadb").starts_with("mariadb "));
+        assert!(super::dump_script("mariadb").contains("$MARIADB_ROOT_PASSWORD"));
+    }
 }

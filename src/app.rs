@@ -97,6 +97,8 @@ impl Hooks for App {
         ctx.shared_store.insert(notifier);
         let shipper: Arc<dyn crate::drains::Shipper> = Arc::new(crate::drains::LiveShipper);
         ctx.shared_store.insert(shipper);
+        let idp: Arc<dyn crate::sso::IdentityProvider> = Arc::new(crate::sso::LiveIdentityProvider);
+        ctx.shared_store.insert(idp);
         Ok(ctx)
     }
 
@@ -142,6 +144,7 @@ impl Hooks for App {
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
             .add_route(controllers::session::routes())
+            .add_route(controllers::sso::routes())
             .add_route(controllers::projects::routes())
             .add_route(controllers::apps::routes())
             .add_route(controllers::databases::routes())

@@ -103,6 +103,38 @@ pub async fn accept(
     let Some(invite) = find_valid(&txn, token).await? else {
         return Ok(None);
     };
+    redeem(txn, invite, name, password).await
+}
+
+/// Like [`accept`], for the pending invite to `email`: a sign-in provider
+/// vouched for the address, as the link would have.
+///
+/// # Errors
+/// Database failure, or a name the user model refuses.
+pub async fn accept_for_email(
+    db: &DatabaseConnection,
+    email: &str,
+    name: &str,
+    password: &str,
+) -> Result<Option<users::Model>, ModelError> {
+    let txn = db.begin().await?;
+    let Some(invite) = Entity::find()
+        .filter(Column::Email.eq(email.trim().to_lowercase()))
+        .filter(Column::ExpiresAt.gt(Utc::now()))
+        .one(&txn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    redeem(txn, invite, name, password).await
+}
+
+async fn redeem(
+    txn: sea_orm::DatabaseTransaction,
+    invite: Model,
+    name: &str,
+    password: &str,
+) -> Result<Option<users::Model>, ModelError> {
     let params = RegisterParams {
         email: invite.email.clone(),
         password: password.to_string(),

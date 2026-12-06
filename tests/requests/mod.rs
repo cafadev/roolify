@@ -18,6 +18,7 @@ mod services;
 mod session;
 mod settings;
 mod shell;
+mod sso;
 mod support;
 mod terminal;
 mod two_factor;

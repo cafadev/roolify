@@ -1,14 +1,15 @@
 <aside class="appbar" aria-label="Settings">
   <p class="name">Settings</p>
   <nav>
-    <a {% if section == "general" %}class="on" aria-current="page" {% endif %}href="/settings">General</a>
-    <a {% if section == "alerts" %}class="on" aria-current="page" {% endif %}href="/settings/alerts">Alerts</a>
-    <a {% if section == "log_drains" %}class="on" aria-current="page" {% endif %}href="/settings/log-drains">Log drains</a>
-    <a {% if section == "registries" %}class="on" aria-current="page" {% endif %}href="/settings/registries">Registries</a>
-    <a {% if section == "members" %}class="on" aria-current="page" {% endif %}href="/settings/members">Members</a>
-    <a {% if section == "api" %}class="on" aria-current="page" {% endif %}href="/settings/api">API</a>
-    <a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/settings/terminal">Terminal</a>
+    {% if can(role="admin") %}<a {% if section == "general" %}class="on" aria-current="page" {% endif %}href="/settings">General</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "alerts" %}class="on" aria-current="page" {% endif %}href="/settings/alerts">Alerts</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "log_drains" %}class="on" aria-current="page" {% endif %}href="/settings/log-drains">Log drains</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "registries" %}class="on" aria-current="page" {% endif %}href="/settings/registries">Registries</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "members" %}class="on" aria-current="page" {% endif %}href="/settings/members">Members</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "sign-in" %}class="on" aria-current="page" {% endif %}href="/settings/sign-in">Sign-in</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "api" %}class="on" aria-current="page" {% endif %}href="/settings/api">API</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/settings/terminal">Terminal</a>{% endif %}
     <a {% if section == "security" %}class="on" aria-current="page" {% endif %}href="/settings/security">Security</a>
-    <a {% if section == "update" %}class="on" aria-current="page" {% endif %}href="/settings/update">Update</a>
+    {% if can(role="admin") %}<a {% if section == "update" %}class="on" aria-current="page" {% endif %}href="/settings/update">Update</a>{% endif %}
   </nav>
 </aside>

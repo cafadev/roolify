@@ -25,6 +25,6 @@
   </label>{% endfor %}
   {% if errors.images %}<span class="err">{{ errors.images }}</span>{% endif %}
   {% if ignored | length > 0 %}<p class="help">Not applied: {% for i in ignored %}<code>{{ i }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
-  <button class="btn btn-primary" type="submit">Install {{ template.name }}</button>
+  {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Install {{ template.name }}</button>{% endif %}
 </form>{% endif %}
 {% endblock body %}
