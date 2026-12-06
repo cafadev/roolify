@@ -33,6 +33,6 @@
     {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Apps on this server reach it by this name. It gets no public address.</span>{% endif %}
   </label>
   <p class="help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
-  <button class="btn btn-primary" type="submit">Create database</button>
+  {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Create database</button>{% endif %}
 </form>
 {% endblock body %}

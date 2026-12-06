@@ -14,7 +14,7 @@ use crate::{
             app_volumes, apps as app_rows, component_files, deployments, group_deployments,
             group_env_vars, projects,
         },
-        apps::{validate_slug, AppForm, DATABASE_KINDS},
+        apps::{validate_slug, AppForm},
         databases, env_vars, environments, groups,
     },
     preview,
@@ -347,9 +347,8 @@ async fn clone_app(
     }
     let mut own_vars = Vec::new();
     for c in &members {
-        let kind = DATABASE_KINDS
-            .contains(&c.kind.as_str())
-            .then_some(c.kind.as_str());
+        // `fresh` only treats a database kind's password var as one.
+        let kind = Some(c.kind.as_str());
         let name = c.name.as_deref().unwrap_or(&c.slug);
         let mut vars = Vec::new();
         for r in env_vars::for_app(&ctx.db, c.id).await? {

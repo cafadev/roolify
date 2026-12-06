@@ -290,6 +290,29 @@ pub fn forbidden() -> Response {
         .into_response()
 }
 
+tokio::task_local! {
+    /// The signed-in member's role while their request runs.
+    static ROLE: Role;
+}
+
+/// `can(role="developer")` in a template: whether the member whose request
+/// renders it has at least that role, so a page shows only the controls
+/// they can use. False outside a member's request. The server still checks
+/// every request; this only hides what would be refused.
+pub fn register_template_functions(tera: &mut tera::Tera) {
+    tera.register_function(
+        "can",
+        |kwargs: tera::Kwargs, _: &tera::State<'_>| -> tera::TeraResult<tera::Value> {
+            let want: &str = kwargs.must_get("role")?;
+            let min = Role::parse(want)
+                .ok_or_else(|| tera::Error::message(format!("can(): unknown role {want}")))?;
+            Ok(tera::Value::from(
+                ROLE.try_with(|r| *r >= min).unwrap_or(false),
+            ))
+        },
+    );
+}
+
 /// The signed-in member, for handlers behind [`require_member`].
 #[derive(Debug, Clone)]
 pub struct Member(pub users::Model);
@@ -348,8 +371,10 @@ pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Respon
     if user.role() < required_role(&parts.method, parts.uri.path()) {
         return forbidden();
     }
+    let role = user.role();
     parts.extensions.insert(user);
-    next.run(Request::from_parts(parts, body)).await
+    ROLE.scope(role, next.run(Request::from_parts(parts, body)))
+        .await
 }
 
 /// False for a session signed in before the member's 2FA was reset or
