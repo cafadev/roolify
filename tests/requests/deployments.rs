@@ -1051,6 +1051,34 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
             .last()
             .unwrap()
             .starts_with("restore_db roolify-db-1 postgres"));
+
+        // A request dropped mid-restore (Stop, reload) does not free the
+        // component: the restore runs on, and frees it when it ends.
+        let hold = Arc::new(tokio::sync::Notify::new());
+        *dumper.hold.lock().unwrap() = Some(hold.clone());
+        let calls = dumper.calls().len();
+        let claim = roolify::backup::Restoring::begin(app_id).unwrap();
+        let request = roolify::backup::restore_detached(&ctx, b.id, claim);
+        assert!(tokio::time::timeout(Duration::from_millis(200), request)
+            .await
+            .is_err());
+        assert!(
+            roolify::backup::Restoring::begin(app_id).is_none(),
+            "the claim outlives the dropped request"
+        );
+        hold.notify_one();
+        let freed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(c) = roolify::backup::Restoring::begin(app_id) {
+                    return c;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the restore ends and frees the component");
+        drop(freed);
+        assert_eq!(dumper.calls().len(), calls + 1, "the restore finished");
     })
     .await;
 }
