@@ -3,7 +3,7 @@
     <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}<a href="/apps/{{ app.slug }}">{{ app.slug }}</a></p>
     <h1 class="page-title">{{ heading }}</h1>
   </div>
-  {% if app.role == "job" %}
+  {% if can(role="developer") %}{% if app.role == "job" %}
   <form class="page-actions" method="post" action="/apps/{{ app.slug }}/run">
     {{ csrf_field() | safe }}
     <button class="btn btn-primary" type="submit">Run now</button>
@@ -13,5 +13,5 @@
     {{ csrf_field() | safe }}
     <button class="btn btn-primary" type="submit">Deploy</button>
   </form>
-  {% endif %}
+  {% endif %}{% endif %}
 </header>

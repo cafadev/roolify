@@ -26,7 +26,7 @@
       <textarea class="input mono" name="advanced" rows="{% if f.value %}8{% else %}3{% endif %}" spellcheck="false"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
       {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
     </label>{% endif %}
-    <button class="btn btn-primary" type="submit">Save</button>
+    {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Save</button>{% endif %}
   </form>
   {% if routing.shown %}
   <form class="mtile mtile--full form" id="routing" method="post" action="/apps/{{ app.slug }}/routing">
@@ -60,7 +60,7 @@
       <textarea class="input mono" name="tls_key" rows="3" spellcheck="false" autocomplete="off"{% if routing.has_key %} placeholder="Sealed. Empty keeps it."{% endif %}{% if routing.errors.tls_key %} aria-invalid="true"{% endif %}></textarea>
       {% if routing.errors.tls_key %}<span class="err">{{ routing.errors.tls_key }}</span>{% else %}<span class="help">Stored sealed and never shown again.</span>{% endif %}
     </label>
-    <button class="btn btn-primary" type="submit">Save routing</button>
+    {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Save routing</button>{% endif %}
   </form>
   {% endif %}
   {% if app.kind != "compose" %}
@@ -71,17 +71,17 @@
     <ul class="rows">
       {% for vol in volumes %}
       <li><code>{{ vol.mount_path }}</code><span class="m mono">{{ vol.docker }}</span>
-        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}<button class="btn btn-ghost btn-sm" type="submit">Remove</button></form></li>
+        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-ghost btn-sm" type="submit">Remove</button>{% endif %}</form></li>
       {% endfor %}
     </ul>
     {% endif %}
-    <form class="env-form" method="post" action="/apps/{{ app.slug }}/volumes">
+    {% if can(role="developer") %}<form class="env-form" method="post" action="/apps/{{ app.slug }}/volumes">
       {{ csrf_field() | safe }}
       <label class="field"><span>Name</span><input class="input" name="name" value="{{ volume_name | default(value="") }}" placeholder="data" required></label>
       <label class="field"><span>Mount path</span><input class="input" name="mount_path" value="{{ volume_path | default(value="") }}" placeholder="/data" required{% if volume_error %} aria-invalid="true"{% endif %}>
         {% if volume_error %}<span class="err">{{ volume_error }}</span>{% endif %}</label>
-      <button class="btn" type="submit">Add volume</button>
-    </form>
+      {% if can(role="developer") %}<button class="btn" type="submit">Add volume</button>{% endif %}
+    </form>{% endif %}
   </section>
   {% endif %}
   {% if files | length > 0 %}
@@ -93,7 +93,7 @@
       {{ csrf_field() | safe }}
       <label class="field"><span class="mono">{{ file.path }}</span>
         <textarea class="input mono" name="content" rows="8" spellcheck="false">{{ file.content }}</textarea></label>
-      <button class="btn" type="submit">Save file</button>
+      {% if can(role="developer") %}<button class="btn" type="submit">Save file</button>{% endif %}
     </form>
     {% endfor %}
   </section>
@@ -115,20 +115,20 @@
     {% if new_secret %}
     <p class="notice notice--ok" role="status">New secret, shown once: <code>{{ new_secret }}</code></p>
     {% else %}<p class="muted">The secret is never shown again. Make a new one to see it.</p>{% endif %}
-    <button class="btn" type="submit">New secret</button>
+    {% if can(role="developer") %}<button class="btn" type="submit">New secret</button>{% endif %}
   </form>
   {% endif %}
-  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
+  {% if can(role="developer") %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
     <span class="k">Project</span>
     {{ csrf_field() | safe }}
     <select class="input" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
-    <button class="btn" type="submit">Move app</button>
-  </form>
-  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
+    {% if can(role="developer") %}<button class="btn" type="submit">Move app</button>{% endif %}
+  </form>{% endif %}
+  {% if can(role="developer") %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
     <span class="k">Delete</span>
     {{ csrf_field() | safe }}
     <p class="muted">Removes its containers, route, env vars and deploy history.</p>
-    <button class="btn btn-danger" type="submit">Delete app</button>
-  </form>
+    {% if can(role="developer") %}<button class="btn btn-danger" type="submit">Delete app</button>{% endif %}
+  </form>{% endif %}
 </div>
 {% endblock body %}
