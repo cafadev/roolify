@@ -94,9 +94,11 @@
    Base
    ============================================================ */
 * { box-sizing: border-box; }
-/* The scrollbar's room is always kept, so moving between a short and a long
-   page, or opening a dialog that stops the page scrolling, shifts nothing. */
-html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
+/* No scrollbar takes room, so moving between a short and a long page, or
+   opening a dialog that stops the page scrolling, shifts nothing. Wheel,
+   trackpad, keys and touch still scroll. */
+html { -webkit-text-size-adjust: 100%; scrollbar-width: none; }
+html::-webkit-scrollbar, .drawer-body::-webkit-scrollbar { display: none; }
 html:has(dialog[open]) { overflow: hidden; }
 body { margin: 0; min-height: 100vh; font: 400 14px/1.55 var(--f-body); color: var(--ink); background: var(--app); -webkit-font-smoothing: antialiased; }
 body.evh-base { background-color: var(--app); }
@@ -275,6 +277,19 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .btn-ghost:hover, .evh-btn--ghost:hover { background: var(--fill); color: var(--ink); }
 .btn-danger, .evh-btn--danger { background: var(--bad-soft); color: var(--bad); }
 .btn-danger:hover, .evh-btn--danger:hover { background: var(--bad); color: var(--surface); }
+/* A button whose action is on its way (busy.js): disabled, a small ring,
+   and a label that says what is happening. */
+.btn.is-loading, .btn[aria-busy="true"] { cursor: progress; pointer-events: none; }
+.btn.is-loading::before, .btn[aria-busy="true"]::before { content: ""; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: btn-spin .7s linear infinite; }
+.btn:disabled { opacity: .85; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .btn.is-loading::before, .btn[aria-busy="true"]::before { animation: none; border-right-color: currentColor; opacity: .6; } }
+/* What a long job is doing; the page updates by itself (busy.js). */
+.live { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--r-ctl); background: color-mix(in srgb, var(--brand) 12%, var(--tile)); color: var(--ink); font-size: 13px; }
+.live::before { content: ""; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid var(--brand); border-right-color: transparent; animation: btn-spin .9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .live::before { animation: none; border-right-color: var(--brand); } }
+.busy-note { display: none; }
+form[data-busy] .busy-note { display: flex; }
 .btn-sm, .evh-btn--sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
 form > .btn, form > .evh-btn { justify-self: start; }
 
@@ -450,7 +465,7 @@ dialog.drawer.is-loading { opacity: .6; }
 .drawer-x { position: absolute; top: 18px; right: 18px; z-index: 2; }
 /* A full-height column: the header on top, the form filling the rest, its
    actions last. A short form still has its actions at the very bottom. */
-.drawer-body { display: flex; flex-direction: column; gap: 14px; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 0 32px; }
+.drawer-body { display: flex; flex-direction: column; gap: 14px; height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 0 32px; }
 .drawer-body > * { flex-shrink: 0; }
 .drawer-body > .form:has(> .form-acts) { flex: 1 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .drawer-body .page-h { position: sticky; top: 0; z-index: 1; margin: 0 -32px; padding: 28px 72px 14px 32px; background: var(--app); border-bottom: 1px solid var(--line); }

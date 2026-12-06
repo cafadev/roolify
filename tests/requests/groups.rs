@@ -94,6 +94,13 @@ async fn deploy_all_queues_every_component() {
         let rows = deployments::Entity::find().all(&ctx.db).await.unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|d| d.group_deployment_id == Some(g[0].id)));
+        // The App page says the deploy is under way and keeps itself fresh.
+        fakes(&ctx);
+        let page = server.get("/groups/shop").await.text();
+        assert!(
+            page.contains("class=\"live\" role=\"status\" data-live"),
+            "{page}"
+        );
         assert_eq!(
             server
                 .post("/groups/nope/deploy")
@@ -521,6 +528,8 @@ async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
         // Destructive actions confirm in the panel's own dialog, not window.confirm.
         assert!(home.contains("<dialog class=\"confirm\""));
         assert!(home.contains("/static/confirm.js"));
+        // Every action shows that it is on its way the instant it is sent.
+        assert!(home.contains("/static/busy.js"));
     })
     .await;
 }

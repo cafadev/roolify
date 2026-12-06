@@ -21,6 +21,8 @@
 {% if clone_unset %}<div class="notice" role="alert"><p>Set these for the new environment. They pointed at the original's address or at another App, so they were not copied:</p><p>{% for k in clone_unset %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
 {% if clone_same %}<div class="notice" role="status"><p>Copied unchanged. Rotate any secret among them, such as a signing key, so this environment cannot mint what the original accepts:</p><p>{% for k in clone_same %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
 {% if clone_unset or clone_same %}<form method="post" action="/groups/{{ group.slug }}/clone-report/dismiss">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-ghost btn-sm" type="submit">Dismiss</button>{% endif %}</form>{% endif %}
+{% set_global live = false %}{% for c in components %}{% if c.deploying %}{% set_global live = true %}{% endif %}{% endfor %}
+{% if live %}<p class="live" role="status" data-live>Deploying… this page updates by itself as each component switches.</p>{% endif %}
 {% if redeploy %}<p class="notice" role="status">The variables of {% if environment %}{{ environment.name }}{% else %}this environment{% endif %} changed since this App's last deploy. Deploy all to apply them.</p>{% endif %}
 <div class="grid">
   <div class="stats stats--plain mtile--full">

@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Update · Settings · Roolify{% endblock title %}
-{% block head %}{% if updating %}<meta http-equiv="refresh" content="15;url=/settings/update">{% endif %}{% endblock head %}
+{% block head %}{% if updating %}<noscript><meta http-equiv="refresh" content="20;url=/settings/update"></noscript>{% endif %}{% endblock head %}
 {% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
 {% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
 {% block body %}
@@ -12,13 +12,15 @@
 <div class="grid">
   <div class="mtile"><span class="k">Running</span><span class="v">v{{ current }}</span></div>
   {% if updating %}
-  <div class="mtile mtile--wide mtile--run"><span class="k">Updating</span><span class="v">{{ updating }}</span><span class="foot">The panel restarts in a few seconds. This page reloads by itself.</span></div>
+  <div class="mtile mtile--wide mtile--run"><span class="k">Updating</span><span class="v">{{ updating }}</span>
+    <p class="live" role="status" data-reconnect="/settings/update">Restarting the panel… this page reconnects by itself.</p></div>
   {% elif available %}
   <form class="mtile mtile--wide mtile--ok form" method="post" action="/settings/update">
     <span class="k">New release</span>
     <span class="v">{{ available }} is available</span>
     {{ csrf_field() | safe }}
-    <button class="btn btn-primary" type="submit">Update to {{ available }}</button>
+    <button class="btn btn-primary" type="submit" data-busy="Starting the update…">Update to {{ available }}</button>
+    <p class="live busy-note" role="status">Downloading and checking the signed release. Keep this page open.</p>
   </form>
   {% elif error %}
   <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v">Unknown</span><span class="foot">Could not check: {{ error }}</span></div>

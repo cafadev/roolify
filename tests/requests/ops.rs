@@ -332,6 +332,9 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
             "{}",
             page.text()
         );
+        // The click says at once that the update is starting.
+        assert!(page.text().contains("data-busy=\"Starting the update…\""));
+        assert!(page.text().contains("class=\"live busy-note\""));
         let refused = server
             .post("/settings/update")
             .form(&[("authenticity_token", t.as_str())])
