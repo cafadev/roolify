@@ -274,7 +274,7 @@ async fn new_row<C: ConnectionTrait>(
     if git {
         // The tag names the deployment, so each build is its own image.
         let mut row: deployments::ActiveModel = d.into();
-        row.image = Set(format!("roolify/{}:{}", app.slug, row.id.as_ref()));
+        row.image = Set(app.build_tag(*row.id.as_ref()));
         d = row.update(db).await?;
     }
     Ok(d)
@@ -1369,9 +1369,17 @@ async fn swap(
         .chain(advanced.aliases.iter().cloned())
         .collect();
     let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
+    let service = deps.server.as_ref().is_some_and(|s| s.swarm)
+        && crate::swarm::container_reason(
+            app,
+            crate::swarm::built_here(&d.image),
+            !volumes.is_empty() || !files.is_empty(),
+            &advanced,
+        )
+        .is_none();
     // A published host port, like a volume, cannot be held by two
     // containers at once.
-    if app.stops_first(!volumes.is_empty() || !advanced.ports.is_empty()) {
+    if !service && app.stops_first(!volumes.is_empty() || !advanced.ports.is_empty()) {
         // Two containers must never write the same volume: stop the old
         // version first, at the cost of a few seconds of downtime. It is
         // only stopped: a failed deploy starts it again, cleanup removes it.
@@ -1420,6 +1428,18 @@ async fn swap(
         advanced: advanced.clone(),
         ..ContainerSpec::default()
     };
+    if service {
+        let spec = ContainerSpec {
+            name: app.slug.clone(),
+            ..spec
+        };
+        return service_swap(deps, app, d, &spec, at).await;
+    }
+    if deps.server.as_ref().is_some_and(|s| s.swarm) {
+        // It may have run as a service before: its name must not answer
+        // from two versions at once.
+        deps.engine.remove_service(&app.slug).await?;
+    }
     deps.engine.run(&spec).await?;
     set(deps, id, |r| r.container_name = Set(Some(name.to_string()))).await?;
 
@@ -1464,6 +1484,127 @@ async fn swap(
         prune(deps, app, d).await?;
     }
     Ok(())
+}
+
+/// A component on a Swarm manager: create or update its service, wait
+/// until every replica of this deploy runs, switch, then remove the
+/// containers it ran as before. When that fails, a service this deploy
+/// created goes; an older one goes back to its previous version, unless
+/// Swarm already took it back.
+async fn service_swap(
+    deps: &Deps,
+    app: &apps::Model,
+    d: &deployments::Model,
+    spec: &ContainerSpec,
+    at: &mut Step,
+) -> Result<()> {
+    let id = d.id;
+    let name = &spec.name;
+    let replicas = u32::try_from(app.replicas).unwrap_or(1).max(1);
+    let grace = u64::try_from(app.grace_secs).unwrap_or(30);
+    let spec = ContainerSpec {
+        stop_grace_secs: Some(grace),
+        ..spec.clone()
+    };
+    // The deployment id: every deploy replaces the tasks, even of the
+    // same tag, and only this deploy's tasks count as ready.
+    let generation = u64::try_from(id).unwrap_or_default();
+    let login = crate::registry::login_for(&deps.db, &deps.key, &d.image).await?;
+    let created = deps
+        .engine
+        .run_service(&spec, replicas, generation, login.as_ref())
+        .await?;
+    log(
+        deps,
+        id,
+        &format!("Swarm service {name}, {replicas} replicas"),
+    )
+    .await?;
+    set(deps, id, |r| r.container_name = Set(Some(name.clone()))).await?;
+    let mut swarm_went_back = false;
+    let live = async {
+        *at = Step::Health;
+        step(deps, id, Step::Health, "health").await?;
+        if let Some(why) = service_ready(deps, name, generation, replicas).await? {
+            swarm_went_back = true;
+            return Err(Error::string(&format!(
+                "Swarm stopped the update and went back to the previous version: {why}"
+            )));
+        }
+        *at = Step::Switch;
+        step(deps, id, Step::Switch, "switch").await?;
+        switch(deps, app, id).await
+    }
+    .await;
+    if let Err(e) = live {
+        let undone = if created {
+            deps.engine.remove_service(name).await
+        } else if swarm_went_back {
+            Ok(())
+        } else {
+            deps.engine.undo_service(name).await
+        };
+        if let Err(u) = undone {
+            log(deps, id, &format!("could not put the service back: {u}")).await?;
+        }
+        return Err(e);
+    }
+    *at = Step::Cleanup;
+    step(deps, id, Step::Cleanup, "cleanup").await?;
+    // Containers from before the component ran as a service. Its tasks
+    // carry no roolify.app label, so they are not listed.
+    let grace = Duration::from_secs(grace);
+    for old in deps
+        .engine
+        .containers_for_app(&app.slug)
+        .await
+        .unwrap_or_default()
+    {
+        if let Err(e) = deps.engine.stop_graceful(&old, grace).await {
+            log(deps, id, &format!("could not stop {old}: {e}")).await?;
+        }
+        match deps.engine.remove(&old).await {
+            Ok(()) => log(deps, id, &format!("removed {old}")).await?,
+            Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
+        }
+    }
+    Ok(())
+}
+
+/// Wait until Swarm finished the update and `replicas` tasks of
+/// `generation` run (healthy, when the image has a healthcheck: Swarm
+/// counts a task as running only then). `Some(why)` when Swarm gave up on
+/// the update and rolls back by itself.
+async fn service_ready(
+    deps: &Deps,
+    name: &str,
+    generation: u64,
+    replicas: u32,
+) -> Result<Option<String>> {
+    let timeout = deps.settings.health_timeout_secs;
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    loop {
+        let s = deps.engine.service_state(name, generation).await?;
+        if s.failed.is_some() {
+            return Ok(s.failed);
+        }
+        // A node that refuses a replica fails the deploy, even when Swarm
+        // could place it on another one.
+        if let Some(why) = s.rejected {
+            return Err(Error::string(&format!("a node rejected a replica: {why}")));
+        }
+        if s.settled && s.running >= replicas {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            let waiting = s.waiting.map(|w| format!(" ({w})")).unwrap_or_default();
+            return Err(Error::string(&format!(
+                "health check failed: {} of {replicas} replicas running after {timeout}s{waiting}",
+                s.running
+            )));
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 /// Pull the deployment's image, logging Docker's progress lines once each.
@@ -1591,12 +1732,60 @@ async fn build(
         &format!("build {} from {sha}", d.image),
     )
     .await?;
-    let builder = deps.builder.clone();
+    // Where to build was fixed with the tag when the deploy was queued.
+    if d.image.starts_with(&format!("roolify/{}:", app.slug)) {
+        let builder = deps.builder.clone();
+        return streamed(deps, id, |on| {
+            let (image, slug) = (d.image.clone(), app.slug.clone());
+            async move { builder.build(&work, &image, &slug, &*on).await }
+        })
+        .await;
+    }
+    // On a build server: build there, push to the registry, and the
+    // server the component runs on pulls it like any image.
+    let server_id = app.build_server_id.ok_or_else(|| {
+        Error::string("the build server was removed after this deploy was queued: deploy again")
+    })?;
+    let server = crate::models::servers::Entity::find_by_id(server_id)
+        .one(&deps.db)
+        .await?
+        .ok_or_else(|| Error::string("the build server is gone"))?;
+    let login = crate::registry::login_for(&deps.db, &deps.key, &d.image)
+        .await?
+        .ok_or_else(|| {
+            Error::string(&format!(
+                "no login for {}: save one in Settings > Registries",
+                crate::registry::host_of(&d.image)
+            ))
+        })?;
+    log(deps, id, &format!("on build server {}", server.name)).await?;
+    let builder = crate::servers::remote(deps, &server)
+        .await
+        .map_err(|e| {
+            Error::string(&format!(
+                "could not reach build server {}: {e}",
+                server.name
+            ))
+        })?
+        .builder;
+    let remote = builder.clone();
     streamed(deps, id, |on| {
         let (image, slug) = (d.image.clone(), app.slug.clone());
-        async move { builder.build(&work, &image, &slug, &*on).await }
+        async move { remote.build(&work, &image, &slug, &*on).await }
     })
-    .await
+    .await?;
+    log(
+        deps,
+        id,
+        &format!("==> push {} as {}", d.image, login.username),
+    )
+    .await?;
+    streamed(deps, id, |on| {
+        let image = d.image.clone();
+        async move { builder.push(&image, &login, &*on).await }
+    })
+    .await?;
+    pull(deps, d, at).await
 }
 
 /// Keep the newest built images, so a rollback needs no rebuild; drop the
@@ -1630,7 +1819,10 @@ async fn prune(deps: &Deps, app: &apps::Model, d: &deployments::Model) -> Result
             }
         }
     }
-    match deps.builder.prune(&app.slug, &keep).await {
+    // The prefix this deploy's image was built under, whatever the
+    // component says now: the tag ends in the deployment id.
+    let prefix = d.image.trim_end_matches(|c: char| c.is_ascii_digit());
+    match deps.builder.prune(prefix, &keep).await {
         Ok(removed) => {
             for r in removed {
                 log(deps, id, &format!("removed image {r}")).await?;

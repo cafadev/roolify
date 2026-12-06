@@ -8,13 +8,17 @@ use std::{
 
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
-use roolify::builder::{Builder, OnLine};
+use roolify::{
+    builder::{Builder, OnLine},
+    registry::Login,
+};
 
 #[derive(Default)]
 struct State {
     calls: Vec<String>,
     fail_clone: Option<String>,
     fail_build: Option<String>,
+    fail_push: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -31,6 +35,9 @@ impl FakeBuilder {
     }
     pub fn fail_build(&self, msg: &str) {
         self.0.lock().unwrap().fail_build = Some(msg.into());
+    }
+    pub fn fail_push(&self, msg: &str) {
+        self.0.lock().unwrap().fail_push = Some(msg.into());
     }
 }
 
@@ -80,12 +87,23 @@ impl Builder for FakeBuilder {
         Ok(())
     }
 
-    async fn prune(&self, slug: &str, keep: &[String]) -> Result<Vec<String>> {
+    async fn push(&self, tag: &str, login: &Login, on_line: OnLine<'_>) -> Result<()> {
+        let mut s = self.0.lock().unwrap();
+        s.calls
+            .push(format!("push {tag} as {}@{}", login.username, login.host));
+        if let Some(m) = s.fail_push.take() {
+            return Err(Error::string(&m));
+        }
+        on_line(format!("{tag}: digest: sha256:fake"));
+        Ok(())
+    }
+
+    async fn prune(&self, prefix: &str, keep: &[String]) -> Result<Vec<String>> {
         self.0
             .lock()
             .unwrap()
             .calls
-            .push(format!("prune {slug} keep={}", keep.join(",")));
+            .push(format!("prune {prefix} keep={}", keep.join(",")));
         Ok(Vec::new())
     }
 }

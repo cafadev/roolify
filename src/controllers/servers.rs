@@ -24,6 +24,7 @@ async fn page(
         rows.push(serde_json::json!({
             "id": s.id, "name": s.name, "host": s.host, "port": s.port, "user": s.user,
             "public_key": s.ssh_key_pub, "status": s.status, "last_error": s.last_error,
+            "swarm": s.swarm,
             "checked": s.checked_at.map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()),
             "host_key": crate::servers::host_key(&known_hosts, &s).await,
             "apps": servers::users_of(&ctx.db, s.id).await?,

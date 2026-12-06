@@ -26,6 +26,8 @@ mod m20261210_000007_routing_options;
 mod m20261210_000008_api_token_role;
 mod m20261210_000010_deploy_controls;
 mod m20261211_000001_servers;
+mod m20261211_000002_swarm;
+mod m20261211_000003_build_server;
 mod m20261211_000005_log_drains;
 mod m20261211_000008_cloudflare_tunnel;
 mod m20261211_000009_public_db_port;
@@ -60,6 +62,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000008_api_token_role::Migration),
             Box::new(m20261210_000010_deploy_controls::Migration),
             Box::new(m20261211_000001_servers::Migration),
+            Box::new(m20261211_000002_swarm::Migration),
+            Box::new(m20261211_000003_build_server::Migration),
             Box::new(m20261211_000005_log_drains::Migration),
             Box::new(m20261211_000008_cloudflare_tunnel::Migration),
             Box::new(m20261211_000009_public_db_port::Migration),

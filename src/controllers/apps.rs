@@ -140,6 +140,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.watch_paths,
         ),
         (
+            "replicas",
+            "Replicas",
+            "number",
+            "Copies of this component Swarm spreads over the nodes, 1 to 20. Applies on the next deploy.",
+            &form.replicas,
+        ),
+        (
             "cpu_limit",
             "CPU limit (cores, optional)",
             "text",
@@ -193,7 +200,21 @@ pub async fn component_data(
         "" => "public",
         r => r,
     };
+    // On a Swarm server, a saved component says whether it runs as a
+    // service (then it takes replicas) or why it stays a container.
+    let swarm = match editing {
+        Some(id) if crate::swarm::group_on_swarm(&ctx.db, group_id).await? => {
+            match apps::Entity::find_by_id(id).one(&ctx.db).await? {
+                Some(app) => serde_json::json!({
+                    "reason": crate::swarm::reason_for(&ctx.db, &app).await?,
+                }),
+                None => serde_json::Value::Null,
+            }
+        }
+        _ => serde_json::Value::Null,
+    };
     Ok(serde_json::json!({
+        "swarm": swarm,
         "role": role, "roles": Role::ALL.map(Role::as_str),
         "reuse": form.is_reuse(), "sources": sources,
         "one_at_a_time": form.one_at_a_time.is_some(),
@@ -685,6 +706,9 @@ async fn settings_view(
     data["hook_url"] = serde_json::json!(hook_url(&settings(ctx)?, &app.slug));
     data["routing"] = routing_data(app, None, &FormErrors::new());
     data["tunnel"] = tunnel_data(ctx, app).await;
+    if app.is_git() {
+        data["build"] = build_data(ctx, app, None, None).await?;
+    }
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
         .iter()
@@ -994,6 +1018,79 @@ async fn routing(
             .await
         }
         Err(Err(db)) => Err(db.into()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct BuildServerForm {
+    #[serde(default)]
+    server_id: String,
+    #[serde(default)]
+    build_image: String,
+}
+
+/// The Build server card: the servers to pick from and the repository,
+/// as saved or as typed when refused.
+async fn build_data(
+    ctx: &AppContext,
+    app: &apps::Model,
+    typed: Option<&BuildServerForm>,
+    error: Option<&str>,
+) -> Result<serde_json::Value> {
+    let picked = typed.map_or(app.build_server_id, |f| f.server_id.trim().parse().ok());
+    let servers: Vec<_> = crate::models::servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "selected": Some(s.id) == picked}))
+        .collect();
+    let image = typed.map_or_else(
+        || app.build_image.clone().unwrap_or_default(),
+        |f| f.build_image.clone(),
+    );
+    Ok(serde_json::json!({"servers": servers, "image": image, "error": error}))
+}
+
+/// Save where a Git component builds. Applies on the next deploy.
+async fn build_server(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<BuildServerForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let server_id = match form.server_id.trim() {
+        "" => Ok(None),
+        id => id
+            .parse()
+            .map(Some)
+            .map_err(|_| "Pick one of the servers.".to_string()),
+    };
+    let saved = match server_id {
+        Ok(id) => app.set_build_server(&ctx.db, id, &form.build_image).await?,
+        Err(e) => Err(e),
+    };
+    match saved {
+        Ok(_) => super::navigate(
+            &headers,
+            &format!("/apps/{}/settings#build-server", app.slug),
+        ),
+        Err(why) => {
+            let build = build_data(&ctx, &app, Some(&form), Some(&why)).await?;
+            settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({ "build": build }),
+            )
+            .await
+        }
     }
 }
 
@@ -1495,6 +1592,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/routing", get(routing_form))
         .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/tunnel", post(tunnel))
+        .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
         .add("/apps/{slug}/volumes/new", get(volume_form))

@@ -34,6 +34,7 @@ pub mod servers;
 pub mod settings;
 pub mod sso;
 pub mod status;
+pub mod swarm;
 pub mod tasks;
 pub mod terminal;
 pub mod tunnel;
