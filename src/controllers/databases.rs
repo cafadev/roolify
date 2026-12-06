@@ -285,7 +285,7 @@ async fn open_public_port(
     row.public_port = Set(port);
     // Two Admins opening the same port at once: the database decides.
     match row.update(&ctx.db).await {
-        Err(e) if e.to_string().contains(databases::PORT_TAKEN) => {
+        Err(e) if databases::port_taken(&e) => {
             return refused(
                 &ctx,
                 &v,
