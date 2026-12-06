@@ -474,7 +474,12 @@ pub struct CliDumper;
 async fn docker(args: &[&str], stdin: Option<&Path>, stdout: Option<&Path>) -> Result<()> {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("docker");
-    cmd.args(args).stderr(Stdio::piped());
+    // A dump's output also passes through the log driver: cap it too.
+    match args.split_first() {
+        Some((&"run", rest)) => cmd.arg("run").args(crate::engine::log_flags()).args(rest),
+        _ => cmd.args(args),
+    };
+    cmd.stderr(Stdio::piped());
     cmd.stdin(match stdin {
         Some(p) => Stdio::from(std::fs::File::open(p)?),
         None => Stdio::null(),

@@ -358,6 +358,14 @@ The panel itself fits anywhere. What sizes the server is building from Git:
 a Node build needs about 2.6 GB of build cache while it runs, plus swap on
 512 MB of memory. On the 10 GB server it worked with 1.2 GB to spare.
 
+Container logs are capped: every container the panel creates (App
+components, job runs, previews, databases, Caddy, backup runs) and every
+Compose service keeps at most 3 log files of 10 MB, so about 30 MB each. A
+Compose service that sets its own `logging` keeps it. The installer writes
+the same default to `/etc/docker/daemon.json` when that file does not exist
+yet, so other containers on the server are capped too; an existing file is
+left alone.
+
 ## Server size
 
 | Use | Memory | Disk |
