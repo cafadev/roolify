@@ -41,6 +41,20 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
     page(&ctx, &v, None, StatusCode::OK).await
 }
 
+const NEW: &str = "settings/drain_new.html";
+
+/// The add-a-drain form, opened in the drawer from the Log drains page.
+async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    super::settings::form_page(
+        &v,
+        NEW,
+        "log_drains",
+        serde_json::json!({}),
+        None,
+        StatusCode::OK,
+    )
+}
+
 fn key(ctx: &AppContext) -> Result<SecretKey> {
     ctx.shared_store
         .get::<SecretKey>()
@@ -53,7 +67,14 @@ async fn add(
     Form(f): Form<DrainForm>,
 ) -> Result<Response> {
     match f.parse() {
-        Err(e) => page(&ctx, &v, Some(e.0), StatusCode::UNPROCESSABLE_ENTITY).await,
+        Err(e) => super::settings::form_page(
+            &v,
+            NEW,
+            "log_drains",
+            serde_json::json!({}),
+            Some(e.0),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
         Ok((name, config)) => {
             crate::drains::create(&ctx.db, &key(&ctx)?, &name, &config).await?;
             format::redirect("/settings/log-drains")
@@ -112,6 +133,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/log-drains", get(show))
         .add("/settings/log-drains", post(add))
+        .add("/settings/log-drains/new", get(new))
         .add("/settings/log-drains/{id}/test", post(test))
         .add("/settings/log-drains/{id}/delete", post(delete))
 }

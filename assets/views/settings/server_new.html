@@ -1,0 +1,20 @@
+{% extends "settings/_form.html" %}
+{% block title %}Add a server · Servers · Settings · Roolify{% endblock title %}
+{% block back %}/settings/servers{% endblock back %}
+{% block back_label %}Servers{% endblock back_label %}
+{% block heading %}Add a server{% endblock heading %}
+{% block sub %}<p class="page-sub">The panel makes an SSH key for it. Paste the public key it shows into the user's <code>~/.ssh/authorized_keys</code>, then Check.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/servers">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Name</span><input class="input" name="name" value="{{ name | default(value="") }}" placeholder="edge-1" required maxlength="64"></label>
+  <div class="cols">
+    <label class="field"><span>Host</span><input class="input mono" name="host" value="{{ host | default(value="") }}" placeholder="203.0.113.10" required>
+      <span class="help">With an IPv4 host, its Apps get an sslip.io address on it; with a host name, give them a domain.</span></label>
+    <label class="field"><span>SSH port</span><input class="input mono" name="port" inputmode="numeric" value="{{ port | default(value="22") }}"></label>
+  </div>
+  <label class="field"><span>User</span><input class="input mono" name="user" value="{{ user | default(value="root") }}">
+    <span class="help">It must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code>; root does.</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Add server</button><a class="btn btn-ghost" href="/settings/servers" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

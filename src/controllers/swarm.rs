@@ -58,6 +58,33 @@ async fn show(
     page(&ctx, &v, &server, None, StatusCode::OK).await
 }
 
+/// The turn-on step, opened in the drawer from the Swarm page.
+fn on_page(
+    v: &Views,
+    server: &servers::Model,
+    notice: Option<String>,
+    status: StatusCode,
+) -> Result<Response> {
+    let html = format::render().view(
+        v,
+        "settings/swarm_on.html",
+        data!({
+            "section": "servers", "server": {"id": server.id, "name": server.name},
+            "notice": notice,
+        }),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn turn_on_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let server = server_or_404(&ctx, id).await?;
+    on_page(&v, &server, None, StatusCode::OK)
+}
+
 async fn turn_on(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -71,14 +98,7 @@ async fn turn_on(
                 Error::BadRequest(m) => m,
                 other => format!("Could not turn on Swarm: {other}"),
             };
-            page(
-                &ctx,
-                &v,
-                &server,
-                Some(why),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
-            .await
+            on_page(&v, &server, Some(why), StatusCode::UNPROCESSABLE_ENTITY)
         }
     }
 }
@@ -87,4 +107,5 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/servers/{id}/swarm", get(show))
         .add("/settings/servers/{id}/swarm", post(turn_on))
+        .add("/settings/servers/{id}/swarm/on", get(turn_on_form))
 }
