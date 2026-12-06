@@ -14,7 +14,7 @@ use crate::{
     engine::SwarmState,
     models::{
         _entities::{app_groups, apps},
-        apps::{Role, DATABASE_KINDS},
+        apps::Role,
         servers,
     },
 };
@@ -41,7 +41,7 @@ pub fn container_reason(
     if app.kind == "compose" {
         return Some("Compose runs on the manager.");
     }
-    if DATABASE_KINDS.contains(&app.kind.as_str()) {
+    if crate::models::databases::find(&app.kind).is_some() {
         return Some("A database keeps its volume on the manager.");
     }
     if app.role() == Role::Job {

@@ -10,12 +10,12 @@ use bollard::{
     exec::{ResizeExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, EndpointSettings, ExecConfig, HealthConfig, HostConfig,
-        HostConfigLogConfig, Limit, LocalNodeState, NetworkAttachmentConfig,
-        NetworkConnectRequest, NetworkCreateRequest, NetworkingConfig, PortBinding,
-        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, ServiceSpec, ServiceSpecMode,
-        ServiceSpecModeReplicated, ServiceSpecUpdateConfig, ServiceSpecUpdateConfigFailureActionEnum,
+        HostConfigLogConfig, Limit, LocalNodeState, NetworkAttachmentConfig, NetworkConnectRequest,
+        NetworkCreateRequest, NetworkingConfig, PortBinding, ResourcesUlimits, RestartPolicy,
+        RestartPolicyNameEnum, ServiceSpec, ServiceSpecMode, ServiceSpecModeReplicated,
+        ServiceSpecUpdateConfig, ServiceSpecUpdateConfigFailureActionEnum,
         ServiceSpecUpdateConfigOrderEnum, ServiceUpdateStatusStateEnum, SwarmInitRequest, TaskSpec,
-        TaskSpecContainerSpec, TaskSpecResources, TaskState,
+        TaskSpecContainerSpec, TaskSpecLogDriver, TaskSpecResources, TaskState,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -1111,6 +1111,15 @@ pub fn service_spec(spec: &ContainerSpec, replicas: u32, generation: u64) -> Ser
             }),
             networks: Some(networks),
             force_update: Some(generation),
+            log_driver: Some(TaskSpecLogDriver {
+                name: Some("json-file".into()),
+                options: Some(
+                    LOG_OPTS
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                        .collect(),
+                ),
+            }),
             ..Default::default()
         }),
         ..Default::default()

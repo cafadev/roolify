@@ -183,6 +183,13 @@ impl FakeEngine {
             .services
             .insert(spec.name.clone(), (spec.clone(), 1));
     }
+    /// The log driver Docker would get for the service as last deployed.
+    pub fn service_log_driver(&self, name: &str) -> Option<bollard::models::TaskSpecLogDriver> {
+        let (spec, replicas) = self.service(name)?;
+        roolify::engine::service_spec(&spec, replicas, 1)
+            .task_template?
+            .log_driver
+    }
     /// A service as last created or updated, with its replica count.
     pub fn service(&self, name: &str) -> Option<(ContainerSpec, u32)> {
         self.0.lock().unwrap().services.get(name).cloned()

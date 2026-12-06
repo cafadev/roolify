@@ -172,6 +172,13 @@ fn a_service_starts_new_tasks_first_rolls_back_and_leaves_its_tasks_to_swarm() {
     );
     let t = s.task_template.unwrap();
     assert_eq!(t.force_update, Some(7));
+    // Logs are capped like every container's.
+    let logs = t.log_driver.clone().unwrap();
+    assert_eq!(logs.name.as_deref(), Some("json-file"));
+    let opts = logs.options.unwrap();
+    for (k, v) in roolify::engine::LOG_OPTS {
+        assert_eq!(opts.get(k).map(String::as_str), Some(v), "{k}");
+    }
     let c = t.container_spec.unwrap();
     assert_eq!(c.stop_grace_period, Some(45_000_000_000));
     let labels = c.labels.unwrap();
@@ -502,6 +509,13 @@ async fn every_deploy_of_the_same_image_starts_new_tasks() {
     assert_eq!(
         w.engine.service("blog").unwrap().0.stop_grace_secs,
         Some(30)
+    );
+    // And its logs are capped like every container's.
+    let logs = w.engine.service_log_driver("blog").unwrap();
+    assert_eq!(logs.name.as_deref(), Some("json-file"));
+    assert_eq!(
+        logs.options.unwrap().get("max-size").map(String::as_str),
+        Some("10m")
     );
 }
 
