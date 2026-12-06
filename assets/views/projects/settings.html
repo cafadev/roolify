@@ -25,14 +25,14 @@
       <li><code>{{ e.name }}</code><a class="m" href="/projects/{{ project.slug }}?env={{ e.name }}">Apps</a><a class="m" href="/projects/{{ project.slug }}/environments/{{ e.name }}">Variables</a></li>
       {% endfor %}
     </ul>
-    <form method="post" action="/projects/{{ project.slug }}/environments" hx-post="/projects/{{ project.slug }}/environments" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    {% if can(role="developer") %}<form class="form" method="post" action="/projects/{{ project.slug }}/environments" hx-post="/projects/{{ project.slug }}/environments" hx-target="main" hx-select="main" hx-swap="outerHTML">
       {{ csrf_field() | safe }}
       <label class="field"><span>New environment</span>
         <input class="input" name="name" value="{{ env_name | default(value="") }}" placeholder="staging" required{% if env_error %} aria-invalid="true"{% endif %}>
         {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
       </label>
-      {% if can(role="developer") %}<button class="btn" type="submit">Add environment</button>{% endif %}
-    </form>
+      <button class="btn" type="submit">Add environment</button>
+    </form>{% endif %}
   </section>
   {% if not is_default %}
   {% if can(role="developer") %}<form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">

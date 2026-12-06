@@ -118,7 +118,7 @@
     {% if can(role="developer") %}<button class="btn" type="submit">New secret</button>{% endif %}
   </form>
   {% endif %}
-  {% if can(role="developer") %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
+  {% if can(role=move_role) %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
     <span class="k">Project</span>
     {{ csrf_field() | safe }}
     <select class="input" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>

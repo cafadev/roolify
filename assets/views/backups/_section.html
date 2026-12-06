@@ -2,7 +2,7 @@
   <span class="k">Backups</span>
   {% if backup_notice %}<p class="notice" role="alert">{{ backup_notice }}</p>{% endif %}
   {% if not backups.has_target %}
-  <p class="muted">Backups go to an S3-compatible bucket. <a href="/settings#bucket">Set up the backup bucket</a> first.</p>
+  <p class="muted">Backups go to an S3-compatible bucket. {% if can(role="admin") %}<a href="/settings#bucket">Set up the backup bucket</a> first.{% else %}An admin sets up the backup bucket first.{% endif %}</p>
   {% else %}
   <form class="sched" method="post" action="/backups/schedule">
     {{ csrf_field() | safe }}

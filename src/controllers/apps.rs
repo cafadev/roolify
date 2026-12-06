@@ -506,7 +506,19 @@ async fn environment(
     data["env_error"] = serde_json::Value::Null;
     data["env_key"] = serde_json::json!("");
     data["env_base"] = serde_json::json!(format!("/apps/{}", app.slug));
+    data["env_role"] = serde_json::json!(role_for(app.admin_only()));
     format::render().view(&v, "apps/environment.html", data)
+}
+
+/// The least role a template's `can()` asks for to show a control: "admin"
+/// when the server would refuse anyone else, because a component runs an
+/// admin's Compose file as written.
+pub(super) fn role_for(admin_only: bool) -> &'static str {
+    if admin_only {
+        "admin"
+    } else {
+        "developer"
+    }
 }
 
 /// A fresh webhook secret: 256 bits from two random UUIDs, as hex.
@@ -609,6 +621,11 @@ async fn settings_view(
     if app.kind != "compose" && (app.kind != "app" || !volumes.is_empty()) {
         data["backups"] = super::backups::section(ctx, Some(app.id)).await?;
     }
+    // Moving an App that runs an admin's Compose file is for admins (move_app).
+    data["move_role"] = serde_json::json!(role_for(match app.group_id {
+        Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
+        None => app.admin_only(),
+    }));
     if let serde_json::Value::Object(extra) = extra {
         for (k, v) in extra {
             data[k] = v;
@@ -1008,7 +1025,7 @@ async fn env_list(
     let html = format::render().view(
         v,
         "apps/_env_list.html",
-        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug)}),
+        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug), "env_role": role_for(app.admin_only())}),
     )?;
     Ok((status, html).into_response())
 }

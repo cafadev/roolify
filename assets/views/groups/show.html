@@ -70,7 +70,7 @@
     {% endif %}
     {% else %}
     <p class="muted">Off. Turned on, each pull request gets a copy of this App built from its branch, removed when the pull request closes. The Git component's webhook must also send pull request events.</p>
-    <form method="post" action="/groups/{{ group.slug }}/previews"><input type="hidden" name="previews" value="on">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn" type="submit">Turn previews on</button>{% endif %}</form>
+    <form method="post" action="/groups/{{ group.slug }}/previews"><input type="hidden" name="previews" value="on">{{ csrf_field() | safe }}{% if can(role=env_role) %}<button class="btn" type="submit">Turn previews on</button>{% endif %}</form>
     {% endif %}
   </section>
   {% endif %}

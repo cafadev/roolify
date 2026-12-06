@@ -60,6 +60,8 @@ async fn env_view(ctx: &AppContext, g: &groups::Model) -> Result<serde_json::Val
     Ok(serde_json::json!({
         "env": env, "env_base": format!("/groups/{}", g.slug),
         "env_title": "App environment variables",
+        // The same check guard_vars and the previews toggle make.
+        "env_role": super::apps::role_for(groups::admin_only(&ctx.db, g.id).await?),
     }))
 }
 

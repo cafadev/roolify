@@ -550,6 +550,8 @@ async fn environment_view(
         "project": p, "environment": e, "section": "settings",
         "env": env, "env_base": format!("/projects/{}/environments/{}", p.slug, e.name),
         "env_title": format!("Variables of {}", e.name),
+        // The same check guard_vars makes.
+        "env_role": super::apps::role_for(environments::admin_only(&ctx.db, e.id).await?),
         "env_error": null, "env_key": "",
     }))
 }
