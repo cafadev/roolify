@@ -40,7 +40,7 @@
   </div>
   {% endif %}
   {% if app.kind != "compose" %}
-  <section class="mtile mtile--full" id="storage">
+  <section class="mtile mtile--wide" id="storage">
     <span class="k">Storage</span>
     <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
     {% if volumes | length > 0 %}
