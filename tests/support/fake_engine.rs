@@ -539,7 +539,7 @@ impl Engine for FakeEngine {
             0 => ServiceState {
                 running: replicas,
                 settled: true,
-                failed: None,
+                ..ServiceState::default()
             },
             1 => s.service_states[0].clone(),
             _ => s.service_states.remove(0),
@@ -548,6 +548,10 @@ impl Engine for FakeEngine {
     async fn undo_service(&self, name: &str) -> Result<()> {
         self.record(format!("undo_service {name}"));
         Ok(())
+    }
+    async fn remove_unused_networks(&self, prefix: &str) -> Result<Vec<String>> {
+        self.record(format!("remove_unused_networks {prefix}"));
+        Ok(Vec::new())
     }
     async fn remove_service(&self, name: &str) -> Result<()> {
         self.record(format!("remove_service {name}"));

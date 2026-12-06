@@ -22,6 +22,7 @@
   <div class="mtile mtile--full">
     <span class="k">Add a worker node</span>
     <span class="foot">Run this on the machine to add, with Docker installed. Anyone with this command can join the cluster: keep it private.</span>
+    <span class="foot">Add only a clean Docker host. A machine that ever served as a Roolify server keeps a local <code>roolify</code> network, and every replica placed on it is rejected: remove that network and its <code>roolify-caddy</code> container first.</span>
     <pre class="mono">{{ join }}</pre>
   </div>
   <div class="mtile mtile--full scroll"><table class="data">

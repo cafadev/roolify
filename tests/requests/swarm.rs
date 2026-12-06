@@ -121,6 +121,8 @@ async fn an_admin_turns_on_swarm_and_gets_the_join_command_and_the_nodes() {
             page.contains("manager-1") && page.contains("ready"),
             "{page}"
         );
+        // A worker must not carry a Roolify server's leftovers.
+        assert!(page.contains("Add only a clean Docker host"), "{page}");
         assert!(!page.contains("Turn on Swarm</button>"));
     })
     .await;

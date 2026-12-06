@@ -457,7 +457,12 @@ or logs it. Nodes need TCP 2377, TCP and UDP 7946 and UDP 4789 open
 between them, and only between them: never open these ports to the
 internet. Traffic between nodes on the panel's overlay networks is
 encrypted. The server must be saved by its IP address, which Swarm
-advertises to the nodes.
+advertises to the nodes. Add only clean Docker hosts as workers: a
+machine that served as a Roolify server keeps a local `roolify` network,
+and Docker rejects every replica placed on it. Turn on Swarm removes the
+manager's unused App networks left from earlier Apps, and a deploy
+replaces a leftover local network that no container uses with an
+overlay, or fails naming the containers that still use it.
 
 Turn Swarm on before the server runs any App: the panel refuses
 otherwise. It rebuilds the server's Caddy and its `roolify` network, and
@@ -475,7 +480,7 @@ period, and succeeds once every replica of that deploy runs within the
 health timeout; with a healthcheck in
 Advanced, a replica counts only once Docker says it is healthy. The
 health path is not probed for a service. A deploy that does not get
-there fails, the service goes back to its previous version (a service
+there, or whose replica a node rejects, fails with Docker's reason, the service goes back to its previous version (a service
 the deploy created is removed), and that version keeps serving. Deleting
 the component removes the service, and so does a deploy that turns it
 back into a container.

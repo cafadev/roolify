@@ -9,7 +9,10 @@ use roolify::{
     advanced::Advanced,
     app::App,
     deploy::{self, Deps},
-    engine::{network_request, service_spec, ContainerSpec, Engine, ServiceState, SwarmState},
+    engine::{
+        network_fix, network_request, service_spec, ContainerSpec, Engine, NetworkFix,
+        ServiceState, SwarmState,
+    },
     models::{
         _entities::{app_groups, apps, deployments},
         deployment_logs,
@@ -120,6 +123,38 @@ fn a_swarm_manager_makes_attachable_overlays_and_others_bridges() {
     let b = network_request("roolify", false);
     assert_eq!(b.driver.as_deref(), Some("bridge"));
     assert_eq!(b.attachable, None);
+}
+
+#[test]
+fn a_local_network_with_a_panel_name_is_replaced_on_a_swarm_server_or_refused() {
+    let none: Vec<String> = Vec::new();
+    // Missing: made. Found off Swarm: kept, as always.
+    assert_eq!(network_fix("roolify-app-5", true, None), NetworkFix::Create);
+    assert_eq!(
+        network_fix("roolify-app-5", false, Some(("bridge", "local", &none))),
+        NetworkFix::Keep
+    );
+    // On a Swarm server an overlay is what services need.
+    assert_eq!(
+        network_fix("roolify-app-5", true, Some(("overlay", "swarm", &none))),
+        NetworkFix::Keep
+    );
+    // A leftover bridge nobody uses is replaced by an overlay.
+    assert_eq!(
+        network_fix("roolify-app-5", true, Some(("bridge", "local", &none))),
+        NetworkFix::Replace
+    );
+    // One in use is not touched: the deploy fails and says why.
+    let used = vec!["roolify-caddy".to_string()];
+    match network_fix("roolify", true, Some(("bridge", "local", &used))) {
+        NetworkFix::Refuse(why) => {
+            assert!(
+                why.contains("roolify") && why.contains("roolify-caddy"),
+                "{why}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -384,6 +419,7 @@ async fn a_new_service_whose_replicas_never_all_run_is_removed() {
         running: 1,
         settled: false,
         failed: None,
+        ..ServiceState::default()
     }]);
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     let _ = deploy::run(&deps(&w), id).await;
@@ -416,6 +452,53 @@ async fn a_new_service_whose_replicas_never_all_run_is_removed() {
 
 #[tokio::test]
 #[serial]
+async fn a_rejected_replica_fails_the_deploy_with_dockers_reason() {
+    let w = world(true).await;
+    w.engine.set_service_states(&[ServiceState {
+        running: 2,
+        settled: false,
+        rejected: Some(
+            "invalid config for network roolify: no configured subnet contains IP address".into(),
+        ),
+        ..ServiceState::default()
+    }]);
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let _ = deploy::run(&deps(&w), id).await;
+
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    let error = d.error.unwrap_or_default();
+    assert!(
+        error.contains("rejected") && error.contains("no configured subnet"),
+        "{error}"
+    );
+    assert_ne!(current(&w.ctx, w.app_id).await, Some(id));
+}
+
+#[tokio::test]
+#[serial]
+async fn replicas_swarm_cannot_place_fail_the_deploy_with_swarms_reason() {
+    let w = world(true).await;
+    w.engine.set_service_states(&[ServiceState {
+        running: 1,
+        settled: false,
+        waiting: Some("no suitable node (1 node not available for new tasks)".into()),
+        ..ServiceState::default()
+    }]);
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let _ = deploy::run(&deps(&w), id).await;
+
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    let error = d.error.unwrap_or_default();
+    assert!(
+        error.contains("1 of 3") && error.contains("no suitable node"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn an_existing_service_whose_replicas_never_all_run_goes_back_to_its_previous_version() {
     let w = world(true).await;
     w.engine.add_service(&ContainerSpec {
@@ -427,6 +510,7 @@ async fn an_existing_service_whose_replicas_never_all_run_goes_back_to_its_previ
         running: 1,
         settled: false,
         failed: None,
+        ..ServiceState::default()
     }]);
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     let _ = deploy::run(&deps(&w), id).await;
@@ -457,6 +541,7 @@ async fn an_update_swarm_rolls_back_fails_the_deploy_and_leaves_the_service_to_s
         running: 0,
         settled: false,
         failed: Some("update paused due to failure".into()),
+        ..ServiceState::default()
     }]);
     let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
     let _ = deploy::run(&deps(&w), id).await;
@@ -629,6 +714,11 @@ async fn turning_on_swarm_makes_a_manager_and_rebuilds_caddy_on_an_overlay() {
     let engine = w.connector.engine(idle.id);
     let calls = engine.calls();
     assert_eq!(calls[0], "swarm_init 203.0.113.7", "{calls:?}");
+    // Leftover per-App bridges from before go: services cannot join them.
+    assert!(
+        calls.contains(&"remove_unused_networks roolify-app-".to_string()),
+        "{calls:?}"
+    );
     // Caddy goes, then comes back on the network made again.
     let removed = calls.iter().position(|c| c == "remove roolify-caddy");
     let ran = calls.iter().rposition(|c| c == "run roolify-caddy");

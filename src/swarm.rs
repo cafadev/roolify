@@ -158,6 +158,11 @@ pub async fn turn_on(deps: &Deps, server: &servers::Model) -> Result<()> {
     // Nothing else is on them: no App uses the server.
     on.engine.remove(crate::boot::CADDY_NAME).await?;
     on.engine.remove_network(NETWORK).await?;
+    // Leftover App networks from earlier Apps are bridges services cannot
+    // join; the overlay comes with the next deploy.
+    on.engine
+        .remove_unused_networks(crate::models::groups::NETWORK_PREFIX)
+        .await?;
     crate::boot::ensure_remote_runtime(&on).await.map_err(|e| {
         Error::string(&format!(
             "Swarm is on, but Caddy did not come back: {e}. Turn on Swarm again."

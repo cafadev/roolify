@@ -195,6 +195,9 @@ pub trait Engine: Send + Sync {
     async fn undo_service(&self, name: &str) -> Result<()>;
     /// Remove a service and its tasks. A missing service is fine.
     async fn remove_service(&self, name: &str) -> Result<()>;
+    /// Remove the local networks named `prefix*` that no container uses;
+    /// the names removed.
+    async fn remove_unused_networks(&self, prefix: &str) -> Result<Vec<String>>;
 }
 
 /// A Swarm seen from its manager. No `Debug`: the token lets a machine
@@ -228,6 +231,39 @@ pub struct ServiceState {
     pub settled: bool,
     /// Swarm gave up on the update and rolls back or paused, with why.
     pub failed: Option<String>,
+    /// A node refused a task of this generation, with Docker's reason.
+    pub rejected: Option<String>,
+    /// Why a task of this generation still waits, such as no node fits.
+    pub waiting: Option<String>,
+}
+
+/// What to do with a network the panel needs, as Docker has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NetworkFix {
+    Keep,
+    Create,
+    /// A local network no container uses, where a Swarm overlay belongs.
+    Replace,
+    /// A local network in use where a Swarm overlay belongs, with why.
+    Refuse(String),
+}
+
+/// `found` is the existing network's driver, scope and containers. Off
+/// Swarm any network is kept; on a Swarm server services can only join an
+/// overlay of the Swarm, so a leftover local one is replaced when unused.
+#[must_use]
+pub fn network_fix(name: &str, swarm: bool, found: Option<(&str, &str, &[String])>) -> NetworkFix {
+    match found {
+        None => NetworkFix::Create,
+        Some(_) if !swarm => NetworkFix::Keep,
+        Some(("overlay", "swarm", _)) => NetworkFix::Keep,
+        Some((_, _, [])) => NetworkFix::Replace,
+        Some((driver, _, users)) => NetworkFix::Refuse(format!(
+            "the network {name} on this server is a local {driver} network, which Swarm \
+             services cannot join, and {} still use it: remove them, then deploy again",
+            users.join(", ")
+        )),
+    }
 }
 
 /// What one kept line costs beyond its text (the line, its tags, the
@@ -356,10 +392,32 @@ fn split_tag(image: &str) -> (&str, &str) {
 #[async_trait]
 impl Engine for DockerEngine {
     async fn ensure_network(&self, name: &str) -> Result<()> {
-        match self.0.inspect_network(name, None).await {
-            Ok(_) => return Ok(()),
-            Err(e) if not_found(&e) => {}
+        let found = match self.0.inspect_network(name, None).await {
+            Ok(n) => Some(n),
+            Err(e) if not_found(&e) => None,
             Err(e) => return Err(message(e)),
+        };
+        let users: Vec<String> = found
+            .as_ref()
+            .and_then(|n| n.containers.as_ref())
+            .map(|c| c.values().filter_map(|e| e.name.clone()).collect())
+            .unwrap_or_default();
+        let fix = network_fix(
+            name,
+            self.1,
+            found.as_ref().map(|n| {
+                (
+                    n.driver.as_deref().unwrap_or_default(),
+                    n.scope.as_deref().unwrap_or_default(),
+                    users.as_slice(),
+                )
+            }),
+        );
+        match fix {
+            NetworkFix::Keep => return Ok(()),
+            NetworkFix::Create => {}
+            NetworkFix::Replace => self.remove_network(name).await?,
+            NetworkFix::Refuse(why) => return Err(Error::string(&why)),
         }
         match self.0.create_network(network_request(name, self.1)).await {
             Ok(_) => Ok(()),
@@ -824,24 +882,41 @@ impl Engine for DockerEngine {
                 ),
             },
         };
-        let filters = HashMap::from([
-            ("service", vec![name.to_string()]),
-            ("desired-state", vec!["running".to_string()]),
-        ]);
+        let filters = HashMap::from([("service", vec![name.to_string()])]);
         let opts = ListTasksOptionsBuilder::new().filters(&filters).build();
-        let running = self
+        let mine: Vec<_> = self
             .0
             .list_tasks(Some(opts))
             .await
             .map_err(message)?
             .into_iter()
-            .filter(|t| t.status.as_ref().and_then(|s| s.state) == Some(TaskState::RUNNING))
             .filter(|t| t.spec.as_ref().and_then(|s| s.force_update) == Some(generation))
+            .collect();
+        let state = |t: &bollard::models::Task| t.status.as_ref().and_then(|s| s.state);
+        // Docker's words for a task: its error, else its status message.
+        let why = |t: &bollard::models::Task| {
+            t.status
+                .as_ref()
+                .and_then(|s| s.err.clone().or_else(|| s.message.clone()))
+                .filter(|m| !m.is_empty())
+        };
+        let wanted = |t: &bollard::models::Task| t.desired_state == Some(TaskState::RUNNING);
+        let running = mine
+            .iter()
+            .filter(|t| wanted(t) && state(t) == Some(TaskState::RUNNING))
             .count();
         Ok(ServiceState {
             running: u32::try_from(running).unwrap_or(u32::MAX),
             settled,
             failed,
+            rejected: mine
+                .iter()
+                .find(|t| state(t) == Some(TaskState::REJECTED))
+                .and_then(why),
+            waiting: mine
+                .iter()
+                .filter(|t| wanted(t) && state(t) != Some(TaskState::RUNNING))
+                .find_map(why),
         })
     }
 
@@ -865,6 +940,24 @@ impl Engine for DockerEngine {
             .await
             .map(|_| ())
             .map_err(message)
+    }
+
+    async fn remove_unused_networks(&self, prefix: &str) -> Result<Vec<String>> {
+        let filters = HashMap::from([("name", vec![prefix.to_string()])]);
+        let opts = bollard::query_parameters::ListNetworksOptionsBuilder::new()
+            .filters(&filters)
+            .build();
+        let mut removed = Vec::new();
+        for n in self.0.list_networks(Some(opts)).await.map_err(message)? {
+            let Some(name) = n.name.filter(|n| n.starts_with(prefix)) else {
+                continue;
+            };
+            // Docker refuses a network in use: that one stays.
+            if n.scope.as_deref() == Some("local") && self.0.remove_network(&name).await.is_ok() {
+                removed.push(name);
+            }
+        }
+        Ok(removed)
     }
 
     async fn remove_service(&self, name: &str) -> Result<()> {

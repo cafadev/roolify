@@ -1588,12 +1588,18 @@ async fn service_ready(
         if s.failed.is_some() {
             return Ok(s.failed);
         }
+        // A node that refuses a replica fails the deploy, even when Swarm
+        // could place it on another one.
+        if let Some(why) = s.rejected {
+            return Err(Error::string(&format!("a node rejected a replica: {why}")));
+        }
         if s.settled && s.running >= replicas {
             return Ok(None);
         }
         if Instant::now() >= deadline {
+            let waiting = s.waiting.map(|w| format!(" ({w})")).unwrap_or_default();
             return Err(Error::string(&format!(
-                "health check failed: {} of {replicas} replicas running after {timeout}s",
+                "health check failed: {} of {replicas} replicas running after {timeout}s{waiting}",
                 s.running
             )));
         }
