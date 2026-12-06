@@ -54,6 +54,69 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
     wait_for_socket(Path::new(ADMIN_SOCKET), Duration::from_secs(10)).await
 }
 
+/// The network and Caddy on the server `deps` are aimed at, then that
+/// Caddy's routes. Caddy's bootstrap config comes in through the
+/// environment: nothing on the panel's disk is bound. Safe to run again.
+///
+/// # Errors
+/// Docker failure, or Caddy not taking its routes within 20 s.
+pub async fn ensure_remote_runtime(deps: &crate::deploy::Deps) -> Result<()> {
+    let engine = deps.engine.as_ref();
+    engine.ensure_network(NETWORK).await?;
+    match engine.image_of(CADDY_NAME).await? {
+        Some(image) if image == CADDY_IMAGE => {}
+        existing => {
+            if existing.is_some() {
+                engine.remove(CADDY_NAME).await?;
+            }
+            engine.pull(CADDY_IMAGE, None, &|_| {}).await?;
+        }
+    }
+    engine.run(&remote_caddy_spec()).await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match deps.sync_proxy(&deps.db).await {
+            Ok(()) => return Ok(()),
+            Err(e) if tokio::time::Instant::now() >= deadline => {
+                return Err(Error::string(&format!(
+                    "caddy on the server did not take its routes ({e}); \
+                     see `docker logs {CADDY_NAME}` there"
+                )))
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    }
+}
+
+/// Caddy on a server: the bootstrap config from an env var, written inside
+/// the container, and its admin socket in the server's own run dir.
+#[must_use]
+pub fn remote_caddy_spec() -> ContainerSpec {
+    ContainerSpec {
+        name: CADDY_NAME.into(),
+        image: CADDY_IMAGE.into(),
+        network: NETWORK.into(),
+        ports: vec![80, 443],
+        env: vec![("ROOLIFY_CADDY_BOOTSTRAP".into(), BOOTSTRAP.into())],
+        binds: vec![
+            "roolify-caddy-data:/data".into(),
+            "roolify-caddy-config:/config".into(),
+            format!("{RUN_DIR}:{RUN_DIR}"),
+        ],
+        cmd: Some(
+            [
+                "sh",
+                "-c",
+                "printf '%s' \"$ROOLIFY_CADDY_BOOTSTRAP\" > /etc/caddy/bootstrap.json \
+                 && exec caddy run --config /etc/caddy/bootstrap.json --resume",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ),
+        ..ContainerSpec::default()
+    }
+}
+
 /// The Caddy container: on `roolify` with the Apps, and on the tunnel
 /// network with `cloudflared`.
 #[must_use]

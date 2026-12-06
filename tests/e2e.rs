@@ -63,7 +63,7 @@ async fn world() -> World {
         })
         .await
     });
-    proxy::sync(&ctx.db, &settings, deps.proxy.as_ref())
+    proxy::sync(&ctx.db, &settings, deps.proxy.as_ref(), None)
         .await
         .unwrap();
     World { ctx, panel, stop }

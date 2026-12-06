@@ -16,8 +16,9 @@ use crate::{
     listen::Listen,
     localhttp::{self, Target},
     models::{
-        _entities::{apps, deployments},
+        _entities::{app_groups, apps, deployments},
         apps::Role,
+        servers,
     },
     secrets::SecretKey,
     settings::Settings,
@@ -219,17 +220,42 @@ impl Proxy for CaddyProxy {
     }
 }
 
-/// The sites Caddy should serve: the panel plus every app with a live deployment.
+/// The IPv4 address sslip.io hosts on `server` point at: the server's
+/// host when it is one, the panel's public IP for the panel host.
+#[must_use]
+pub fn public_ip(settings: &Settings, server: Option<&servers::Model>) -> Option<Ipv4Addr> {
+    match server {
+        Some(s) => s.ipv4(),
+        None => settings.public_ip,
+    }
+}
+
+/// The sites one Caddy should serve: on the panel host (`server` None),
+/// the panel and every App with no server; on a server, its own Apps.
+/// Only components with a live deployment are routed.
 ///
 /// # Errors
 /// Database failure.
-pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Vec<Site>> {
+pub async fn sites<C: ConnectionTrait>(
+    db: &C,
+    settings: &Settings,
+    server: Option<&servers::Model>,
+) -> Result<Vec<Site>> {
     let mut sites = Vec::new();
     let panel = match &settings.listen {
         Listen::Unix(p) => Upstream::Unix(p.clone()),
         Listen::Tcp(a) => Upstream::Dial(a.to_string()),
     };
-    if let Some(d) = &settings.panel_domain {
+    let here = server.map(|s| s.id);
+    let placed: std::collections::HashMap<i64, i64> = app_groups::Entity::find()
+        .filter(app_groups::Column::ServerId.is_not_null())
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|g| Some((g.id, g.server_id?)))
+        .collect();
+    let ip = public_ip(settings, server);
+    if let Some(d) = settings.panel_domain.as_ref().filter(|_| here.is_none()) {
         sites.push(Site {
             host: d.clone(),
             upstream: panel.clone(),
@@ -239,7 +265,7 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
             cert: None,
         });
     }
-    if let Some(ip) = settings.public_ip {
+    if let Some(ip) = settings.public_ip.filter(|_| here.is_none()) {
         sites.push(Site {
             host: sslip_host(None, ip),
             upstream: panel,
@@ -257,7 +283,9 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
         .all(db)
         .await?;
     for (app, dep) in live.into_iter().filter(|(a, _)| {
-        a.role() == Role::Public && (a.kind != "compose" || a.compose_service.is_some())
+        a.role() == Role::Public
+            && (a.kind != "compose" || a.compose_service.is_some())
+            && a.group_id.and_then(|g| placed.get(&g).copied()) == here
     }) {
         // find_also_related joins on app_id; keep only the current deployment.
         let Some(dep) = dep.filter(|d| Some(d.id) == app.current_deployment_id) else {
@@ -283,7 +311,12 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
         // Only an Admin turning the tunnel off brings a public route back,
         // even when the domain is cleared.
         let tunnel = app.tunnel_token.is_some();
-        if let (Some(ip), false) = (settings.public_ip, tunnel) {
+        // The tunnel ends at the panel host's Caddy (:8080), so a server's
+        // Caddy never serves a tunnelled App.
+        if tunnel && here.is_some() {
+            continue;
+        }
+        if let (Some(ip), false) = (ip, tunnel) {
             sites.push(Site {
                 host: sslip_host(Some(&app.slug), ip),
                 upstream: upstream.clone(),
@@ -336,7 +369,8 @@ pub async fn sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Ve
     Ok(sites)
 }
 
-/// Rebuild Caddy's config from the database and load it.
+/// Rebuild the config of the Caddy on `server` (`None`: the panel host's)
+/// from the database and load it into `proxy`, that Caddy.
 ///
 /// # Errors
 /// Database failure or Caddy refusing the config.
@@ -344,8 +378,9 @@ pub async fn sync<C: ConnectionTrait>(
     db: &C,
     settings: &Settings,
     proxy: &dyn Proxy,
+    server: Option<&servers::Model>,
 ) -> Result<()> {
-    let sites = sites(db, settings).await?;
+    let sites = sites(db, settings, server).await?;
     proxy
         .load(&build_config(
             &sites,

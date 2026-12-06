@@ -28,7 +28,6 @@ use crate::{
         deployment_logs,
         deployments::{Status, Step},
     },
-    proxy,
 };
 
 /// Escape text for HTML element content and attribute values.
@@ -325,7 +324,7 @@ async fn delete_app(
         );
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
     }
-    let deps = Deps::from_ctx(&ctx)?;
+    let deps = Deps::from_ctx(&ctx)?.for_app(&app).await?;
     if app.kind == "compose" {
         // Containers go; named volumes stay, like every app's volumes.
         let dir = deploy::compose_dir(&deps.settings, &app.slug);
@@ -350,10 +349,24 @@ async fn delete_app(
     if let Some(g) = app.group_id {
         crate::models::groups::delete_if_empty(&txn, g).await?;
     }
-    proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    deps.sync_proxy(&txn).await?;
     txn.commit().await?;
     for name in deps.engine.containers_for_app(&app.slug).await? {
         deps.engine.remove(&name).await?;
+    }
+    // The App's own network goes with its last component, on the server it
+    // ran on. Best effort: Docker keeps a network a container still uses.
+    if let Some(g) = app.group_id {
+        if crate::models::groups::Entity::find_by_id(g)
+            .one(&ctx.db)
+            .await?
+            .is_none()
+        {
+            let net = crate::models::groups::network(g);
+            if let Err(e) = deps.engine.remove_network(&net).await {
+                tracing::warn!(network = net, error = %e, "could not remove the App's network");
+            }
+        }
     }
     super::navigate(&headers, "/apps")
 }
@@ -477,7 +490,7 @@ async fn rollback(
         let why = "Only an earlier successful deploy can be rolled back to.";
         return deployments_view(&ctx, &v, &app.slug, Some(why)).await;
     }
-    let deps = Deps::from_ctx(&ctx)?;
+    let deps = Deps::from_ctx(&ctx)?.for_app(&app).await?;
     if !deps.engine.image_exists(&d.image).await? {
         let why = "That image was pruned; redeploy instead.";
         return deployments_view(&ctx, &v, &app.slug, Some(why)).await;

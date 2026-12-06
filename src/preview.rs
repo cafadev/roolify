@@ -265,6 +265,8 @@ async fn copy(
         slug: Set(slug.to_string()),
         preview_of: Set(Some(app.id)),
         preview_number: Set(Some(pr.number)),
+        // On its App's server.
+        server_id: Set(app.server_id),
         ..Default::default()
     }
     .insert(&txn)
@@ -365,7 +367,15 @@ async fn copy(
 /// # Errors
 /// Docker, Caddy or database failure.
 pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
-    let deps = Deps::from_ctx(ctx)?;
+    let server = match preview.server_id {
+        Some(id) => {
+            crate::models::servers::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
+    };
+    let deps = Deps::from_ctx(ctx)?.on(server).await?;
     let members = groups::components(&ctx.db, preview.id).await?;
     for c in &members {
         if c.kind == "compose" {
@@ -404,7 +414,7 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
         .exec(&txn)
         .await?;
     groups::delete_if_empty(&txn, preview.id).await?;
-    crate::proxy::sync(&txn, &deps.settings, deps.proxy.as_ref()).await?;
+    deps.sync_proxy(&txn).await?;
     txn.commit().await?;
     Ok(())
 }

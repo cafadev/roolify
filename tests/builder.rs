@@ -41,9 +41,7 @@ async fn clones_the_branch_head_or_a_given_commit() {
     let tmp = std::env::temp_dir().join(format!("roolify-builder-{}", uuid::Uuid::new_v4()));
     let (first, head) = repo(&tmp.join("origin"));
     let url = format!("file://{}", tmp.join("origin").display());
-    let b = CliBuilder {
-        known_hosts: tmp.join("known_hosts"),
-    };
+    let b = CliBuilder::local(tmp.join("known_hosts"));
     let lines = Mutex::new(Vec::new());
     let on = |l: String| lines.lock().unwrap().push(l);
 
@@ -84,9 +82,7 @@ async fn clones_the_branch_head_or_a_given_commit() {
 
 #[tokio::test]
 async fn makes_an_ed25519_deploy_key() {
-    let b = CliBuilder {
-        known_hosts: std::env::temp_dir().join("kh"),
-    };
+    let b = CliBuilder::local(std::env::temp_dir().join("kh"));
     let (private, public) = b.keygen("roolify-web").await.unwrap();
     assert!(private.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
     assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" roolify-web"));

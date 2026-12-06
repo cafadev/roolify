@@ -375,11 +375,12 @@ pub(crate) async fn set_domain(
     let after = row.update(&ctx.db).await?;
     if after.domain != before.domain {
         super::apps::follow_address(ctx, &before, &after, &settings).await?;
-        let proxy = ctx
-            .shared_store
-            .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
-            .ok_or_else(|| Error::string("proxy missing"))?;
-        crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+        // The Caddy of the server the App runs on.
+        crate::deploy::Deps::from_ctx(ctx)?
+            .for_app(&after)
+            .await?
+            .sync_proxy(&ctx.db)
+            .await?;
     }
     Ok((
         StatusCode::OK,

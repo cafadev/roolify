@@ -52,6 +52,26 @@
     <form method="post" action="/groups/{{ group.slug }}/delete" hx-post="/groups/{{ group.slug }}/delete" hx-confirm="Remove the preview {{ group.slug }}, its containers and its volumes?">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-danger" type="submit">Remove preview</button>{% endif %}</form>
   </section>
   {% else %}
+  {% if servers | length > 0 or server %}
+  <section class="mtile mtile--full" id="server">
+    <span class="k">Server</span>
+    <p>Runs on {% if server %}<strong>{{ server.name }}</strong> <span class="mono">{{ server.host }}</span>{% else %}<strong>this server</strong>, the panel's{% endif %}.</p>
+    {% if server_error %}<p class="notice" role="alert">{{ server_error }}</p>{% endif %}
+    {% if server_movable %}
+    <form class="page-actions" method="post" action="/groups/{{ group.slug }}/server" hx-post="/groups/{{ group.slug }}/server" hx-target="main" hx-select="main" hx-swap="outerHTML">
+      {{ csrf_field() | safe }}
+      <select class="input" name="server" aria-label="Server">
+        <option value=""{% if not server %} selected{% endif %}>This server (the panel's)</option>
+        {% for s in servers %}<option value="{{ s.id }}"{% if server and server.id == s.id %} selected{% endif %}>{{ s.name }} · {{ s.host }}</option>{% endfor %}
+      </select>
+      <button class="btn" type="submit">Move</button>
+    </form>
+    <p class="muted">An App picks its server before its first deploy. Compose components and config files run on this server only.</p>
+    {% else %}
+    <p class="muted">Deployed Apps stay on their server: moving one would leave its containers and volumes behind.</p>
+    {% endif %}
+  </section>
+  {% endif %}
   <section class="mtile mtile--full">
     <span class="k">Pull request previews</span>
     <p class="help"><strong>Previews run the pull request's code with a copy of this App's variables</strong>, jobs included. A variable that points outside the App, like a <span class="mono">DATABASE_URL</span> for an external database, lets a pull request's migrations run against that database. Point such variables at a component of the App before turning previews on.</p>

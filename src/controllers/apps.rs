@@ -230,7 +230,7 @@ pub async fn new_view(
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component, "environment": form.environment.trim()}),
+        data!({"servers": crate::models::servers::all(&ctx.db).await?.into_iter().map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host})).collect::<Vec<_>>(), "server": form.server.trim(), "server_error": errors.get("server"), "small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component, "environment": form.environment.trim()}),
     )?;
     Ok((status, html).into_response())
 }
@@ -280,6 +280,18 @@ async fn create(
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
     let settings = settings(&ctx)?;
+    if let Some(why) = remote_refusal(&ctx, &form).await? {
+        let errors = FormErrors::from([("server", why)]);
+        return new_view(
+            &ctx,
+            &v,
+            &form,
+            &errors,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            None,
+        )
+        .await;
+    }
     match form
         .validate(
             &ctx.db,
@@ -292,6 +304,18 @@ async fn create(
             let app = row.insert(&ctx.db).await?;
             if form.group.trim().is_empty() {
                 crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
+                if let (Some(g), Ok(server)) = (app.group_id, form.server.trim().parse::<i64>()) {
+                    let g = crate::models::groups::Entity::find_by_id(g)
+                        .one(&ctx.db)
+                        .await?
+                        .ok_or(Error::NotFound)?;
+                    // Checked above: a new App with no deploy may move.
+                    if let Err(why) =
+                        crate::models::servers::place_app(&ctx.db, &g, Some(server)).await?
+                    {
+                        tracing::warn!(app = app.slug, why, "new App stays on the panel host");
+                    }
+                }
             }
             if app.is_git() {
                 git_credentials(&ctx, &app, true).await?;
@@ -311,6 +335,34 @@ async fn create(
         }
         Err(Err(db)) => Err(db.into()),
     }
+}
+
+/// Why the form's App cannot go where it asks: an unknown server, or a
+/// Compose component on a server.
+async fn remote_refusal(ctx: &AppContext, form: &AppForm) -> Result<Option<String>> {
+    let server = match form.group.trim() {
+        "" => match form.server.trim() {
+            "" => None,
+            id => {
+                let found = match id.parse::<i64>() {
+                    Ok(id) => {
+                        crate::models::servers::Entity::find_by_id(id)
+                            .one(&ctx.db)
+                            .await?
+                    }
+                    Err(_) => None,
+                };
+                if found.is_none() {
+                    return Ok(Some("Pick a server from the list.".into()));
+                }
+                found.map(|s| s.id)
+            }
+        },
+        g => crate::models::groups::find_by_slug(&ctx.db, g)
+            .await?
+            .and_then(|g| g.server_id),
+    };
+    Ok((server.is_some() && form.is_compose()).then(|| crate::deploy::REMOTE_COMPOSE.into()))
 }
 
 /// What every page of an app shares: the app, its project for the way
@@ -440,7 +492,10 @@ pub async fn overview_typed(
     let (app, mut data) = page(&ctx, slug, "overview").await?;
     data["connection"] = serde_json::json!(connection(&ctx, &app, reveal).await?);
     data["revealed"] = serde_json::json!(reveal);
-    let public_ip = settings(&ctx)?.public_ip;
+    let deps = crate::deploy::Deps::from_ctx(&ctx)?;
+    let server = crate::deploy::Deps::server_of(&ctx.db, &app).await?;
+    // The App's own server answers at its sslip host and published ports.
+    let public_ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
     let address = public_ip.map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
     if let Some(kind) = crate::models::databases::find(&app.kind) {
         data["public_port"] = serde_json::json!({
@@ -449,11 +504,7 @@ pub async fn overview_typed(
             "address": app.public_port.zip(public_ip).map(|(p, ip)| format!("{ip}:{p}")),
         });
     }
-    let engine = ctx
-        .shared_store
-        .get::<std::sync::Arc<dyn crate::engine::Engine>>()
-        .ok_or_else(|| Error::string("engine missing"))?;
-    let status = crate::status::states(&ctx.db, engine.as_ref(), std::slice::from_ref(&app))
+    let status = crate::status::states_everywhere(&deps, std::slice::from_ref(&app))
         .await?
         .remove(&app.id);
     let accents: Vec<serde_json::Value> = status
@@ -713,11 +764,12 @@ async fn update(
                 follow_address(&ctx, &app, &saved, &settings).await?;
             }
             if saved.domain != app.domain || saved.role != app.role {
-                let proxy = ctx
-                    .shared_store
-                    .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
-                    .ok_or_else(|| Error::string("proxy missing"))?;
-                crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+                // The Caddy of the server the App runs on.
+                crate::deploy::Deps::from_ctx(&ctx)?
+                    .for_app(&saved)
+                    .await?
+                    .sync_proxy(&ctx.db)
+                    .await?;
             }
             let notices = apps::routing_notices(&app, &saved);
             if !notices.is_empty() {
@@ -819,11 +871,12 @@ async fn routing(
     {
         Ok(row) => {
             row.update(&ctx.db).await?;
-            let proxy = ctx
-                .shared_store
-                .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
-                .ok_or_else(|| Error::string("proxy missing"))?;
-            crate::proxy::sync(&ctx.db, &settings, proxy.as_ref()).await?;
+            // The Caddy of the server the App runs on.
+            crate::deploy::Deps::from_ctx(&ctx)?
+                .for_app(&app)
+                .await?
+                .sync_proxy(&ctx.db)
+                .await?;
             super::navigate(&headers, &format!("/apps/{}/settings#routing", app.slug))
         }
         Err(Ok(errors)) => {
@@ -1244,11 +1297,12 @@ async fn tunnel(
     }
     .update(&ctx.db)
     .await?;
-    let proxy = ctx
-        .shared_store
-        .get::<std::sync::Arc<dyn crate::proxy::Proxy>>()
-        .ok_or_else(|| Error::string("proxy missing"))?;
-    crate::proxy::sync(&ctx.db, &settings(&ctx)?, proxy.as_ref()).await?;
+    // The Caddy of the server the App runs on.
+    crate::deploy::Deps::from_ctx(&ctx)?
+        .for_app(&app)
+        .await?
+        .sync_proxy(&ctx.db)
+        .await?;
     super::navigate(&headers, &format!("/apps/{}/settings#tunnel", app.slug))
 }
 

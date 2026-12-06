@@ -2832,3 +2832,120 @@ async fn every_container_the_panel_creates_caps_its_log() {
         "/etc/caddy",
     )));
 }
+
+/// Put App "blog" on server "edge" (198.51.100.9), whose Docker already
+/// runs roolify-blog-1. Returns the fake connector and the server id.
+async fn on_server(w: &World) -> (support::fake_connector::FakeConnector, i64) {
+    use roolify::{models::servers, servers::Connector};
+    let connector = support::fake_connector::FakeConnector::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let key: SecretKey = w.ctx.shared_store.get().unwrap();
+    let s = servers::create(
+        &w.ctx.db,
+        &key,
+        &servers::NewServer {
+            name: "edge".into(),
+            host: "198.51.100.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "private",
+        "ssh-ed25519 AAAA",
+    )
+    .await
+    .unwrap();
+    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
+    let mut g: roolify::models::_entities::app_groups::ActiveModel =
+        roolify::models::_entities::app_groups::Entity::find_by_id(group)
+            .one(&w.ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    g.server_id = Set(Some(s.id));
+    g.update(&w.ctx.db).await.unwrap();
+    connector.engine(s.id).add(spec("roolify-blog-1"));
+    (connector, s.id)
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_on_a_server_deploys_with_that_servers_docker_and_caddy() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid) = on_server(&w).await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+
+    let remote = connector.engine(sid);
+    let calls = remote.calls();
+    assert!(calls.contains(&"pull img:1".to_string()), "{calls:?}");
+    assert!(
+        calls.contains(&"run roolify-blog-2".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"remove roolify-blog-1".to_string()),
+        "{calls:?}"
+    );
+    // Nothing ran on the panel host.
+    assert!(w.engine.calls().is_empty(), "{:?}", w.engine.calls());
+    assert!(w.proxy.configs().is_empty());
+
+    // The server's Caddy routes it at the server's sslip host, and does
+    // not serve the panel.
+    let cfg = connector.proxy(sid).configs().pop().unwrap().to_string();
+    assert!(cfg.contains("blog.198-51-100-9.sslip.io"), "{cfg}");
+    assert!(cfg.contains(&format!("roolify-blog-2:{}", w.port)), "{cfg}");
+    assert!(!cfg.contains("203-0-113-7"), "{cfg}");
+
+    // The panel host's Caddy no longer lists it.
+    let settings = w
+        .ctx
+        .shared_store
+        .get::<roolify::settings::Settings>()
+        .unwrap();
+    roolify::proxy::sync(&w.ctx.db, &settings, &w.proxy, None)
+        .await
+        .unwrap();
+    let local = w.proxy.configs().pop().unwrap().to_string();
+    assert!(!local.contains("blog."), "{local}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_that_cannot_be_reached_fails_the_deploy_and_says_why() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid) = on_server(&w).await;
+    connector.unreachable(sid, "SSH failed: Connection refused");
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    let err = d.error.unwrap();
+    assert!(err.contains("could not reach server edge"), "{err}");
+    assert!(err.contains("Connection refused"), "{err}");
+    assert!(w.engine.calls().is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn config_files_do_not_reach_a_server() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid) = on_server(&w).await;
+    roolify::models::_entities::component_files::ActiveModel {
+        app_id: Set(w.app_id),
+        path: Set("/etc/app.conf".into()),
+        content: Set("x".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.error.as_deref(), Some(deploy::REMOTE_FILES));
+    assert!(!connector
+        .engine(sid)
+        .calls()
+        .contains(&"run roolify-blog-2".to_string()));
+}
