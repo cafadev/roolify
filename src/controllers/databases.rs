@@ -261,20 +261,13 @@ async fn open_public_port(
         .filter(|p| *p >= 1024)
         .map(i64::from);
     let taken = match port {
-        Some(p) => app_rows::Entity::find()
-            .filter(app_rows::Column::PublicPort.eq(p))
-            .filter(app_rows::Column::Id.ne(app.id))
-            .one(&ctx.db)
-            .await?
-            .map(|a| a.slug),
+        Some(p) => databases::public_port_holder(&ctx.db, &app, p).await?,
         None => None,
     };
     let vars = deploy::env(&deploy::Deps::from_ctx(&ctx)?, &app)
         .await?
         .into_iter()
         .collect();
-    // ponytail: unique across the panel; scope it to the server once Apps
-    // can run on remote servers.
     let refusal = if form.confirm.is_none() {
         Some("Tick the box to confirm you understand the risk.".to_string())
     } else if port.is_none() {
@@ -290,14 +283,9 @@ async fn open_public_port(
     let id = app.id;
     let mut row: app_rows::ActiveModel = app.into();
     row.public_port = Set(port);
-    // Two Admins opening the same port at once: the index decides.
+    // Two Admins opening the same port at once: the database decides.
     match row.update(&ctx.db).await {
-        Err(e)
-            if matches!(
-                e.sql_err(),
-                Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
-            ) =>
-        {
+        Err(e) if databases::port_taken(&e) => {
             return refused(
                 &ctx,
                 &v,

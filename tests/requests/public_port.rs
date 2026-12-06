@@ -659,3 +659,193 @@ async fn every_refusal_of_an_open_database_says_why() {
     })
     .await;
 }
+
+/// Server `edge` at 198.51.100.9, reached through a fake connector.
+async fn edge(ctx: &AppContext) -> roolify::models::servers::Model {
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::servers::Connector>>(Arc::new(
+            super::fakes::fake_connector::FakeConnector::default(),
+        ));
+    let key: SecretKey = ctx.shared_store.get().unwrap();
+    roolify::models::servers::create(
+        &ctx.db,
+        &key,
+        &roolify::models::servers::NewServer {
+            name: "edge".into(),
+            host: "198.51.100.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n",
+        "ssh-ed25519 AAAA",
+    )
+    .await
+    .unwrap()
+}
+
+/// A new database on server `s`, moved there before its first deploy.
+async fn database_on(server: &TestServer, t: &str, slug: &str, s: i64) {
+    new_database(server, t, slug).await;
+    server
+        .post(&format!("/groups/{slug}/server"))
+        .form(&[("authenticity_token", t), ("server", &s.to_string())])
+        .await
+        .assert_status_see_other();
+}
+
+#[tokio::test]
+#[serial]
+async fn a_public_port_is_unique_on_its_server_only() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        let s = edge(&ctx).await;
+        database_on(&server, &t, "db-b", s.id).await;
+        database_on(&server, &t, "db-c", s.id).await;
+        open(&server, &t, "db-a", "15432", true)
+            .await
+            .assert_status_see_other();
+        // Another server may use the same port.
+        open(&server, &t, "db-b", "15432", true)
+            .await
+            .assert_status_see_other();
+        assert_eq!(db(&ctx, "db-b").await.public_port, Some(15432));
+        // The same server may not.
+        let res = open(&server, &t, "db-c", "15432", true).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("already published by db-b"));
+        // Nor behind the form's back.
+        let mut row: apps::ActiveModel = db(&ctx, "db-c").await.into();
+        row.public_port = Set(Some(15432));
+        assert!(row.update(&ctx.db).await.is_err());
+        // An App with an open port stays on its server.
+        new_database(&server, &t, "db-d").await;
+        open(&server, &t, "db-d", "15433", true)
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/groups/db-d/server")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("server", &s.id.to_string()),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Close its public port"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_card_shows_the_address_of_the_apps_server() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        let s = edge(&ctx).await;
+        database_on(&server, &t, "db-b", s.id).await;
+        open(&server, &t, "db-b", "15432", true)
+            .await
+            .assert_status_see_other();
+        assert!(server
+            .get("/apps/db-b")
+            .await
+            .text()
+            .contains("198.51.100.9:15432"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_database_refusal_of_a_taken_port_reads_as_taken() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        new_database(&server, &t, "db-b").await;
+        // Past the form's own check, as when two Admins open it at once.
+        let mut row: apps::ActiveModel = db(&ctx, "db-a").await.into();
+        row.public_port = Set(Some(15432));
+        row.update(&ctx.db).await.unwrap();
+        let mut row: apps::ActiveModel = db(&ctx, "db-b").await.into();
+        row.public_port = Set(Some(15432));
+        let e = row.update(&ctx.db).await.unwrap_err();
+        assert!(roolify::models::databases::port_taken(&e), "{e}");
+        assert!(!roolify::models::databases::port_taken(
+            &sea_orm::DbErr::Custom("public port".into())
+        ));
+    })
+    .await;
+}
+
+/// Whether the schema has an object named `name` (index or trigger).
+async fn has_object(ctx: &AppContext, name: &str) -> bool {
+    use sea_orm::{ConnectionTrait, Statement};
+    ctx.db
+        .query_one_raw(Statement::from_string(
+            ctx.db.get_database_backend(),
+            format!("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = '{name}'"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "n")
+        .unwrap()
+        > 0
+}
+
+#[tokio::test]
+#[serial]
+async fn rolling_back_per_server_ports_keeps_them_while_two_servers_share_one() {
+    use migration::{Migrator, MigratorTrait};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        let s = edge(&ctx).await;
+        database_on(&server, &t, "db-b", s.id).await;
+        for slug in ["db-a", "db-b"] {
+            open(&server, &t, slug, "15432", true)
+                .await
+                .assert_status_see_other();
+        }
+        let steps = || async {
+            let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+            let at = applied
+                .iter()
+                .position(|m| m.name() == "m20261212_000009_public_port_per_server")
+                .unwrap();
+            u32::try_from(applied.len() - at).unwrap()
+        };
+        // Two servers share 15432: a panel-wide index cannot come back.
+        Migrator::down(&ctx.db, Some(steps().await)).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        assert!(!has_object(&ctx, "apps_public_port").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        // A full rollback goes past the column's own migration too.
+        let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+        let at = applied
+            .iter()
+            .position(|m| m.name() == "m20261211_000009_public_db_port")
+            .unwrap();
+        Migrator::down(&ctx.db, Some(u32::try_from(applied.len() - at).unwrap()))
+            .await
+            .unwrap();
+        assert!(!has_object(&ctx, "apps_public_port_per_server").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        for slug in ["db-a", "db-b"] {
+            let mut row: apps::ActiveModel = db(&ctx, slug).await.into();
+            row.public_port = Set(Some(15432));
+            row.update(&ctx.db).await.unwrap();
+        }
+
+        // Once they no longer share it, the rollback is the old index.
+        let mut row: apps::ActiveModel = db(&ctx, "db-b").await.into();
+        row.public_port = Set(None);
+        row.update(&ctx.db).await.unwrap();
+        Migrator::down(&ctx.db, Some(steps().await)).await.unwrap();
+        assert!(!has_object(&ctx, "apps_public_port_per_server").await);
+        assert!(has_object(&ctx, "apps_public_port").await);
+        Migrator::up(&ctx.db, None).await.unwrap();
+        assert!(has_object(&ctx, "apps_public_port_per_server").await);
+        assert!(!has_object(&ctx, "apps_public_port").await);
+    })
+    .await;
+}

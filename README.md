@@ -120,8 +120,9 @@ Set these variables to skip the questions or change the source:
   native protocol on port 9000; HTTP clients connect on port 8123.
 - **Public database port.** Off by default: a database has no public
   address. An Admin can open its port from Public port on its Overview, on a
-  host port from 1024 to 65535 that no other database uses, after ticking a
-  warning. Anyone on the internet can then try the password, so allow only
+  host port from 1024 to 65535 that no other database on the same server
+  uses (two servers may use the same port), after ticking a warning. An App
+  with an open port stays on its server until the port is closed. Anyone on the internet can then try the password, so allow only
   your own addresses in the server's firewall. Roolify opens it only while
   the password variable has at least 16 characters with 10 or more different
   ones, and never for a database with a custom command or an Advanced
@@ -195,7 +196,8 @@ Set these variables to skip the questions or change the source:
   is not running, when Docker has restarted it (Cloudflare refusing the
   token makes it exit), and when a cleared domain leaves no route. A redeploy keeps the tunnel; deleting the component
   removes it first. Clones and previews never copy the token, and a preview
-  cannot have one. Developers can see the card but not change it. Other
+  cannot have one. Tunnels run on the panel host only: a component of an App
+  on a remote server cannot have one. Developers can see the card but not change it. Other
   containers on the `roolify` network can still reach port 8080 directly.
 - **Env vars and secrets.** Sealed at rest with AES-256-GCM and never shown
   back in the panel.
@@ -419,7 +421,12 @@ runs on the panel host, as before.
 2. In Settings > Servers (Admin only), add it with its name, host, SSH
    port (22) and user (root). The panel makes an ed25519 key for it,
    stores the private half encrypted, and shows the public key. Add that
-   line to the user's `~/.ssh/authorized_keys` on the server.
+   line to the user's `~/.ssh/authorized_keys` on the server. Each machine
+   is added once: a host another server already has, or the panel host
+   itself (its public IP, its domain, `localhost`, a loopback or `0.0.0.0`
+   address in any spelling), is refused, since two servers on one address
+   would clash on published ports. Names are compared as typed, not
+   resolved; add a machine under one name only.
 3. Click Check. The panel logs in, asks Docker for its version, starts
    the `roolify` network and a Caddy container on the server (ports 80
    and 443), and records the result and the time. The host key the server
