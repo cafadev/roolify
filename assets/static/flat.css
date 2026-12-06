@@ -376,6 +376,8 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 .chan:not(:has(option[value="ntfy"]:checked)) :is(.k-topic, .k-access),
 .chan:not(:has(option[value="pushover"]:checked, option[value="gotify"]:checked)) .k-apptoken,
 .chan:not(:has(option[value="pushover"]:checked)) .k-userkey { display: none; }
+.drain .k-axiom, .drain .k-newrelic, .drain .k-custom { display: none; }
+.drain:has(option[value="axiom"]:checked) .k-axiom, .drain:has(option[value="newrelic"]:checked) .k-newrelic, .drain:has(option[value="custom"]:checked) .k-custom { display: grid; }
 .mtile .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .check { display: inline-flex; gap: 8px; align-items: center; color: var(--ink); }
 .restore { display: inline-flex; gap: 6px; }

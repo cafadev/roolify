@@ -102,7 +102,14 @@ Set these variables to skip the questions or change the source:
   own network, each deployed with zero downtime, without a compose file.
   See [Apps and components](#apps-and-components).
 - **Docker Compose.** Deploy your own compose file; every service joins the
-  `roolify` network as `<app>-<service>`.
+  `roolify` network as `<app>-<service>` only, never by its bare service
+  name, so two Apps with a `web` service never answer for each other.
+  Every service, databases included, is reachable from other Apps by that
+  name, so a component name that would clash with it is refused. Services
+  in another's network namespace (`network_mode: host`, `service:x`) stay
+  off the network.
+  Inside the App, services reach each other by their bare names on the
+  App's own network.
 - **One-click databases.** Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB,
   Dragonfly and ClickHouse, with a volume, generated credentials and the
   image version you pick. KeyDB offers only `latest`: the project has had
@@ -159,6 +166,20 @@ Set these variables to skip the questions or change the source:
   Workflows or incoming webhook URL), Pushover, ntfy (ntfy.sh or your own
   server, with an optional access token) or Gotify. Tokens and webhook URLs
   are stored encrypted and never shown again.
+- **Log drains.** An admin adds a drain in Settings > Log drains: Axiom
+  (dataset and API token), New Relic (license key, US or EU) or a custom
+  HTTP endpoint (URL and an optional `Authorization` header). While one
+  exists, every line an App container prints goes to every drain within
+  about 10 seconds, as JSON with the time, message, App slug, container and
+  stream (stdout or stderr). The panel reads Docker's logs itself every 5 s,
+  four containers at a time; nothing extra runs on the server. Each drain
+  posts from its own queue, so a slow drain only holds up itself. Logs are
+  best effort, Docker keeps the originals: a post a drain refuses is not
+  retried (the drain shows the error), one read keeps at most 1 MiB or 5000
+  lines per container and says how much it skipped past that, a drain that
+  falls behind drops its oldest lines and says how many, and after a panel
+  restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
+  containers on the panel host are drained for now, not remote servers.
 - **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
   dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
   rest, taken while the database runs. A ClickHouse tarball can catch a
@@ -317,10 +338,11 @@ shown.
   settings, config files and, in Compose files, `environment`, `command`,
   `entrypoint`, `healthcheck.test`, `extra_hosts` and `links` get the same
   rewrite; if one still names something outside the copy, the clone is
-  refused and says where, so you edit it or clone by hand. A Compose App's
-  public service also answers by its bare name on the shared network, for
-  the original and the copy alike, so only its `<app>-<service>` name
-  follows the copy. Not detected: container IP
+  refused and says where, so you edit it or clone by hand. A Compose App
+  deployed before Roolify stopped publishing bare service names keeps its
+  bare name on the shared network until its next deploy, so the clone
+  treats a Compose App's bare service name as outside the copy for its
+  other components. Not detected: container IP
   addresses, the server's public IP with a published port, and services
   outside Roolify.
 - **Moving an App to another project** moves all its components and its
@@ -517,7 +539,10 @@ The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
-`415` or `422`, including a body that is not the JSON a call expects.
+`415` or `422`, including a body that is not the JSON a call expects. A
+failure inside the panel (database, Docker, Caddy) answers `500` with
+`{"error": "internal error"}`, and over MCP the tool text `internal error`;
+the cause goes to the panel's log only.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \

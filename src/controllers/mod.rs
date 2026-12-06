@@ -6,6 +6,7 @@ pub mod databases;
 pub mod deployments;
 pub mod groups;
 pub mod hooks;
+pub mod log_drains;
 pub mod mcp;
 pub mod members;
 pub mod projects;
