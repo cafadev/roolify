@@ -412,6 +412,9 @@ impl Builder for CliBuilder {
             .create(&config)
             .await?;
         let pushed = async {
+            // Only the outcome: Docker's warning that the login sits
+            // unencrypted in the config is about the throwaway file above,
+            // removed right after the push. A failure still reports its line.
             run_with(
                 self.docker()
                     .arg("--config")
@@ -419,7 +422,11 @@ impl Builder for CliBuilder {
                     .args(["login", "--username", &login.username, "--password-stdin"])
                     .arg(login.server_address()),
                 Some(&login.password),
-                on_line,
+                &|l: String| {
+                    if l == "Login Succeeded" {
+                        on_line(l);
+                    }
+                },
             )
             .await?;
             run(

@@ -16,7 +16,7 @@ fn fake_docker(dir: &Path, images: &[&str]) {
         r#"#!/bin/sh
 echo "$DOCKER_HOST|$*" >> "{log}"
 case "$*" in
-  *" login "*) cat > "{stdin}"; echo "$2" > "{config}"; echo '{{}}' > "$2/config.json"; echo "Login Succeeded" ;;
+  *" login "*) cat > "{stdin}"; echo "$2" > "{config}"; echo '{{}}' > "$2/config.json"; echo "WARNING! Your credentials are stored unencrypted in '$2/config.json'." >&2; echo "Configure a credential helper to remove this warning. See" >&2; echo "https://docs.docker.com/go/credential-store/" >&2; echo; echo "Login Succeeded" ;;
   *"image ls"*) printf '%s\n' {images} ;;
 esac
 "#,
@@ -81,10 +81,14 @@ async fn push_logs_in_through_stdin_and_a_throwaway_config_then_prunes_by_prefix
         calls[2],
         "unix:///srv/docker.sock|image rm ghcr.io/acme/web:web_2"
     );
-    assert!(lines
-        .lock()
-        .unwrap()
-        .contains(&"Login Succeeded".to_string()));
+    let shown = lines.lock().unwrap().clone();
+    assert!(shown.contains(&"Login Succeeded".to_string()));
+    assert!(
+        !shown
+            .iter()
+            .any(|l| l.contains("unencrypted") || l.contains("credential")),
+        "Docker's warning about the throwaway config stays out of the log: {shown:?}"
+    );
 
     std::fs::remove_file(dir.join("calls")).unwrap();
     let removed = b
