@@ -132,6 +132,10 @@ impl FakeEngine {
     pub fn names(&self) -> Vec<String> {
         self.0.lock().unwrap().containers.keys().cloned().collect()
     }
+    /// Record a call made elsewhere (Compose), to check the order.
+    pub fn note(&self, call: String) {
+        self.record(call);
+    }
     fn record(&self, call: String) {
         self.0.lock().unwrap().calls.push(call);
     }
@@ -224,6 +228,24 @@ impl Engine for FakeEngine {
             .values()
             .filter(|c| c.labels.get("roolify.app").map(String::as_str) == Some(slug))
             .map(|c| c.name.clone())
+            .collect())
+    }
+    async fn compose_containers(&self, project: &str) -> Result<Vec<(String, String)>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.containers
+            .values()
+            .filter(|c| {
+                c.labels
+                    .get("com.docker.compose.project")
+                    .map(String::as_str)
+                    == Some(project)
+                    // The fake keeps a container's network mode as its network.
+                    && !roolify::engine::shares_namespace(&c.network)
+            })
+            .filter_map(|c| {
+                let svc = c.labels.get("com.docker.compose.service")?;
+                Some((c.name.clone(), svc.clone()))
+            })
             .collect())
     }
     async fn is_running(&self, name: &str) -> Result<bool> {

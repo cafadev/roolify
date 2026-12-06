@@ -281,7 +281,7 @@ async fn check(
         return Ok(None);
     }
     if groups::find_by_slug(&ctx.db, slug).await?.is_some()
-        || apps::Model::find_by_slug(&ctx.db, slug).await?.is_some()
+        || apps::Model::slug_taken(&ctx.db, slug, None).await?
     {
         errors.insert("slug", format!("{slug} is already taken."));
         return Ok(None);
@@ -315,7 +315,7 @@ async fn check(
         } else if validate_slug(&full).is_err() {
             errors.insert("slug", format!("{full} is too long; pick a shorter name."));
         } else if !seen.insert(full.clone())
-            || apps::Model::find_by_slug(&ctx.db, &full).await?.is_some()
+            || apps::Model::slug_taken(&ctx.db, &full, None).await?
         {
             errors.insert("slug", format!("{full} is already taken."));
         }

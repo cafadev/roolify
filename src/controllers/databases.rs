@@ -140,7 +140,7 @@ async fn create(
     }
     if let Err(e) = validate_slug(slug) {
         errors.insert("slug", e.to_string());
-    } else if apps::Model::find_by_slug(&ctx.db, slug).await?.is_some()
+    } else if apps::Model::slug_taken(&ctx.db, slug, None).await?
         || (group.is_none()
             && crate::models::groups::find_by_slug(&ctx.db, slug)
                 .await?
