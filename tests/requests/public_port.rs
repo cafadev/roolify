@@ -659,3 +659,97 @@ async fn every_refusal_of_an_open_database_says_why() {
     })
     .await;
 }
+
+/// Server `edge` at 198.51.100.9, reached through a fake connector.
+async fn edge(ctx: &AppContext) -> roolify::models::servers::Model {
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::servers::Connector>>(Arc::new(
+            super::fakes::fake_connector::FakeConnector::default(),
+        ));
+    let key: SecretKey = ctx.shared_store.get().unwrap();
+    roolify::models::servers::create(
+        &ctx.db,
+        &key,
+        &roolify::models::servers::NewServer {
+            name: "edge".into(),
+            host: "198.51.100.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n",
+        "ssh-ed25519 AAAA",
+    )
+    .await
+    .unwrap()
+}
+
+/// A new database on server `s`, moved there before its first deploy.
+async fn database_on(server: &TestServer, t: &str, slug: &str, s: i64) {
+    new_database(server, t, slug).await;
+    server
+        .post(&format!("/groups/{slug}/server"))
+        .form(&[("authenticity_token", t), ("server", &s.to_string())])
+        .await
+        .assert_status_see_other();
+}
+
+#[tokio::test]
+#[serial]
+async fn a_public_port_is_unique_on_its_server_only() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        let s = edge(&ctx).await;
+        database_on(&server, &t, "db-b", s.id).await;
+        database_on(&server, &t, "db-c", s.id).await;
+        open(&server, &t, "db-a", "15432", true)
+            .await
+            .assert_status_see_other();
+        // Another server may use the same port.
+        open(&server, &t, "db-b", "15432", true)
+            .await
+            .assert_status_see_other();
+        assert_eq!(db(&ctx, "db-b").await.public_port, Some(15432));
+        // The same server may not.
+        let res = open(&server, &t, "db-c", "15432", true).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("already published by db-b"));
+        // Nor behind the form's back.
+        let mut row: apps::ActiveModel = db(&ctx, "db-c").await.into();
+        row.public_port = Set(Some(15432));
+        assert!(row.update(&ctx.db).await.is_err());
+        // An App with an open port stays on its server.
+        new_database(&server, &t, "db-d").await;
+        open(&server, &t, "db-d", "15433", true)
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/groups/db-d/server")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("server", &s.id.to_string()),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("Close its public port"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_card_shows_the_address_of_the_apps_server() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = admin_with_database(&mut server, &ctx, "db-a").await;
+        let s = edge(&ctx).await;
+        database_on(&server, &t, "db-b", s.id).await;
+        open(&server, &t, "db-b", "15432", true)
+            .await
+            .assert_status_see_other();
+        assert!(server
+            .get("/apps/db-b")
+            .await
+            .text()
+            .contains("198.51.100.9:15432"));
+    })
+    .await;
+}

@@ -120,8 +120,9 @@ Set these variables to skip the questions or change the source:
   native protocol on port 9000; HTTP clients connect on port 8123.
 - **Public database port.** Off by default: a database has no public
   address. An Admin can open its port from Public port on its Overview, on a
-  host port from 1024 to 65535 that no other database uses, after ticking a
-  warning. Anyone on the internet can then try the password, so allow only
+  host port from 1024 to 65535 that no other database on the same server
+  uses (two servers may use the same port), after ticking a warning. An App
+  with an open port stays on its server until the port is closed. Anyone on the internet can then try the password, so allow only
   your own addresses in the server's firewall. Roolify opens it only while
   the password variable has at least 16 characters with 10 or more different
   ones, and never for a database with a custom command or an Advanced
