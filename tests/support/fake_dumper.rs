@@ -16,6 +16,8 @@ pub struct FakeDumper {
     pub fail: Arc<Mutex<bool>>,
     /// Exit cleanly but write nothing, like a mis-redirected dump.
     pub empty: Arc<Mutex<bool>>,
+    /// When set, `restore_db` waits here until notified, like a long load.
+    pub hold: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
 }
 
 impl FakeDumper {
@@ -43,6 +45,10 @@ impl Dumper for FakeDumper {
         std::fs::write(out, body).map_err(Into::into)
     }
     async fn restore_db(&self, container: &str, kind: &str, input: &Path) -> Result<()> {
+        let hold = self.hold.lock().unwrap().clone();
+        if let Some(n) = hold {
+            n.notified().await;
+        }
         let body = std::fs::read_to_string(input).unwrap();
         self.note(format!("restore_db {container} {kind} {body}"))
     }

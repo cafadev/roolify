@@ -96,6 +96,9 @@ async fn add(
         return back(e.0);
     }
     let deps = Deps::from_ctx(&ctx)?;
+    if let Some(why) = servers::host_refused(&ctx.db, &deps.settings, &new.host).await? {
+        return page(&ctx, &v, Some(&why), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
     let (private, public) = deps
         .builder
         .keygen(&format!("roolify-{}", new.name))

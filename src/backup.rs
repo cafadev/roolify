@@ -422,6 +422,23 @@ impl Drop for Restoring {
     }
 }
 
+/// Restore backup `id` in a task of its own that holds `claim` until the
+/// work ends, and wait for it. A cancelled request (Stop, reload) drops only
+/// the wait: the restore still finishes, restarts the App, and only then
+/// frees the component for another restore.
+///
+/// # Errors
+/// What [`restore`] returns, or the task failing.
+pub async fn restore_detached(ctx: &AppContext, id: i64, claim: Restoring) -> Result<()> {
+    let ctx = ctx.clone();
+    tokio::spawn(async move {
+        let _claim = claim;
+        restore(&ctx, id).await
+    })
+    .await
+    .map_err(|e| Error::string(&format!("the restore stopped: {e}")))?
+}
+
 /// Put backup `id` back into its app: load the dump into the running
 /// database, or stop the app, refill its volumes and start it again.
 ///
@@ -523,6 +540,8 @@ pub struct CliDumper;
 async fn docker(args: &[&str], stdin: Option<&Path>, stdout: Option<&Path>) -> Result<()> {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("docker");
+    // A child never outlives what waits on it, a panel shutdown included.
+    cmd.kill_on_drop(true);
     // A dump's output also passes through the log driver: cap it too.
     match args.split_first() {
         Some((&"run", rest)) => cmd.arg("run").args(crate::engine::log_flags()).args(rest),

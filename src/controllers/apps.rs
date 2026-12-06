@@ -1436,16 +1436,24 @@ async fn tunnel_token(
             "Remove the ports in Advanced first: they go around the tunnel.",
         ));
     }
-    if let Some(g) = app.group_id {
-        let preview = crate::models::groups::Entity::find_by_id(g)
-            .one(&ctx.db)
-            .await?
-            .is_some_and(|g| g.preview_of.is_some());
-        if preview {
-            return Ok(Err(
-                "A preview cannot have a tunnel: it would share its App's domain.",
-            ));
+    let group = match app.group_id {
+        Some(g) => {
+            crate::models::groups::Entity::find_by_id(g)
+                .one(&ctx.db)
+                .await?
         }
+        None => None,
+    };
+    if group.as_ref().is_some_and(|g| g.preview_of.is_some()) {
+        return Ok(Err(
+            "A preview cannot have a tunnel: it would share its App's domain.",
+        ));
+    }
+    // `cloudflared` and the tunnel port live on the panel host's Docker.
+    if group.as_ref().is_some_and(|g| g.server_id.is_some()) {
+        return Ok(Err(
+            "Cloudflare tunnels run on the panel host only; this App runs on a remote server.",
+        ));
     }
     Ok(crate::tunnel::read_token(pasted))
 }
