@@ -90,7 +90,7 @@ async fn show(
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
-    show_view(&ctx, &v, &g, None, StatusCode::OK).await
+    show_view(&ctx, &v, &g, StatusCode::OK).await
 }
 
 async fn dismiss_clone_report(
@@ -108,12 +108,62 @@ async fn dismiss_clone_report(
     format::redirect(&format!("/groups/{}", g.slug))
 }
 
-/// The App page; `refused` is a clone form sent back with its error.
-async fn show_view(
+/// The clone form on a page of its own, which the App page opens in the
+/// drawer; `refused` is the form sent back with its error.
+async fn clone_view(
     ctx: &AppContext,
     v: &Views,
     g: &groups::Model,
     refused: Option<(&CloneForm, String)>,
+    status: StatusCode,
+) -> Result<Response> {
+    let project = projects::Entity::find_by_id(g.project_id)
+        .one(&ctx.db)
+        .await?;
+    let envs = environments::for_project(&ctx.db, g.project_id).await?;
+    let targets: Vec<_> = envs
+        .iter()
+        .filter(|e| Some(e.id) != g.environment_id)
+        .map(|e| e.name.clone())
+        .collect();
+    let (clone_form, clone_error) = match refused {
+        Some((f, why)) => (
+            serde_json::json!({"environment": f.environment, "slug": f.slug}),
+            Some(why),
+        ),
+        None => (
+            serde_json::json!({
+                "environment": targets.first(),
+                "slug": targets.first().map(|t| format!("{}-{t}", g.slug)),
+            }),
+            None,
+        ),
+    };
+    let html = format::render().view(
+        v,
+        "groups/clone.html",
+        serde_json::json!({
+            "group": g, "project": project, "clone_targets": targets,
+            "clone": clone_form, "clone_error": clone_error,
+        }),
+    )?;
+    Ok((status, html).into_response())
+}
+
+async fn clone_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let g = group_or_404(&ctx, &slug).await?;
+    clone_view(&ctx, &v, &g, None, StatusCode::OK).await
+}
+
+/// The App page.
+async fn show_view(
+    ctx: &AppContext,
+    v: &Views,
+    g: &groups::Model,
     status: StatusCode,
 ) -> Result<Response> {
     let report: CloneReport = g
@@ -178,19 +228,6 @@ async fn show_view(
         .filter(|e| Some(e.id) != g.environment_id)
         .map(|e| e.name.clone())
         .collect();
-    let (clone_form, clone_error) = match refused {
-        Some((f, why)) => (
-            serde_json::json!({"environment": f.environment, "slug": f.slug}),
-            Some(why),
-        ),
-        None => (
-            serde_json::json!({
-                "environment": targets.first(),
-                "slug": targets.first().map(|t| format!("{}-{t}", g.slug)),
-            }),
-            None,
-        ),
-    };
     let mut data = serde_json::json!({
         "group": g, "project": project, "components": components, "history": history,
         "summary": summary,
@@ -199,7 +236,7 @@ async fn show_view(
         "env_error": null, "env_key": "",
         "environment": (envs.len() > 1).then_some(here).flatten(),
         "redeploy": redeploy,
-        "clone_targets": targets, "clone": clone_form, "clone_error": clone_error,
+        "clone_targets": targets,
         "clone_unset": report.unset, "clone_same": report.same,
     });
     if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =
@@ -264,7 +301,7 @@ async fn clone_app(
     }
     let (Some(env), None) = (env, why.clone()) else {
         let why = why.unwrap_or_default();
-        return show_view(
+        return clone_view(
             &ctx,
             &v,
             &g,
@@ -308,7 +345,7 @@ async fn clone_app(
             let why = format!(
                 "Roolify could not list the names on its network, so it cannot tell what the copy would reach: {e}"
             );
-            return show_view(
+            return clone_view(
                 &ctx,
                 &v,
                 &g,
@@ -420,7 +457,7 @@ async fn clone_app(
         match checked {
             Ok(t) => texts.push(t),
             Err(why) => {
-                return show_view(
+                return clone_view(
                     &ctx,
                     &v,
                     &g,
@@ -894,6 +931,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .add("/groups/{slug}", get(show))
         .add("/groups/{slug}/deploy", post(deploy_all))
+        .add("/groups/{slug}/clone", get(clone_form))
         .add("/groups/{slug}/clone", post(clone_app))
         .add(
             "/groups/{slug}/clone-report/dismiss",

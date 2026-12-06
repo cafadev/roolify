@@ -95,3 +95,92 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
     })
     .await;
 }
+
+/// Each form that opens in the drawer: the page that links to it, the
+/// form's own page, and where it posts.
+const DRAWER_FORMS: [(&str, &str, &str); 11] = [
+    ("/settings", "/settings/bucket", "/settings/backups/target"),
+    ("/settings", "/settings/github", "/settings/github"),
+    (
+        "/settings/alerts",
+        "/settings/alerts/thresholds",
+        "/settings/alerts",
+    ),
+    (
+        "/settings/alerts",
+        "/settings/channels/new",
+        "/settings/channels",
+    ),
+    (
+        "/settings/registries",
+        "/settings/registries/new",
+        "/settings/registries",
+    ),
+    (
+        "/settings/members",
+        "/settings/members/invites/new",
+        "/settings/members/invites",
+    ),
+    (
+        "/settings/api",
+        "/settings/api/tokens/new",
+        "/settings/api/tokens",
+    ),
+    (
+        "/settings/sign-in",
+        "/settings/sign-in/google",
+        "/settings/sign-in/google",
+    ),
+    (
+        "/projects/default/settings",
+        "/projects/default/edit",
+        "/projects/default",
+    ),
+    (
+        "/apps/blog/settings",
+        "/apps/blog/volumes/new",
+        "/apps/blog/volumes",
+    ),
+    (
+        "/apps/blog/settings",
+        "/apps/blog/routing",
+        "/apps/blog/routing",
+    ),
+];
+
+#[tokio::test]
+#[serial]
+async fn every_drawer_form_is_a_page_of_its_own() {
+    use sea_orm::ActiveModelTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        roolify::models::_entities::apps::ActiveModel {
+            slug: sea_orm::Set("blog".into()),
+            image: sea_orm::Set("traefik/whoami:v1.11.0".into()),
+            port: sea_orm::Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        for (list, form, action) in DRAWER_FORMS {
+            let page = server.get(list).await.text();
+            assert!(
+                page.contains(&format!("href=\"{form}\" data-drawer")),
+                "{list} links {form}"
+            );
+            let res = server.get(form).await;
+            res.assert_status_ok();
+            let html = res.text();
+            assert!(
+                html.contains(&format!("action=\"{action}\"")),
+                "{form} posts to {action}"
+            );
+            // On its own page it is a full page with the sidebar, and its
+            // actions sit in the footer the drawer pins.
+            assert!(html.contains("class=\"rail\""), "{form}");
+            assert!(html.contains("class=\"form-acts\""), "{form}");
+        }
+    })
+    .await;
+}

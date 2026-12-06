@@ -785,6 +785,84 @@ fn routing_data(
     })
 }
 
+/// A form of the Settings tab on a page of its own (`apps/_form.html`),
+/// which the tab opens in the drawer.
+async fn form_page(
+    ctx: &AppContext,
+    v: &Views,
+    app: &apps::Model,
+    view: &str,
+    extra: serde_json::Value,
+    status: StatusCode,
+) -> Result<Response> {
+    let mut data = frame(ctx, app, "settings").await?;
+    if let serde_json::Value::Object(extra) = extra {
+        for (k, val) in extra {
+            data[k] = val;
+        }
+    }
+    let html = format::render().view(v, view, data)?;
+    Ok((status, html).into_response())
+}
+
+async fn routing_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if app.role() != Role::Public {
+        return Err(Error::NotFound);
+    }
+    let routing = routing_data(&app, None, &FormErrors::new());
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        ROUTING,
+        serde_json::json!({"routing": routing}),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn volume_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    let blank = serde_json::json!({"volume_name": "", "volume_path": ""});
+    form_page(&ctx, &v, &app, NEW_VOLUME, blank, StatusCode::OK).await
+}
+
+async fn file_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path((slug, id)): Path<(String, i64)>,
+) -> Result<Response> {
+    use crate::models::component_files;
+    let app = app_or_404(&ctx, &slug).await?;
+    let file = component_files::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+        .filter(|f| f.app_id == app.id)
+        .ok_or(Error::NotFound)?;
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        FILE,
+        serde_json::json!({"file": file}),
+        StatusCode::OK,
+    )
+    .await
+}
+
+const ROUTING: &str = "apps/routing.html";
+const NEW_VOLUME: &str = "apps/volume_new.html";
+const FILE: &str = "apps/file.html";
+
 /// Save the Routing card and give Caddy the new routes now.
 async fn routing(
     State(ctx): State<AppContext>,
@@ -817,14 +895,14 @@ async fn routing(
             super::navigate(&headers, &format!("/apps/{}/settings#routing", app.slug))
         }
         Err(Ok(errors)) => {
-            settings_view(
+            let routing = routing_data(&app, Some(&form), &errors);
+            form_page(
                 &ctx,
                 &v,
                 &app,
-                &app.form(),
-                &FormErrors::new(),
+                ROUTING,
+                serde_json::json!({"routing": routing}),
                 StatusCode::UNPROCESSABLE_ENTITY,
-                serde_json::json!({"routing": routing_data(&app, Some(&form), &errors)}),
             )
             .await
         }
@@ -953,14 +1031,13 @@ async fn add_volume(
         None
     };
     if let Some(error) = error {
-        return settings_view(
+        return form_page(
             &ctx,
             &v,
             &app,
-            &app.form(),
-            &FormErrors::new(),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            NEW_VOLUME,
             serde_json::json!({"volume_error": error, "volume_name": name, "volume_path": path}),
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
     }
@@ -1163,9 +1240,12 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/reveal", post(reveal))
         .add("/apps/{slug}/settings", get(app_settings))
         .add("/apps/{slug}/settings", post(update))
+        .add("/apps/{slug}/routing", get(routing_form))
         .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
         .add("/apps/{slug}/volumes", post(add_volume))
+        .add("/apps/{slug}/volumes/new", get(volume_form))
+        .add("/apps/{slug}/files/{id}", get(file_form))
         .add("/apps/{slug}/files/{id}", post(save_file))
         .add("/apps/{slug}/volumes/{name}/delete", post(remove_volume))
         .add("/apps/{slug}/env", post(env_upsert))

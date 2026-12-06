@@ -11,12 +11,15 @@
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  <form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}" hx-post="/projects/{{ project.slug }}" hx-target="main" hx-select="main" hx-swap="outerHTML">
-    <span class="k">Edit project</span>
-    {{ csrf_field() | safe }}
-    {% include "projects/_fields.html" %}
-    {% if can(role="developer") %}<button class="btn" type="submit">Save</button>{% endif %}
-  </form>
+  <div class="mtile mtile--wide">
+    <span class="k">Project</span>
+    <span class="name">{{ project.name }}</span>
+    <dl class="kv">
+      <dt>Slug</dt><dd><code>{{ project.slug }}</code></dd>
+      <dt>Description</dt><dd>{% if project.description %}{{ project.description }}{% else %}<span class="faint">None</span>{% endif %}</dd>
+    </dl>
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/projects/{{ project.slug }}/edit" data-drawer>Edit project</a></div>{% endif %}
+  </div>
   <section class="panel form mtile--wide" id="environments">
     <span class="k">Environments</span>
     <p class="muted">Apps in one environment never see another's. New apps land in the first one.</p>

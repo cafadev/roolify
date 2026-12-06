@@ -436,7 +436,9 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .unwrap();
         }
 
-        let page = server.get("/groups/shop").await.text();
+        let app_page = server.get("/groups/shop").await.text();
+        assert!(app_page.contains("href=\"/groups/shop/clone\" data-drawer"));
+        let page = server.get("/groups/shop/clone").await.text();
         assert!(page.contains("Clone into another environment"));
         assert!(page.contains("value=\"shop-staging\""));
         let res = server
