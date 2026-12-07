@@ -1,17 +1,26 @@
 {% extends "settings/_form.html" %}
-{% block title %}Backup bucket · Settings · Roolify{% endblock title %}
-{% block heading %}Backup bucket{% endblock heading %}
-{% block sub %}<p class="page-sub">Any S3-compatible bucket: AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO. The secret is stored encrypted and never shown again.</p>{% endblock sub %}
+{% block title %}Backup storage · Settings · Roolify{% endblock title %}
+{% block heading %}Backup storage{% endblock heading %}
+{% block sub %}<p class="page-sub">An S3-compatible bucket (AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO), an SFTP server or a WebDAV share. Backups are encrypted in the panel before upload, with a key derived from the recovery key. Secrets are stored encrypted and never shown again.</p>{% endblock sub %}
 {% block form %}
-<form class="panel form" method="post" action="/settings/backups/target">
+{% set kind = "s3" %}{% if backups.target %}{% set kind = backups.target.kind %}{% endif %}
+<form class="panel form target" method="post" action="/settings/backups/target">
   {{ csrf_field() | safe }}
   <div class="cols">
-    <label class="field"><span>Endpoint</span><input class="input" name="endpoint" value="{% if backups.target %}{{ backups.target.endpoint }}{% endif %}" placeholder="https://nyc3.digitaloceanspaces.com" required></label>
-    <label class="field"><span>Region</span><input class="input" name="region" value="{% if backups.target %}{{ backups.target.region }}{% endif %}" placeholder="us-east-1"></label>
-    <label class="field"><span>Bucket</span><input class="input" name="bucket" value="{% if backups.target %}{{ backups.target.bucket }}{% endif %}" required></label>
-    <label class="field"><span>Access key</span><input class="input" name="access_key" value="{% if backups.target %}{{ backups.target.access_key }}{% endif %}" autocomplete="off" required></label>
-    <label class="field"><span>Secret key</span><input class="input" type="password" name="secret" autocomplete="new-password" placeholder="{% if backups.target %}Stored. Leave empty to keep it.{% endif %}"></label>
+    <label class="field"><span>Kind</span>
+      <select class="input" name="kind">
+        <option value="s3"{% if kind == "s3" %} selected{% endif %}>S3-compatible bucket</option>
+        <option value="sftp"{% if kind == "sftp" %} selected{% endif %}>SFTP server</option>
+        <option value="webdav"{% if kind == "webdav" %} selected{% endif %}>WebDAV share</option>
+      </select>
+    </label>
+    <label class="field"><span><span class="k-nosftp">URL</span><span class="k-sftp">Host</span></span><input class="input" name="endpoint" value="{% if backups.target %}{{ backups.target.endpoint }}{% endif %}" placeholder="https://nyc3.digitaloceanspaces.com or box.example.com:22" required></label>
+    <label class="field k-s3"><span>Region</span><input class="input" name="region" value="{% if backups.target %}{{ backups.target.region }}{% endif %}" placeholder="us-east-1"></label>
+    <label class="field"><span><span class="k-s3">Bucket</span><span class="k-nos3">Folder (optional)</span></span><input class="input" name="bucket" value="{% if backups.target %}{{ backups.target.bucket }}{% endif %}"></label>
+    <label class="field"><span><span class="k-s3">Access key</span><span class="k-nos3">User</span></span><input class="input" name="access_key" value="{% if backups.target %}{{ backups.target.access_key }}{% endif %}" autocomplete="off" required></label>
+    <label class="field k-nosftp"><span><span class="k-s3">Secret key</span><span class="k-webdav">Password</span></span><input class="input" type="password" name="secret" autocomplete="new-password" placeholder="{% if backups.target %}Stored. Leave empty to keep it.{% endif %}"></label>
   </div>
-  <div class="form-acts"><button class="btn btn-primary" type="submit">Save bucket</button><a class="btn btn-ghost" href="/settings" data-close>Cancel</a></div>
+  <p class="help k-sftp">The panel makes an SSH key for this server; Settings shows its public key to add to the user's <code>~/.ssh/authorized_keys</code>. The host key is trusted on first use and then pinned.</p>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save storage</button><a class="btn btn-ghost" href="/settings" data-close>Cancel</a></div>
 </form>
 {% endblock form %}

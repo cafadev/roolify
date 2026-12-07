@@ -1,5 +1,6 @@
 mod api;
 mod apps;
+mod backup_targets;
 mod build_server;
 mod cli;
 mod deployments;

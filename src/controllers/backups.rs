@@ -97,14 +97,40 @@ fn human_size(bytes: i64) -> String {
 
 #[derive(Deserialize)]
 pub struct TargetForm {
+    /// `s3` (the default), `sftp` or `webdav`.
+    #[serde(default)]
+    pub kind: String,
     pub endpoint: String,
     #[serde(default)]
     pub region: String,
+    /// The bucket for S3; the folder for SFTP and WebDAV.
+    #[serde(default)]
     pub bucket: String,
+    /// The access key for S3; the user for SFTP and WebDAV.
     pub access_key: String,
-    /// Empty keeps the stored secret.
+    /// The S3 secret or the WebDAV password. Empty keeps the stored one.
     #[serde(default)]
     pub secret: String,
+}
+
+/// `host` or `host:port`, nothing `ssh` could take for an option.
+fn sftp_host(endpoint: &str) -> bool {
+    let (host, port) = endpoint.split_once(':').unwrap_or((endpoint, "22"));
+    !host.is_empty()
+        && !host.starts_with(['-', '.'])
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
+/// A login name `ssh` takes as it is.
+fn sftp_user(user: &str) -> bool {
+    !user.is_empty()
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 async fn save_target(
@@ -118,22 +144,50 @@ async fn save_target(
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
     let existing = backup_targets::Entity::find().one(&ctx.db).await?;
-    let mut errors = FormErrors::new();
+    let kind = match form.kind.trim() {
+        "" => "s3",
+        k => k,
+    };
+    // A secret saved for another kind is no use to this one.
+    let same_kind = existing.as_ref().is_some_and(|t| t.kind == kind);
     let endpoint = form.endpoint.trim();
-    if !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
-        errors.insert(
-            "endpoint",
-            "Use the bucket service's URL, like https://s3.amazonaws.com.".into(),
-        );
+    let user = form.access_key.trim();
+    let mut errors = FormErrors::new();
+    match kind {
+        "s3" | "webdav" => {
+            if !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
+                errors.insert(
+                    "endpoint",
+                    "Use the service's URL, like https://s3.amazonaws.com.".into(),
+                );
+            }
+            if user.is_empty() {
+                errors.insert("access_key", "The access key or user is required.".into());
+            }
+            if form.secret.is_empty() && !same_kind {
+                errors.insert("secret", "The secret key or password is required.".into());
+            }
+        }
+        "sftp" => {
+            if !sftp_host(endpoint) {
+                errors.insert(
+                    "endpoint",
+                    "Use the SFTP server's host, with :port when it is not 22.".into(),
+                );
+            }
+            if !sftp_user(user) {
+                errors.insert(
+                    "access_key",
+                    "Use the SFTP user's name: letters, digits, dot, dash or underscore.".into(),
+                );
+            }
+        }
+        _ => {
+            errors.insert("kind", "Choose S3, SFTP or WebDAV.".into());
+        }
     }
-    if form.bucket.trim().is_empty() {
+    if kind == "s3" && form.bucket.trim().is_empty() {
         errors.insert("bucket", "Bucket is required.".into());
-    }
-    if form.access_key.trim().is_empty() {
-        errors.insert("access_key", "Access key is required.".into());
-    }
-    if form.secret.is_empty() && existing.is_none() {
-        errors.insert("secret", "Secret key is required.".into());
     }
     if !errors.is_empty() {
         let first = errors.values().next().cloned().unwrap_or_default();
@@ -145,21 +199,38 @@ async fn save_target(
         )
         .await;
     }
-    let region = match form.region.trim() {
-        "" => "us-east-1",
-        r => r,
+    let region = match (kind, form.region.trim()) {
+        ("s3", "") => "us-east-1",
+        ("s3", r) => r,
+        _ => "",
     };
     let mut row = match existing {
         Some(t) => t.into(),
         None => <backup_targets::ActiveModel as Default>::default(),
     };
+    if kind == "sftp" {
+        // The panel's own key pair: the private half never leaves it, and
+        // the server keeps trusting the same key when the form is saved again.
+        if !same_kind {
+            let builder = ctx
+                .shared_store
+                .get::<std::sync::Arc<dyn crate::builder::Builder>>()
+                .ok_or_else(|| Error::string("builder missing"))?;
+            let (private, public) = builder.keygen("roolify-backups").await?;
+            row.secret_sealed = Set(key.seal(&private));
+            row.public_key = Set(Some(public.trim().to_string()));
+        }
+    } else {
+        row.public_key = Set(None);
+        if !form.secret.is_empty() {
+            row.secret_sealed = Set(key.seal(&form.secret));
+        }
+    }
+    row.kind = Set(kind.to_string());
     row.endpoint = Set(endpoint.to_string());
     row.region = Set(region.to_string());
     row.bucket = Set(form.bucket.trim().to_string());
-    row.access_key = Set(form.access_key.trim().to_string());
-    if !form.secret.is_empty() {
-        row.secret_sealed = Set(key.seal(&form.secret));
-    }
+    row.access_key = Set(user.to_string());
     row.save(&ctx.db).await?;
     super::navigate(&headers, "/settings#backups")
 }
@@ -175,12 +246,12 @@ async fn check_target(
             match op.write(key, "ok").await {
                 Ok(_) => {
                     let _ = op.delete(key).await;
-                    "The bucket works: Roolify wrote and removed a test object.".to_string()
+                    "The backup storage works: Roolify wrote and removed a test object.".to_string()
                 }
-                Err(e) => format!("The bucket refused a test write: {e}"),
+                Err(e) => format!("The backup storage refused a test write: {e}"),
             }
         }
-        Ok(None) => "Save a bucket first.".to_string(),
+        Ok(None) => "Save the backup storage first.".to_string(),
         Err(e) => e.to_string(),
     };
     super::settings::view(&ctx, &v, Some(&notice), StatusCode::OK).await

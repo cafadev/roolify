@@ -14,12 +14,18 @@
   <div class="mtile"><span class="k">Health check limit</span><span class="v">{{ health_timeout_secs }} s</span></div>
   <div class="mtile"><span class="k">Version</span><span class="v">{{ version }}</span></div>
   <div class="mtile mtile--wide{% if backups.target %} mtile--ok{% endif %}" id="bucket">
-    <span class="k">Backup bucket</span>
-    <span class="v">{% if backups.target %}{{ backups.target.bucket }}{% else %}None yet{% endif %}</span>
-    <span class="foot">{% if backups.target %}<span class="mono">{{ backups.target.endpoint }}</span> · {{ backups.target.region }}{% else %}Any S3-compatible bucket: AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO.{% endif %}</span>
+    <span class="k">Backup storage</span>
+    {% if backups.target %}{% set t = backups.target %}
+    <span class="v">{% if t.kind == "sftp" %}SFTP{% elif t.kind == "webdav" %}WebDAV{% else %}S3{% endif %}{% if t.bucket %} · {{ t.bucket }}{% endif %}</span>
+    <span class="foot"><span class="mono">{{ t.endpoint }}</span>{% if t.kind == "s3" %} · {{ t.region }}{% endif %} · encrypted in the panel before upload</span>
+    {% if t.public_key %}<label class="field"><span>Add this public key to the SFTP user's <code>~/.ssh/authorized_keys</code></span><input class="input mono" readonly value="{{ t.public_key }}" onclick="this.select()"></label>{% endif %}
+    {% else %}
+    <span class="v">None yet</span>
+    <span class="foot">An S3-compatible bucket, an SFTP server or a WebDAV share. Backups are encrypted before upload.</span>
+    {% endif %}
     <div class="acts">
-      <a class="btn btn-sm" href="/settings/bucket" data-drawer>{% if backups.target %}Edit bucket{% else %}Set up a bucket{% endif %}</a>
-      {% if backups.has_target %}<form method="post" action="/settings/backups/check">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Test the bucket</button></form>{% endif %}
+      <a class="btn btn-sm" href="/settings/bucket" data-drawer>{% if backups.target %}Edit storage{% else %}Set up storage{% endif %}</a>
+      {% if backups.has_target %}<form method="post" action="/settings/backups/check">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Test the storage</button></form>{% endif %}
     </div>
   </div>
   <div class="mtile mtile--wide{% if github_saved %} mtile--ok{% endif %}" id="github">
