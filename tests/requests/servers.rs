@@ -495,6 +495,38 @@ async fn status_and_terminal_read_the_apps_server_and_backups_refuse_it() {
 
 #[tokio::test]
 #[serial]
+async fn runtime_logs_and_restart_use_the_apps_server() {
+    use super::fakes::fake_engine::FakeEngine;
+    use roolify::engine::Engine;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let connector = fakes(&ctx);
+        let local = FakeEngine::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Engine>>(Arc::new(local.clone()));
+        let t = signed_in(&mut server, &ctx).await;
+        let (s, _) = deployed_on_server(&ctx, &connector).await;
+        let remote = connector.engine(s.id);
+        remote.print("roolify-shop-1", chrono::Utc::now(), "remote line");
+
+        let page = server.get("/apps/shop/logs").await.text();
+        assert!(page.contains("remote line"), "{page}");
+        let res = server
+            .post("/apps/shop/restart")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        res.assert_status_see_other();
+        assert!(remote.calls().contains(&"start roolify-shop-1".to_string()));
+        assert!(
+            !local.calls().iter().any(|c| c.contains("roolify-shop-1")),
+            "{:?}",
+            local.calls()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn deleting_an_apps_last_component_removes_its_network_where_it_ran() {
     use super::fakes::fake_engine::FakeEngine;
     use roolify::engine::Engine;

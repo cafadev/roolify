@@ -588,4 +588,16 @@ impl Engine for FakeEngine {
         }
         Ok(())
     }
+    async fn tail_logs(&self, name: &str, lines: usize) -> Result<Vec<LogLine>> {
+        self.record(format!("tail {name} {lines}"));
+        let all = self
+            .0
+            .lock()
+            .unwrap()
+            .logs
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        Ok(all[all.len().saturating_sub(lines)..].to_vec())
+    }
 }

@@ -533,6 +533,17 @@ pub async fn overview_typed(
         .filter(|s| s.deploying.is_some() || s.state == crate::status::AppState::Down)
         .map(|s| serde_json::json!({"app": app, "project": data["project"]["name"], "status": s, "here": true}))
         .collect();
+    // Start, Stop and Restart in the header, once something was deployed.
+    if let Some(s) = status
+        .as_ref()
+        .filter(|_| app.role() != crate::models::apps::Role::Job)
+    {
+        match s.state {
+            crate::status::AppState::Up => data["running"] = serde_json::json!(true),
+            crate::status::AppState::Down => data["running"] = serde_json::json!(false),
+            _ => {}
+        }
+    }
     data["address"] = serde_json::json!(address);
     data["status"] = serde_json::json!(status);
     data["accents"] = serde_json::json!(accents);

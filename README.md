@@ -243,6 +243,18 @@ Set these variables to skip the questions or change the source:
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start.
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
+- **Runtime logs, start, stop, restart.** A component's Logs tab shows the
+  last 200 lines its running container printed (a Compose App's
+  containers together, each line led by its service), then new lines
+  every 2 seconds while it runs. Restart, Stop and Start sit beside
+  Deploy, on its Overview and Logs tabs, and act on the live container
+  without a rebuild; Stop waits the component's grace period, and a
+  stopped container stays stopped until started or deployed again. The
+  same works from the API, the CLI and MCP, on the server the App runs
+  on. Logs can hold whatever an App prints, secrets included, so reading
+  them takes the Developer role, as the terminal does. A job's runs keep
+  their logs under Deployments, and a Swarm service's replicas are not
+  covered yet (redeploy to restart one).
 - **Container terminal.** A component's Terminal tab opens a shell (bash,
   else sh) in its running container, in the browser. It closes after 15
   minutes without typing or when the page closes; at most 5 are open at
@@ -708,6 +720,8 @@ is not Admin, as in the panel.
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
+| `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
+| `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy; answers with `running` |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
@@ -747,6 +761,15 @@ curl -X DELETE -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/apps/shop-web/variables/DATABASE_URL
 # {"variables":[]}
 
+curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  "https://panel.example.com/api/apps/shop-web/logs?lines=100"
+# {"component":"shop-web","running":true,"lines":[{"at":"2026-12-06T10:00:00Z",
+#   "stream":"stdout","text":"listening on :8080"}, ...]}
+
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/apps/shop-web/restart
+# {"component":{"slug":"shop-web","running":true}}    (also /start and /stop)
+
 curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" -d '{"domain":"shop.example.com"}' \
   https://panel.example.com/api/apps/shop-web/domain
@@ -756,10 +779,11 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 ### MCP server
 
 `/api/mcp` lets an AI agent work the panel: list Apps and components,
-deploy, read a deploy's status and logs, and set variables and domains. It
+deploy, read a deploy's status and logs, read what a component prints,
+start, stop or restart it, and set variables and domains. It
 speaks MCP over Streamable HTTP and takes the same token. Each tool calls
 one endpoint above, and an API error comes back as the tool's text. A Viewer
-token only sees the read tools. Send one JSON-RPC message per request:
+token only sees the read tools, and not `get_logs`. Send one JSON-RPC message per request:
 batches answer `-32600`. The server answers with JSON and opens no event
 stream, and it refuses a browser request whose `Origin` is another site.
 
@@ -773,6 +797,8 @@ stream, and it refuses a browser request whose `Origin` is another site.
 | `set_variable` | `PUT /api/apps/{app}/variables` |
 | `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
 | `set_domain` | `PUT /api/apps/{app}/domain` |
+| `get_logs` | `GET /api/apps/{app}/logs` |
+| `start`, `stop`, `restart` | `POST /api/apps/{app}/start` (`/stop`, `/restart`) |
 
 Register it in Claude Code:
 
@@ -805,6 +831,8 @@ roolify apps                              # slug, kind, domain, current deployme
 roolify deploy blog --wait                # prints the logs until the deploy ends
 roolify deploy blog --all                 # deploys every component of the App blog is in
 roolify logs 42                           # status and logs of deployment 42
+roolify logs blog -n 100                  # the last 100 lines blog's containers printed
+roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
 ```
 
 `login` checks the token, then writes the URL and token to

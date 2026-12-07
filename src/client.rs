@@ -1,4 +1,5 @@
-//! `roolify login|apps|deploy|logs`: a client for a remote panel's JSON API.
+//! `roolify login|apps|deploy|logs|start|stop|restart`: a client for a
+//! remote panel's JSON API.
 //! The URL and token come from `ROOLIFY_URL` and `ROOLIFY_TOKEN` when both
 //! are set (CI), else from the file `roolify login` writes.
 
@@ -39,11 +40,21 @@ enum Cmd {
         #[arg(long, default_value_t = 1800, value_name = "SECS")]
         timeout: u64,
     },
-    /// Print a deployment's status and logs; exit non-zero if it failed
+    /// Print a deployment's status and logs (exit non-zero if it failed), or
+    /// the last lines a component's running containers printed
     Logs {
-        /// The id `deploy` printed
-        deployment: i64,
+        /// The id `deploy` printed, or a component slug
+        target: String,
+        /// For a component: how many lines, 1 to 1000
+        #[arg(long, short = 'n', default_value_t = 200)]
+        lines: usize,
     },
+    /// Start a stopped component's containers, without a deploy
+    Start { component: String },
+    /// Stop a component's containers until started or deployed again
+    Stop { component: String },
+    /// Restart a component's containers, without a rebuild
+    Restart { component: String },
 }
 
 /// What `roolify login` stores.
@@ -64,7 +75,12 @@ pub struct Client {
 /// first argument is not one, so the Loco CLI (`start`, `task`, ...) runs.
 pub async fn main() -> Option<i32> {
     let first = std::env::args().nth(1)?;
-    if !["login", "apps", "deploy", "logs"].contains(&first.as_str()) {
+    // `roolify start` with flags only is the panel itself (Loco's start);
+    // `roolify start <component>` is the client.
+    let component = std::env::args().nth(2).is_some_and(|a| !a.starts_with('-'));
+    let client = ["login", "apps", "deploy", "logs", "stop", "restart"].contains(&first.as_str())
+        || (first == "start" && component);
+    if !client {
         return None;
     }
     let done = run(<Cmd as clap::Parser>::parse()).await;
@@ -108,7 +124,21 @@ async fn run(cmd: Cmd) -> Result<()> {
                 }
             }
         }
-        Cmd::Logs { deployment } => configured().await?.logs(deployment, &mut out).await,
+        Cmd::Logs { target, lines } => {
+            let c = configured().await?;
+            match target.parse() {
+                Ok(deployment) => c.logs(deployment, &mut out).await,
+                Err(_) => c.runtime_logs(&target, lines, &mut out).await,
+            }
+        }
+        Cmd::Start { component } => configured().await?.act(&component, "start", &mut out).await,
+        Cmd::Stop { component } => configured().await?.act(&component, "stop", &mut out).await,
+        Cmd::Restart { component } => {
+            configured()
+                .await?
+                .act(&component, "restart", &mut out)
+                .await
+        }
     }
 }
 
@@ -450,5 +480,43 @@ impl Client {
             return Err(format!("deployment {id} failed"));
         }
         Ok(())
+    }
+
+    /// Prints the last `lines` lines component `slug`'s containers printed.
+    ///
+    /// # Errors
+    /// The call failed.
+    pub async fn runtime_logs(&self, slug: &str, lines: usize, out: &mut impl Write) -> Result<()> {
+        let query = format!("lines={lines}");
+        let body = self
+            .send(
+                reqwest::Method::GET,
+                &["api", "apps", slug, "logs"],
+                Some(&query),
+            )
+            .await?;
+        let rows = body["lines"].as_array().ok_or_else(|| self.not_panel())?;
+        for l in rows {
+            writeln!(out, "{}", l["text"].as_str().unwrap_or_default()).map_err(io)?;
+        }
+        if body["running"] == Value::Bool(false) {
+            writeln!(out, "{slug} is stopped").map_err(io)?;
+        }
+        Ok(())
+    }
+
+    /// Starts, stops or restarts component `slug`; `action` is the verb.
+    ///
+    /// # Errors
+    /// The call failed.
+    pub async fn act(&self, slug: &str, action: &str, out: &mut impl Write) -> Result<()> {
+        let body = self
+            .call(reqwest::Method::POST, &["api", "apps", slug, action])
+            .await?;
+        let running = body["component"]["running"]
+            .as_bool()
+            .ok_or_else(|| self.not_panel())?;
+        let state = if running { "running" } else { "stopped" };
+        writeln!(out, "{slug} {state}").map_err(io)
     }
 }

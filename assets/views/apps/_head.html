@@ -9,9 +9,17 @@
     <button class="btn btn-primary" type="submit">Run now</button>
   </form>
   {% else %}
-  <form class="page-actions" method="post" action="/apps/{{ app.slug }}/deploy">
-    {{ csrf_field() | safe }}
-    <button class="btn btn-primary" type="submit">Deploy</button>
-  </form>
+  <div class="page-actions">
+    {% if running is defined %}{% if running %}
+    <form method="post" action="/apps/{{ app.slug }}/restart">{{ csrf_field() | safe }}<button class="btn" type="submit">Restart</button></form>
+    <form method="post" action="/apps/{{ app.slug }}/stop" hx-post="/apps/{{ app.slug }}/stop" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Stop {{ app.slug }}? It stays stopped until you start it or deploy again.">{{ csrf_field() | safe }}<button class="btn" type="submit">Stop</button></form>
+    {% else %}
+    <form method="post" action="/apps/{{ app.slug }}/start">{{ csrf_field() | safe }}<button class="btn" type="submit">Start</button></form>
+    {% endif %}{% endif %}
+    <form method="post" action="/apps/{{ app.slug }}/deploy">
+      {{ csrf_field() | safe }}
+      <button class="btn btn-primary" type="submit">Deploy</button>
+    </form>
+  </div>
   {% endif %}{% endif %}
 </header>
