@@ -1009,9 +1009,65 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
             (4, 30, 3, true)
         );
 
+        assert_eq!(job.drill_days, 30, "drills are on, monthly, by default");
+        let bad = server
+            .post("/backups/schedule")
+            .form(&with_token(
+                &t,
+                &[
+                    ("app", "db"),
+                    ("time", "04:30"),
+                    ("keep", "3"),
+                    ("drill_days", "400"),
+                ],
+            ))
+            .await;
+        assert_eq!(bad.status_code(), 400);
+        // No backup yet: nothing to drill, and no button for it.
+        assert!(!server
+            .get("/apps/db/settings")
+            .await
+            .text()
+            .contains("Drill now"));
+        let none = server
+            .post("/backups/drill")
+            .form(&with_token(&t, &[("app", "db")]))
+            .await;
+        assert_eq!(none.status_code(), 400);
+
         let b = roolify::backup::run(&ctx, &job).await.unwrap();
         let page = server.get("/apps/db/settings").await.text();
         assert!(page.contains(&format!("action=\"/backups/{}/restore\"", b.id)));
+        assert!(page.contains("Restore drill:") && page.contains("not run yet"));
+        server
+            .post("/backups/drill")
+            .form(&with_token(&t, &[("app", "db")]))
+            .await
+            .assert_status_see_other();
+        let drilled = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let j = roolify::controllers::backups::job_for(&ctx.db, Some(1))
+                    .await
+                    .unwrap();
+                if j.drill_status.as_deref().is_some_and(|s| s != "running") {
+                    return j;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            drilled.drill_status.as_deref(),
+            Some("passed"),
+            "{:?}",
+            drilled.drill_note
+        );
+        let page = server.get("/apps/db/settings").await.text();
+        assert!(
+            page.contains("passed") && page.contains("3 tables"),
+            "{page}"
+        );
 
         let wrong = server
             .post(&format!("/backups/{}/restore", b.id))

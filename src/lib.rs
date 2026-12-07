@@ -15,6 +15,7 @@ pub mod data;
 pub mod deploy;
 pub mod disk;
 pub mod drains;
+pub mod drill;
 pub mod dump_import;
 pub mod engine;
 pub mod github;
