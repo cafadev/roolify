@@ -25,6 +25,8 @@ pub struct Model {
     /// What it found, or why it failed.
     #[sea_orm(column_type = "Text", nullable)]
     pub drill_note: Option<String>,
+    /// Drills skipped in a row for want of room (m20261214_000003_*_skips).
+    pub drill_skips: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

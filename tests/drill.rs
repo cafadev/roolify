@@ -126,6 +126,7 @@ fn a_drill_is_due_monthly_by_default_and_again_after_a_failure() {
         drilled_at: None,
         drill_status: None,
         drill_note: None,
+        drill_skips: 0,
     };
     assert!(drill::due(&j, at(1)), "never drilled");
     j.drilled_at = Some(at(1).into());
@@ -510,4 +511,60 @@ async fn a_drill_is_skipped_without_room_and_capped_to_the_free_memory() {
         .last()
         .unwrap()
         .ends_with(&format!("memory={}", 300u64 << 20)));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_server_that_cannot_spare_128_mib_skips_the_drill() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id)).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    // Half of 200 MiB is under the floor: never `--memory 0` or a starved
+    // database.
+    *w.dumper.room.lock().unwrap() = Some((1 << 30, 200 << 20));
+    let after = drill::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(after.drill_status.as_deref(), Some("skipped"));
+    let note = after.drill_note.unwrap();
+    assert!(
+        note.starts_with(&format!("Backup #{}: not enough free memory", b.id)),
+        "{note}"
+    );
+    assert!(!w.dumper.calls().iter().any(|c| c.starts_with("drill_db")));
+
+    // Exactly the floor is enough.
+    *w.dumper.room.lock().unwrap() = Some((1 << 30, 256 << 20));
+    let after = drill::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(after.drill_status.as_deref(), Some("passed"));
+    assert!(w
+        .dumper
+        .calls()
+        .last()
+        .unwrap()
+        .ends_with(&format!("memory={}", 128u64 << 20)));
+}
+
+#[tokio::test]
+#[serial]
+async fn skipped_drills_are_counted_until_one_runs() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id)).await;
+    backup::run(&w.ctx, &j).await.unwrap();
+    *w.dumper.room.lock().unwrap() = Some((1, 8 << 30));
+    for n in 1..=3 {
+        assert_eq!(drill::run(&w.ctx, &j).await.unwrap().drill_skips, n);
+    }
+    *w.dumper.room.lock().unwrap() = None;
+    assert_eq!(drill::run(&w.ctx, &j).await.unwrap().drill_skips, 0);
+    *w.dumper.drill_fail.lock().unwrap() = true;
+    *w.dumper.room.lock().unwrap() = Some((1, 8 << 30));
+    drill::run(&w.ctx, &j).await.unwrap();
+    *w.dumper.room.lock().unwrap() = None;
+    let failed = drill::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(failed.drill_status.as_deref(), Some("failed"));
+    assert_eq!(
+        failed.drill_skips, 0,
+        "a drill that ran, even failed, resets it"
+    );
 }
