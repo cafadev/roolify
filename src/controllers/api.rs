@@ -439,7 +439,8 @@ pub(crate) async fn runtime_logs(
     ))
 }
 
-/// Start, stop or restart component `slug` without a deploy.
+/// Start, stop or restart component `slug` without a deploy. It runs in
+/// the background: `202` once it started.
 pub(crate) async fn control(
     ctx: &AppContext,
     role: Role,
@@ -453,13 +454,10 @@ pub(crate) async fn control(
         return Ok(r);
     }
     let deps = deploy::Deps::from_ctx(ctx)?.for_app(&c).await?;
-    let targets = crate::runtime::act(&deps, &c, action).await?;
+    crate::runtime::act(&deps, &c, action).await?;
     Ok((
-        StatusCode::OK,
-        json!({"component": {
-            "slug": c.slug,
-            "running": crate::runtime::running(&deps, &targets).await?,
-        }}),
+        StatusCode::ACCEPTED,
+        json!({"component": {"slug": c.slug, "action": action.as_str()}}),
     ))
 }
 

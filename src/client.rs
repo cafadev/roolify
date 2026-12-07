@@ -513,10 +513,9 @@ impl Client {
         let body = self
             .call(reqwest::Method::POST, &["api", "apps", slug, action])
             .await?;
-        let running = body["component"]["running"]
-            .as_bool()
-            .ok_or_else(|| self.not_panel())?;
-        let state = if running { "running" } else { "stopped" };
-        writeln!(out, "{slug} {state}").map_err(io)
+        if !body["component"]["action"].is_string() {
+            return Err(self.not_panel());
+        }
+        writeln!(out, "{slug}: {action} started").map_err(io)
     }
 }

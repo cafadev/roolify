@@ -2,11 +2,15 @@
 //! restart without a deploy. Every call goes to the Docker of the server
 //! the App runs on, through [`Deps::for_app`].
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
 
 use chrono::{DateTime, Utc};
 use loco_rs::{Error, Result};
-use sea_orm::EntityTrait;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 
 use crate::{
     deploy::Deps,
@@ -14,6 +18,7 @@ use crate::{
     models::{
         _entities::{apps, deployments},
         apps::Role,
+        deployments::Status,
     },
 };
 
@@ -29,6 +34,8 @@ pub const JOB: &str = "A job runs once: each run keeps its log under Deployments
 pub const NOT_DEPLOYED: &str = "Nothing runs yet: deploy it first.";
 pub const SWARM: &str =
     "It runs as a Swarm service: logs and start/stop cover containers only. Redeploy to restart it.";
+pub const DEPLOYING: &str = "A deploy is in progress: wait for it to finish.";
+pub const BUSY: &str = "It is already starting or stopping: wait for that to finish.";
 
 /// One container of a component, and the Compose service that leads its
 /// lines.
@@ -55,6 +62,88 @@ impl Action {
             _ => None,
         }
     }
+
+    /// What the header says while it runs.
+    #[must_use]
+    pub const fn busy_label(self) -> &'static str {
+        match self {
+            Self::Start => "Starting…",
+            Self::Stop => "Stopping…",
+            Self::Restart => "Restarting…",
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
+}
+
+/// The start, stop or restart under way, per component id.
+// ponytail: one process-wide map; per-server locks if actions ever queue.
+static IN_PROGRESS: LazyLock<Mutex<HashMap<i64, Action>>> = LazyLock::new(Mutex::default);
+
+fn in_progress_map() -> std::sync::MutexGuard<'static, HashMap<i64, Action>> {
+    IN_PROGRESS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The action under way on component `id`, if any.
+#[must_use]
+pub fn in_progress(id: i64) -> Option<Action> {
+    in_progress_map().get(&id).copied()
+}
+
+/// Whether component `app_id` has a deploy queued or running.
+///
+/// # Errors
+/// Database failure.
+pub async fn deploying(db: &DatabaseConnection, app_id: i64) -> Result<bool> {
+    let n = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(app_id))
+        .filter(
+            deployments::Column::Status.is_in([Status::Queued.as_str(), Status::Running.as_str()]),
+        )
+        .count(db)
+        .await?;
+    Ok(n > 0)
+}
+
+/// What the header shows instead of Start, Stop and Restart while a deploy
+/// or one of them runs.
+///
+/// # Errors
+/// Database failure.
+pub async fn busy(db: &DatabaseConnection, app: &apps::Model) -> Result<Option<&'static str>> {
+    if let Some(a) = in_progress(app.id) {
+        return Ok(Some(a.busy_label()));
+    }
+    Ok(deploying(db, app.id).await?.then_some("Deploying…"))
+}
+
+/// The container the live deployment started, if any.
+async fn live_container(db: &DatabaseConnection, app: &apps::Model) -> Result<Option<String>> {
+    Ok(match app.current_deployment_id {
+        Some(id) => deployments::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .and_then(|d| d.container_name),
+        None => None,
+    })
+}
+
+/// Whether the component runs as a Swarm service: the service is named
+/// after the component, a container never is.
+///
+/// # Errors
+/// Database failure.
+pub async fn is_service(db: &DatabaseConnection, app: &apps::Model) -> Result<bool> {
+    Ok(live_container(db, app).await?.as_deref() == Some(app.slug.as_str()))
 }
 
 fn refuse(why: &str) -> Error {
@@ -93,17 +182,9 @@ pub async fn targets(deps: &Deps, app: &apps::Model) -> Result<Vec<Target>> {
         }
         return Ok(found);
     }
-    let name = match app.current_deployment_id {
-        Some(id) => deployments::Entity::find_by_id(id)
-            .one(&deps.db)
-            .await?
-            .and_then(|d| d.container_name),
-        None => None,
-    };
-    let Some(container) = name else {
+    let Some(container) = live_container(&deps.db, app).await? else {
         return Err(refuse(NOT_DEPLOYED));
     };
-    // A Swarm service is named after the component; a container never is.
     if container == app.slug {
         return Err(refuse(SWARM));
     }
@@ -136,28 +217,27 @@ pub async fn tail(deps: &Deps, targets: &[Target], lines: usize) -> Result<Vec<L
     Ok(all)
 }
 
-/// What every target printed after `since`, oldest first, and where the
-/// next read starts. A read over the drains' 1 MiB limit says what it
-/// skipped.
+/// What every target printed after its own cursor in `since` (one per
+/// target, moved to the newest line read), oldest first. A read over the
+/// drains' 1 MiB limit says what it skipped.
 ///
 /// # Errors
 /// Docker failure or no answer within [`TIMEOUT`].
 pub async fn since(
     deps: &Deps,
     targets: &[Target],
-    since: DateTime<Utc>,
-) -> Result<(Vec<LogLine>, DateTime<Utc>)> {
+    since: &mut [DateTime<Utc>],
+) -> Result<Vec<LogLine>> {
     let mut all = Vec::new();
-    let mut next = since;
-    for t in targets {
+    for (t, cursor) in targets.iter().zip(since.iter_mut()) {
         let mut logs = Logs::default();
         timed(
             deps.engine
-                .logs_since(&t.container, since, crate::drains::MAX_READ, &mut logs),
+                .logs_since(&t.container, *cursor, crate::drains::MAX_READ, &mut logs),
         )
         .await?;
-        let last = logs.last.unwrap_or(since);
-        next = next.max(last);
+        let last = logs.last.unwrap_or(*cursor);
+        *cursor = last;
         all.extend(logs.lines.into_iter().map(|l| labelled(t, l)));
         if logs.skipped > 0 {
             all.push(LogLine {
@@ -172,7 +252,7 @@ pub async fn since(
         }
     }
     all.sort_by_key(|l| l.at);
-    Ok((all, next))
+    Ok(all)
 }
 
 /// Whether any target runs.
@@ -188,24 +268,50 @@ pub async fn running(deps: &Deps, targets: &[Target]) -> Result<bool> {
     Ok(false)
 }
 
-/// Start, stop or restart every container of `app`. A stop gives each the
-/// component's grace period, as a deploy does; Docker's restart policy
-/// leaves a stopped container stopped until started again or redeployed.
-///
-/// Returns the containers it acted on.
+/// Start, stop or restart every container of `app`, all at once, in the
+/// background: a stop waits the component's grace period, as a deploy
+/// does, and must not hold a request that long. [`in_progress`] says it
+/// runs until it ends. Docker's restart policy leaves a stopped container
+/// stopped until started again or redeployed.
 ///
 /// # Errors
-/// See [`targets`]; Docker failure.
-pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<Vec<Target>> {
-    let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
-    let found = targets(deps, app).await?;
-    for t in &found {
-        if matches!(action, Action::Stop | Action::Restart) {
-            deps.engine.stop_graceful(&t.container, grace).await?;
-        }
-        if matches!(action, Action::Start | Action::Restart) {
-            deps.engine.start(&t.container).await?;
-        }
+/// `BadRequest` while a deploy or another action runs, else see
+/// [`targets`].
+pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
+    // A stop-first deploy has stopped the live container on purpose:
+    // starting it again would run two copies on one volume.
+    if deploying(&deps.db, app.id).await? {
+        return Err(refuse(DEPLOYING));
     }
-    Ok(found)
+    let found = targets(deps, app).await?;
+    {
+        let mut busy = in_progress_map();
+        if busy.contains_key(&app.id) {
+            return Err(refuse(BUSY));
+        }
+        busy.insert(app.id, action);
+    }
+    let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
+    let (engine, id, slug) = (deps.engine.clone(), app.id, app.slug.clone());
+    tokio::spawn(async move {
+        let each = found.iter().map(|t| {
+            let engine = engine.clone();
+            async move {
+                if matches!(action, Action::Stop | Action::Restart) {
+                    engine.stop_graceful(&t.container, grace).await?;
+                }
+                if matches!(action, Action::Start | Action::Restart) {
+                    engine.start(&t.container).await?;
+                }
+                Ok::<_, Error>(())
+            }
+        });
+        for r in futures_util::future::join_all(each).await {
+            if let Err(e) = r {
+                tracing::warn!(component = slug, action = action.as_str(), error = %e, "runtime action failed");
+            }
+        }
+        in_progress_map().remove(&id);
+    });
+    Ok(())
 }

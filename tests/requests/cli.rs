@@ -411,7 +411,13 @@ async fn logs_of_a_component_and_restart_go_to_its_containers() {
         .contains(&"tail roolify-blog-1 50".to_string()));
     let mut out = Vec::new();
     c.act("blog", "restart", &mut out).await.unwrap();
-    assert_eq!(text(out), "blog running\n");
+    assert_eq!(text(out), "blog: restart started\n");
+    for _ in 0..200 {
+        if engine.calls().iter().any(|c| c == "start roolify-blog-1") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert!(engine.calls().contains(&"start roolify-blog-1".to_string()));
     let err = c.act("nope", "stop", &mut Vec::new()).await.unwrap_err();
     assert!(err.contains("no such component"), "{err}");

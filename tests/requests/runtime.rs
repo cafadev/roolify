@@ -75,6 +75,28 @@ async fn blog_as(ctx: &AppContext, role: &str) -> FakeEngine {
     engine
 }
 
+/// Wait until the engine was asked `call`: actions run in the background.
+async fn called(engine: &FakeEngine, call: &str) {
+    for _ in 0..200 {
+        if engine.calls().iter().any(|c| c == call) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("never called {call}: {:?}", engine.calls());
+}
+
+/// Wait until no start, stop or restart of component `id` is under way.
+async fn idle(id: i64) {
+    for _ in 0..200 {
+        if roolify::runtime::in_progress(id).is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("component {id} stayed busy");
+}
+
 async fn blog(ctx: &AppContext) -> FakeEngine {
     blog_as(ctx, "public").await
 }
@@ -152,6 +174,7 @@ async fn start_stop_and_restart_act_on_the_live_container() {
                 .await;
             res.assert_status_see_other();
             assert_eq!(res.header("location"), "/apps/blog/logs");
+            idle(1).await;
         }
         let acts: Vec<String> = engine
             .calls()
@@ -250,9 +273,9 @@ async fn the_api_reads_logs_and_restarts_with_a_developer_token() {
             .post("/api/apps/blog/restart")
             .authorization_bearer(&dev)
             .await;
-        res.assert_status_ok();
-        assert_eq!(res.json::<Value>()["component"]["running"], true);
-        assert!(engine.calls().contains(&format!("start {CONTAINER}")));
+        assert_eq!(res.status_code(), 202);
+        assert_eq!(res.json::<Value>()["component"]["action"], "restart");
+        called(&engine, &format!("start {CONTAINER}")).await;
 
         let missing = server
             .post("/api/apps/nope/stop")
@@ -322,9 +345,7 @@ async fn mcp_tools_read_logs_and_restart() {
         )
         .await;
         assert_eq!(stopped["result"]["isError"], false, "{stopped}");
-        assert!(engine
-            .calls()
-            .contains(&format!("stop_graceful {CONTAINER} 7")));
+        called(&engine, &format!("stop_graceful {CONTAINER} 7")).await;
 
         // A viewer token is not offered them.
         let viewer = token(&ctx, "viewer").await;
@@ -385,6 +406,122 @@ async fn compose_lines_carry_their_service_and_a_swarm_service_is_refused() {
         d.update(&ctx.db).await.unwrap();
         let page = server.get("/apps/blog/logs").await.text();
         assert!(page.contains("runs as a Swarm service"), "{page}");
+        let overview = server.get("/apps/blog").await.text();
+        for a in ["start", "stop", "restart"] {
+            assert!(
+                !overview.contains(&format!("action=\"/apps/blog/{a}\"")),
+                "{a}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn nothing_starts_or_stops_while_a_deploy_runs() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let engine = blog(&ctx).await;
+        // A stop-first deploy has stopped the live container and waits on
+        // the new one's health check.
+        engine.exit(CONTAINER);
+        deployments::ActiveModel {
+            app_id: Set(1),
+            status: Set("running".into()),
+            step: Set(Some("health".into())),
+            image: Set("img:2".into()),
+            container_name: Set(Some("roolify-blog-2".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        for page in ["/apps/blog", "/apps/blog/logs"] {
+            let html = server.get(page).await.text();
+            assert!(html.contains("Deploying…"), "{page}: {html}");
+            for a in ["start", "stop", "restart"] {
+                assert!(
+                    !html.contains(&format!("action=\"/apps/blog/{a}\"")),
+                    "{page} {a}"
+                );
+            }
+        }
+        for a in ["start", "restart"] {
+            let res = server
+                .post(&format!("/apps/blog/{a}"))
+                .form(&[("authenticity_token", t.as_str())])
+                .await;
+            assert_eq!(res.status_code(), 422);
+            assert!(res.text().contains("A deploy is in progress"));
+        }
+        let dev = token(&ctx, "developer").await;
+        let res = server
+            .post("/api/apps/blog/start")
+            .authorization_bearer(&dev)
+            .await;
+        assert_eq!(res.status_code(), 400);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("start") || c.starts_with("stop")),
+            "{:?}",
+            engine.calls()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_open_public_port_leaves_the_actions_to_an_admin() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let engine = blog(&ctx).await;
+        let c = apps::Model::find_by_slug(&ctx.db, "blog")
+            .await
+            .unwrap()
+            .unwrap();
+        let mut a: apps::ActiveModel = c.into();
+        a.kind = Set("postgres".into());
+        a.public_port = Set(Some(15432));
+        a.update(&ctx.db).await.unwrap();
+
+        let dev = member(&ctx, "dev@example.com", Role::Developer).await;
+        let t = as_member(&mut server, &ctx, &dev).await;
+        let res = server
+            .post("/apps/blog/restart")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(res.status_code(), 403);
+        let (_, dev_token) = api_tokens::issue(&ctx.db, "ci", "developer", dev.id)
+            .await
+            .unwrap();
+        let res = server
+            .post("/api/apps/blog/restart")
+            .authorization_bearer(&dev_token)
+            .await;
+        assert_eq!(res.status_code(), 403);
+        let call = rpc(
+            &server,
+            &dev_token,
+            "tools/call",
+            json!({"name": "restart", "arguments": {"app": "blog"}}),
+        )
+        .await;
+        assert_eq!(call["result"]["isError"], true, "{call}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!engine.calls().iter().any(|c| c.starts_with("stop")));
+
+        // An Admin gets through.
+        let admin = token(&ctx, "admin").await;
+        let res = server
+            .post("/api/apps/blog/restart")
+            .authorization_bearer(&admin)
+            .await;
+        assert_eq!(res.status_code(), 202);
+        called(&engine, &format!("start {CONTAINER}")).await;
     })
     .await;
 }

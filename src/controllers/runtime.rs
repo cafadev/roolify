@@ -40,6 +40,7 @@ async fn logs_view(
 ) -> Result<Response> {
     let (app, mut data) = super::apps::page(ctx, slug, "logs").await?;
     data["notice"] = serde_json::json!(notice);
+    data["busy"] = serde_json::json!(runtime::busy(&ctx.db, &app).await?);
     let deps = Deps::from_ctx(ctx)?.for_app(&app).await?;
     let before = Utc::now();
     match runtime::targets(&deps, &app).await {
@@ -78,7 +79,8 @@ struct StreamQuery {
 struct Tail {
     deps: Deps,
     targets: Vec<Target>,
-    since: DateTime<Utc>,
+    /// Where each target's next read starts.
+    since: Vec<DateTime<Utc>>,
     first: bool,
     ended: bool,
 }
@@ -97,9 +99,8 @@ fn follow(state: Tail) -> impl Stream<Item = Result<Event, Infallible>> {
         // Asked before the read, so the last lines of a stop still arrive.
         let running = runtime::running(&s.deps, &s.targets).await;
         let mut events = Vec::new();
-        match runtime::since(&s.deps, &s.targets, s.since).await {
-            Ok((lines, next)) => {
-                s.since = next;
+        match runtime::since(&s.deps, &s.targets, &mut s.since).await {
+            Ok(lines) => {
                 events.extend(lines.iter().map(|l| {
                     Event::default()
                         .id(nanos(l.at).to_string())
@@ -153,8 +154,8 @@ async fn stream_logs(
     };
     let body = follow(Tail {
         deps,
+        since: vec![since; targets.len()],
         targets,
-        since,
         first: true,
         ended: false,
     });
@@ -181,7 +182,7 @@ async fn control(
     }
     let deps = Deps::from_ctx(ctx)?.for_app(&app).await?;
     match runtime::act(&deps, &app, action).await {
-        Ok(_) => super::navigate(headers, &format!("/apps/{slug}/logs")),
+        Ok(()) => super::navigate(headers, &format!("/apps/{slug}/logs")),
         Err(Error::BadRequest(why)) => logs_view(ctx, v, slug, Some(&why)).await,
         Err(e) => Err(e),
     }

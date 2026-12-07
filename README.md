@@ -248,8 +248,12 @@ Set these variables to skip the questions or change the source:
   containers together, each line led by its service), then new lines
   every 2 seconds while it runs. Restart, Stop and Start sit beside
   Deploy, on its Overview and Logs tabs, and act on the live container
-  without a rebuild; Stop waits the component's grace period, and a
-  stopped container stays stopped until started or deployed again. The
+  without a rebuild, all of an App's containers at once, in the
+  background: the header says "Restarting…" until it is done. Stop waits
+  the component's grace period, and a stopped container stays stopped
+  until started or deployed again. While a deploy is queued or running
+  the buttons give way to "Deploying…" and every way in refuses them:
+  a deploy may have stopped the old container on purpose. The
   same works from the API, the CLI and MCP, on the server the App runs
   on. Logs can hold whatever an App prints, secrets included, so reading
   them takes the Developer role, as the terminal does. A job's runs keep
@@ -721,7 +725,7 @@ is not Admin, as in the panel.
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
 | `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
-| `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy; answers with `running` |
+| `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action runs |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
@@ -768,7 +772,7 @@ curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/apps/shop-web/restart
-# {"component":{"slug":"shop-web","running":true}}    (also /start and /stop)
+# {"component":{"slug":"shop-web","action":"restart"}}    (also /start and /stop)
 
 curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" -d '{"domain":"shop.example.com"}' \

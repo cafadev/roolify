@@ -515,6 +515,12 @@ async fn runtime_logs_and_restart_use_the_apps_server() {
             .form(&[("authenticity_token", t.as_str())])
             .await;
         res.assert_status_see_other();
+        for _ in 0..200 {
+            if remote.calls().iter().any(|c| c == "start roolify-shop-1") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert!(remote.calls().contains(&"start roolify-shop-1".to_string()));
         assert!(
             !local.calls().iter().any(|c| c.contains("roolify-shop-1")),
