@@ -373,6 +373,18 @@ pub(crate) async fn delete_component(
     ctx: &AppContext,
     app: &apps::Model,
 ) -> Result<std::result::Result<(), String>> {
+    // In a task of its own: a caller that hangs up after the rows are
+    // committed must not leave the containers running.
+    let (ctx, app) = (ctx.clone(), app.clone());
+    tokio::spawn(async move { delete_now(&ctx, &app).await })
+        .await
+        .map_err(|e| Error::string(&format!("the delete stopped: {e}")))?
+}
+
+async fn delete_now(
+    ctx: &AppContext,
+    app: &apps::Model,
+) -> Result<std::result::Result<(), String>> {
     let users: Vec<String> = apps::Entity::find()
         .filter(apps::Column::ImageFrom.eq(app.id))
         .all(&ctx.db)

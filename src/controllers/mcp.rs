@@ -358,19 +358,23 @@ fn listing(t: &Tool) -> Value {
 
 /// What tool `t` would do with `args`, and how to make it do it.
 fn unconfirmed(what: &str, args: &Value) -> String {
-    let mut out = what.to_string();
-    while let Some(start) = out.find('{') {
-        let Some(len) = out[start..].find('}') else {
+    // One pass over the template: a value is written out, never scanned,
+    // so an argument holding `{app}` stays as typed.
+    let mut out = String::with_capacity(what.len());
+    let mut rest = what;
+    while let Some((before, after)) = rest.split_once('{') {
+        let Some((name, tail)) = after.split_once('}') else {
             break;
         };
-        let name = &out[start + 1..start + len];
-        let value = match args.get(name) {
-            Some(Value::String(s)) => s.clone(),
-            Some(v) => v.to_string(),
-            None => "(none)".into(),
-        };
-        out.replace_range(start..=start + len, &value);
+        out.push_str(before);
+        match args.get(name) {
+            Some(Value::String(s)) => out.push_str(s),
+            Some(v) => out.push_str(&v.to_string()),
+            None => out.push_str("(none)"),
+        }
+        rest = tail;
     }
+    out.push_str(rest);
     format!("{out} Nothing was done. Call again with confirm: true to do it.")
 }
 

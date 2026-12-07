@@ -581,6 +581,13 @@ async fn destructive_tools_say_what_they_would_do_until_confirmed() {
             .as_str()
             .unwrap()
             .contains("confirm: true"));
+        // An argument is quoted as typed, never expanded again.
+        let odd = call("stop", json!({"app": "{app}{app}"})).await;
+        let text = odd["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("stop would stop {app}{app}'s containers"),
+            "{text}"
+        );
         let blog = component(&ctx, "blog").await.unwrap();
         assert!(blog.stopped_at.is_none(), "nothing stopped");
         assert_eq!(deployments::Entity::find().count(&ctx.db).await.unwrap(), 2);
