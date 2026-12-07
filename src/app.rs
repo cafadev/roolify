@@ -154,10 +154,15 @@ impl Hooks for App {
         if !ids.is_empty() {
             tracing::info!(?ids, "requeued interrupted deployments");
         }
-        let ctx = ctx.clone();
-        Ok(router.layer(axum::middleware::from_fn(move |req, next| {
-            controllers::session::require_member(ctx.clone(), req, next)
-        })))
+        let (member, audit) = (ctx.clone(), ctx.clone());
+        // The audit layer wraps the session check, so it sees who signed in.
+        Ok(router
+            .layer(axum::middleware::from_fn(move |req, next| {
+                controllers::session::require_member(member.clone(), req, next)
+            }))
+            .layer(axum::middleware::from_fn(move |req, next| {
+                controllers::audit::layer(audit.clone(), req, next)
+            })))
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
@@ -181,6 +186,7 @@ impl Hooks for App {
             .add_route(controllers::servers::routes())
             .add_route(controllers::groups::routes())
             .add_route(controllers::terminal::routes())
+            .add_route(controllers::audit::routes())
             .add_route(controllers::runtime::routes())
             .add_route(controllers::two_factor::routes())
             .add_route(controllers::members::routes())
