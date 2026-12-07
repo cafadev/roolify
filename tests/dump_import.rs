@@ -256,7 +256,18 @@ async fn a_storage_object_loads_as_it_is_and_roolify_backups_are_never_read() {
     ] {
         assert!(import::bucket_source(&key).is_err(), "{key}");
     }
-    let sealed = w.op.read(&format!("{}dump", b.prefix)).await.unwrap();
+    // The backup's first object (the whole dump, or its first part).
+    let first =
+        w.op.list_with(&b.prefix)
+            .recursive(true)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.path().to_string())
+            .filter(|p| !p.ends_with('/'))
+            .min()
+            .unwrap();
+    let sealed = w.op.read(&first).await.unwrap();
     w.op.write("dumps/moved.dump", sealed).await.unwrap();
     let job = Import::begin(
         &w.ctx,
