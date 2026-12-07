@@ -72,3 +72,16 @@ fn load_never_creates_a_key() {
     let loaded = SecretKey::load(&path).unwrap();
     assert_eq!(loaded.open(&made.seal("x")).unwrap(), "x");
 }
+
+#[test]
+fn derived_keys_follow_the_key_the_salt_and_the_purpose() {
+    let a = SecretKey::from_bytes(&[7u8; 32]).unwrap();
+    let b = SecretKey::from_bytes(&[8u8; 32]).unwrap();
+    let k = a.hkdf(b"salt", "backups");
+    assert_eq!(k, a.hkdf(b"salt", "backups"));
+    assert_ne!(k, a.hkdf(b"salt", "other"));
+    assert_ne!(k, a.hkdf(b"pepper", "backups"));
+    assert_ne!(k, b.hkdf(b"salt", "backups"));
+    assert_ne!(k, [7u8; 32]);
+    assert!(SecretKey::from_bytes(&[7u8; 31]).is_err());
+}

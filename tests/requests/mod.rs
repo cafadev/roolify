@@ -1,9 +1,12 @@
 mod api;
 mod apps;
+mod backup_targets;
 mod build_server;
+mod build_settings;
 mod cli;
 mod deployments;
 mod disk;
+mod domains;
 mod environments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]
@@ -17,6 +20,7 @@ mod projects;
 mod public_port;
 mod registries;
 mod routing;
+mod runtime;
 mod servers;
 mod services;
 mod session;

@@ -1,5 +1,6 @@
 //! The JSON API, for CI, scripts and the MCP endpoint: list apps and
-//! components, trigger a deploy, read its status and logs, set variables and
+//! components, trigger or cancel a deploy, read its status and logs, read
+//! what a component prints and start, stop or restart it, set variables and
 //! domains. Every call needs `Authorization: Bearer <token>`; tokens are made
 //! and revoked on Settings > API. A token acts with its own role capped by
 //! its owner's: a viewer token, or any token of a Viewer, only reads.
@@ -206,6 +207,31 @@ pub(crate) async fn deployment(ctx: &AppContext, id: i64) -> Result<Reply> {
     ))
 }
 
+pub(crate) async fn cancel_deployment(ctx: &AppContext, role: Role, id: i64) -> Result<Reply> {
+    let Some(d) = deployments::Entity::find_by_id(id).one(&ctx.db).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such deployment"));
+    };
+    let app = apps::Entity::find_by_id(d.app_id).one(&ctx.db).await?;
+    if let Some(r) = app.as_ref().and_then(|a| locked(role, a)) {
+        return Ok(r);
+    }
+    let hub = ctx
+        .shared_store
+        .get::<crate::loghub::LogHub>()
+        .ok_or_else(|| Error::string("log hub missing"))?;
+    if deploy::cancel(&ctx.db, &hub, id).await? {
+        Ok((
+            StatusCode::OK,
+            json!({"deployment": {"id": id, "status": "cancelled"}}),
+        ))
+    } else {
+        Ok(fail(
+            StatusCode::CONFLICT,
+            super::deployments::NOT_CANCELLABLE,
+        ))
+    }
+}
+
 /// Whose variables a call reaches: one component's, or its App's, which
 /// every component of the App gets.
 enum Owner {
@@ -337,6 +363,7 @@ pub(crate) async fn set_domain(
         .shared_store
         .get::<Settings>()
         .ok_or_else(|| Error::string("settings missing"))?;
+    let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
     let domain = Some(domain.trim()).filter(|d| !d.is_empty());
     if domain.is_some() && before.role() != crate::models::apps::Role::Public {
         return Ok(fail(
@@ -345,13 +372,11 @@ pub(crate) async fn set_domain(
         ));
     }
     if let Some(d) = domain {
-        let refused = crate::models::apps::domain_refused(
-            &ctx.db,
-            d,
-            settings.panel_domain.as_deref(),
-            Some(before.id),
-        )
-        .await?;
+        let me = crate::routing::Asker {
+            id: Some(before.id),
+            group: before.group_id,
+        };
+        let refused = crate::models::apps::domain_refused(&ctx.db, d, &reserved, me).await?;
         if let Some(e) = refused {
             return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e));
         }
@@ -359,15 +384,8 @@ pub(crate) async fn set_domain(
     let mut row: apps::ActiveModel = before.clone().into();
     // The redirect and the uploaded certificate follow, as from the form.
     let mut errors = crate::models::apps::FormErrors::new();
-    crate::models::apps::follow_domain(
-        &ctx.db,
-        settings.panel_domain.as_deref(),
-        &before,
-        domain,
-        &mut row,
-        &mut errors,
-    )
-    .await?;
+    crate::models::apps::follow_domain(&ctx.db, &reserved, &before, domain, &mut row, &mut errors)
+        .await?;
     if let Some(e) = errors.remove("domain") {
         return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e));
     }
@@ -387,12 +405,80 @@ pub(crate) async fn set_domain(
         json!({
             "component": {
                 "slug": after.slug, "domain": after.domain,
-                "url": crate::proxy::app_url(&after, &settings),
+                "url": crate::proxy::app_url(
+                    &after,
+                    &settings,
+                    crate::deploy::Deps::server_of(&ctx.db, &after).await?.as_ref(),
+                ),
             },
             // What the domain change did to the redirect and the uploaded
             // certificate, as the form says it.
             "notices": crate::models::apps::routing_notices(&before, &after),
         }),
+    ))
+}
+
+/// What a viewer token hears when it asks for runtime logs.
+const LOGS_NEED_DEVELOPER: &str =
+    "runtime logs need a developer token: an App can print its secrets";
+
+/// The last `lines` lines component `slug`'s containers printed.
+pub(crate) async fn runtime_logs(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    lines: Option<usize>,
+) -> Result<Reply> {
+    if role < Role::Developer {
+        return Ok(fail(StatusCode::FORBIDDEN, LOGS_NEED_DEVELOPER));
+    }
+    let Some(c) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such component"));
+    };
+    let deps = deploy::Deps::from_ctx(ctx)?.for_app(&c).await?;
+    let targets = crate::runtime::targets(&deps, &c).await?;
+    let n = lines
+        .unwrap_or(crate::runtime::TAIL)
+        .clamp(1, crate::runtime::MAX_TAIL);
+    let tail = crate::runtime::tail(&deps, &targets, n).await?;
+    let rows: Vec<Value> = tail
+        .iter()
+        .map(|l| {
+            json!({
+                "at": l.at, "text": l.text,
+                "stream": if l.stderr { "stderr" } else { "stdout" },
+            })
+        })
+        .collect();
+    Ok((
+        StatusCode::OK,
+        json!({
+            "component": c.slug,
+            "running": crate::runtime::running(&deps, &targets).await?,
+            "lines": rows,
+        }),
+    ))
+}
+
+/// Start, stop or restart component `slug` without a deploy. It runs in
+/// the background: `202` once it started.
+pub(crate) async fn control(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    action: crate::runtime::Action,
+) -> Result<Reply> {
+    let Some(c) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such component"));
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(r);
+    }
+    let deps = deploy::Deps::from_ctx(ctx)?.for_app(&c).await?;
+    crate::runtime::act(&deps, &c, action).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        json!({"component": {"slug": c.slug, "action": action.as_str()}}),
     ))
 }
 
@@ -442,6 +528,18 @@ async fn deploy_app(
         Err(r) => return Ok(r),
     };
     Ok(send(answer(deploy(&ctx, role, &slug, q.all).await)))
+}
+
+async fn cancel_deployment_call(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(cancel_deployment(&ctx, role, id).await)))
 }
 
 async fn read_deployment(
@@ -547,6 +645,61 @@ async fn put_domain(
     Ok(send(answer(set_domain(&ctx, role, &slug, &d.domain).await)))
 }
 
+#[derive(serde::Deserialize)]
+struct LogsQuery {
+    lines: Option<usize>,
+}
+
+async fn read_logs(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<LogsQuery>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, false).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(runtime_logs(&ctx, role, &slug, q.lines).await)))
+}
+
+async fn act(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    slug: &str,
+    action: crate::runtime::Action,
+) -> Result<Response> {
+    let role = match authorized(ctx, headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(control(ctx, role, slug, action).await)))
+}
+
+async fn start(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    act(&ctx, &headers, &slug, crate::runtime::Action::Start).await
+}
+
+async fn stop(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    act(&ctx, &headers, &slug, crate::runtime::Action::Stop).await
+}
+
+async fn restart(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    act(&ctx, &headers, &slug, crate::runtime::Action::Restart).await
+}
+
 /// The new-token form, opened in the drawer from the API page. Once made,
 /// it shows the token once, with no-store so no cache keeps it.
 fn token_form(v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
@@ -647,6 +800,7 @@ pub fn routes() -> Routes {
         .add("/api/apps", get(list_apps))
         .add("/api/apps/{slug}/deploy", post(deploy_app))
         .add("/api/deployments/{id}", get(read_deployment))
+        .add("/api/deployments/{id}/cancel", post(cancel_deployment_call))
         .add("/api/components", get(list_components))
         .add(
             "/api/apps/{slug}/variables",
@@ -654,6 +808,10 @@ pub fn routes() -> Routes {
         )
         .add("/api/apps/{slug}/variables/{key}", delete(remove_variable))
         .add("/api/apps/{slug}/domain", put(put_domain))
+        .add("/api/apps/{slug}/logs", get(read_logs))
+        .add("/api/apps/{slug}/start", post(start))
+        .add("/api/apps/{slug}/stop", post(stop))
+        .add("/api/apps/{slug}/restart", post(restart))
         .add("/api/mcp", post(super::mcp::rpc))
         .add("/settings/api", get(show))
         .add("/settings/api/tokens", post(create))

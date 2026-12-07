@@ -57,6 +57,7 @@ Set these variables to skip the questions or change the source:
 | `ROOLIFY_ADMIN_PASSWORD` | Admin password |
 | `ROOLIFY_PANEL_DOMAIN` | Panel domain; set it empty to use the IP |
 | `ROOLIFY_ACME_EMAIL` | Email for Let's Encrypt |
+| `ROOLIFY_BASE_DOMAIN` | Base domain of this server (see Base domain per server); empty for none |
 | `ROOLIFY_VERSION` | A release tag (default: the latest) |
 | `ROOLIFY_REPO` | `owner/name` to download from (default `cafadev/roolify`) |
 | `ROOLIFY_TARBALL` | A local release tarball, with its `.minisig` beside it |
@@ -79,7 +80,8 @@ Set these variables to skip the questions or change the source:
   a status that cannot be posted is logged and never fails the deploy.
 - **Pull request previews.** Off by default; turned on from the App page,
   each pull request into the branch a Git component deploys runs as a copy
-  of the App at `<app>-pr-<number>` on the sslip.io host, built from the
+  of the App at `<app>-pr-<number>` on the sslip.io host (or under the
+  server's base domain, with HTTPS), built from the
   pull request's branch. It gets a copy of the App's variables and empty
   volumes of its own, deploys again on new commits, and is removed with its
   containers, volumes and route when the pull request closes or merges. At
@@ -155,6 +157,36 @@ Set these variables to skip the questions or change the source:
   Docker socket) and show why.
 - **Domains and HTTPS.** Caddy routes each app and gets certificates from
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
+- **More domains and path routing.** Besides its main domain, a public
+  component takes up to 20 more under More domains in its Settings, one per
+  line: a domain (`shop.example.org`) or a domain and a path
+  (`example.com/api`, which takes `/api` and everything under it; the path
+  reaches the container unchanged). On one domain the longest path wins and
+  the domain without a path takes the rest, so `example.com` on the web
+  component and `example.com/api` on the API split one site. Only
+  components of the same App share a domain, each on its own path; a name
+  another App, the panel, or a redirect uses is refused. Basic auth covers
+  every route of the component; the redirect and an uploaded certificate
+  apply to the main domain. A component behind the Cloudflare Tunnel takes
+  no more domains, since the tunnel carries its main domain only, and a
+  sibling's path on a tunnelled domain is served through the tunnel only.
+- **Base domain per server.** Point a wildcard DNS record such as
+  `*.apps.example.com` at a server and set `apps.example.com` as its base
+  domain (Settings > Servers > Base domain, Admin only; for this server,
+  `ROOLIFY_BASE_DOMAIN` in the panel's environment). Every public component
+  there, previews included, then answers on `<slug>.apps.example.com` over
+  HTTPS without a domain of its own, and that is its address on the panel.
+  Names one label under a base domain are kept for this: no component takes
+  one as a domain, and a server cannot take a base domain a component's
+  name already sits under. Off by default; a tunnelled component gets none.
+  The panel checks `ROOLIFY_BASE_DOMAIN` at start and logs a warning when a
+  name in use sits under it.
+- **Deploy context variables.** Every container gets `ROOLIFY_URL` (a
+  public component's address: its domain, else its first other route with
+  its path, else its base-domain name, else its sslip.io host), `ROOLIFY_COMMIT_SHA` (the commit a Git build resolved),
+  `ROOLIFY_ENVIRONMENT` (its environment's name) and `ROOLIFY_PREVIEW`
+  (`true` in a pull request preview, else `false`). Variables can use them,
+  as in `NEXTAUTH_URL=${ROOLIFY_URL}`, and a variable of the same name wins.
 - **Routing options.** A public component's Settings page has a Routing
   card, applied when you save. Redirect www to the apex domain or the
   reverse with a permanent redirect that keeps the path and query; both names
@@ -212,6 +244,10 @@ Set these variables to skip the questions or change the source:
   the password about a 4% chance of guessing a code in 30 days.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
+  A queued deploy can be cancelled, and a Git deploy still cloning or
+  building can be stopped (Cancel deploy / Stop build on its page, a
+  Developer or above). The running version keeps serving and no channel is
+  told. Past the build a deploy runs to its end; roll back instead.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
   sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
   and an alert when an uploaded certificate is 14 days from expiry.
@@ -247,7 +283,8 @@ Set these variables to skip the questions or change the source:
   falls behind drops its oldest lines and says how many, and after a panel
   restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
   containers on the panel host are drained for now, not remote servers.
-- **Backups.** Scheduled or on demand, to any S3-compatible bucket: logical
+- **Backups.** Scheduled or on demand, to any S3-compatible bucket or an
+  SFTP server, encrypted in the panel before upload: logical
   dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
   rest, taken while the database runs. A ClickHouse tarball can catch a
   merge in progress: for a consistent copy, stop it first or use ClickHouse
@@ -258,6 +295,25 @@ Set these variables to skip the questions or change the source:
   channel, read what changed before installing, and turn on automatic
   updates if you want them (off by default).
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
+- **Runtime logs, start, stop, restart.** A component's Logs tab shows the
+  last 200 lines its running container printed (a Compose App's
+  containers together, each line led by its service), then new lines
+  every 2 seconds while it runs. Restart, Stop and Start sit beside
+  Deploy, on its Overview and Logs tabs, and act on the live container
+  without a rebuild, all of an App's containers at once, in the
+  background: the header says "Restarting…" until it is done. Stop waits
+  the component's grace period, and a stopped container stays stopped
+  until started or deployed again. A deploy and a start, stop or
+  restart of the same component never overlap: a deploy waits for one
+  under way, and one asked for during a deploy is refused, since the
+  deploy may have stopped the old container on purpose. The header says
+  "Deploying…" meanwhile, and the Overview says why an action failed for
+  10 minutes after. The
+  same works from the API, the CLI and MCP, on the server the App runs
+  on. Logs can hold whatever an App prints, secrets included, so reading
+  them takes the Developer role, as the terminal does. A job's runs keep
+  their logs under Deployments, and a Swarm service's replicas are not
+  covered yet (redeploy to restart one).
 - **Container terminal.** A component's Terminal tab opens a shell (bash,
   else sh) in its running container, in the browser. It closes after 15
   minutes without typing or when the page closes; at most 5 are open at
@@ -623,6 +679,33 @@ Settings > Registries: the registry host (`ghcr.io`), a username and a
 token that can read packages. A deploy sends the login only to the
 registry its image comes from. Compose apps do not use these logins yet.
 
+### Build settings
+
+A Git component's Settings > Build sets how its repository becomes an
+image, on the panel host and on a build server alike:
+
+- **Base directory**: the folder the build runs in (`services/api` in a
+  monorepo). Empty is the repository root.
+- **Dockerfile**: relative to the base directory (`docker/Prod.Dockerfile`).
+  Empty uses the base directory's `Dockerfile`, or Railpack without one.
+  Both must stay inside the repository, also through symlinks.
+- **Build args**: `KEY=VALUE` lines, passed as `--build-arg`. They stay in
+  the image's history, so keep tokens out of them.
+- **Build secrets**: `KEY=VALUE` lines, stored sealed with the panel key
+  and shown back by name only. They reach `docker build` as BuildKit
+  secrets through the `docker` process's environment, never its arguments,
+  so nothing lands in the image or its history. A Dockerfile reads one as a
+  file during one step:
+  `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`. Their values
+  (4 characters or more) are masked in the deploy log and in a failed
+  build's error. Saving the field replaces them all; empty keeps them.
+
+Without a Dockerfile, Railpack plans with the build args' values and only
+the secrets' names (a placeholder stands in for each value), then gets both
+as BuildKit secrets. `RAILPACK_*` settings change the plan, so they go in
+build args, not secrets. Stopping a build kills its whole process group, the
+buildx plugin and git's ssh included.
+
 ### Build on a build server
 
 A Git component can build on one of your servers instead of where it runs,
@@ -699,9 +782,28 @@ a warning at start. Remove it, or set `ROOLIFY_RELEASES_API` to the list.
 
 ## Backups and restoring the panel
 
-Add an S3-compatible bucket in Settings, then set a schedule or run a backup
+Add the backup storage in Settings, then set a schedule or run a backup
 now, for the panel and for each app with data. A backup is a folder in the
-bucket, `roolify/<app>/<id>/`.
+storage, `roolify/<app>/<id>/`. The storage can be:
+
+- an S3-compatible bucket (AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO):
+  endpoint URL, region, bucket, access key and secret key;
+- an SFTP server: host (with `:port` when not 22), user and an optional
+  folder. The panel makes an SSH key for it; add the public key Settings
+  shows to the user's `~/.ssh/authorized_keys`. That key is sealed in the
+  panel's database and is lost with the panel, so also authorize a key you
+  keep yourself (or use S3): a disaster restore needs it. The server's host
+  key is trusted on first use and pinned in root's `~/.ssh/known_hosts`. If
+  the SFTP server is rebuilt, remove the old one with
+  `sudo ssh-keygen -R '[host]:port'` (or `sudo ssh-keygen -R host` on port 22).
+
+Every file is encrypted in the panel before it leaves, with AES-256-GCM
+under a key derived from the recovery key. The storage only ever holds
+ciphertext, and a backup that was changed, cut short or swapped is refused
+on restore. Each file has a key of its own, derived with HKDF-SHA256 from
+the recovery key and a random salt. Keep the recovery key: without it no
+backup can be opened, and changing it is not supported yet. Backups made
+before encryption (Roolify 0.3 and earlier) still restore.
 
 To move the panel to a new server:
 
@@ -713,7 +815,7 @@ To move the panel to a new server:
    set -a; . /etc/roolify/roolify.env; set +a
    ```
 
-3. Restore from the bucket. The secrets come from the environment so they
+3. Restore from the storage. The secrets come from the environment so they
    stay out of the process list and shell history:
 
    ```sh
@@ -726,9 +828,16 @@ To move the panel to a new server:
      access_key:<key id> [from:<backup id>] [force:true]
    ```
 
-   `region` defaults to `us-east-1`. Without `from`, the newest panel backup
-   is used. `force:true` is needed only if the new panel already has apps,
-   tokens or a bucket. The replaced `roolify.db` and `secret.key` are kept
+   `region` defaults to `us-east-1`. For SFTP add `kind:sftp`, give the host
+   as `endpoint`, the user as `access_key`, the folder as `bucket` and
+   `key_file:<path>` for your own private key that the server accepts (no
+   `ROOLIFY_S3_SECRET`); the panel's own key went with the old panel.
+   Without `from`, the newest panel backup is used. A panel backup made
+   before encryption needs `unencrypted:true`. Use it only for a backup you
+   made with 0.3 or earlier: anyone with write access to the storage could
+   plant a plaintext one, and one numbered after an encrypted backup is
+   always refused. `force:true` is needed only if the new panel already has
+   apps, tokens or a bucket. The replaced `roolify.db` and `secret.key` are kept
    beside the new ones with an `.old` suffix.
 
 4. Start it again: `systemctl start roolify`.
@@ -759,6 +868,8 @@ is not Admin, as in the panel.
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
+| `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
+| `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action holds the component |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
@@ -777,6 +888,10 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/deployments/42
+
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/deployments/42/cancel
+# {"deployment":{"id":42,"status":"cancelled"}}, or 409 past its build
 
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   "https://panel.example.com/api/components?app=shop"
@@ -798,6 +913,15 @@ curl -X DELETE -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/apps/shop-web/variables/DATABASE_URL
 # {"variables":[]}
 
+curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  "https://panel.example.com/api/apps/shop-web/logs?lines=100"
+# {"component":"shop-web","running":true,"lines":[{"at":"2026-12-06T10:00:00Z",
+#   "stream":"stdout","text":"listening on :8080"}, ...]}
+
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/apps/shop-web/restart
+# {"component":{"slug":"shop-web","action":"restart"}}    (also /start and /stop)
+
 curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" -d '{"domain":"shop.example.com"}' \
   https://panel.example.com/api/apps/shop-web/domain
@@ -807,10 +931,11 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 ### MCP server
 
 `/api/mcp` lets an AI agent work the panel: list Apps and components,
-deploy, read a deploy's status and logs, and set variables and domains. It
+deploy or cancel a deploy, read a deploy's status and logs, read what a
+component prints, start, stop or restart it, and set variables and domains. It
 speaks MCP over Streamable HTTP and takes the same token. Each tool calls
 one endpoint above, and an API error comes back as the tool's text. A Viewer
-token only sees the read tools. Send one JSON-RPC message per request:
+token only sees the read tools, and not `get_logs`. Send one JSON-RPC message per request:
 batches answer `-32600`. The server answers with JSON and opens no event
 stream, and it refuses a browser request whose `Origin` is another site.
 
@@ -820,10 +945,13 @@ stream, and it refuses a browser request whose `Origin` is another site.
 | `list_components` | `GET /api/components` |
 | `deploy` | `POST /api/apps/{app}/deploy` |
 | `get_deployment` | `GET /api/deployments/{id}` |
+| `cancel_deployment` | `POST /api/deployments/{id}/cancel` |
 | `list_variables` | `GET /api/apps/{app}/variables` |
 | `set_variable` | `PUT /api/apps/{app}/variables` |
 | `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
 | `set_domain` | `PUT /api/apps/{app}/domain` |
+| `get_logs` | `GET /api/apps/{app}/logs` |
+| `start`, `stop`, `restart` | `POST /api/apps/{app}/start` (`/stop`, `/restart`) |
 
 Register it in Claude Code:
 
@@ -856,6 +984,8 @@ roolify apps                              # slug, kind, domain, current deployme
 roolify deploy blog --wait                # prints the logs until the deploy ends
 roolify deploy blog --all                 # deploys every component of the App blog is in
 roolify logs 42                           # status and logs of deployment 42
+roolify logs blog -n 100                  # the last 100 lines blog's containers printed
+roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
 ```
 
 `login` checks the token, then writes the URL and token to

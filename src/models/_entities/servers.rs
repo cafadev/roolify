@@ -25,6 +25,8 @@ pub struct Model {
     pub checked_at: Option<DateTimeWithTimeZone>,
     /// A Swarm manager: components that can run as services do.
     pub swarm: bool,
+    /// Its public components answer on `<slug>.<base_domain>` over HTTPS.
+    pub base_domain: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -9,6 +9,7 @@
   <div class="page-actions"><a class="btn btn-primary" href="/settings/servers/new" data-drawer>Add a server</a></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<p class="help">This server's base domain: {% if panel_base %}<code>{{ panel_base }}</code>{% else %}none{% endif %}. Set it with <code>ROOLIFY_BASE_DOMAIN</code> in the panel's environment.</p>
 <div class="grid">
   {% for s in servers %}
   <div class="mtile mtile--full">
@@ -20,9 +21,11 @@
     {% if s.status == "error" and s.last_error %}<p class="notice" role="status">{{ s.last_error }}</p>{% endif %}
     <label class="field"><span>Public key</span><input class="input mono" readonly value="{{ s.public_key }}" onclick="this.select()"></label>
     <span class="foot">Host key: {% if s.host_key %}<code>{{ s.host_key }}</code>, trusted on first use{% else %}recorded on the first connection{% endif %}</span>
+    <span class="foot">Base domain: {% if s.base_domain %}<code>{{ s.base_domain }}</code>, components answer on <code>&lt;name&gt;.{{ s.base_domain }}</code>{% else %}none, components answer on sslip.io or their own domain{% endif %}</span>
     <span class="foot">{% if s.apps | length > 0 %}Used by: {{ s.apps | join(sep=", ") }}{% else %}No App uses it{% endif %}</span>
     <div class="page-actions">
       <form method="post" action="/settings/servers/{{ s.id }}/check">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Check</button></form>
+      <a class="btn btn-sm btn-ghost" href="/settings/servers/{{ s.id }}/domain" data-drawer>Base domain</a>
       <a class="btn btn-sm btn-ghost" href="/settings/servers/{{ s.id }}/swarm">{% if s.swarm %}Swarm{% else %}Swarm: off{% endif %}</a>
       {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-post="/settings/servers/{{ s.id }}/forget-host-key" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Forget host key</button></form>{% endif %}
       <form method="post" action="/settings/servers/{{ s.id }}/delete" hx-post="/settings/servers/{{ s.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete server {{ s.name }}? Roolify's Caddy and network there are removed; App containers keep running. Remove the panel's key from authorized_keys by hand.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>

@@ -22,6 +22,8 @@ struct Tool {
     description: &'static str,
     /// Whether it changes anything; a viewer token never sees these.
     write: bool,
+    /// Whether it reads what an App prints; a viewer token never sees these either.
+    reads_output: bool,
     /// `(argument, JSON type, description)`.
     args: &'static [(&'static str, &'static str, &'static str)],
     required: &'static [&'static str],
@@ -43,6 +45,7 @@ const TOOLS: &[Tool] = &[
         name: "list_apps",
         description: "List components: slug, kind, domain, current deployment. GET /api/apps",
         write: false,
+        reads_output: false,
         args: &[],
         required: &[],
     },
@@ -50,6 +53,7 @@ const TOOLS: &[Tool] = &[
         name: "list_components",
         description: "List components with their App, role, image, domain and port. GET /api/components",
         write: false,
+        reads_output: false,
         args: &[("app", "string", "Only the components of this App slug")],
         required: &[],
     },
@@ -57,6 +61,7 @@ const TOOLS: &[Tool] = &[
         name: "deploy",
         description: "Queue a deploy of a component, or of every component of an App. POST /api/apps/{app}/deploy",
         write: true,
+        reads_output: false,
         args: &[
             APP,
             ("all", "boolean", "Deploy every component of the component's App"),
@@ -67,6 +72,15 @@ const TOOLS: &[Tool] = &[
         name: "get_deployment",
         description: "A deployment's status, error and log lines. GET /api/deployments/{id}",
         write: false,
+        reads_output: false,
+        args: &[("id", "integer", "Deployment id, as deploy returned it")],
+        required: &["id"],
+    },
+    Tool {
+        name: "cancel_deployment",
+        description: "Cancel a queued deploy, or stop one still cloning or building. POST /api/deployments/{id}/cancel",
+        write: true,
+        reads_output: false,
         args: &[("id", "integer", "Deployment id, as deploy returned it")],
         required: &["id"],
     },
@@ -74,6 +88,7 @@ const TOOLS: &[Tool] = &[
         name: "list_variables",
         description: "Variable names of a component or an App; values are never returned. GET /api/apps/{app}/variables",
         write: false,
+        reads_output: false,
         args: &[APP, SHARED],
         required: &["app"],
     },
@@ -81,6 +96,7 @@ const TOOLS: &[Tool] = &[
         name: "set_variable",
         description: "Set a variable; it applies on the next deploy. PUT /api/apps/{app}/variables",
         write: true,
+        reads_output: false,
         args: &[
             APP,
             ("key", "string", "Upper-case name, like DATABASE_URL"),
@@ -93,6 +109,7 @@ const TOOLS: &[Tool] = &[
         name: "delete_variable",
         description: "Remove a variable; it applies on the next deploy. DELETE /api/apps/{app}/variables/{key}",
         write: true,
+        reads_output: false,
         args: &[APP, ("key", "string", "The variable name"), SHARED],
         required: &["app", "key"],
     },
@@ -100,13 +117,60 @@ const TOOLS: &[Tool] = &[
         name: "set_domain",
         description: "Serve a component on a domain now; an empty domain removes it. PUT /api/apps/{app}/domain",
         write: true,
+        reads_output: false,
         args: &[
             ("app", "string", "Component slug"),
             ("domain", "string", "Like app.example.com, or empty"),
         ],
         required: &["app", "domain"],
     },
+    Tool {
+        name: "get_logs",
+        description: "The last lines a component's running containers printed, oldest first. GET /api/apps/{app}/logs",
+        write: false,
+        reads_output: true,
+        args: &[
+            ("app", "string", "Component slug"),
+            ("lines", "integer", "How many lines, 1 to 1000 (default 200)"),
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "start",
+        description: "Start a stopped component's containers, without a deploy. POST /api/apps/{app}/start",
+        write: true,
+        reads_output: false,
+        args: &[("app", "string", "Component slug")],
+        required: &["app"],
+    },
+    Tool {
+        name: "stop",
+        description: "Stop a component's containers; they stay stopped until started or deployed. POST /api/apps/{app}/stop",
+        write: true,
+        reads_output: false,
+        args: &[("app", "string", "Component slug")],
+        required: &["app"],
+    },
+    Tool {
+        name: "restart",
+        description: "Restart a component's containers, without a rebuild or deploy. POST /api/apps/{app}/restart",
+        write: true,
+        reads_output: false,
+        args: &[("app", "string", "Component slug")],
+        required: &["app"],
+    },
 ];
+
+impl Tool {
+    /// The least role that may call it.
+    fn min(&self) -> Role {
+        if self.write || self.reads_output {
+            Role::Developer
+        } else {
+            Role::Viewer
+        }
+    }
+}
 
 fn listing(t: &Tool) -> Value {
     let props: serde_json::Map<String, Value> = t
@@ -134,12 +198,28 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
             let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
             api::deployment(ctx, id).await
         }
+        "cancel_deployment" => {
+            let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
+            api::cancel_deployment(ctx, role, id).await
+        }
         "list_variables" => api::variables(ctx, s("app"), b("shared")).await,
         "set_variable" => {
             api::set_variable(ctx, role, s("app"), b("shared"), s("key"), s("value")).await
         }
         "delete_variable" => api::delete_variable(ctx, role, s("app"), b("shared"), s("key")).await,
         "set_domain" => api::set_domain(ctx, role, s("app"), s("domain")).await,
+        "get_logs" => {
+            let lines = a
+                .get("lines")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok());
+            api::runtime_logs(ctx, role, s("app"), lines).await
+        }
+        "start" | "stop" | "restart" => {
+            let action = crate::runtime::Action::parse(t.name)
+                .ok_or_else(|| Error::string("unknown action"))?;
+            api::control(ctx, role, s("app"), action).await
+        }
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
 }
@@ -157,7 +237,7 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
         return Err(json!({"code": -32602, "message": format!("unknown tool: {name}")}));
     };
-    if tool.write && role < Role::Developer {
+    if role < tool.min() {
         return Ok(text(READ_ONLY.into(), true));
     }
     let args = params
@@ -223,7 +303,6 @@ pub async fn rpc(
         Ok(role) => role,
         Err(r) => return Ok(r),
     };
-    let can_write = role >= Role::Developer;
     let Ok(msg) = serde_json::from_str::<Value>(&body) else {
         return Ok(answer(
             &Value::Null,
@@ -264,14 +343,14 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on one server. An App groups components; deploy, read status and logs, set variables and domains.",
+                "instructions": "Roolify deploys containers on one server. An App groups components; deploy, read status and logs, read what a component prints and start, stop or restart it, set variables and domains.",
             }))
         }
         "ping" => Ok(json!({})),
         "tools/list" => {
             let tools: Vec<Value> = TOOLS
                 .iter()
-                .filter(|t| can_write || !t.write)
+                .filter(|t| role >= t.min())
                 .map(listing)
                 .collect();
             Ok(json!({"tools": tools}))

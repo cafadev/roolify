@@ -6,6 +6,7 @@
     <a {% if section == "overview" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}">Overview</a>
     <a {% if section == "deployments" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/deployments">Deployments</a>
     <a {% if section == "environment" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/environment">Environment</a>
+    {% if can(role="developer") %}<a {% if section == "logs" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/logs">Logs</a>{% endif %}
     {% if can(role="developer") %}<a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/terminal">Terminal</a>{% endif %}
     <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/settings">Settings</a>
   </nav>

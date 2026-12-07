@@ -105,6 +105,7 @@ async fn page(
     data["running"] = serde_json::json!(running_container(&ctx, engine.as_ref(), &app)
         .await?
         .is_some());
+    data["busy"] = serde_json::json!(crate::runtime::busy(&ctx.db, &app).await?);
     data["idle_minutes"] = serde_json::json!(terminal::IDLE.as_secs() / 60);
     data["max_sessions"] = serde_json::json!(terminal::MAX_SESSIONS);
     format::render().view(&v, "apps/terminal.html", data)

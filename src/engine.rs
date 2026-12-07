@@ -171,6 +171,8 @@ pub trait Engine: Send + Sync {
         max_bytes: usize,
         into: &mut Logs,
     ) -> Result<()>;
+    /// The last `lines` lines container `name` printed, oldest first.
+    async fn tail_logs(&self, name: &str, lines: usize) -> Result<Vec<LogLine>>;
     /// Make this Docker a Swarm manager that advertises `addr`. Already a
     /// manager is fine; a worker of another Swarm is not.
     async fn swarm_init(&self, addr: &str) -> Result<()>;
@@ -332,6 +334,30 @@ pub fn parse_log_line(raw: &str, stderr: bool) -> Option<LogLine> {
 pub struct DockerEngine(Docker, bool);
 
 impl DockerEngine {
+    /// Hand each timestamped line of a `docker logs` read to `on`.
+    async fn read_logs(
+        &self,
+        id: &str,
+        opts: bollard::query_parameters::LogsOptions,
+        mut on: impl FnMut(LogLine) + Send,
+    ) -> Result<()> {
+        use bollard::container::LogOutput;
+        let mut stream = self.0.logs(id, Some(opts));
+        while let Some(chunk) = stream.next().await {
+            let (stderr, bytes) = match chunk.map_err(message)? {
+                LogOutput::StdErr { message } => (true, message),
+                LogOutput::StdOut { message } | LogOutput::Console { message } => (false, message),
+                LogOutput::StdIn { .. } => continue,
+            };
+            for raw in String::from_utf8_lossy(&bytes).lines() {
+                if let Some(line) = parse_log_line(raw, stderr) {
+                    on(line);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// # Errors
     /// When no Docker socket is configured.
     pub fn connect() -> Result<Self> {
@@ -1081,7 +1107,6 @@ impl Engine for DockerEngine {
         max_bytes: usize,
         into: &mut Logs,
     ) -> Result<()> {
-        use bollard::container::LogOutput;
         // Docker's `since` is whole seconds; `push` drops what came before.
         let opts = LogsOptionsBuilder::new()
             .stdout(true)
@@ -1089,20 +1114,20 @@ impl Engine for DockerEngine {
             .timestamps(true)
             .since(i32::try_from(since.timestamp()).unwrap_or(i32::MAX))
             .build();
-        let mut stream = self.0.logs(id, Some(opts));
-        while let Some(chunk) = stream.next().await {
-            let (stderr, bytes) = match chunk.map_err(message)? {
-                LogOutput::StdErr { message } => (true, message),
-                LogOutput::StdOut { message } | LogOutput::Console { message } => (false, message),
-                LogOutput::StdIn { .. } => continue,
-            };
-            for raw in String::from_utf8_lossy(&bytes).lines() {
-                if let Some(line) = parse_log_line(raw, stderr) {
-                    into.push(line, since, max_bytes);
-                }
-            }
-        }
-        Ok(())
+        self.read_logs(id, opts, |line| into.push(line, since, max_bytes))
+            .await
+    }
+
+    async fn tail_logs(&self, name: &str, lines: usize) -> Result<Vec<LogLine>> {
+        let opts = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .tail(&lines.to_string())
+            .build();
+        let mut out = Vec::new();
+        self.read_logs(name, opts, |line| out.push(line)).await?;
+        Ok(out)
     }
 }
 

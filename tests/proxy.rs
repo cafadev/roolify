@@ -21,6 +21,7 @@ fn config_shape() {
             upstream: Upstream::Unix("/run/roolify/web.sock".into()),
             tls: true,
             tunnel: false,
+            path: None,
             auth: None,
             cert: None,
         },
@@ -29,6 +30,7 @@ fn config_shape() {
             upstream: Upstream::Dial("roolify-blog-7:3000".into()),
             tls: false,
             tunnel: false,
+            path: None,
             auth: None,
             cert: None,
         },
@@ -88,6 +90,7 @@ fn no_tls_site_means_nothing_listens_on_443() {
         upstream: Upstream::Dial("x:1".into()),
         tls: false,
         tunnel: false,
+        path: None,
         auth: None,
         cert: None,
     };
@@ -102,6 +105,7 @@ fn config_is_deterministic_whatever_the_input_order() {
         upstream: Upstream::Dial("x:1".into()),
         tls: true,
         tunnel: false,
+        path: None,
         auth: None,
         cert: None,
     };
@@ -110,6 +114,7 @@ fn config_is_deterministic_whatever_the_input_order() {
         upstream: Upstream::Dial("y:1".into()),
         tls: true,
         tunnel: false,
+        path: None,
         auth: None,
         cert: None,
     };
@@ -309,6 +314,7 @@ fn a_redirect_site_answers_301_keeping_path_and_query() {
         upstream: Upstream::Redirect("https://example.com".into()),
         tls: true,
         tunnel: false,
+        path: None,
         // A redirect never asks for a password: the target does.
         auth: Some(BasicAuth {
             user: "u".into(),
@@ -336,6 +342,7 @@ fn basic_auth_runs_before_the_proxy() {
         upstream: Upstream::Dial("shop-1:80".into()),
         tls: true,
         tunnel: false,
+        path: None,
         auth: Some(BasicAuth {
             user: "staff".into(),
             hash: "$2b$10$hash".into(),
@@ -365,6 +372,7 @@ fn uploaded_certificates_are_loaded_even_without_acme() {
         upstream: Upstream::Dial("shop-1:80".into()),
         tls: true,
         tunnel: false,
+        path: None,
         auth: None,
         cert: Some(Cert {
             pem: "CERT".into(),
@@ -457,6 +465,7 @@ fn a_tunnel_domain_is_served_only_on_the_unpublished_tunnel_port() {
         upstream: Upstream::Dial("shop-1:80".into()),
         tls: !tunnel,
         tunnel,
+        path: None,
         auth: None,
         cert: None,
     };
@@ -615,4 +624,154 @@ async fn a_tunnelled_component_without_a_domain_has_no_route() {
         .map(|s| s.host)
         .collect();
     assert_eq!(hosts, ["203-0-113-7.sslip.io"]);
+}
+
+fn site(host: &str, path: Option<&str>, dial: &str) -> Site {
+    Site {
+        host: host.into(),
+        path: path.map(Into::into),
+        upstream: Upstream::Dial(dial.into()),
+        tls: true,
+        tunnel: false,
+        auth: None,
+        cert: None,
+    }
+}
+
+#[test]
+fn on_one_host_the_longest_path_routes_first_and_the_bare_host_last() {
+    let sites = [
+        site("example.com", None, "web:80"),
+        site("example.com", Some("/api"), "api:80"),
+        site("example.com", Some("/api/admin"), "admin:80"),
+    ];
+    let cfg = build_config(&sites, None, Path::new("/s"));
+    let routes = https_routes(&cfg);
+    let got: Vec<(serde_json::Value, &str)> = routes
+        .iter()
+        .map(|r| {
+            (
+                r["match"][0]["path"].clone(),
+                r["handle"][0]["upstreams"][0]["dial"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (json!(["/api/admin", "/api/admin/*"]), "admin:80"),
+            (json!(["/api", "/api/*"]), "api:80"),
+            (serde_json::Value::Null, "web:80"),
+        ]
+    );
+    assert!(routes
+        .iter()
+        .all(|r| r["match"][0]["host"] == json!(["example.com"])));
+}
+
+/// A live public component `slug` with the given columns set.
+async fn live(
+    db: &sea_orm::DatabaseConnection,
+    slug: &str,
+    f: impl FnOnce(&mut roolify::models::_entities::apps::ActiveModel),
+) -> roolify::models::_entities::apps::Model {
+    use roolify::models::_entities::{apps, deployments};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    let mut a = apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    };
+    f(&mut a);
+    let a = a.insert(db).await.unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(a.id),
+        status: Set("succeeded".into()),
+        image: Set("img".into()),
+        container_name: Set(Some(format!("roolify-{slug}-1"))),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let mut row: apps::ActiveModel = a.into();
+    row.current_deployment_id = Set(Some(d.id));
+    row.update(db).await.unwrap()
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn more_domains_and_the_base_domain_reach_caddy() {
+    use loco_rs::testing::prelude::*;
+    use roolify::{app::App, proxy::sites, settings::Settings};
+    use sea_orm::ActiveValue::Set;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    live(db, "shop", |a| {
+        a.domain = Set(Some("shop.example.com".into()));
+        a.domains = Set(Some("example.com/shop\nshop.example.org".into()));
+        a.basic_auth_user = Set(Some("staff".into()));
+        a.basic_auth_hash = Set(Some("$2b$10$hash".into()));
+    })
+    .await;
+    // Its base name was typed as another component's domain: that wins.
+    live(db, "blog", |a| {
+        a.domain = Set(Some("taken.apps.example.com".into()));
+    })
+    .await;
+    live(db, "taken", |_| {}).await;
+    live(db, "vpn", |a| a.tunnel_token = Set(Some(vec![1]))).await;
+    let settings = Settings {
+        base_domain: Some("apps.example.com".into()),
+        ..Settings::default()
+    };
+    let got = sites(db, &settings, None).await.unwrap();
+    let find = |host: &str, path: Option<&str>| {
+        got.iter()
+            .filter(|s| s.host == host && s.path.as_deref() == path)
+            .collect::<Vec<_>>()
+    };
+    let shop = find("example.com", Some("/shop"));
+    assert_eq!(shop.len(), 1);
+    assert!(shop[0].tls);
+    assert_eq!(shop[0].upstream, Upstream::Dial("roolify-shop-1:80".into()));
+    assert!(shop[0].auth.is_some(), "basic auth covers every route");
+    assert_eq!(find("shop.example.org", None).len(), 1);
+    let base = find("shop.apps.example.com", None);
+    assert_eq!(base.len(), 1);
+    assert!(base[0].tls);
+    let taken = find("taken.apps.example.com", None);
+    assert_eq!(taken.len(), 1);
+    assert_eq!(
+        taken[0].upstream,
+        Upstream::Dial("roolify-blog-1:80".into())
+    );
+    // A tunnelled component gets no public name.
+    assert!(find("vpn.apps.example.com", None).is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_path_on_a_tunnelled_host_is_served_through_the_tunnel_only() {
+    use loco_rs::testing::prelude::*;
+    use roolify::{app::App, proxy::sites, settings::Settings};
+    use sea_orm::ActiveValue::Set;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    live(db, "web", |a| {
+        a.domain = Set(Some("example.com".into()));
+        a.tunnel_token = Set(Some(vec![1]));
+    })
+    .await;
+    live(db, "api", |a| {
+        a.domains = Set(Some("example.com/api".into()));
+    })
+    .await;
+    let got = sites(db, &Settings::default(), None).await.unwrap();
+    let on_host: Vec<_> = got.iter().filter(|s| s.host == "example.com").collect();
+    assert_eq!(on_host.len(), 2);
+    assert!(on_host.iter().all(|s| s.tunnel && !s.tls), "{on_host:?}");
 }

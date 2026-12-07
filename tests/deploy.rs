@@ -637,7 +637,11 @@ async fn env_values_reach_the_container_unchanged() {
         .await
         .unwrap();
     let env = w.engine.container("roolify-blog-2").unwrap().env;
-    assert_eq!(env, vec![("WEIRD".to_string(), weird.to_string())]);
+    let ours: Vec<_> = env
+        .iter()
+        .filter(|(k, _)| !k.starts_with("ROOLIFY_"))
+        .collect();
+    assert_eq!(ours, [&("WEIRD".to_string(), weird.to_string())]);
     let logs = deployment_logs::since(&w.ctx.db, id, 0).await.unwrap();
     assert!(logs.iter().all(|l| !l.line.contains("a=b")));
 }
@@ -793,6 +797,16 @@ async fn a_git_deploy_clones_builds_and_switches() {
     assert_eq!(d.commit_sha.as_deref(), Some(fake_builder::SHA));
     assert_eq!(d.image, format!("roolify/blog:{id}"));
     assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    // The container learns the commit its build resolved.
+    let env = w
+        .engine
+        .container(&format!("roolify-blog-{id}"))
+        .unwrap()
+        .env;
+    assert!(
+        env.contains(&("ROOLIFY_COMMIT_SHA".into(), fake_builder::SHA.into())),
+        "{env:?}"
+    );
     let calls = builder.calls();
     assert_eq!(
         calls[0],
@@ -3156,4 +3170,301 @@ async fn config_files_do_not_reach_a_server() {
         .engine(sid)
         .calls()
         .contains(&"run roolify-blog-2".to_string()));
+}
+
+/// Give "blog" build settings through the model, as the drawer does.
+async fn with_build_settings(w: &World) {
+    let key: SecretKey = w.ctx.shared_store.get().unwrap();
+    let form = roolify::models::apps::BuildForm {
+        build_dir: "services/api".into(),
+        dockerfile: "Prod.Dockerfile".into(),
+        build_args: "NODE_VERSION=22".into(),
+        build_secrets: "NPM_TOKEN=npm-very-secret".into(),
+        clear_secrets: None,
+    };
+    let saved = app(&w.ctx, w.app_id)
+        .await
+        .set_build(&w.ctx.db, &key, &form)
+        .await;
+    assert!(saved.is_ok());
+}
+
+fn expected_opts() -> Option<fake_builder::Opts> {
+    Some((
+        "services/api".into(),
+        "Prod.Dockerfile".into(),
+        vec![("NODE_VERSION".into(), "22".into())],
+        vec![("NPM_TOKEN".into(), "npm-very-secret".into())],
+    ))
+}
+
+#[tokio::test]
+#[serial]
+async fn build_settings_reach_the_build_and_secrets_stay_out_of_the_log() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    with_build_settings(&w).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert_eq!(builder.last_opts(), expected_opts());
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(lines.contains(&"echo ********".to_string()), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("npm-very-secret")));
+}
+
+#[tokio::test]
+#[serial]
+async fn build_settings_reach_a_build_server_too() {
+    let (w, _panel, remote) = build_server_world(healthy_port().await).await;
+    with_build_settings(&w).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert_eq!(remote.last_opts(), expected_opts());
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(
+        !lines.iter().any(|l| l.contains("npm-very-secret")),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_cancelled_queued_deploy_never_runs() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let hub: roolify::loghub::LogHub = w.ctx.shared_store.get().unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    assert!(deploy::cancel(&w.ctx.db, &hub, id).await.unwrap());
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "cancelled");
+    assert_eq!(d.error.as_deref(), Some(deploy::CANCELLED));
+    assert!(builder.calls().is_empty(), "{:?}", builder.calls());
+    assert!(!deploy::cancel(&w.ctx.db, &hub, id).await.unwrap(), "once");
+}
+
+#[tokio::test]
+#[serial]
+async fn stopping_a_running_build_keeps_the_old_version_and_tells_nobody() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let fake = channel(&w).await;
+    builder.hang_build();
+    let hub: roolify::loghub::LogHub = w.ctx.shared_store.get().unwrap();
+    let serving = app(&w.ctx, w.app_id).await.current_deployment_id;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let running = tokio::spawn(async move { deploy::run(&deps, id).await });
+    for _ in 0..100 {
+        if deployment(&w.ctx, id).await.step.as_deref() == Some("build") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(deploy::cancel(&w.ctx.db, &hub, id).await.unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the build stops")
+        .unwrap()
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "cancelled");
+    assert_eq!(d.step.as_deref(), Some("build"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, serving);
+    assert_eq!(w.engine.names(), ["roolify-blog-1"], "nothing started");
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(lines.contains(&"==> cancelled".to_string()), "{lines:?}");
+    assert!(!lines.contains(&"#1 DONE".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_past_its_build_cannot_be_cancelled() {
+    let w = world(healthy_port().await).await;
+    let hub: roolify::loghub::LogHub = w.ctx.shared_store.get().unwrap();
+    // The serving deploy has ended; a running one past its build goes on.
+    let one = app(&w.ctx, w.app_id).await.current_deployment_id.unwrap();
+    assert!(!deploy::cancel(&w.ctx.db, &hub, one).await.unwrap());
+    let mut d: deployments::ActiveModel = deployment(&w.ctx, one).await.into();
+    d.status = Set("running".into());
+    d.source = Set("git".into());
+    d.step = Set(Some("health".into()));
+    d.update(&w.ctx.db).await.unwrap();
+    assert!(!deploy::cancel(&w.ctx.db, &hub, one).await.unwrap());
+    assert_eq!(deployment(&w.ctx, one).await.status, "running");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_builds_error_masks_its_secrets_too() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let fake = channel(&w).await;
+    with_build_settings(&w).await;
+    builder.fail_build("curl: 401 for token npm-very-secret");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(
+        d.error.as_deref(),
+        Some("curl: 401 for token ********"),
+        "the row and the alert"
+    );
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(
+        !lines.iter().any(|l| l.contains("npm-very-secret")),
+        "{lines:?}"
+    );
+    assert_eq!(fake.sent().len(), 1, "the failure is announced, masked");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_cancel_that_comes_too_late_leaves_no_error_on_a_success() {
+    let w = world(healthy_port().await).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    // As if a cancel landed after the last check before the swap.
+    let mut d: deployments::ActiveModel = deployment(&w.ctx, id).await.into();
+    d.error = Set(Some(deploy::CANCELLED.into()));
+    d.update(&w.ctx.db).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded");
+    assert_eq!(d.error, None);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_container_learns_its_deploy_context_and_a_variable_of_the_same_name_wins() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.domain = Set(Some("blog.example.com".into()));
+    })
+    .await;
+    own_var(&w, "SITE_URL", "${ROOLIFY_URL}").await;
+    own_var(&w, "ROOLIFY_ENVIRONMENT", "custom").await;
+    deploy_once(&w).await;
+    let env = w.engine.container("roolify-blog-2").unwrap().env;
+    let has = |k: &str, v: &str| env.contains(&(k.into(), v.into()));
+    assert!(has("ROOLIFY_URL", "https://blog.example.com"), "{env:?}");
+    assert!(has("SITE_URL", "https://blog.example.com"), "{env:?}");
+    assert!(has("ROOLIFY_PREVIEW", "false"), "{env:?}");
+    assert!(has("ROOLIFY_ENVIRONMENT", "custom"), "{env:?}");
+    // An image deploy has no commit.
+    assert!(
+        !env.iter().any(|(k, _)| k == "ROOLIFY_COMMIT_SHA"),
+        "{env:?}"
+    );
+}
+
+/// Wait until `f` holds, or fail after a few seconds.
+async fn until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_waits_for_a_restart_under_way() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| a.one_at_a_time = Set(true)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let gate = w.engine.hold_stop("roolify-blog-1");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Restart,
+    )
+    .await
+    .unwrap();
+    until("the restart stops the container", || {
+        w.engine
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("stop_graceful roolify-blog-1"))
+    })
+    .await;
+
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let deploy = tokio::spawn({
+        let deps = deps.clone();
+        async move { deploy::run(&deps, id).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !w.engine.calls().iter().any(|c| c == "run roolify-blog-2"),
+        "the deploy started while the restart held the component: {:?}",
+        w.engine.calls()
+    );
+    gate.notify_one();
+    deploy.await.unwrap().unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+
+    // The restart's start came first; the deploy then stopped that
+    // container before starting its own, so the two never ran together.
+    let calls = w.engine.calls();
+    let restarted = position(&calls, "start roolify-blog-1");
+    let new = position(&calls, "run roolify-blog-2");
+    assert!(restarted < new, "{calls:?}");
+    let stopped_again = calls
+        .iter()
+        .enumerate()
+        .skip(restarted)
+        .position(|(_, c)| c.starts_with("stop_graceful roolify-blog-1"))
+        .map(|p| p + restarted);
+    assert!(stopped_again.is_some_and(|s| s < new), "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_restart_during_a_deploy_is_refused() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| a.one_at_a_time = Set(true)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // The stop-first deploy stops the old container and holds there.
+    let gate = w.engine.hold_stop("roolify-blog-1");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let deploy = tokio::spawn({
+        let deps = deps.clone();
+        async move { deploy::run(&deps, id).await }
+    });
+    until("the deploy stops the old container", || {
+        w.engine
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("stop_graceful roolify-blog-1"))
+    })
+    .await;
+    for action in [
+        roolify::runtime::Action::Start,
+        roolify::runtime::Action::Restart,
+    ] {
+        let err = roolify::runtime::act(&deps, &app(&w.ctx, w.app_id).await, action)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("under way"), "{err}");
+    }
+    gate.notify_one();
+    deploy.await.unwrap().unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(
+        !w.engine.calls().iter().any(|c| c == "start roolify-blog-1"),
+        "{:?}",
+        w.engine.calls()
+    );
 }

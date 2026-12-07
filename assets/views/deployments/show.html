@@ -9,8 +9,12 @@
     <h1 class="page-title">{% if d.source in ["schedule", "manual"] %}Run{% else %}Deploy{% endif %} #{{ d.id }}</h1>
     <p class="page-sub"><code>{{ d.image }}</code></p>
   </div>
-  <span id="status" class="{{ tag }}">{{ d.status }}</span>
+  <div class="page-actions">
+    <span id="status" class="{{ tag }}">{{ d.status }}</span>
+    {% if cancellable and can(role="developer") %}<form class="page-actions" method="post" action="/deployments/{{ d.id }}/cancel" hx-post="/deployments/{{ d.id }}/cancel" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="{% if d.status == "queued" %}Cancel deploy #{{ d.id }}? It never runs.{% else %}Stop the build of #{{ d.id }}? The running version keeps serving.{% endif %}">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit" data-busy="Cancelling…">{% if d.status == "queued" %}Cancel deploy{% else %}Stop build{% endif %}</button></form>{% endif %}
+  </div>
 </header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {{ steps | safe }}
 {% if d.error %}<p class="notice" role="alert">{{ d.error }}</p>{% endif %}
 <div class="panel">

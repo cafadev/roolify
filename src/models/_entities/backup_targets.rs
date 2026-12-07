@@ -17,6 +17,9 @@ pub struct Model {
     #[sea_orm(column_type = "Blob")]
     #[serde(skip)]
     pub secret_sealed: Vec<u8>,
+    /// `s3` or `sftp` (m20261213_000006).
+    pub kind: String,
+    pub public_key: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

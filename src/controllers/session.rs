@@ -251,9 +251,10 @@ pub fn required_role(method: &Method, path: &str) -> Role {
     if under("/settings") {
         return Role::Admin;
     }
-    // A terminal is a shell on the server, even when opened with a GET.
+    // A terminal is a shell on the server, even when opened with a GET, and
+    // runtime logs print whatever the App does, secrets included.
     let mut parts = path.split('/').skip(1);
-    if parts.next() == Some("apps") && parts.nth(1) == Some("terminal") {
+    if parts.next() == Some("apps") && matches!(parts.nth(1), Some("terminal" | "logs")) {
         return Role::Developer;
     }
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {

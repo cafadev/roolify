@@ -84,7 +84,7 @@
     {% if previews | length == 0 %}<p class="muted">No open pull request yet.</p>{% else %}
     <ul class="rows">
       {% for p in previews %}
-      <li><span class="status status-{% if p.status == "succeeded" %}up{% elif p.status == "failed" %}down{% elif p.status == "waiting" or p.status == "closing" %}not-deployed{% else %}deploying{% endif %}">{{ p.status }}</span><a href="/groups/{{ p.slug }}">#{{ p.number }}</a>{% if p.branch %} <span class="mono">{{ p.branch }}</span>{% endif %}
+      <li><span class="status status-{% if p.status == "succeeded" %}up{% elif p.status == "failed" %}down{% elif p.status == "waiting" or p.status == "closing" %}not-deployed{% elif p.status == "cancelled" %}skipped{% else %}deploying{% endif %}">{{ p.status }}</span><a href="/groups/{{ p.slug }}">#{{ p.number }}</a>{% if p.branch %} <span class="mono">{{ p.branch }}</span>{% endif %}
         {% if p.status == "waiting" %}<span class="faint">Waiting: {{ preview_max }} previews already run</span>{% elif p.status == "closing" %}<span class="faint">Removed when its deploy ends</span>{% endif %}
         {% if p.link %}<a class="mono" href="{{ p.link }}">{{ p.link }}</a>{% endif %}
         <form method="post" action="/groups/{{ p.slug }}/delete" hx-post="/groups/{{ p.slug }}/delete" hx-confirm="Remove the preview of #{{ p.number }}, its containers and its volumes?">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-sm btn-danger" type="submit">Remove</button>{% endif %}</form></li>
@@ -103,7 +103,7 @@
     {% if history | length == 0 %}<p class="muted">No App deploy yet. Deploy all builds or pulls every image, runs the jobs, then switches internal components, workers and public ones, in that order.</p>{% else %}
     <ul class="rows">
       {% for h in history %}
-      <li><span class="status status-{% if h.status == "succeeded" %}up{% elif h.status == "failed" %}down{% else %}deploying{% endif %}">{{ h.status }}</span><span class="m">{{ h.created_at }}</span>{% if h.error %}<span class="faint">{{ h.error }}</span>{% endif %}
+      <li><span class="status status-{% if h.status == "succeeded" %}up{% elif h.status == "failed" %}down{% elif h.status == "cancelled" %}skipped{% else %}deploying{% endif %}">{{ h.status }}</span><span class="m">{{ h.created_at }}</span>{% if h.error %}<span class="faint">{{ h.error }}</span>{% endif %}
         {% for d in h.deployments %}<a class="mono" href="/deployments/{{ d.id }}">{{ d.name }} #{{ d.id }}</a> {% endfor %}</li>
       {% endfor %}
     </ul>

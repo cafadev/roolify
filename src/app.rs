@@ -121,6 +121,10 @@ impl Hooks for App {
     /// any deploy a restart cut short; each step is idempotent.
     async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
         let settings = crate::settings::Settings::from_ctx(ctx)?;
+        // SFTP backup keys a crash left on disk. Only here, where the server
+        // starts: `roolify task` runs after_context too, and must not take
+        // the key of a backup the running server is using.
+        let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
@@ -141,6 +145,10 @@ impl Hooks for App {
             crate::metrics::spawn_sampler(ctx.clone());
             crate::health::spawn(ctx.clone());
             crate::drains::spawn(ctx.clone());
+        }
+        // The environment is not checked when typed, so say it here.
+        if let Some(why) = crate::routing::panel_base_refused(&ctx.db, &settings).await? {
+            tracing::warn!(%why, "ROOLIFY_BASE_DOMAIN clashes with a name in use");
         }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {
@@ -173,6 +181,7 @@ impl Hooks for App {
             .add_route(controllers::servers::routes())
             .add_route(controllers::groups::routes())
             .add_route(controllers::terminal::routes())
+            .add_route(controllers::runtime::routes())
             .add_route(controllers::two_factor::routes())
             .add_route(controllers::members::routes())
             .add_route(controllers::swarm::routes())

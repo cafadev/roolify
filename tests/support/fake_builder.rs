@@ -9,9 +9,12 @@ use std::{
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use roolify::{
-    builder::{Builder, OnLine},
+    builder::{BuildOptions, Builder, OnLine},
     registry::Login,
 };
+
+/// (dir, dockerfile, args, secrets) of a build.
+pub type Opts = (String, String, Vec<(String, String)>, Vec<(String, String)>);
 
 #[derive(Default)]
 struct State {
@@ -20,6 +23,9 @@ struct State {
     fail_build: Option<String>,
     fail_push: Option<String>,
     usage: Vec<roolify::disk::DiskRow>,
+    hang_build: bool,
+    /// (dir, dockerfile, args, secrets) of the last build.
+    opts: Option<Opts>,
 }
 
 #[derive(Clone, Default)]
@@ -40,6 +46,14 @@ impl FakeBuilder {
     /// What `disk_usage` reports.
     pub fn set_usage(&self, rows: Vec<roolify::disk::DiskRow>) {
         self.0.lock().unwrap().usage = rows;
+    }
+    /// The next build never ends on its own.
+    pub fn hang_build(&self) {
+        self.0.lock().unwrap().hang_build = true;
+    }
+    /// (dir, dockerfile, args, secrets) of the last build.
+    pub fn last_opts(&self) -> Option<Opts> {
+        self.0.lock().unwrap().opts.clone()
     }
     pub fn fail_push(&self, msg: &str) {
         self.0.lock().unwrap().fail_push = Some(msg.into());
@@ -82,11 +96,35 @@ impl Builder for FakeBuilder {
         Ok(commit.unwrap_or(SHA).to_string())
     }
 
-    async fn build(&self, _work: &Path, tag: &str, slug: &str, on_line: OnLine<'_>) -> Result<()> {
-        let mut s = self.0.lock().unwrap();
-        s.calls.push(format!("build {tag} {slug}"));
-        if let Some(m) = s.fail_build.take() {
-            return Err(Error::string(&m));
+    async fn build(
+        &self,
+        _work: &Path,
+        tag: &str,
+        slug: &str,
+        opts: &BuildOptions,
+        on_line: OnLine<'_>,
+    ) -> Result<()> {
+        let hang = {
+            let mut s = self.0.lock().unwrap();
+            s.calls.push(format!("build {tag} {slug}"));
+            s.opts = Some((
+                opts.dir.clone(),
+                opts.dockerfile.clone(),
+                opts.args.clone(),
+                opts.secrets.clone(),
+            ));
+            if let Some(m) = s.fail_build.take() {
+                return Err(Error::string(&m));
+            }
+            std::mem::take(&mut s.hang_build)
+        };
+        // A careless Dockerfile that prints its secrets.
+        for (_, v) in &opts.secrets {
+            on_line(format!("echo {v}"));
+        }
+        if hang {
+            on_line("#2 still building".into());
+            std::future::pending::<()>().await;
         }
         on_line("#1 DONE".into());
         Ok(())

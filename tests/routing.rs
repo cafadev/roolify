@@ -100,3 +100,38 @@ fn a_certificate_names_its_hosts() {
     // Garbage names nothing and never panics.
     assert!(cert_names("nope").is_empty());
 }
+
+#[test]
+fn a_route_is_a_domain_or_a_domain_and_a_path() {
+    use roolify::routing::{parse_route, Route};
+    let r = |host: &str, path: Option<&str>| Route {
+        host: host.into(),
+        path: path.map(Into::into),
+    };
+    assert_eq!(parse_route("example.com"), Ok(r("example.com", None)));
+    assert_eq!(
+        parse_route("example.com/api/v2"),
+        Ok(r("example.com", Some("/api/v2")))
+    );
+    for bad in [
+        "example.com/",
+        "example.com/api/",
+        "example.com//api",
+        "example.com/../admin",
+        "example.com/a b",
+        "example.com/*",
+        "Example.com/api",
+        "localhost/api",
+    ] {
+        assert!(parse_route(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn only_one_label_under_a_base_domain_is_given_out() {
+    use roolify::routing::under_base;
+    assert!(under_base("shop.apps.example.com", "apps.example.com"));
+    assert!(!under_base("apps.example.com", "apps.example.com"));
+    assert!(!under_base("a.shop.apps.example.com", "apps.example.com"));
+    assert!(!under_base("shopapps.example.com", "apps.example.com"));
+}

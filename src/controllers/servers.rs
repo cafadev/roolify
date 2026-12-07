@@ -24,7 +24,7 @@ async fn page(
         rows.push(serde_json::json!({
             "id": s.id, "name": s.name, "host": s.host, "port": s.port, "user": s.user,
             "public_key": s.ssh_key_pub, "status": s.status, "last_error": s.last_error,
-            "swarm": s.swarm,
+            "swarm": s.swarm, "base_domain": s.base_domain,
             "checked": s.checked_at.map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()),
             "host_key": crate::servers::host_key(&known_hosts, &s).await,
             "apps": servers::users_of(&ctx.db, s.id).await?,
@@ -33,7 +33,10 @@ async fn page(
     let html = format::render().view(
         v,
         "settings/servers.html",
-        data!({"section": "servers", "servers": rows, "notice": notice}),
+        data!({
+            "section": "servers", "servers": rows, "notice": notice,
+            "panel_base": crate::proxy::base_domain(&deps.settings, None),
+        }),
     )?;
     Ok((status, html).into_response())
 }
@@ -119,6 +122,75 @@ async fn find(ctx: &AppContext, id: i64) -> Result<servers::Model> {
         .ok_or(Error::NotFound)
 }
 
+const DOMAIN: &str = "settings/server_domain.html";
+
+/// The base-domain form of server `id`, opened in the drawer.
+async fn domain_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let s = find(&ctx, id).await?;
+    let form = serde_json::json!({"id": s.id, "name": s.name, "base_domain": s.base_domain});
+    super::settings::form_page(&v, DOMAIN, "servers", form, None, StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct BaseDomain {
+    #[serde(default)]
+    base_domain: String,
+}
+
+/// Set or clear a server's base domain; its Caddy takes it now.
+async fn set_domain(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(id): Path<i64>,
+    Form(f): Form<BaseDomain>,
+) -> Result<Response> {
+    let s = find(&ctx, id).await?;
+    let deps = Deps::from_ctx(&ctx)?;
+    let base = f
+        .base_domain
+        .trim()
+        .trim_start_matches("*.")
+        .to_ascii_lowercase();
+    let base = (!base.is_empty()).then_some(base);
+    if let Some(b) = &base {
+        if let Some(why) =
+            crate::routing::base_refused(&ctx.db, &deps.settings, b, Some(id)).await?
+        {
+            let form = serde_json::json!({"id": s.id, "name": s.name, "base_domain": b});
+            return super::settings::form_page(
+                &v,
+                DOMAIN,
+                "servers",
+                form,
+                Some(&why),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            );
+        }
+    }
+    let mut row: servers::ActiveModel = s.into();
+    row.base_domain = Set(base);
+    let s = row.update(&ctx.db).await?;
+    // Saved even when the server is out of reach: its next sync takes it.
+    let synced = match deps.on(Some(s.clone())).await {
+        Ok(d) => d.sync_proxy(&ctx.db).await,
+        Err(e) => Err(e),
+    };
+    match synced {
+        Ok(()) => format::redirect("/settings/servers"),
+        Err(e) => {
+            let msg = format!(
+                "Saved. The Caddy on {} has not taken it yet: {e}. It does on the next deploy there.",
+                s.name
+            );
+            page(&ctx, &v, Some(&msg), StatusCode::OK).await
+        }
+    }
+}
+
 /// Connect, check Docker, start the network and Caddy, record the outcome.
 async fn check(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
     let s = find(&ctx, id).await?;
@@ -197,6 +269,8 @@ pub fn routes() -> Routes {
         .add("/settings/servers", post(add))
         .add("/settings/servers/new", get(new))
         .add("/settings/servers/{id}/check", post(check))
+        .add("/settings/servers/{id}/domain", get(domain_form))
+        .add("/settings/servers/{id}/domain", post(set_domain))
         .add(
             "/settings/servers/{id}/forget-host-key",
             post(forget_host_key),

@@ -30,6 +30,7 @@ pub mod preview;
 pub mod proxy;
 pub mod registry;
 pub mod routing;
+pub mod runtime;
 pub mod schedule;
 pub mod secrets;
 pub mod servers;

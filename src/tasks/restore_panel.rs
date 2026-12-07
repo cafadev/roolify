@@ -1,8 +1,11 @@
-//! `roolify task restore_panel endpoint:<url> region:<r> bucket:<b>
-//! access_key:<k> [from:<backup id>] [force:true]` puts the panel back from
-//! its S3 backup on a new server. The bucket secret and the recovery key
-//! come from ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY, never the command
-//! line, so they stay out of the process list and shell history. Stop the
+//! `roolify task restore_panel [kind:s3|sftp] endpoint:<url or host>
+//! region:<r> bucket:<bucket or folder> access_key:<key or user>
+//! [key_file:<path>] [from:<backup id>] [force:true] [unencrypted:true]`
+//! puts the panel back from its backup on a new server. The S3 secret key
+//! and the recovery key come from ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY,
+//! never the command line, so they stay out of the process list and shell
+//! history. SFTP logs in with a private key of your own at `key_file`: the
+//! key the panel made is sealed in the database being restored. Stop the
 //! panel first: `systemctl stop roolify`, then run it with the panel's
 //! environment: `set -a; . /etc/roolify/roolify.env; set +a`.
 
@@ -33,7 +36,7 @@ impl Task for RestorePanel {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "restore_panel".to_string(),
-            detail: "Restore the panel from S3. Usage: roolify task restore_panel endpoint:<url> region:<r> bucket:<b> access_key:<k> [from:<id>] [force:true]; secrets in ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY".to_string(),
+            detail: "Restore the panel from its backup. Usage: roolify task restore_panel [kind:s3|sftp] endpoint:<url or host> region:<r> bucket:<bucket or folder> access_key:<key or user> [key_file:<path>] [from:<id>] [force:true] [unencrypted:true]; secrets in ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY".to_string(),
         }
     }
 
@@ -51,6 +54,9 @@ impl Task for RestorePanel {
             ));
         }
         let settings = Settings::from_ctx(ctx)?;
+        let kind = vars
+            .cli_arg("kind")
+            .map_or_else(|_| "s3".into(), ToString::to_string);
         let target = crate::models::_entities::backup_targets::Model {
             created_at: chrono::Utc::now().into(),
             updated_at: chrono::Utc::now().into(),
@@ -59,11 +65,24 @@ impl Task for RestorePanel {
             region: vars
                 .cli_arg("region")
                 .map_or_else(|_| "us-east-1".into(), ToString::to_string),
-            bucket: arg("bucket")?,
+            bucket: if kind == "s3" {
+                arg("bucket")?
+            } else {
+                vars.cli_arg("bucket")
+                    .map_or_else(|_| String::new(), ToString::to_string)
+            },
             access_key: arg("access_key")?,
             secret_sealed: Vec::new(),
+            kind: kind.clone(),
+            public_key: None,
         };
-        let op = backup::operator(&target, &env("ROOLIFY_S3_SECRET")?)?;
+        // SFTP takes the private key's path; the others their secret.
+        let secret = match kind.as_str() {
+            "sftp" => arg("key_file")?,
+            "s3" => env("ROOLIFY_S3_SECRET")?,
+            _ => return Err(Error::string("kind: is s3 or sftp")),
+        };
+        let op = backup::operator(&target, &secret)?;
         migration::Migrator::up(&ctx.db, None).await?;
         // A fresh install has its admin and nothing else.
         let has_data = apps::Entity::find().count(&ctx.db).await? > 0
@@ -84,6 +103,7 @@ impl Task for RestorePanel {
             from: vars.cli_arg("from").ok().map(ToString::to_string),
             has_data,
             force: vars.cli_arg("force").is_ok_and(|f| f == "true"),
+            allow_unencrypted: vars.cli_arg("unencrypted").is_ok_and(|f| f == "true"),
         };
         let id = backup::restore_panel(&op, &plan).await?;
         println!("restored panel backup {id}; start the panel: systemctl start roolify");
