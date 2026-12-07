@@ -34,6 +34,9 @@ pub const SKIPPED: &str = "skipped";
 /// The most memory a drill's database gets, or half the server's free
 /// memory when that is less.
 const MEMORY: u64 = 512 << 20;
+/// The least a drill's database gets: below it the drill is skipped, never
+/// started with no limit (`--memory 0`) or starved.
+const MIN_MEMORY: u64 = 128 << 20;
 
 /// Wait for any running drill, then keep others from starting until the
 /// guard is dropped.
@@ -135,6 +138,24 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backup_jo
             (FAILED, format!("Backup #{}: {e}", b.id))
         }
     };
+    // Skips in a row: a server that never has room is reported (`health`).
+    let skips = match status {
+        SKIPPED => {
+            backup_jobs::Entity::find_by_id(job.id)
+                .one(&ctx.db)
+                .await?
+                .map_or(0, |j| j.drill_skips)
+                + 1
+        }
+        _ => 0,
+    };
+    backup_jobs::ActiveModel {
+        id: Unchanged(job.id),
+        drill_skips: Set(skips),
+        ..Default::default()
+    }
+    .update(&ctx.db)
+    .await?;
     record(ctx, job.id, status, &note).await
 }
 
@@ -197,9 +218,19 @@ async fn check(
                 ),
             ));
         }
+        let memory = MEMORY.min(room.memory / 2);
+        if memory < MIN_MEMORY {
+            return Ok((
+                SKIPPED,
+                format!(
+                    "not enough free memory on the server to drill it: {} free, {} needed",
+                    human(room.memory),
+                    human(MIN_MEMORY * 2)
+                ),
+            ));
+        }
         let file = dir.join("dump");
         backup::download(&op, &format!("{}dump", b.prefix), &file, seal).await?;
-        let memory = MEMORY.min(room.memory / 2);
         let found = dumper
             .drill_db(&app.image, &app.kind, &file, memory)
             .await?;
