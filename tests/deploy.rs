@@ -624,7 +624,11 @@ async fn env_values_reach_the_container_unchanged() {
         .await
         .unwrap();
     let env = w.engine.container("roolify-blog-2").unwrap().env;
-    assert_eq!(env, vec![("WEIRD".to_string(), weird.to_string())]);
+    let ours: Vec<_> = env
+        .iter()
+        .filter(|(k, _)| !k.starts_with("ROOLIFY_"))
+        .collect();
+    assert_eq!(ours, [&("WEIRD".to_string(), weird.to_string())]);
     let logs = deployment_logs::since(&w.ctx.db, id, 0).await.unwrap();
     assert!(logs.iter().all(|l| !l.line.contains("a=b")));
 }
@@ -780,6 +784,16 @@ async fn a_git_deploy_clones_builds_and_switches() {
     assert_eq!(d.commit_sha.as_deref(), Some(fake_builder::SHA));
     assert_eq!(d.image, format!("roolify/blog:{id}"));
     assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(id));
+    // The container learns the commit its build resolved.
+    let env = w
+        .engine
+        .container(&format!("roolify-blog-{id}"))
+        .unwrap()
+        .env;
+    assert!(
+        env.contains(&("ROOLIFY_COMMIT_SHA".into(), fake_builder::SHA.into())),
+        "{env:?}"
+    );
     let calls = builder.calls();
     assert_eq!(
         calls[0],
@@ -3143,4 +3157,28 @@ async fn config_files_do_not_reach_a_server() {
         .engine(sid)
         .calls()
         .contains(&"run roolify-blog-2".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_container_learns_its_deploy_context_and_a_variable_of_the_same_name_wins() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.domain = Set(Some("blog.example.com".into()));
+    })
+    .await;
+    own_var(&w, "SITE_URL", "${ROOLIFY_URL}").await;
+    own_var(&w, "ROOLIFY_ENVIRONMENT", "custom").await;
+    deploy_once(&w).await;
+    let env = w.engine.container("roolify-blog-2").unwrap().env;
+    let has = |k: &str, v: &str| env.contains(&(k.into(), v.into()));
+    assert!(has("ROOLIFY_URL", "https://blog.example.com"), "{env:?}");
+    assert!(has("SITE_URL", "https://blog.example.com"), "{env:?}");
+    assert!(has("ROOLIFY_PREVIEW", "false"), "{env:?}");
+    assert!(has("ROOLIFY_ENVIRONMENT", "custom"), "{env:?}");
+    // An image deploy has no commit.
+    assert!(
+        !env.iter().any(|(k, _)| k == "ROOLIFY_COMMIT_SHA"),
+        "{env:?}"
+    );
 }

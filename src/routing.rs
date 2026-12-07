@@ -1,12 +1,17 @@
 //! Routing options of a public component: a redirect between its domain's
-//! www and apex names, basic auth, and an uploaded certificate. Caddy
-//! applies them; see `crate::proxy`.
+//! www and apex names, basic auth, an uploaded certificate, and more
+//! domains, each a host or a path on one. Caddy applies them; see
+//! `crate::proxy`. Also which names a component may take.
 
 use sea_orm::{ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter};
 
 use crate::{
-    models::apps::{self, FormErrors},
+    models::{
+        apps::{self, FormErrors},
+        servers,
+    },
     secrets::SecretKey,
+    settings::Settings,
 };
 
 /// The www name redirects to the apex domain.
@@ -32,30 +37,158 @@ pub fn alias(domain: &str, redirect: Option<&str>) -> Option<String> {
     }
 }
 
-/// The slug of the app, other than `except`, that answers on `host` through
-/// a redirect.
+/// One name a component answers on: a host and, with path routing, the
+/// path it takes there (`/api` takes `/api` and everything under it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub host: String,
+    pub path: Option<String>,
+}
+
+/// The most routes a component takes beside its main domain.
+pub const MAX_ROUTES: usize = 20;
+
+static SEGMENT: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9._~-]+$").unwrap());
+
+/// Read one line of "More domains": `host` or `host/path`.
+///
+/// # Errors
+/// The reason, for the form.
+pub fn parse_route(line: &str) -> Result<Route, String> {
+    let (host, path) = line
+        .find('/')
+        .map_or((line, None), |i| (&line[..i], Some(&line[i..])));
+    apps::validate_domain(host).map_err(|e| format!("{line}: {e}"))?;
+    if let Some(p) = path {
+        let ok = p.len() <= 200
+            && p[1..]
+                .split('/')
+                .all(|s| SEGMENT.is_match(s) && s != "." && s != "..");
+        if !ok {
+            return Err(format!(
+                "{line}: use a path like /api or /docs/v2, without a trailing slash."
+            ));
+        }
+    }
+    Ok(Route {
+        host: host.into(),
+        path: path.map(String::from),
+    })
+}
+
+/// The routes a component takes beside its main domain, as stored.
+#[must_use]
+pub fn extra_routes(a: &apps::Model) -> Vec<Route> {
+    a.domains
+        .as_deref()
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| parse_route(l).ok())
+        .collect()
+}
+
+/// Every name a component answers on, and whether it only redirects there.
+fn claims(a: &apps::Model) -> Vec<(Route, bool)> {
+    let mut out = Vec::new();
+    if let Some(d) = &a.domain {
+        let route = |host: String| Route { host, path: None };
+        out.push((route(d.clone()), false));
+        if let Some(other) = alias(d, a.domain_redirect.as_deref()) {
+            out.push((route(other), true));
+        }
+    }
+    out.extend(extra_routes(a).into_iter().map(|r| (r, false)));
+    out
+}
+
+/// The component asking for a name: its id when editing, and its App.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Asker {
+    pub id: Option<i64>,
+    pub group: Option<i64>,
+}
+
+/// The slug of the component, other than `me`, that answers on `route`,
+/// and whether it only redirects there. Components of one App share a
+/// host on different paths; a redirect's name is never shared.
 ///
 /// # Errors
 /// Database failure.
-pub async fn alias_owner(
+pub async fn route_owner(
     db: &DatabaseConnection,
-    host: &str,
-    except: Option<i64>,
-) -> Result<Option<String>, DbErr> {
-    Ok(apps::Entity::find()
-        .filter(apps::Column::DomainRedirect.is_not_null())
-        .all(db)
-        .await?
-        .into_iter()
-        .filter(|a| Some(a.id) != except)
-        .find(|a| {
-            a.domain
-                .as_deref()
-                .and_then(|d| alias(d, a.domain_redirect.as_deref()))
-                .as_deref()
-                == Some(host)
+    route: &Route,
+    redirect: bool,
+    me: Asker,
+) -> Result<Option<(String, bool)>, DbErr> {
+    // ponytail: reads every component; an indexed routes table if a panel
+    // ever holds thousands.
+    for a in apps::Entity::find().all(db).await? {
+        if Some(a.id) == me.id {
+            continue;
+        }
+        for (r, alias) in claims(&a) {
+            let shared = !redirect
+                && !alias
+                && me.group.is_some()
+                && a.group_id == me.group
+                && r.path != route.path;
+            if r.host == route.host && !shared {
+                return Ok(Some((a.slug, alias)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `host` is one label under `base`, a name Roolify gives out.
+#[must_use]
+pub fn under_base(host: &str, base: &str) -> bool {
+    host.strip_suffix(base)
+        .and_then(|h| h.strip_suffix('.'))
+        .is_some_and(|label| !label.is_empty() && !label.contains('.'))
+}
+
+/// Names no component takes: the panel's domain, and every name one label
+/// under a base domain, which components there get on their own.
+#[derive(Debug, Clone, Default)]
+pub struct Reserved {
+    pub panel_domain: Option<String>,
+    pub bases: Vec<String>,
+}
+
+impl Reserved {
+    /// The panel's domain and every server's base domain, the panel
+    /// host's included.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn load(db: &DatabaseConnection, settings: &Settings) -> Result<Self, DbErr> {
+        let mut bases: Vec<String> = servers::Entity::find()
+            .all(db)
+            .await?
+            .into_iter()
+            .filter_map(|s| s.base_domain)
+            .collect();
+        bases.extend(crate::proxy::base_domain(settings, None).map(String::from));
+        Ok(Self {
+            panel_domain: settings.panel_domain.clone(),
+            bases,
         })
-        .map(|a| a.slug))
+    }
+
+    /// Why `host` is reserved: "the panel's domain" or "under the base
+    /// domain <base>".
+    #[must_use]
+    pub fn why(&self, host: &str) -> Option<String> {
+        if self.panel_domain.as_deref() == Some(host) {
+            return Some("the panel's domain".into());
+        }
+        self.bases
+            .iter()
+            .find(|b| under_base(host, b))
+            .map(|b| format!("under the base domain {b}"))
+    }
 }
 
 /// Why the app `except` cannot have `host` as its redirect's other name:
@@ -67,22 +200,120 @@ pub async fn alias_owner(
 pub async fn alias_refused(
     db: &DatabaseConnection,
     host: &str,
-    panel_domain: Option<&str>,
+    reserved: &Reserved,
     except: Option<i64>,
 ) -> Result<Option<String>, DbErr> {
-    if panel_domain == Some(host) {
-        return Ok(Some("the panel's domain".into()));
+    if let Some(why) = reserved.why(host) {
+        return Ok(Some(why));
     }
-    let used = match apps::Entity::find()
-        .filter(apps::Column::Domain.eq(host))
-        .one(db)
-        .await?
-        .filter(|a| Some(a.id) != except)
-    {
-        Some(a) => Some(a.slug),
-        None => alias_owner(db, host, except).await?,
+    let route = Route {
+        host: host.into(),
+        path: None,
     };
-    Ok(used.map(|slug| format!("already used by {slug}")))
+    let me = Asker {
+        id: except,
+        group: None,
+    };
+    Ok(route_owner(db, &route, true, me)
+        .await?
+        .map(|(slug, _)| format!("already used by {slug}")))
+}
+
+/// Check "More domains" as typed for component `me`, whose main domain is
+/// `domain`, and return what to store. Errors go under `domains`.
+///
+/// # Errors
+/// Database failure.
+pub async fn check_routes(
+    db: &DatabaseConnection,
+    text: &str,
+    domain: Option<&str>,
+    reserved: &Reserved,
+    me: Asker,
+    errors: &mut FormErrors,
+) -> Result<Option<String>, DbErr> {
+    let mut seen: Vec<Route> = domain
+        .map(|d| Route {
+            host: d.into(),
+            path: None,
+        })
+        .into_iter()
+        .collect();
+    let mut lines = Vec::new();
+    for line in text.lines().map(|l| l.trim().trim_end_matches('/')) {
+        if line.is_empty() {
+            continue;
+        }
+        let why = match parse_route(line) {
+            Err(e) => Some(e),
+            Ok(r) if seen.contains(&r) => Some(format!("{line} is listed twice.")),
+            Ok(r) => match reserved.why(&r.host) {
+                Some(why) => Some(format!("{} is {why}.", r.host)),
+                None => {
+                    let owner = route_owner(db, &r, false, me).await?;
+                    seen.push(r);
+                    owner.map(|(slug, _)| format!("{line} is already used by {slug}."))
+                }
+            },
+        };
+        if let Some(why) = why {
+            errors.insert("domains", why);
+            return Ok(None);
+        }
+        lines.push(line.to_string());
+    }
+    if lines.len() > MAX_ROUTES {
+        errors.insert("domains", format!("Use at most {MAX_ROUTES} domains here."));
+    }
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+}
+
+/// Why server `except` cannot take `base` as its base domain: not a
+/// domain, another server's, or a name a component or the panel already
+/// uses sits one label under it.
+///
+/// # Errors
+/// Database failure.
+pub async fn base_refused(
+    db: &DatabaseConnection,
+    settings: &Settings,
+    base: &str,
+    except: i64,
+) -> Result<Option<String>, DbErr> {
+    if apps::validate_domain(base).is_err() {
+        return Ok(Some("Use a lowercase domain like apps.example.com.".into()));
+    }
+    let taken = crate::proxy::base_domain(settings, None) == Some(base)
+        || servers::Entity::find()
+            .filter(servers::Column::BaseDomain.eq(base))
+            .filter(servers::Column::Id.ne(except))
+            .one(db)
+            .await?
+            .is_some();
+    if taken {
+        return Ok(Some(format!(
+            "{base} is already another server's base domain."
+        )));
+    }
+    if let Some(p) = settings
+        .panel_domain
+        .as_deref()
+        .filter(|p| under_base(p, base))
+    {
+        return Ok(Some(format!("The panel's domain {p} is under {base}.")));
+    }
+    for a in apps::Entity::find().all(db).await? {
+        if let Some((r, _)) = claims(&a)
+            .into_iter()
+            .find(|(r, _)| under_base(&r.host, base))
+        {
+            return Ok(Some(format!(
+                "{} is under {base} and used by {}: remove it there first.",
+                r.host, a.slug
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// Check an uploaded certificate chain and private key, both PEM: the key
@@ -307,7 +538,7 @@ impl RoutingForm {
         &self,
         db: &DatabaseConnection,
         app: &apps::Model,
-        panel_domain: Option<&str>,
+        reserved: &Reserved,
         key: &SecretKey,
         now: i64,
     ) -> Result<apps::ActiveModel, Result<FormErrors, DbErr>> {
@@ -344,7 +575,7 @@ impl RoutingForm {
                     );
                 }
                 (Some(_), Some(other)) => {
-                    if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id))
+                    if let Some(why) = alias_refused(db, &other, reserved, Some(app.id))
                         .await
                         .map_err(Err)?
                     {

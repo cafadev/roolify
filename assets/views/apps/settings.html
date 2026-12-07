@@ -7,7 +7,7 @@
 <div class="grid">
   <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
     <span class="k">General</span>
-    <p class="help">Image, repository, port and health check apply on the next deploy. A new domain applies when you save.</p>
+    <p class="help">Image, repository, port and health check apply on the next deploy. New domains apply when you save.</p>
     {% for n in routing_notices | default(value=[]) %}<p class="notice notice--ok" role="status">{{ n }}</p>{% endfor %}
     {{ csrf_field() | safe }}
     <div class="cols">
@@ -20,6 +20,10 @@
     {% set f = fields.port %}{% include "apps/_field.html" %}
     {% set f = fields.domain %}{% include "apps/_field.html" %}
     {% set f = fields.health_path %}{% include "apps/_field.html" %}
+    {% set f = fields.domains %}<label class="field span-2"><span>{{ f.label }}</span>
+      <textarea class="input mono" name="domains" rows="{% if f.value %}4{% else %}2{% endif %}" spellcheck="false" placeholder="example.com/api"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
+    </label>
     </div>
     {% if app.kind != "compose" %}{% include "apps/_component.html" %}
     {% set f = fields.advanced %}<label class="field"><span>{{ f.label }}</span>

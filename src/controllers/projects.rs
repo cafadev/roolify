@@ -15,7 +15,6 @@ use crate::{
         environments::{self, Model as Environment},
         projects::{Model as Project, ProjectForm, DEFAULT_ID},
     },
-    proxy::sslip_host,
     settings::Settings,
     status::{self, AppState},
 };
@@ -98,16 +97,17 @@ pub async fn environment_or_404(
     }
 }
 
-/// Where an app answers: its domain, else its sslip address.
-/// `ip` is where its sslip host points: its server's, or the panel's.
-pub fn address(a: &apps::Model, ip: Option<std::net::Ipv4Addr>) -> Option<String> {
+/// Where an app on `server` (`None`: the panel host) answers; see
+/// [`crate::proxy::app_url`].
+pub fn address(
+    a: &apps::Model,
+    settings: &Settings,
+    server: Option<&crate::models::servers::Model>,
+) -> Option<String> {
     if a.role() != crate::models::apps::Role::Public || a.kind == "compose" {
         return None;
     }
-    a.domain
-        .as_ref()
-        .map(|d| format!("https://{d}"))
-        .or_else(|| ip.map(|ip| format!("http://{}", sslip_host(Some(&a.slug), ip))))
+    crate::proxy::app_url(a, settings, server)
 }
 
 /// The data behind a tile grid: the whole panel, or one environment of
@@ -150,7 +150,6 @@ async fn tiles(
         .collect();
     // A project page checks only its own apps; the overview checks them all.
     let states = status::states_everywhere(&deps, &here).await?;
-    let ip = |a: &apps::Model| crate::proxy::public_ip(&settings, status::server_of(&placed, a));
     let row = |a: &apps::Model| {
         let s = states.get(&a.id);
         let project = groups
@@ -158,7 +157,7 @@ async fn tiles(
             .find(|(p, _)| p.id == a.project_id)
             .map(|(p, _)| p.name.as_str());
         serde_json::json!({
-            "app": a, "project": project, "status": s, "address": address(a, ip(a)),
+            "app": a, "project": project, "status": s, "address": address(a, &settings, status::server_of(&placed, a)),
             "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
         })
     };
@@ -272,8 +271,9 @@ async fn app_rows(
                     })
                 })
                 .collect();
-            let ip = crate::proxy::public_ip(settings, placed.get(&g.id));
-            let address = members.iter().find_map(|a| address(a, ip));
+            let address = members
+                .iter()
+                .find_map(|a| address(a, settings, placed.get(&g.id)));
             let latest = members
                 .iter()
                 .filter_map(|a| states.get(&a.id).and_then(|s| s.latest.clone()))

@@ -318,6 +318,9 @@ pub struct AppForm {
     pub port: String,
     #[serde(default)]
     pub domain: String,
+    /// More routes, one `host` or `host/path` per line.
+    #[serde(default)]
+    pub domains: String,
     #[serde(default)]
     pub health_path: String,
     #[serde(default)]
@@ -408,6 +411,7 @@ impl Model {
                 self.port.to_string()
             },
             domain: self.domain.clone().unwrap_or_default(),
+            domains: self.domains.clone().unwrap_or_default(),
             health_path: self.health_path.clone().unwrap_or_default(),
             compose: self.compose.clone().unwrap_or_default(),
             compose_service: self.compose_service.clone().unwrap_or_default(),
@@ -574,13 +578,13 @@ impl AppForm {
         row.image = Set(String::new());
     }
 
-    /// Check what create and edit share: the source, port, domain and health
-    /// path. `editing` is the app being edited, which may keep its domain.
+    /// Check what create and edit share: the source, port, domains and
+    /// health path. `me` is the component, which may keep its domains.
     async fn check_runtime(
         &self,
         db: &DatabaseConnection,
-        panel_domain: Option<&str>,
-        editing: Option<i64>,
+        reserved: &Reserved,
+        me: Asker,
         screen: bool,
         errors: &mut FormErrors,
     ) -> Result<ActiveModel, DbErr> {
@@ -667,11 +671,21 @@ impl AppForm {
         row.port = Set(i64::from(port.unwrap_or_default()));
         let domain = opt(&self.domain);
         if let Some(d) = &domain {
-            if let Some(e) = domain_refused(db, d, panel_domain, editing).await? {
+            if let Some(e) = domain_refused(db, d, reserved, me).await? {
                 errors.insert("domain", e);
             }
         }
+        let domains = crate::routing::check_routes(
+            db,
+            &self.domains,
+            domain.as_deref(),
+            reserved,
+            me,
+            errors,
+        )
+        .await?;
         row.domain = Set(domain);
+        row.domains = Set(domains);
         let health_path = opt(&self.health_path);
         if let Some(p) = &health_path {
             if let Err(e) = validate_health_path(p) {
@@ -692,7 +706,7 @@ impl AppForm {
     pub async fn validate(
         &self,
         db: &DatabaseConnection,
-        panel_domain: Option<&str>,
+        reserved: &Reserved,
         screen: bool,
     ) -> Checked<ActiveModel> {
         use sea_orm::ActiveValue::Set;
@@ -724,7 +738,16 @@ impl AppForm {
             }
         }
         let mut row = self
-            .check_runtime(db, panel_domain, None, screen, &mut errors)
+            .check_runtime(
+                db,
+                reserved,
+                Asker {
+                    id: None,
+                    group: group.as_ref().map(|g| g.id),
+                },
+                screen,
+                &mut errors,
+            )
             .await
             .map_err(Err)?;
         if screen {
@@ -814,7 +837,7 @@ impl AppForm {
     pub async fn validate_edit(
         &self,
         db: &DatabaseConnection,
-        panel_domain: Option<&str>,
+        reserved: &Reserved,
         app: &Model,
         screen: bool,
     ) -> Checked<ActiveModel> {
@@ -825,8 +848,11 @@ impl AppForm {
         let mut row = form
             .check_runtime(
                 db,
-                panel_domain,
-                Some(app.id),
+                reserved,
+                Asker {
+                    id: Some(app.id),
+                    group: app.group_id,
+                },
                 screen && !unchanged,
                 &mut errors,
             )
@@ -847,16 +873,9 @@ impl AppForm {
             sea_orm::ActiveValue::Set(d) => d.clone(),
             _ => app.domain.clone(),
         };
-        follow_domain(
-            db,
-            panel_domain,
-            app,
-            domain.as_deref(),
-            &mut row,
-            &mut errors,
-        )
-        .await
-        .map_err(Err)?;
+        follow_domain(db, reserved, app, domain.as_deref(), &mut row, &mut errors)
+            .await
+            .map_err(Err)?;
         // A database's port opens only through its Public port, which
         // checks the password first.
         if let sea_orm::ActiveValue::Set(Some(text)) = &row.advanced {
@@ -910,7 +929,7 @@ fn refuse_host_ports(row: &ActiveModel, errors: &mut FormErrors) {
 /// Database failure.
 pub async fn follow_domain(
     db: &DatabaseConnection,
-    panel_domain: Option<&str>,
+    reserved: &Reserved,
     app: &Model,
     domain: Option<&str>,
     row: &mut ActiveModel,
@@ -924,7 +943,7 @@ pub async fn follow_domain(
     let mode = match (domain, app.domain_redirect.as_deref()) {
         (Some(d), Some(mode)) => {
             if let Some(other) = alias(d, Some(mode)) {
-                if let Some(why) = alias_refused(db, &other, panel_domain, Some(app.id)).await? {
+                if let Some(why) = alias_refused(db, &other, reserved, Some(app.id)).await? {
                     errors.insert("domain", format!("Its redirect needs {other}, {why}."));
                 }
                 Some(mode)
@@ -935,7 +954,7 @@ pub async fn follow_domain(
                     WWW_TO_APEX
                 };
                 let free = match alias(d, Some(mirrored)) {
-                    Some(other) => alias_refused(db, &other, panel_domain, Some(app.id))
+                    Some(other) => alias_refused(db, &other, reserved, Some(app.id))
                         .await?
                         .is_none(),
                     None => false,
@@ -990,6 +1009,7 @@ pub fn routing_notices(before: &Model, after: &Model) -> Vec<String> {
 use std::sync::LazyLock;
 
 use super::FieldError;
+use crate::routing::{Asker, Reserved};
 
 static SLUG: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$").unwrap());
@@ -1058,35 +1078,37 @@ pub fn validate_slug(slug: &str) -> Result<(), FieldError> {
     }
 }
 
-/// Why component `editing` cannot take `domain`: not a domain, the panel's
-/// own, another component's, or the name another component's redirect
-/// answers on. `None` when it can.
+/// Why component `me` cannot take `domain` as its main domain: not a
+/// domain, a reserved name (see [`Reserved`]), another component's, or
+/// the name another component's redirect answers on. `None` when it can.
 ///
 /// # Errors
 /// Database failure.
 pub async fn domain_refused(
     db: &DatabaseConnection,
     domain: &str,
-    panel_domain: Option<&str>,
-    editing: Option<i64>,
+    reserved: &Reserved,
+    me: Asker,
 ) -> Result<Option<String>, DbErr> {
     if let Err(e) = validate_domain(domain) {
         return Ok(Some(e.to_string()));
     }
-    if panel_domain == Some(domain) {
-        return Ok(Some(format!("{domain} is the panel's domain.")));
+    if let Some(why) = reserved.why(domain) {
+        return Ok(Some(format!("{domain} is {why}.")));
     }
-    if let Some(other) = Entity::find()
-        .filter(Column::Domain.eq(domain))
-        .one(db)
+    let route = crate::routing::Route {
+        host: domain.into(),
+        path: None,
+    };
+    Ok(crate::routing::route_owner(db, &route, false, me)
         .await?
-        .filter(|o| Some(o.id) != editing)
-    {
-        return Ok(Some(format!("{domain} is already used by {}.", other.slug)));
-    }
-    Ok(crate::routing::alias_owner(db, domain, editing)
-        .await?
-        .map(|slug| format!("{domain} redirects to {slug}.")))
+        .map(|(slug, redirects)| {
+            if redirects {
+                format!("{domain} redirects to {slug}.")
+            } else {
+                format!("{domain} is already used by {slug}.")
+            }
+        }))
 }
 
 /// # Errors
