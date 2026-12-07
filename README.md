@@ -519,20 +519,58 @@ runs on the panel host, as before.
 
 The panel keeps one `ssh` connection per server and reaches the server's
 Docker and Caddy through it, so nothing on the server listens beyond SSH,
-80 and 443. Deploys pull, build (Git Apps build on their server), start,
+80 and 443. When the server rejects the panel's key, the panel
+waits before it logs in again (15 s, doubling up to 15 minutes), so
+fail2ban on the server does not ban the panel's address; Check on the
+server page tries at once. Deploys pull, build (Git Apps build on their server), start,
 check and switch there; the server's Caddy routes the App's domain and
 its sslip.io host, which uses the server's IP when its host is an IPv4
-address (with a host name, give the App a domain). Terminal, status and
-scheduled jobs follow the App to its server. Clones and previews run on
-the original App's server.
+address (with a host name, give the App a domain). Terminal, status,
+scheduled jobs, backups and restores follow the App to its server: a
+database dump or a volume tarball is made by the server's Docker and
+streams back to the panel through the same SSH connection, where it is
+encrypted and uploaded as for any App. A backup whose server cannot be
+reached fails and says so; the panel host's Docker never stands in. The
+CPU and memory card reads the server's Docker every 15 s too: CPU is a
+share of the server's CPUs and memory a share of its memory, and the
+panel host's usage card lists only the Apps on the panel host. Clones and
+previews run on the original App's server.
 
 Not on a server yet: Compose Apps and components with config files (the
-panel refuses to place them there), backups (refused for an App on a
-server) and per-App metrics. A server an App runs on cannot be deleted.
+panel refuses to place them there). A server an App runs on cannot be deleted.
 Deleting a server removes Roolify's Caddy and network there; the panel's
 key stays in `authorized_keys` until you remove that line. Deleting an App
 on a server removes its containers but leaves its images there; prune them
 with `docker image prune -a` on the server.
+
+## Import from Coolify
+
+Settings > Import > Import from Coolify (Admins only) moves a Coolify
+setup over without retyping it. Paste Coolify's address and an API token
+from Coolify's Keys & Tokens page: `read` is enough to list things, and
+`read:sensitive` brings variable values too. The token is used for that
+one read and never stored or shown again.
+
+Roolify reads Coolify's API v4 (projects, environments, applications with
+their variables, databases) and shows what it would make; you tick what to
+bring. Each picked item becomes an App of its own in a project and
+environment named like Coolify's, made when missing:
+
+- an application from an image or a Git repository (Nixpacks, Railpack,
+  static or Dockerfile), with its port, domains, health check path, base
+  directory, Dockerfile and runtime variables (sealed like any other).
+  A GitHub source's `owner/repo` becomes its public HTTPS URL; for a
+  private repository, switch it to the SSH URL to get a deploy key.
+- a standalone PostgreSQL, MySQL, MariaDB, MongoDB, Redis, KeyDB,
+  Dragonfly or ClickHouse database with the same image, a data volume and
+  a new password. Its public port stays closed.
+
+Nothing deploys on its own. Data is not copied: deploy the database, load
+its data with a dump import, then point the Apps' variables at it. The
+preview lists what stays in Coolify and why: Docker Compose applications,
+SQLite, preview-only variables, lower-case variable names, build-only
+variables and Coolify's generated sslip.io addresses. Coolify services
+(one-click templates) are not read; install them from the catalog.
 
 ## Docker Swarm
 
@@ -892,8 +930,9 @@ past 10 GiB, before and after unpacking; set `ROOLIFY_IMPORT_MAX_MB` in
 restore does, so no deploy, start, stop or restart, restore or second
 import runs beside it. The Settings tab shows each import's steps while
 it runs, and what failed and why. The log can quote a database's rows in
-an error, so only a Developer or an Admin sees it. Components on another
-server are refused for now, as backups are.
+an error, so only a Developer or an Admin sees it. For a component on
+another server, the file is fetched by the panel and loaded through that
+server's Docker, as backups are.
 
 ## API
 
@@ -913,31 +952,51 @@ is not Admin, as in the panel.
 | Method | Path | Does |
 | --- | --- | --- |
 | `GET` | `/api/apps` | List components: slug, kind, domain, current deployment |
+| `POST` | `/api/apps` | Create a component from `{"image"}` or `{"git_url", "git_branch"}`: a new App named `slug`, or component `name` of App `app`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role`, `command`, `project` (a slug), `environment` and `server` (an id from `/api/servers`). Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
+| `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. `422` while another component runs its image |
 | `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
+| `POST` | `/api/databases` | Create a database from `{"name", "kind"}` (and `image`, `app`, `project`, `environment`) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
+| `GET` | `/api/servers` | The servers an App can run on: id, name, host, status, Swarm, base domain. An App on none runs on the panel's host |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
 | `POST` | `/api/apps/{slug}/deploy?all=true` | Deploy all for the App of that component (or of an App slug); answers `202` with `app_deployment.id` and the component deployment ids |
+| `POST` | `/api/apps/{slug}/rollback` | Serve the last successful deploy before the live one again, without a rebuild, or `?deployment=<id>`; answers `202` with the new deployment and `from`. `422` when there is none or its image was pruned |
 | `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
+| `POST` | `/api/deployments/{id}/cancel` | Cancel a queued deploy, or stop one still cloning or building |
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
+| `PUT` | `/api/apps/{slug}/domains` | Replace a public component's More domains with `{"domains": [...]}` and serve them now, checked as in its Settings; the field is required and `[]` removes them |
 | `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
 | `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action holds the component |
-| `POST` | `/api/apps/{slug}/import` | Import a dump into a database component from `{"url"}` (https, public addresses only) or `{"key"}` (a file in the backup storage), with `"confirm": true`; answers `202` with the import's id and URL. Without `confirm` it answers `400` saying what it would do |
-| `POST` | `/api/apps/{slug}/import/upload?confirm=true` | The same, with the dump as the request body |
+| `GET` | `/api/apps/{slug}/backups` | A component's backup schedule and its last ten backups, newest first |
+| `POST` | `/api/apps/{slug}/backups` | Back up a component now; `202` once started, `422` without a bucket |
+| `POST` | `/api/backups/{id}/restore` | Put a backup back into its component, replacing its data; answers once done. `409` while another restore of it runs |
+| `POST` | `/api/apps/{slug}/import` | Import a dump into a database component from `{"url"}` (https, public addresses only) or `{"key"}` (a file in the backup storage); answers `202` with the import's id and URL |
+| `POST` | `/api/apps/{slug}/import/upload` | The same, with the dump as the request body |
 | `GET` | `/api/imports/{id}` | An import's status, error and log. Needs a Developer token |
 | `POST` | `/api/mcp` | The MCP server, below |
+| `GET` | `/api/openapi.json` | This API as an OpenAPI 3.1 document, built from the same table that routes the calls. Needs no token |
 
 The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
-`415` or `422`, including a body that is not the JSON a call expects. A
+`409`, `415` or `422`, including a body that is not the JSON a call
+expects; the create calls and More domains also answer `errors`, the same
+reasons by field. Their bodies refuse fields they do not know, so a typo
+never drops a setting. A
 failure inside the panel (database, Docker, Caddy) answers `500` with
 `{"error": "internal error"}`, and over MCP the tool text `internal error`;
 the cause goes to the panel's log only.
 
 ```sh
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"slug":"blog","image":"ghcr.io/acme/blog:1","port":8080,"domain":"blog.example.com"}' \
+  https://panel.example.com/api/apps
+# {"component":{"slug":"blog","app":"blog","url":"https://blog.example.com",...}}
+
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/apps/blog/deploy
 # {"deployment":{"id":42,"url":"/api/deployments/42"}}
@@ -984,37 +1043,53 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 # {"component":{"slug":"shop-web","domain":"shop.example.com","url":"https://shop.example.com"}}
 
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" --data-binary @app.dump.gz \
-  "https://panel.example.com/api/apps/shop-db/import/upload?confirm=true"
+  https://panel.example.com/api/apps/shop-db/import/upload
 # {"import":{"id":7,"url":"/api/imports/7"}}
 ```
 
 ### MCP server
 
-`/api/mcp` lets an AI agent work the panel: list Apps and components,
-deploy or cancel a deploy, read a deploy's status and logs, read what a
-component prints, start, stop or restart it, set variables and domains, and
-import a database dump. It
-speaks MCP over Streamable HTTP and takes the same token. Each tool calls
-one endpoint above, and an API error comes back as the tool's text. A Viewer
-token only sees the read tools, and not `get_logs` or `get_import`. Send one JSON-RPC message per request:
-batches answer `-32600`. The server answers with JSON and opens no event
-stream, and it refuses a browser request whose `Origin` is another site.
+`/api/mcp` lets an AI agent work the panel: list Apps, components and
+servers, create components from an image or Git and databases, deploy, roll
+back or cancel a deploy, read a deploy's status and logs, read what a
+component prints, start, stop or restart it, set variables, domains and More
+domains, back up, restore, import a database dump and delete. It speaks MCP over Streamable HTTP and
+takes the same token. Each tool calls one endpoint above, and an API error
+comes back as the tool's text. A Viewer token only sees the read tools, and
+not `get_logs` or `get_import`. Send one JSON-RPC message per request: batches answer
+`-32600`. The server answers with JSON and opens no event stream, and it
+refuses a browser request whose `Origin` is another site.
+
+The tools that destroy or interrupt (`delete_component`, `delete_variable`,
+`rollback`, `restore_backup`, `import_dump` and `stop`) carry MCP's `destructiveHint` and
+do nothing until called with `confirm: true`: without it they answer, as an
+error, what they would do, so the agent can ask you first. The REST calls
+take no `confirm`.
 
 | Tool | Endpoint |
 | --- | --- |
 | `list_apps` | `GET /api/apps` |
 | `list_components` | `GET /api/components` |
-| `deploy` | `POST /api/apps/{app}/deploy` |
+| `list_servers` | `GET /api/servers` |
+| `create_app` | `POST /api/apps` |
+| `create_database` | `POST /api/databases` |
+| `delete_component` (confirm) | `DELETE /api/apps/{slug}` |
+| `deploy` | `POST /api/apps/{slug}/deploy` |
+| `rollback` (confirm) | `POST /api/apps/{slug}/rollback` |
 | `get_deployment` | `GET /api/deployments/{id}` |
 | `cancel_deployment` | `POST /api/deployments/{id}/cancel` |
-| `list_variables` | `GET /api/apps/{app}/variables` |
-| `set_variable` | `PUT /api/apps/{app}/variables` |
-| `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
-| `set_domain` | `PUT /api/apps/{app}/domain` |
-| `get_logs` | `GET /api/apps/{app}/logs` |
-| `import_dump` | `POST /api/apps/{app}/import` (URL or backup storage; needs `confirm: true`) |
+| `list_variables` | `GET /api/apps/{slug}/variables` |
+| `set_variable` | `PUT /api/apps/{slug}/variables` |
+| `delete_variable` (confirm) | `DELETE /api/apps/{slug}/variables/{key}` |
+| `set_domain` | `PUT /api/apps/{slug}/domain` |
+| `set_domains` | `PUT /api/apps/{slug}/domains` |
+| `get_logs` | `GET /api/apps/{slug}/logs` |
+| `start`, `stop` (confirm), `restart` | `POST /api/apps/{slug}/start` (`/stop`, `/restart`) |
+| `list_backups` | `GET /api/apps/{slug}/backups` |
+| `backup_now` | `POST /api/apps/{slug}/backups` |
+| `restore_backup` (confirm) | `POST /api/backups/{id}/restore` |
+| `import_dump` (confirm) | `POST /api/apps/{slug}/import` (a URL or a file in the backup storage) |
 | `get_import` | `GET /api/imports/{id}` |
-| `start`, `stop`, `restart` | `POST /api/apps/{app}/start` (`/stop`, `/restart`) |
 
 Register it in Claude Code:
 

@@ -5,7 +5,7 @@
 //! The dump goes to a file under the data dir first, a chunk at a time and
 //! never past [`max_bytes`], gunzipped there when it is gzip, and is then
 //! piped into the database's own client inside its container, as a restore
-//! is. The load holds the component lock, and an import never runs beside a
+//! is, through the Docker of the server the component runs on. The load holds the component lock, and an import never runs beside a
 //! restore or another import of the same component.
 
 use std::{
@@ -358,7 +358,6 @@ impl Import {
         if !backup::DUMPED.contains(&app.kind.as_str()) {
             return Err(Error::BadRequest(NOT_A_DUMPED_DATABASE.into()));
         }
-        backup::on_panel_host(ctx, app).await?;
         if backup::live_container(&ctx.db, app).await?.is_none() {
             return Err(Error::BadRequest(NOT_RUNNING.into()));
         }
@@ -543,10 +542,8 @@ impl Import {
             ))
         })?;
         let tool = script.split_whitespace().next().unwrap_or_default();
-        let dumper = ctx
-            .shared_store
-            .get::<std::sync::Arc<dyn backup::Dumper>>()
-            .ok_or_else(|| Error::string("dumper missing"))?;
+        // The Docker of the server the component runs on.
+        let dumper = backup::dumper_for(ctx, &self.app).await?;
         // Under the lock, so the container cannot be replaced mid-load. The
         // load is never timed out: a large dump takes as long as it takes.
         let held = crate::runtime::hold(&[self.app.id]).await;

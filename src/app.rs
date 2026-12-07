@@ -82,7 +82,7 @@ impl Hooks for App {
         ctx.shared_store.insert(builder);
         let compose: Arc<dyn crate::compose::Compose> = Arc::new(crate::compose::CliCompose);
         ctx.shared_store.insert(compose);
-        let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper);
+        let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper::default());
         ctx.shared_store.insert(dumper);
         let settings_dir = settings.data_dir.clone();
         ctx.shared_store.insert(settings);
@@ -126,7 +126,7 @@ impl Hooks for App {
         // the key of a backup the running server is using.
         let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
         // Imports a stop cut short: failed, and their files gone.
-        crate::import::sweep(ctx).await;
+        crate::dump_import::sweep(ctx).await;
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
@@ -171,10 +171,11 @@ impl Hooks for App {
             .add_route(controllers::databases::routes())
             .add_route(controllers::services::routes())
             .add_route(controllers::backups::routes())
-            .add_route(controllers::imports::routes())
+            .add_route(controllers::dump_import::routes())
             .add_route(controllers::deployments::routes())
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())
+            .add_route(controllers::import::routes())
             .add_route(controllers::alerts::routes())
             .add_route(controllers::disk::routes())
             .add_route(controllers::log_drains::routes())

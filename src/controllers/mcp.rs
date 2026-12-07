@@ -20,11 +20,17 @@ const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 struct Tool {
     name: &'static str,
     description: &'static str,
+    /// The API call it makes: method and path, as the OpenAPI spec has them.
+    endpoint: (&'static str, &'static str),
     /// Whether it changes anything; a viewer token never sees these.
     write: bool,
     /// Whether it reads what an App prints; a viewer token never sees these either.
     reads_output: bool,
-    /// `(argument, JSON type, description)`.
+    /// What it would do, for a tool that destroys or interrupts: without
+    /// `confirm: true` it does nothing and says this instead. `{arg}` is
+    /// the argument's value.
+    confirm: Option<&'static str>,
+    /// `(argument, JSON type, description)`; `array` is a list of strings.
     args: &'static [(&'static str, &'static str, &'static str)],
     required: &'static [&'static str],
 }
@@ -34,34 +40,109 @@ const APP: (&str, &str, &str) = (
     "string",
     "Component slug, or App slug (the App's variables / all its components)",
 );
+const COMPONENT: (&str, &str, &str) = ("app", "string", "Component slug");
 const SHARED: (&str, &str, &str) = (
     "shared",
     "boolean",
     "true for the App's variables, shared by all its components",
 );
+const CONFIRM: (&str, &str, &str) = (
+    "confirm",
+    "boolean",
+    "true to do it; without it the tool only says what it would do",
+);
 
 const TOOLS: &[Tool] = &[
     Tool {
         name: "list_apps",
-        description: "List components: slug, kind, domain, current deployment. GET /api/apps",
+        description: "List components: slug, kind, domain, current deployment.",
+        endpoint: ("GET", "/api/apps"),
         write: false,
         reads_output: false,
+        confirm: None,
         args: &[],
         required: &[],
     },
     Tool {
         name: "list_components",
-        description: "List components with their App, role, image, domain and port. GET /api/components",
+        description: "List components with their App, role, image, domain and port.",
+        endpoint: ("GET", "/api/components"),
         write: false,
         reads_output: false,
+        confirm: None,
         args: &[("app", "string", "Only the components of this App slug")],
         required: &[],
     },
     Tool {
-        name: "deploy",
-        description: "Queue a deploy of a component, or of every component of an App. POST /api/apps/{app}/deploy",
+        name: "list_servers",
+        description: "The servers an App can run on, by id and name; an App on none runs on the panel's host.",
+        endpoint: ("GET", "/api/servers"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        args: &[],
+        required: &[],
+    },
+    Tool {
+        name: "create_app",
+        description: "Create a component from an image or a Git repository: a new App named slug, or component name of App app. Deploy it next. A Git SSH URL answers with a deploy_key to add to the repository.",
+        endpoint: ("POST", "/api/apps"),
         write: true,
         reads_output: false,
+        confirm: None,
+        args: &[
+            ("slug", "string", "A new App's name: lowercase letters, digits and dashes"),
+            ("app", "string", "An existing App to add the component to, with name"),
+            ("name", "string", "The component's name in app"),
+            ("image", "string", "A Docker image such as ghcr.io/acme/web:1.2; or give git_url"),
+            ("git_url", "string", "A repository to build instead of an image"),
+            ("git_branch", "string", "The branch that deploys; main by default"),
+            ("port", "integer", "The port it listens on; needed for a public component"),
+            ("domain", "string", "Its main domain"),
+            ("domains", "array", "More domains, such as example.com/api"),
+            ("health_path", "string", "An HTTP path the health check calls"),
+            ("role", "string", "public (default), internal, worker or job"),
+            ("command", "string", "Replaces the image's command"),
+            ("project", "string", "A project slug; the default project without it"),
+            ("environment", "string", "The environment of a new App, by name"),
+            ("server", "integer", "A new App's server id, from list_servers"),
+        ],
+        required: &[],
+    },
+    Tool {
+        name: "create_database",
+        description: "Create a database with a volume and a generated password, and queue its first deploy. The password stays sealed in the variable the answer names.",
+        endpoint: ("POST", "/api/databases"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        args: &[
+            ("name", "string", "A new App's name, or the database's name in app"),
+            ("kind", "string", "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
+            ("image", "string", "The image to run; the engine's default without it"),
+            ("app", "string", "An existing App to add the database to"),
+            ("project", "string", "A project slug"),
+            ("environment", "string", "The environment of a new App, by name"),
+        ],
+        required: &["name", "kind"],
+    },
+    Tool {
+        name: "delete_component",
+        description: "Delete a component: its containers, route, variables and history. Volumes stay on the server.",
+        endpoint: ("DELETE", "/api/apps/{slug}"),
+        write: true,
+        reads_output: false,
+        confirm: Some("delete_component would delete {app}: its containers, route, variables, backup schedule and deploy history. Its volumes stay on the server."),
+        args: &[COMPONENT, CONFIRM],
+        required: &["app"],
+    },
+    Tool {
+        name: "deploy",
+        description: "Queue a deploy of a component, or of every component of an App.",
+        endpoint: ("POST", "/api/apps/{slug}/deploy"),
+        write: true,
+        reads_output: false,
+        confirm: None,
         args: &[
             APP,
             ("all", "boolean", "Deploy every component of the component's App"),
@@ -69,34 +150,56 @@ const TOOLS: &[Tool] = &[
         required: &["app"],
     },
     Tool {
+        name: "rollback",
+        description: "Serve an earlier successful deploy's image again, without a rebuild.",
+        endpoint: ("POST", "/api/apps/{slug}/rollback"),
+        write: true,
+        reads_output: false,
+        confirm: Some("rollback would replace what {app} runs now with an earlier image: deployment {deployment}, or with none given, the last successful deploy before the live one."),
+        args: &[
+            COMPONENT,
+            ("deployment", "integer", "The deploy to go back to; the one before the live one without it"),
+            CONFIRM,
+        ],
+        required: &["app"],
+    },
+    Tool {
         name: "get_deployment",
-        description: "A deployment's status, error and log lines. GET /api/deployments/{id}",
+        description: "A deployment's status, error and log lines.",
+        endpoint: ("GET", "/api/deployments/{id}"),
         write: false,
         reads_output: false,
+        confirm: None,
         args: &[("id", "integer", "Deployment id, as deploy returned it")],
         required: &["id"],
     },
     Tool {
         name: "cancel_deployment",
-        description: "Cancel a queued deploy, or stop one still cloning or building. POST /api/deployments/{id}/cancel",
+        description: "Cancel a queued deploy, or stop one still cloning or building.",
+        endpoint: ("POST", "/api/deployments/{id}/cancel"),
         write: true,
         reads_output: false,
+        confirm: None,
         args: &[("id", "integer", "Deployment id, as deploy returned it")],
         required: &["id"],
     },
     Tool {
         name: "list_variables",
-        description: "Variable names of a component or an App; values are never returned. GET /api/apps/{app}/variables",
+        description: "Variable names of a component or an App; values are never returned.",
+        endpoint: ("GET", "/api/apps/{slug}/variables"),
         write: false,
         reads_output: false,
+        confirm: None,
         args: &[APP, SHARED],
         required: &["app"],
     },
     Tool {
         name: "set_variable",
-        description: "Set a variable; it applies on the next deploy. PUT /api/apps/{app}/variables",
+        description: "Set a variable; it applies on the next deploy.",
+        endpoint: ("PUT", "/api/apps/{slug}/variables"),
         write: true,
         reads_output: false,
+        confirm: None,
         args: &[
             APP,
             ("key", "string", "Upper-case name, like DATABASE_URL"),
@@ -107,80 +210,143 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "delete_variable",
-        description: "Remove a variable; it applies on the next deploy. DELETE /api/apps/{app}/variables/{key}",
+        description: "Remove a variable; it applies on the next deploy.",
+        endpoint: ("DELETE", "/api/apps/{slug}/variables/{key}"),
         write: true,
         reads_output: false,
-        args: &[APP, ("key", "string", "The variable name"), SHARED],
+        confirm: Some("delete_variable would remove variable {key} from {app}; its value cannot be read back, and the next deploy runs without it."),
+        args: &[APP, ("key", "string", "The variable name"), SHARED, CONFIRM],
         required: &["app", "key"],
     },
     Tool {
         name: "set_domain",
-        description: "Serve a component on a domain now; an empty domain removes it. PUT /api/apps/{app}/domain",
+        description: "Serve a component on its main domain now; an empty domain removes it.",
+        endpoint: ("PUT", "/api/apps/{slug}/domain"),
         write: true,
         reads_output: false,
-        args: &[
-            ("app", "string", "Component slug"),
-            ("domain", "string", "Like app.example.com, or empty"),
-        ],
+        confirm: None,
+        args: &[COMPONENT, ("domain", "string", "Like app.example.com, or empty")],
         required: &["app", "domain"],
     },
     Tool {
+        name: "set_domains",
+        description: "Replace a component's More domains and serve them now; an empty list removes them.",
+        endpoint: ("PUT", "/api/apps/{slug}/domains"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        args: &[
+            COMPONENT,
+            ("domains", "array", "Up to 20, each a domain or a domain and path such as example.com/api"),
+        ],
+        required: &["app", "domains"],
+    },
+    Tool {
         name: "get_logs",
-        description: "The last lines a component's running containers printed, oldest first. GET /api/apps/{app}/logs",
+        description: "The last lines a component's running containers printed, oldest first.",
+        endpoint: ("GET", "/api/apps/{slug}/logs"),
         write: false,
         reads_output: true,
+        confirm: None,
         args: &[
-            ("app", "string", "Component slug"),
+            COMPONENT,
             ("lines", "integer", "How many lines, 1 to 1000 (default 200)"),
         ],
         required: &["app"],
     },
     Tool {
         name: "start",
-        description: "Start a stopped component's containers, without a deploy. POST /api/apps/{app}/start",
+        description: "Start a stopped component's containers, without a deploy.",
+        endpoint: ("POST", "/api/apps/{slug}/start"),
         write: true,
         reads_output: false,
-        args: &[("app", "string", "Component slug")],
+        confirm: None,
+        args: &[COMPONENT],
         required: &["app"],
     },
     Tool {
         name: "stop",
-        description: "Stop a component's containers; they stay stopped until started or deployed. POST /api/apps/{app}/stop",
+        description: "Stop a component's containers; they stay stopped until started or deployed.",
+        endpoint: ("POST", "/api/apps/{slug}/stop"),
         write: true,
         reads_output: false,
-        args: &[("app", "string", "Component slug")],
+        confirm: Some("stop would stop {app}'s containers: it serves nothing until started or deployed again."),
+        args: &[COMPONENT, CONFIRM],
         required: &["app"],
     },
     Tool {
         name: "restart",
-        description: "Restart a component's containers, without a rebuild or deploy. POST /api/apps/{app}/restart",
+        description: "Restart a component's containers, without a rebuild or deploy.",
+        endpoint: ("POST", "/api/apps/{slug}/restart"),
         write: true,
         reads_output: false,
-        args: &[("app", "string", "Component slug")],
+        confirm: None,
+        args: &[COMPONENT],
         required: &["app"],
     },
     Tool {
-        name: "import_dump",
-        description: "Load a database dump into a Postgres, MySQL, MariaDB or MongoDB component, inside its container, from an https URL or a file in the backup storage (plain SQL, pg_dump -Fc or mongodump --archive, gzipped or not). Without confirm: true it only says what it would do. Runs in the background: read it with get_import. POST /api/apps/{app}/import",
+        name: "list_backups",
+        description: "A component's backup schedule and its last ten backups, newest first, with their ids.",
+        endpoint: ("GET", "/api/apps/{slug}/backups"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        args: &[COMPONENT],
+        required: &["app"],
+    },
+    Tool {
+        name: "backup_now",
+        description: "Back up a component now, to the bucket set in Settings; follow it with list_backups.",
+        endpoint: ("POST", "/api/apps/{slug}/backups"),
         write: true,
         reads_output: false,
+        confirm: None,
+        args: &[COMPONENT],
+        required: &["app"],
+    },
+    Tool {
+        name: "restore_backup",
+        description: "Put a backup back into its component, replacing its data; answers once done.",
+        endpoint: ("POST", "/api/backups/{id}/restore"),
+        write: true,
+        reads_output: false,
+        confirm: Some("restore_backup would replace the data of backup {id}'s component with that backup: everything written since is lost."),
+        args: &[("id", "integer", "Backup id, from list_backups"), CONFIRM],
+        required: &["id"],
+    },
+    Tool {
+        name: "import_dump",
+        description: "Load a database dump into a Postgres, MySQL, MariaDB or MongoDB component, inside its container, from an https URL or a file in the backup storage (plain SQL, pg_dump -Fc or mongodump --archive, gzipped or not). Runs in the background: follow it with get_import.",
+        endpoint: ("POST", "/api/apps/{slug}/import"),
+        write: true,
+        reads_output: false,
+        confirm: Some("import_dump would load the dump into {app}: a pg_dump custom-format dump replaces the tables it holds, a mongodump archive the collections it holds, and a SQL dump runs its statements on the data there now."),
         args: &[
             ("app", "string", "Database component slug"),
             ("url", "string", "An https URL on a public address"),
             ("key", "string", "Or a file's path in the backup storage"),
-            ("confirm", "boolean", "true to load it; the dump can replace tables or collections"),
+            CONFIRM,
         ],
         required: &["app"],
     },
     Tool {
         name: "get_import",
-        description: "A dump import's status, error and log. GET /api/imports/{id}",
+        description: "A dump import's status, error and log.",
+        endpoint: ("GET", "/api/imports/{id}"),
         write: false,
         reads_output: true,
+        confirm: None,
         args: &[("id", "integer", "Import id, as import_dump returned it")],
         required: &["id"],
     },
 ];
+
+/// Each tool's API call, `(method, path)`, so a test can hold them to the
+/// OpenAPI spec.
+#[must_use]
+pub fn endpoints() -> Vec<(&'static str, &'static str)> {
+    TOOLS.iter().map(|t| t.endpoint).collect()
+}
 
 impl Tool {
     /// The least role that may call it.
@@ -197,38 +363,97 @@ fn listing(t: &Tool) -> Value {
     let props: serde_json::Map<String, Value> = t
         .args
         .iter()
-        .map(|(n, ty, d)| ((*n).to_string(), json!({"type": ty, "description": d})))
+        .map(|(n, ty, d)| {
+            let schema = if *ty == "array" {
+                json!({"type": "array", "items": {"type": "string"}, "description": d})
+            } else {
+                json!({"type": ty, "description": d})
+            };
+            ((*n).to_string(), schema)
+        })
         .collect();
+    let (method, path) = t.endpoint;
     json!({
         "name": t.name,
-        "description": t.description,
+        "description": format!("{} {method} {path}", t.description),
         "inputSchema": {"type": "object", "properties": props, "required": t.required},
-        "annotations": {"readOnlyHint": !t.write},
+        "annotations": {"readOnlyHint": !t.write, "destructiveHint": t.confirm.is_some()},
     })
+}
+
+/// What tool `t` would do with `args`, and how to make it do it.
+fn unconfirmed(what: &str, args: &Value) -> String {
+    // One pass over the template: a value is written out, never scanned,
+    // so an argument holding `{app}` stays as typed.
+    let mut out = String::with_capacity(what.len());
+    let mut rest = what;
+    while let Some((before, after)) = rest.split_once('{') {
+        let Some((name, tail)) = after.split_once('}') else {
+            break;
+        };
+        out.push_str(before);
+        match args.get(name) {
+            Some(Value::String(s)) => out.push_str(s),
+            Some(v) => out.push_str(&v.to_string()),
+            None => out.push_str("(none)"),
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    format!("{out} Nothing was done. Call again with confirm: true to do it.")
 }
 
 /// Run tool `t` through its API endpoint.
 async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply> {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
     let b = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or_default();
+    let id = || a.get("id").and_then(Value::as_i64).unwrap_or_default();
+    // The create tools take the API's body as their arguments.
+    let refused = |e: serde_json::Error| {
+        Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": e.to_string()}),
+        ))
+    };
     match t.name {
         "list_apps" => api::apps_list(ctx).await,
         "list_components" => api::components(ctx, Some(s("app")).filter(|x| !x.is_empty())).await,
+        "list_servers" => api::servers_list(ctx).await,
+        "create_app" => match serde_json::from_value(a.clone()) {
+            Ok(new) => api::new_app(ctx, role, new).await,
+            Err(e) => refused(e),
+        },
+        "create_database" => match serde_json::from_value(a.clone()) {
+            Ok(new) => api::new_database(ctx, new).await,
+            Err(e) => refused(e),
+        },
+        "delete_component" => api::delete_component(ctx, role, s("app")).await,
         "deploy" => api::deploy(ctx, role, s("app"), b("all")).await,
-        "get_deployment" => {
-            let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
-            api::deployment(ctx, id).await
+        "rollback" => {
+            let to = a.get("deployment").and_then(Value::as_i64);
+            api::rollback(ctx, role, s("app"), to).await
         }
-        "cancel_deployment" => {
-            let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
-            api::cancel_deployment(ctx, role, id).await
-        }
+        "get_deployment" => api::deployment(ctx, id()).await,
+        "cancel_deployment" => api::cancel_deployment(ctx, role, id()).await,
         "list_variables" => api::variables(ctx, s("app"), b("shared")).await,
         "set_variable" => {
             api::set_variable(ctx, role, s("app"), b("shared"), s("key"), s("value")).await
         }
         "delete_variable" => api::delete_variable(ctx, role, s("app"), b("shared"), s("key")).await,
         "set_domain" => api::set_domain(ctx, role, s("app"), s("domain")).await,
+        "set_domains" => {
+            let domains: Vec<String> = a
+                .get("domains")
+                .and_then(Value::as_array)
+                .map(|d| {
+                    d.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            api::set_domains(ctx, role, s("app"), &domains).await
+        }
         "get_logs" => {
             let lines = a
                 .get("lines")
@@ -241,13 +466,11 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
                 .ok_or_else(|| Error::string("unknown action"))?;
             api::control(ctx, role, s("app"), action).await
         }
-        "import_dump" => {
-            api::import_dump(ctx, role, s("app"), s("url"), s("key"), b("confirm")).await
-        }
-        "get_import" => {
-            let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
-            api::read_import(ctx, role, id).await
-        }
+        "list_backups" => api::backups(ctx, s("app")).await,
+        "backup_now" => api::backup_now(ctx, role, s("app")).await,
+        "restore_backup" => api::restore(ctx, role, id()).await,
+        "import_dump" => api::import_dump(ctx, role, s("app"), s("url"), s("key")).await,
+        "get_import" => api::read_import(ctx, role, id()).await,
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
 }
@@ -278,6 +501,9 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     let typed = |v: &Value, ty: &str| match ty {
         "integer" => v.is_i64(),
         "boolean" => v.is_boolean(),
+        "array" => v
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_string)),
         _ => v.is_string(),
     };
     if let Some((name, ty, _)) = tool
@@ -286,6 +512,11 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
         .find(|(n, ty, _)| args.get(*n).is_some_and(|v| !typed(v, ty)))
     {
         return Err(json!({"code": -32602, "message": format!("{name}: expected {ty}")}));
+    }
+    if let Some(what) = tool.confirm {
+        if args.get("confirm") != Some(&Value::Bool(true)) {
+            return Ok(text(unconfirmed(what, &args), true));
+        }
     }
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.
@@ -371,7 +602,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on one server. An App groups components; deploy, read status and logs, read what a component prints and start, stop or restart it, set variables and domains, import a database dump.",
+                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, back up and restore, import a database dump, delete. Tools that destroy or interrupt (delete_component, delete_variable, rollback, restore_backup, import_dump, stop) only say what they would do until called again with confirm: true; ask the user before confirming.",
             }))
         }
         "ping" => Ok(json!({})),

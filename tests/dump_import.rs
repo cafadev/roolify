@@ -9,13 +9,17 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     backup::{self, Dumper, Restoring, TestStore},
-    import::{self, Format, Import, Source},
-    models::_entities::{apps, deployments, dump_imports},
+    dump_import::{self as import, Format, Import, Source},
+    models::{
+        _entities::{app_groups, apps, deployments, dump_imports},
+        servers::{self, NewServer},
+    },
+    servers::Connector,
     settings::Settings,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serial_test::serial;
-use support::fake_dumper::FakeDumper;
+use support::{fake_connector::FakeConnector, fake_dumper::FakeDumper};
 
 struct World {
     ctx: AppContext,
@@ -418,4 +422,58 @@ async fn a_failed_load_says_why_and_a_restart_fails_what_was_running() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_database_on_a_server_loads_through_its_docker() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let connector = FakeConnector::default();
+    w.ctx
+        .shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let key = w
+        .ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    let s = servers::create(
+        &w.ctx.db,
+        &key,
+        &NewServer {
+            name: "edge".into(),
+            host: "203.0.113.7".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap();
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(db.group_id.unwrap())
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.server_id = Set(Some(s.id));
+    g.update(&w.ctx.db).await.unwrap();
+
+    let row = upload(&w, &db, b"select 1;").await;
+    assert_eq!(row.status, "done", "{:?}", row.error);
+    assert!(
+        w.dumper.calls()[0].ends_with(&format!("select 1; on fake://{}", s.id)),
+        "{:?}",
+        w.dumper.calls()
+    );
+
+    // An unreachable server fails the import; the panel host's Docker is
+    // never asked instead.
+    connector.unreachable(s.id, "connection refused");
+    let row = upload(&w, &db, b"select 2;").await;
+    assert_eq!(row.status, "failed");
+    assert!(row.error.unwrap().contains("could not reach server edge"));
+    assert_eq!(w.dumper.calls().len(), 1);
 }

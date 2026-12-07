@@ -199,24 +199,13 @@ async fn token(ctx: &AppContext, role: &str) -> String {
 
 #[tokio::test]
 #[serial]
-async fn the_api_imports_an_upload_or_a_storage_file_once_confirmed() {
+async fn the_api_imports_an_upload_or_a_storage_file() {
     request_with_config::<App, _, _>(config(), |server, ctx| async move {
         let (dumper, op) = db(&ctx).await;
         let dev = token(&ctx, "developer").await;
 
-        let unconfirmed = server
-            .post("/api/apps/db/import/upload")
-            .authorization_bearer(&dev)
-            .bytes(b"select 1;".to_vec().into())
-            .await;
-        assert_eq!(unconfirmed.status_code(), 400);
-        assert!(unconfirmed.json::<Value>()["error"]
-            .as_str()
-            .unwrap()
-            .contains("Send confirm: true"));
-
         let res = server
-            .post("/api/apps/db/import/upload?confirm=true")
+            .post("/api/apps/db/import/upload")
             .authorization_bearer(&dev)
             .bytes(b"PGDMP custom".to_vec().into())
             .await;
@@ -239,7 +228,7 @@ async fn the_api_imports_an_upload_or_a_storage_file_once_confirmed() {
         let res = server
             .post("/api/apps/db/import")
             .authorization_bearer(&dev)
-            .json(&json!({"key": "dumps/app.sql", "confirm": true}))
+            .json(&json!({"key": "dumps/app.sql"}))
             .await;
         assert_eq!(res.status_code(), 202, "{}", res.text());
         let id = res.json::<Value>()["import"]["id"].as_i64().unwrap();
@@ -248,14 +237,14 @@ async fn the_api_imports_an_upload_or_a_storage_file_once_confirmed() {
 
         for (body, says) in [
             (
-                json!({"url": "http://example.com/d.sql", "confirm": true}),
+                json!({"url": "http://example.com/d.sql"}),
                 "https://",
             ),
             (
-                json!({"url": "https://169.254.169.254/x", "confirm": true}),
+                json!({"url": "https://169.254.169.254/x"}),
                 "public address",
             ),
-            (json!({"confirm": true}), "Give a file"),
+            (json!({}), "Give a file"),
         ] {
             let res = server
                 .post("/api/apps/db/import")
@@ -269,7 +258,7 @@ async fn the_api_imports_an_upload_or_a_storage_file_once_confirmed() {
         // A viewer token neither imports nor reads an import.
         let viewer = token(&ctx, "viewer").await;
         let res = server
-            .post("/api/apps/db/import/upload?confirm=true")
+            .post("/api/apps/db/import/upload")
             .authorization_bearer(&viewer)
             .bytes(b"drop table t;".to_vec().into())
             .await;
@@ -314,7 +303,7 @@ async fn the_mcp_tool_says_what_it_would_do_until_confirmed() {
         let asked = call(json!({"app": "db", "key": "d.sql"})).await;
         assert_eq!(asked["result"]["isError"], true);
         let text = asked["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("This loads the dump into db"), "{text}");
+        assert!(text.contains("import_dump would load the dump into db"), "{text}");
         assert!(dumper.calls().is_empty());
 
         let done = call(json!({"app": "db", "key": "d.sql", "confirm": true})).await;

@@ -376,3 +376,227 @@ fn a_curve_never_leaves_the_box_of_each_segment() {
         );
     }
 }
+
+#[tokio::test]
+#[serial]
+async fn apps_on_a_server_are_sampled_through_its_docker() {
+    use roolify::{
+        deploy::Deps,
+        engine::{Engine, Stats},
+        servers::Connector,
+    };
+    use std::sync::Arc;
+    use support::fake_connector::FakeConnector;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let db = &ctx.db;
+    let local = FakeEngine::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Engine>>(Arc::new(local.clone()));
+    let connector = FakeConnector::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let mk = |slug: &'static str| apps::ActiveModel {
+        slug: Set(slug.into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    };
+    let api = mk("api").insert(db).await.unwrap();
+    let s = place(&ctx, &api).await;
+
+    let remote = connector.engine(s.id);
+    let labels = BTreeMap::from([("roolify.app".into(), "api".into())]);
+    remote.add(ContainerSpec {
+        name: "roolify-api-1".into(),
+        labels: labels.clone(),
+        ..ContainerSpec::default()
+    });
+    // A container of an App that runs elsewhere is not this server's.
+    let web = mk("web").insert(db).await.unwrap();
+    remote.add(ContainerSpec {
+        name: "roolify-web-1".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "web".into())]),
+        ..ContainerSpec::default()
+    });
+    let mib = 1024 * 1024;
+    remote.set_memory_total(1024 * mib);
+    let stats = |cpu: u64, system: u64| Stats {
+        cpu_ns: cpu,
+        system_ns: system,
+        mem: 256 * mib,
+    };
+    remote.set_stats("roolify-api-1", stats(1_000_000_000, 10_000_000_000));
+    remote.set_stats("roolify-web-1", stats(1_000_000_000, 10_000_000_000));
+
+    let deps = Deps::from_ctx(&ctx).unwrap();
+    let mut sampler = Sampler::default();
+    // The first tick has nothing to compare CPU with.
+    assert!(sampler.tick_servers(&deps, 1000).await.unwrap().is_empty());
+    // 1 s of CPU while the server's CPUs together ran 4 s: 25 % of it.
+    remote.set_stats("roolify-api-1", stats(2_000_000_000, 14_000_000_000));
+    remote.set_stats("roolify-web-1", stats(2_000_000_000, 14_000_000_000));
+    let out = sampler.tick_servers(&deps, 1015).await.unwrap();
+    assert_eq!(out.len(), 1, "{out:?}");
+    let r = &out[0];
+    assert_eq!(r.app_id, Some(api.id));
+    assert!((r.cpu - 25.0).abs() < 0.01, "cpu {}", r.cpu);
+    assert_eq!(r.mem, 256 * mib);
+    assert!((r.mem_pct - 25.0).abs() < 0.01, "mem {}", r.mem_pct);
+    assert_eq!(
+        rows::Entity::find().all(db).await.unwrap().len(),
+        1,
+        "written"
+    );
+    assert!(local.calls().iter().all(|c| !c.contains("roolify-api-1")));
+
+    // The App's card shows it; the panel host's names only its own Apps.
+    let g = metrics::gauges(db, Some(api.id), 1020, None).await.unwrap();
+    assert_eq!(g[0].num, "25.0");
+    row(db, 1015, None, 1.0, 100, 10.0).await;
+    row(db, 1015, Some(web.id), 1.0, 100, 10.0).await;
+    let g = metrics::gauges(db, None, 1020, None).await.unwrap();
+    let names: Vec<&str> = g[0].bars.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(names, ["web"]);
+
+    assert!(sampler.unread().is_empty());
+
+    // A server the panel cannot reach costs only its own rows, and its
+    // Apps are unknown rather than quiet.
+    connector.unreachable(s.id, "down");
+    assert!(sampler.tick_servers(&deps, 1030).await.unwrap().is_empty());
+    assert_eq!(sampler.unread(), &std::collections::HashSet::from([api.id]));
+    connector.reachable(s.id);
+    sampler.tick_servers(&deps, 1045).await.unwrap();
+    assert!(sampler.unread().is_empty());
+}
+
+/// Put `app` on a new server, edge.
+async fn place(
+    ctx: &loco_rs::app::AppContext,
+    app: &apps::Model,
+) -> roolify::models::servers::Model {
+    use roolify::models::{
+        _entities::app_groups,
+        servers::{self, NewServer},
+    };
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    let s = servers::create(
+        &ctx.db,
+        &key,
+        &NewServer {
+            name: "edge".into(),
+            host: "203.0.113.7".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap();
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.server_id = Set(Some(s.id));
+    g.update(&ctx.db).await.unwrap();
+    s
+}
+
+#[tokio::test]
+#[serial]
+async fn the_panel_hosts_tick_skips_apps_placed_on_a_server() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let app = apps::ActiveModel {
+        slug: Set("api".into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    place(&ctx, &app).await;
+    let root = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: root.path().into(),
+        cgroup_root: root.path().join("cg"),
+        proc_root: root.path().join("proc"),
+        ..Settings::default()
+    };
+    // A container left on the panel host from before the App moved.
+    let engine = FakeEngine::default();
+    engine.add(ContainerSpec {
+        name: "roolify-api-1".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "api".into())]),
+        ..ContainerSpec::default()
+    });
+    let cg = settings.cgroup_root.join("docker/roolify-api-1");
+    container(&cg, 1_000_000);
+    write(&settings.proc_root.join("stat"), PROC_STAT);
+    write(
+        &settings.proc_root.join("meminfo"),
+        "MemTotal: 10000 kB\nMemAvailable: 7500 kB\n",
+    );
+    let mut s = Sampler::default();
+    let t0 = Instant::now();
+    s.tick(&ctx.db, &engine, &settings, t0, 1000).await.unwrap();
+    container(&cg, 2_000_000);
+    write(
+        &settings.proc_root.join("stat"),
+        "cpu  200 0 50 1050 100 0 0 0 0 0\ncpu0 0\ncpu1 0\n",
+    );
+    let out = s
+        .tick(
+            &ctx.db,
+            &engine,
+            &settings,
+            t0 + Duration::from_secs(2),
+            1002,
+        )
+        .await
+        .unwrap();
+    assert!(out.iter().all(|r| r.app_id.is_none()), "{out:?}");
+}
+
+#[test]
+fn docker_stats_leave_the_page_cache_out() {
+    use bollard::models::{
+        ContainerCpuStats, ContainerCpuUsage, ContainerMemoryStats, ContainerStatsResponse,
+    };
+    use roolify::engine::{stats_of, Stats};
+    let read = |key: &str| ContainerStatsResponse {
+        cpu_stats: Some(ContainerCpuStats {
+            cpu_usage: Some(ContainerCpuUsage {
+                total_usage: Some(7),
+                ..Default::default()
+            }),
+            system_cpu_usage: Some(70),
+            ..Default::default()
+        }),
+        memory_stats: Some(ContainerMemoryStats {
+            usage: Some(1000),
+            stats: Some(std::collections::HashMap::from([(key.to_string(), 400)])),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let want = Some(Stats {
+        cpu_ns: 7,
+        system_ns: 70,
+        mem: 600,
+    });
+    // cgroup v2, then v1.
+    assert_eq!(stats_of(&read("inactive_file")), want);
+    assert_eq!(stats_of(&read("total_inactive_file")), want);
+    // A stopped container reads with no counters.
+    assert_eq!(stats_of(&ContainerStatsResponse::default()), None);
+}

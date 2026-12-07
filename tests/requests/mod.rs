@@ -1,9 +1,11 @@
+mod agent_api;
 mod api;
 mod apps;
 mod backup_targets;
 mod build_server;
 mod build_settings;
 mod cli;
+mod coolify_import;
 mod deployments;
 mod disk;
 mod domains;
@@ -12,7 +14,7 @@ mod environments;
 #[path = "../support/mod.rs"]
 mod fakes;
 mod groups;
-mod imports;
+mod dump_import;
 mod log_drains;
 mod members;
 mod ops;

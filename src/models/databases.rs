@@ -316,3 +316,64 @@ pub async fn public_port_holder(
     }
     Ok(None)
 }
+
+/// A database component to make.
+pub struct New<'a> {
+    pub slug: &'a str,
+    /// The short name inside its App.
+    pub name: &'a str,
+    /// The App to join; `None` makes an App of one.
+    pub group_id: Option<i64>,
+    pub kind: &'static Kind,
+    pub image: &'a str,
+    pub project_id: i64,
+}
+
+/// Make a database component with its data volume and a new password,
+/// sealed with `key`. Nothing deploys it.
+///
+/// # Errors
+/// Database failure.
+pub async fn insert(
+    db: &sea_orm::DatabaseConnection,
+    key: &crate::secrets::SecretKey,
+    new: New<'_>,
+) -> Result<super::apps::Model, sea_orm::DbErr> {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, TransactionTrait};
+
+    use super::_entities::{app_volumes, apps, env_vars};
+    let password = new_password();
+    let txn = db.begin().await?;
+    let app = apps::ActiveModel {
+        slug: Set(new.slug.to_string()),
+        name: Set(Some(new.name.to_string())),
+        group_id: Set(new.group_id),
+        kind: Set(new.kind.kind.to_string()),
+        image: Set(new.image.to_string()),
+        port: Set(i64::from(new.kind.port)),
+        project_id: Set(new.project_id),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    app_volumes::ActiveModel {
+        app_id: Set(app.id),
+        name: Set("data".into()),
+        mount_path: Set(new.kind.data_path.into()),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    for (k, value) in new.kind.env(&password) {
+        env_vars::ActiveModel {
+            app_id: Set(app.id),
+            key: Set(k),
+            value_sealed: Set(key.seal(&value)),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(app)
+}

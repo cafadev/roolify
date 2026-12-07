@@ -47,6 +47,9 @@ pub(crate) const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"]
 
 #[async_trait]
 pub trait Dumper: Send + Sync {
+    /// This dumper aimed at the Docker at `docker_host` (a `DOCKER_HOST`
+    /// value): a remote server's, through its SSH connection.
+    fn on(&self, docker_host: &str) -> Arc<dyn Dumper>;
     /// Write the database running in `container` to `out`.
     async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()>;
     /// Load `input` into the database running in `container`.
@@ -495,26 +498,28 @@ pub async fn forget_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// The dumper for the server `app` runs on: the panel host's, or one aimed
+/// at the server's Docker. A server it cannot reach is an error, never the
+/// panel host's container of the same name.
+pub(crate) async fn dumper_for(ctx: &AppContext, app: &apps::Model) -> Result<Arc<dyn Dumper>> {
+    let local = dumper(ctx)?;
+    let Some(server) = crate::deploy::Deps::server_of(&ctx.db, app).await? else {
+        return Ok(local);
+    };
+    let deps = crate::deploy::Deps::from_ctx(ctx)?;
+    let r = crate::servers::remote(&deps, &server)
+        .await
+        .map_err(|e| Error::string(&format!("could not reach server {}: {e}", server.name)))?;
+    Ok(local.on(&r.docker_host))
+}
+
 /// Run `job` now: dump, upload, record, then drop backups beyond `keep`.
 /// A failure is recorded on the backup row; nothing failed counts toward
 /// retention.
 ///
 /// # Errors
-/// No bucket set up, or a database failure.
-/// Why backups refuse a component on another server.
-pub const REMOTE_BACKUP: &str =
-    "Backups work on the panel host only: this App runs on another server.";
-
-/// Backups reach containers and volumes through the panel host's Docker:
-/// a component on another server is refused, never confused with a local
-/// container of the same name.
-pub(crate) async fn on_panel_host(ctx: &AppContext, app: &apps::Model) -> Result<()> {
-    match crate::deploy::Deps::server_of(&ctx.db, app).await? {
-        Some(_) => Err(Error::BadRequest(REMOTE_BACKUP.into())),
-        None => Ok(()),
-    }
-}
-
+/// No bucket set up, the App's server cannot be reached, or a database
+/// failure.
 pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::Model> {
     // Counted as a run even when it cannot start: a missing bucket is
     // reported once a day, not every minute.
@@ -538,9 +543,10 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
         ),
         None => None,
     };
-    if let Some(a) = &app {
-        on_panel_host(ctx, a).await?;
-    }
+    let dumper = match &app {
+        Some(a) => dumper_for(ctx, a).await?,
+        None => dumper(ctx)?,
+    };
     let folder = app
         .as_ref()
         .map_or("panel", |a| a.slug.as_str())
@@ -559,7 +565,7 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
     let dir = data_dir(ctx)?.join("backups").join(row.id.to_string());
     let outcome = async {
         tokio::fs::create_dir_all(&dir).await?;
-        let files = dump(ctx, dumper(ctx)?.as_ref(), app.as_ref(), &dir).await?;
+        let files = dump(ctx, dumper.as_ref(), app.as_ref(), &dir).await?;
         let mut size = 0;
         for (name, path) in files {
             // A tool that exits 0 with nothing written is not a backup.
@@ -708,11 +714,10 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
     .one(&ctx.db)
     .await?
     .ok_or(Error::NotFound)?;
-    on_panel_host(ctx, &app).await?;
+    let dumper = dumper_for(ctx, &app).await?;
     // A backup the panel sealed is only ever loaded sealed.
     let key = backup_key(ctx)?;
     let seal = b.encrypted.then_some(&key);
-    let dumper = dumper(ctx)?;
     let dir = data_dir(ctx)?.join("restores").join(id.to_string());
     tokio::fs::create_dir_all(&dir).await?;
     // Stopped, refilled and started again with no deploy in between: a
@@ -789,7 +794,7 @@ pub fn spawn_scheduler(ctx: AppContext) {
 }
 
 /// Run each job due at `now`, one after another. A job that cannot even
-/// start (no bucket, a component on another server) is reported like a
+/// start (no bucket, a server it cannot reach) is reported like a
 /// failed backup.
 pub async fn run_due(ctx: &AppContext, now: DateTime<Utc>) {
     let Ok(jobs) = backup_jobs::Entity::find().all(&ctx.db).await else {
@@ -836,42 +841,56 @@ async fn failed(ctx: &AppContext, app: Option<&apps::Model>, why: &str) {
 }
 
 /// The real dumper: the docker CLI, with stdout and stdin on files.
-pub struct CliDumper;
+#[derive(Clone, Default)]
+pub struct CliDumper {
+    /// `DOCKER_HOST` for a remote server; `None` is the panel host's.
+    pub docker_host: Option<String>,
+}
 
-async fn docker(args: &[&str], stdin: Option<&Path>, stdout: Option<&Path>) -> Result<()> {
-    use std::process::Stdio;
-    let mut cmd = tokio::process::Command::new("docker");
-    // A child never outlives what waits on it, a panel shutdown included.
-    cmd.kill_on_drop(true);
-    // A dump's output also passes through the log driver: cap it too.
-    match args.split_first() {
-        Some((&"run", rest)) => cmd.arg("run").args(crate::engine::log_flags()).args(rest),
-        _ => cmd.args(args),
-    };
-    cmd.stderr(Stdio::piped());
-    cmd.stdin(match stdin {
-        Some(p) => Stdio::from(std::fs::File::open(p)?),
-        None => Stdio::null(),
-    });
-    cmd.stdout(match stdout {
-        Some(p) => Stdio::from(std::fs::File::create(p)?),
-        None => Stdio::null(),
-    });
-    // spawn + wait_with_output, not output(): output() would replace the
-    // file handed in as stdout with a pipe.
-    let out = cmd
-        .spawn()
-        .map_err(|e| Error::string(&format!("could not run docker: {e}")))?
-        .wait_with_output()
-        .await
-        .map_err(|e| Error::string(&format!("docker: {e}")))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(Error::string(
-            err.lines().last().unwrap_or("docker failed").trim(),
-        ))
+impl CliDumper {
+    async fn docker(
+        &self,
+        args: &[&str],
+        stdin: Option<&Path>,
+        stdout: Option<&Path>,
+    ) -> Result<()> {
+        use std::process::Stdio;
+        let mut cmd = tokio::process::Command::new("docker");
+        if let Some(h) = &self.docker_host {
+            cmd.env("DOCKER_HOST", h);
+        }
+        // A child never outlives what waits on it, a panel shutdown included.
+        cmd.kill_on_drop(true);
+        // A dump's output also passes through the log driver: cap it too.
+        match args.split_first() {
+            Some((&"run", rest)) => cmd.arg("run").args(crate::engine::log_flags()).args(rest),
+            _ => cmd.args(args),
+        };
+        cmd.stderr(Stdio::piped());
+        cmd.stdin(match stdin {
+            Some(p) => Stdio::from(std::fs::File::open(p)?),
+            None => Stdio::null(),
+        });
+        cmd.stdout(match stdout {
+            Some(p) => Stdio::from(std::fs::File::create(p)?),
+            None => Stdio::null(),
+        });
+        // spawn + wait_with_output, not output(): output() would replace the
+        // file handed in as stdout with a pipe.
+        let out = cmd
+            .spawn()
+            .map_err(|e| Error::string(&format!("could not run docker: {e}")))?
+            .wait_with_output()
+            .await
+            .map_err(|e| Error::string(&format!("docker: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(Error::string(
+                err.lines().last().unwrap_or("docker failed").trim(),
+            ))
+        }
     }
 }
 
@@ -897,8 +916,14 @@ fn restore_script(kind: &str) -> &'static str {
 
 #[async_trait]
 impl Dumper for CliDumper {
+    fn on(&self, docker_host: &str) -> Arc<dyn Dumper> {
+        Arc::new(Self {
+            docker_host: Some(docker_host.into()),
+        })
+    }
+
     async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()> {
-        docker(
+        self.docker(
             &["exec", container, "sh", "-c", dump_script(kind)],
             None,
             Some(out),
@@ -907,7 +932,7 @@ impl Dumper for CliDumper {
     }
 
     async fn restore_db(&self, container: &str, kind: &str, input: &Path) -> Result<()> {
-        docker(
+        self.docker(
             &["exec", "-i", container, "sh", "-c", restore_script(kind)],
             Some(input),
             None,
@@ -917,7 +942,7 @@ impl Dumper for CliDumper {
 
     async fn dump_volume(&self, volume: &str, out: &Path) -> Result<()> {
         let mount = format!("{volume}:/v:ro");
-        docker(
+        self.docker(
             &[
                 "run",
                 "--rm",
@@ -939,7 +964,7 @@ impl Dumper for CliDumper {
 
     async fn restore_volume(&self, volume: &str, input: &Path) -> Result<()> {
         let mount = format!("{volume}:/v");
-        docker(
+        self.docker(
             &[
                 "run",
                 "--rm",
@@ -958,7 +983,7 @@ impl Dumper for CliDumper {
     }
 
     async fn load(&self, container: &str, script: &str, input: &Path) -> Result<()> {
-        docker(
+        self.docker(
             &["exec", "-i", container, "sh", "-c", script],
             Some(input),
             None,
@@ -967,11 +992,11 @@ impl Dumper for CliDumper {
     }
 
     async fn stop(&self, container: &str) -> Result<()> {
-        docker(&["stop", container], None, None).await
+        self.docker(&["stop", container], None, None).await
     }
 
     async fn start(&self, container: &str) -> Result<()> {
-        docker(&["start", container], None, None).await
+        self.docker(&["start", container], None, None).await
     }
 }
 

@@ -11,7 +11,7 @@ use axum::{
 use loco_rs::prelude::*;
 
 use crate::{
-    import::{self, Import, Source},
+    dump_import::{self as import, Import, Source},
     models::_entities::{apps, backup_targets},
     views::Views,
 };
