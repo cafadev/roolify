@@ -307,14 +307,16 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     let arch = roolify::update::arch();
-    let json = serde_json::json!({
-        "tag_name": "v9.9.9",
-        "assets": [
-            {"name": format!("roolify-{arch}-linux.tar.gz"), "browser_download_url": format!("{base}/t")},
-            {"name": format!("roolify-{arch}-linux.tar.gz.minisig"), "browser_download_url": format!("{base}/s")},
-        ]
-    });
-    let router = Router::new().route("/latest", get(move || async move { axum::Json(json) }));
+    let assets = serde_json::json!([
+        {"name": format!("roolify-{arch}-linux.tar.gz"), "browser_download_url": format!("{base}/t")},
+        {"name": format!("roolify-{arch}-linux.tar.gz.minisig"), "browser_download_url": format!("{base}/s")},
+    ]);
+    let json = serde_json::json!([
+        {"tag_name": "v99.0.0-rc.1", "prerelease": true, "body": "* edge only", "assets": assets},
+        {"tag_name": "v9.9.9", "name": "Roolify v9.9.9", "body": "* feat: <b>channels</b>",
+         "html_url": "https://example.test/v9.9.9", "published_at": "2026-12-01T10:00:00Z", "assets": assets},
+    ]);
+    let router = Router::new().route("/releases", get(move || async move { axum::Json(json) }));
     tokio::spawn(async move { axum::serve(l, router).await });
 
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
@@ -323,24 +325,62 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
             .shared_store
             .get::<roolify::settings::Settings>()
             .unwrap();
-        s.release_api = format!("{base}/latest");
+        s.releases_api = format!("{base}/releases");
         ctx.shared_store.insert(s);
         let page = server.get("/settings/update").await;
         page.assert_status_ok();
+        let text = page.text();
+        // Stable by default: the pre-release stays hidden.
+        assert!(text.contains("v9.9.9 is available"), "{text}");
+        assert!(!text.contains("v99.0.0-rc.1"), "{text}");
         assert!(
-            page.text().contains("v9.9.9 is available"),
-            "{}",
-            page.text()
+            text.contains("Automatic updates</span><span class=\"v\">Off"),
+            "{text}"
         );
-        // The click says at once that the update is starting.
-        assert!(page.text().contains("data-busy=\"Starting the update…\""));
-        assert!(page.text().contains("class=\"live busy-note\""));
+        // What changed, escaped.
+        assert!(
+            text.contains("* feat: &lt;b&gt;channels&lt;/b&gt;"),
+            "{text}"
+        );
+        assert!(text.contains("https://example.test/v9.9.9"));
+        // The pre-flight lists its checks; outside systemd one fails and the
+        // button stays off.
+        assert!(text.contains("Pre-flight checks"));
+        assert!(text.contains("Self-update needs the systemd service"));
+        assert!(text.contains("The update waits until every check passes."));
         let refused = server
             .post("/settings/update")
             .form(&[("authenticity_token", t.as_str())])
             .await;
         assert_eq!(refused.status_code(), 422);
         assert!(refused.text().contains("systemd service"));
+
+        // Edge and automatic updates, from the drawer form.
+        let form = server.get("/settings/update/policy").await;
+        form.assert_status_ok();
+        assert!(form.text().contains("value=\"stable\" checked"));
+        let bad = server
+            .post("/settings/update/policy")
+            .form(&[("authenticity_token", t.as_str()), ("channel", "nightly")])
+            .await;
+        assert_eq!(bad.status_code(), 422);
+        let saved = server
+            .post("/settings/update/policy")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("channel", "edge"),
+                ("auto", "on"),
+            ])
+            .await;
+        assert_eq!(saved.status_code(), 303, "{}", saved.text());
+        let text = server.get("/settings/update").await.text();
+        assert!(text.contains("v99.0.0-rc.1 is available"), "{text}");
+        assert!(text.contains("* edge only"));
+        assert!(text.contains("pre-release"));
+        assert!(
+            text.contains("Automatic updates</span><span class=\"v\">On"),
+            "{text}"
+        );
     })
     .await;
 }
