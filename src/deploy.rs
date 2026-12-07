@@ -456,13 +456,15 @@ pub async fn run_group(deps: &Deps, id: i64) -> Result<()> {
         .filter(|a| a.role() == Role::Job && a.image_from.is_some_and(|s| sources.contains(&s)))
         .collect();
     let failure = execute(deps, Run { legs, jobs }, false).await?;
-    let status = if failure.is_some() {
-        Status::Failed
-    } else {
-        Status::Succeeded
+    let status = match failure.as_deref() {
+        None => Status::Succeeded,
+        Some(CANCELLED) => Status::Cancelled,
+        Some(_) => Status::Failed,
     };
     set_group(deps, id, status, failure.clone()).await?;
-    announce_group(deps, gd.group_id, id, status, failure).await;
+    if status != Status::Cancelled {
+        announce_group(deps, gd.group_id, id, status, failure).await;
+    }
     Ok(())
 }
 
@@ -964,7 +966,10 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
         if leg.d.source == "dependent" {
             continue;
         }
-        begin(deps, leg).await?;
+        if !begin(deps, leg).await? {
+            failed = Some((i, CANCELLED.into()));
+            break;
+        }
         if leg.d.source == "compose" {
             continue;
         }
@@ -980,8 +985,15 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
     }
     if failed.is_none() {
         for (i, leg) in legs.iter_mut().enumerate() {
-            if !leg.begun {
-                begin(deps, leg).await?;
+            // A deploy cancelled once its image was ready never swaps.
+            let go = if leg.begun {
+                !is_cancelled(deps, leg.d.id).await
+            } else {
+                begin(deps, leg).await?
+            };
+            if !go {
+                failed = Some((i, CANCELLED.into()));
+                break;
             }
             let swapped = if leg.d.source == "compose" {
                 compose_steps(deps, &leg.app, &leg.d, &mut leg.at).await
@@ -1015,8 +1027,18 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
         report_ends(deps, &legs).await;
         return Ok(None);
     };
-    finish(deps, &mut legs[i], Err(msg.clone()), announce_each).await?;
-    let why = format!("skipped: {} failed", legs[i].short());
+    let ended = finish(deps, &mut legs[i], Err(msg.clone()), announce_each).await?;
+    let (why, status) = if ended == Status::Cancelled {
+        (
+            format!("skipped: {} was cancelled", legs[i].short()),
+            Status::Cancelled,
+        )
+    } else {
+        (
+            format!("skipped: {} failed", legs[i].short()),
+            Status::Failed,
+        )
+    };
     // Every other unfinished deployment of the run ends here too: one that
     // was only prepared, or a dependent still queued, never swaps.
     for (_, leg) in legs
@@ -1024,11 +1046,16 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
         .enumerate()
         .filter(|(j, _)| *j != i && !done[*j])
     {
-        mark_failed(&deps.db, leg.d.id, &why).await?;
-        deps.hub.publish(leg.d.id, LogEvent::Status(Status::Failed));
+        end_open(&deps.db, leg.d.id, status, &why).await?;
+        deps.hub.publish(leg.d.id, LogEvent::Status(status));
     }
     report_ends(deps, &legs).await;
-    Ok(Some(msg))
+    // The App deploy's own status follows: a cancel is no failure.
+    Ok(Some(if ended == Status::Cancelled {
+        CANCELLED.into()
+    } else {
+        msg
+    }))
 }
 
 /// Post how each Git build of a run ended to its commit.
@@ -1063,6 +1090,7 @@ async fn report(deps: &Deps, app: &apps::Model, id: i64, sha: &str, status: Stat
     let (state, description) = match status {
         Status::Succeeded => ("success", "Deployed"),
         Status::Failed => ("failure", "Deploy failed"),
+        Status::Cancelled => ("error", "Deploy cancelled"),
         _ => ("pending", "Deploying"),
     };
     let posted = async {
@@ -1167,32 +1195,140 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
     code
 }
 
-/// Mark a deployment running.
-async fn begin(deps: &Deps, leg: &mut Leg) -> Result<()> {
-    set(deps, leg.d.id, |r| {
-        r.status = Set(Status::Running.as_str().into());
-    })
-    .await?;
+/// Mark a deployment running; false when it was cancelled meanwhile.
+async fn begin(deps: &Deps, leg: &mut Leg) -> Result<bool> {
+    let open = [Status::Queued.as_str(), Status::Running.as_str()];
+    let changed = deployments::Entity::update_many()
+        .col_expr(deployments::Column::Status, Status::Running.as_str().into())
+        .col_expr(
+            deployments::Column::UpdatedAt,
+            Some(chrono::Utc::now()).into(),
+        )
+        .filter(deployments::Column::Id.eq(leg.d.id))
+        .filter(deployments::Column::Status.is_in(open))
+        .exec(&deps.db)
+        .await?
+        .rows_affected;
+    if changed == 0 {
+        return Ok(false);
+    }
     deps.hub
         .publish(leg.d.id, LogEvent::Status(Status::Running));
     leg.begun = true;
-    Ok(())
+    Ok(true)
 }
 
-/// Record how a deployment ended. A failure starts again what it stopped
-/// and removes what it started.
+/// Why a cancelled deploy stopped, on its row and its run's.
+pub const CANCELLED: &str = "Cancelled.";
+
+/// How often a running build checks whether it was cancelled.
+const CANCEL_POLL: Duration = Duration::from_secs(1);
+
+/// Whether deployment `id` was cancelled.
+async fn is_cancelled(deps: &Deps, id: i64) -> bool {
+    deployments::Entity::find_by_id(id)
+        .one(&deps.db)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|d| d.status == Status::Cancelled.as_str())
+}
+
+/// Run `work` until it ends or deployment `id` is cancelled. A cancel
+/// drops it, which kills the git and docker processes it started
+/// (`kill_on_drop`); a build on another Docker stops with its client.
+async fn stoppable<T>(
+    deps: &Deps,
+    id: i64,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    // ponytail: polls the row once a second, which also reaches a cancel
+    // made by another panel process; a channel if builds ever need it faster.
+    let cancelled = async {
+        loop {
+            tokio::time::sleep(CANCEL_POLL).await;
+            if is_cancelled(deps, id).await {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        out = work => out,
+        () = cancelled => Err(Error::string(CANCELLED)),
+    }
+}
+
+/// Cancel deployment `id` if [`deployments::Model::cancellable`]: a
+/// queued one never runs, a running clone or build stops within
+/// [`CANCEL_POLL`]. Returns whether it was cancelled.
+///
+/// # Errors
+/// Unknown deployment or database failure.
+pub async fn cancel(db: &DatabaseConnection, hub: &LogHub, id: i64) -> Result<bool> {
+    let d = deployments::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if !d.cancellable() {
+        return Ok(false);
+    }
+    // Only if it has not moved on since it was read.
+    let step = match &d.step {
+        Some(s) => deployments::Column::Step.eq(s.as_str()),
+        None => deployments::Column::Step.is_null(),
+    };
+    let changed = deployments::Entity::update_many()
+        .col_expr(
+            deployments::Column::Status,
+            Status::Cancelled.as_str().into(),
+        )
+        .col_expr(
+            deployments::Column::Error,
+            Some(CANCELLED.to_string()).into(),
+        )
+        .col_expr(
+            deployments::Column::FinishedAt,
+            Some(chrono::Utc::now()).into(),
+        )
+        .filter(deployments::Column::Id.eq(id))
+        .filter(deployments::Column::Status.eq(d.status.as_str()))
+        .filter(step)
+        .exec(db)
+        .await?
+        .rows_affected;
+    if changed == 0 {
+        return Ok(false);
+    }
+    if let Some(seq) = deployment_logs::append(db, id, "==> cancelled").await? {
+        hub.publish(
+            id,
+            LogEvent::Line {
+                seq,
+                text: "==> cancelled".into(),
+            },
+        );
+    }
+    hub.publish(id, LogEvent::Status(Status::Cancelled));
+    Ok(true)
+}
+
+/// Record how a deployment ended, and return it. A failure starts again
+/// what it stopped and removes what it started; so does a cancel, which
+/// is announced to nobody.
 async fn finish(
     deps: &Deps,
     leg: &mut Leg,
     outcome: std::result::Result<(), String>,
     announce_it: bool,
-) -> Result<()> {
+) -> Result<Status> {
     let id = leg.d.id;
     let status = match outcome {
         Ok(()) => {
             set(deps, id, |r| {
                 r.status = Set(Status::Succeeded.as_str().into());
                 r.finished_at = Set(Some(chrono::Utc::now().into()));
+                // A cancel that came too late leaves no "Cancelled." behind.
+                r.error = Set(None);
             })
             .await?;
             Status::Succeeded
@@ -1206,14 +1342,18 @@ async fn finish(
                 }
             }
             fail(deps, id, &leg.app, &leg.name, leg.at, &e).await?;
-            Status::Failed
+            if is_cancelled(deps, id).await {
+                Status::Cancelled
+            } else {
+                Status::Failed
+            }
         }
     };
     deps.hub.publish(id, LogEvent::Status(status));
-    if announce_it {
+    if announce_it && status != Status::Cancelled {
         announce(deps, &leg.app, id, status).await;
     }
-    Ok(())
+    Ok(status)
 }
 
 /// Tell the channels how a deploy ended. Never fails the deploy.
@@ -1282,8 +1422,13 @@ async fn fail(
 /// # Errors
 /// Database failure.
 pub async fn mark_failed(db: &DatabaseConnection, id: i64, msg: &str) -> Result<()> {
+    end_open(db, id, Status::Failed, msg).await
+}
+
+/// End a deployment with `status` and `msg` unless it already finished.
+async fn end_open(db: &DatabaseConnection, id: i64, status: Status, msg: &str) -> Result<()> {
     deployments::Entity::update_many()
-        .col_expr(deployments::Column::Status, Status::Failed.as_str().into())
+        .col_expr(deployments::Column::Status, status.as_str().into())
         .col_expr(deployments::Column::Error, Some(msg.to_string()).into())
         .col_expr(
             deployments::Column::FinishedAt,
@@ -1312,7 +1457,7 @@ async fn prepare(
     at: &mut Step,
 ) -> Result<()> {
     match d.source.as_str() {
-        "git" => build(deps, app, d, at).await,
+        "git" => stoppable(deps, d.id, build(deps, app, d, at)).await,
         // An open database port runs only what the registry has under the
         // official name, so even a rollback pulls it again.
         "rollback" if app.public_port.is_none() => Ok(()),
@@ -1697,6 +1842,10 @@ async fn build(
         ),
         None => None,
     };
+    let opts = Arc::new(
+        app.build_options(&deps.key)
+            .map_err(|e| Error::string(&e))?,
+    );
     let work = work_dir(deps, id);
     let _turn = BUILD.lock().await;
 
@@ -1737,7 +1886,14 @@ async fn build(
         let builder = deps.builder.clone();
         return streamed(deps, id, |on| {
             let (image, slug) = (d.image.clone(), app.slug.clone());
-            async move { builder.build(&work, &image, &slug, &*on).await }
+            async move {
+                let on = |l: String| on(opts.redact(&l));
+                // The error is the build's last line: masked like the log.
+                builder
+                    .build(&work, &image, &slug, &opts, &on)
+                    .await
+                    .map_err(|e| Error::string(&opts.redact(&e.to_string())))
+            }
         })
         .await;
     }
@@ -1771,7 +1927,13 @@ async fn build(
     let remote = builder.clone();
     streamed(deps, id, |on| {
         let (image, slug) = (d.image.clone(), app.slug.clone());
-        async move { remote.build(&work, &image, &slug, &*on).await }
+        async move {
+            let on = |l: String| on(opts.redact(&l));
+            remote
+                .build(&work, &image, &slug, &opts, &on)
+                .await
+                .map_err(|e| Error::string(&opts.redact(&e.to_string())))
+        }
     })
     .await?;
     log(

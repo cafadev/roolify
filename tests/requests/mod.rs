@@ -2,6 +2,7 @@ mod api;
 mod apps;
 mod backup_targets;
 mod build_server;
+mod build_settings;
 mod cli;
 mod deployments;
 mod domains;

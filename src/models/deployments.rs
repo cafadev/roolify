@@ -18,8 +18,28 @@ impl ActiveModelBehavior for ActiveModel {
     }
 }
 
-// implement your read-oriented logic here
-impl Model {}
+impl Model {
+    /// Whether a member may cancel it now: queued, or a Git deploy still
+    /// cloning or building. Past the build it runs to its end; a rollback
+    /// undoes it. A job run is never cancelled: it may be half done.
+    #[must_use]
+    pub fn cancellable(&self) -> bool {
+        if matches!(self.source.as_str(), "schedule" | "manual") {
+            return false;
+        }
+        match Status::parse(&self.status) {
+            Some(Status::Queued) => true,
+            Some(Status::Running) => {
+                self.source == "git"
+                    && matches!(
+                        self.step.as_deref().and_then(Step::parse),
+                        None | Some(Step::Clone | Step::Build)
+                    )
+            }
+            _ => false,
+        }
+    }
+}
 
 // implement your write-oriented logic here
 impl ActiveModel {}
@@ -38,6 +58,8 @@ pub enum Status {
     /// Never ran: a push that changed nothing under the watch paths, or a
     /// job run not started because the job's previous run was still going.
     Skipped,
+    /// Stopped by a member: while queued, or during its clone or build.
+    Cancelled,
 }
 
 /// The step a deployment is on, or failed at. Stored as lower-case text.
@@ -64,6 +86,7 @@ impl Status {
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
             Self::Skipped => "skipped",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -75,6 +98,7 @@ impl Status {
             Self::Succeeded,
             Self::Failed,
             Self::Skipped,
+            Self::Cancelled,
         ]
         .into_iter()
         .find(|v| v.as_str() == s)
@@ -82,7 +106,10 @@ impl Status {
 
     #[must_use]
     pub const fn is_finished(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Skipped)
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Skipped | Self::Cancelled
+        )
     }
 }
 
