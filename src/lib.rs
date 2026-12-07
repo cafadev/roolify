@@ -15,6 +15,7 @@ pub mod deploy;
 pub mod drains;
 pub mod engine;
 pub mod github;
+pub mod health;
 pub mod http;
 pub mod initializers;
 pub mod listen;

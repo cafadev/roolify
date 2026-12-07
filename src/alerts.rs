@@ -10,7 +10,7 @@ use sea_orm::{
 };
 use serde::Serialize;
 
-use crate::models::_entities::{alert_rules, alerts, apps, metrics};
+use crate::models::_entities::{alert_rules, alerts, apps, metrics, servers};
 
 pub const WINDOW_SECS: i64 = 300;
 /// The metric of an uploaded certificate close to expiry: its value and
@@ -59,6 +59,10 @@ pub fn label(metric: &str) -> &'static str {
         "cpu" => "CPU",
         "mem" => "Memory",
         CERT => "TLS certificate",
+        crate::health::CRASH => "Container",
+        crate::health::RESTARTS => "Restarts",
+        crate::health::UNREACHABLE => "Server",
+        crate::health::BACKUP => "Backup",
         _ => "Disk",
     }
 }
@@ -308,11 +312,35 @@ pub async fn open(db: &DatabaseConnection) -> Result<Vec<Open>> {
         .into_iter()
         .map(|a| (a.id, a.slug))
         .collect();
+    let servers: std::collections::HashMap<i64, String> = servers::Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s.name))
+        .collect();
     Ok(rows
         .into_iter()
         .map(|a| {
             let slug = a.app_id.and_then(|id| slugs.get(&id).cloned());
             let who = slug.clone().unwrap_or_else(|| "Server".into());
+            let server = a
+                .subject_id
+                .and_then(|id| servers.get(&id))
+                .map(String::as_str);
+            if let Some(w) = health_words(&a, slug.as_deref(), server) {
+                return Open {
+                    app_id: a.app_id,
+                    who,
+                    slug,
+                    label: label(&a.metric),
+                    value: w.value,
+                    threshold: w.threshold,
+                    since: a.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                    title: w.title,
+                    href: w.href,
+                    action: w.action,
+                };
+            }
             let (title, unit, href, action) = if a.metric == CERT {
                 (
                     cert_title(&who, a.value),
@@ -355,10 +383,24 @@ pub async fn open(db: &DatabaseConnection) -> Result<Vec<Open>> {
 fn message(
     a: &alerts::Model,
     slug: Option<&str>,
+    server: Option<&str>,
     resolved: bool,
     base: Option<&str>,
 ) -> crate::notify::Message {
     use crate::notify::{Event, Message};
+    if let Some(w) = health_words(a, slug, server) {
+        let (event, title, text) = if resolved {
+            (Event::AlertResolved, w.resolved_title, w.resolved_text)
+        } else {
+            (Event::AlertOpened, w.title, w.text)
+        };
+        return Message {
+            event,
+            title,
+            text,
+            url: base.map(|u| format!("{u}{}", w.href)),
+        };
+    }
     let who = slug.unwrap_or("Server");
     let what = label(&a.metric);
     let (event, title, text) = match (resolved, a.resolved_value) {
@@ -431,18 +473,137 @@ pub async fn deliver(
             Some(id) => apps::Entity::find_by_id(id).one(db).await?.map(|p| p.slug),
             None => None,
         };
+        let server = match a.subject_id {
+            Some(id) if a.metric == crate::health::UNREACHABLE => servers::Entity::find_by_id(id)
+                .one(db)
+                .await?
+                .map(|s| s.name),
+            _ => None,
+        };
         let mut row: alerts::ActiveModel = a.clone().into();
         if !a.open_sent {
-            let m = message(&a, slug.as_deref(), false, base.as_deref());
+            let m = message(
+                &a,
+                slug.as_deref(),
+                server.as_deref(),
+                false,
+                base.as_deref(),
+            );
             crate::notify::send(db, key, notifier, &m).await?;
             row.open_sent = Set(true);
         }
         if a.resolved_at.is_some() && !a.resolve_sent {
-            let m = message(&a, slug.as_deref(), true, base.as_deref());
+            let m = message(
+                &a,
+                slug.as_deref(),
+                server.as_deref(),
+                true,
+                base.as_deref(),
+            );
             crate::notify::send(db, key, notifier, &m).await?;
             row.resolve_sent = Set(true);
         }
         row.update(db).await?;
     }
     Ok(())
+}
+
+/// What a health alert (see [`crate::health`]) says, open and resolved.
+struct Words {
+    title: String,
+    text: String,
+    resolved_title: String,
+    resolved_text: String,
+    href: String,
+    action: &'static str,
+    value: String,
+    threshold: String,
+}
+
+/// "30 hours", or "2 days" from 48 hours on.
+fn age(hours: f64) -> String {
+    if hours >= 48.0 {
+        format!("{:.0} days", (hours / 24.0).floor())
+    } else {
+        format!("{hours:.0} hours")
+    }
+}
+
+/// The words for a health alert; `None` for a threshold or certificate one.
+fn health_words(a: &alerts::Model, slug: Option<&str>, server: Option<&str>) -> Option<Words> {
+    use crate::health::{BACKUP, CRASH, QUIET_SECS, RESTARTS, UNREACHABLE};
+    let app = slug.unwrap_or("A component");
+    let page = slug.map_or_else(|| "/projects".to_string(), |s| format!("/apps/{s}"));
+    let quiet = format!("No restart for {} minutes.", QUIET_SECS / 60);
+    let w = match a.metric.as_str() {
+        CRASH if a.value > 0.0 => Words {
+            title: format!("{app}: container crashed and was restarted"),
+            text: "It exited and Docker started it again. Its logs say why.".into(),
+            resolved_title: format!("{app}: running steadily again"),
+            resolved_text: quiet,
+            href: page,
+            action: "Open app",
+            value: format!("{:.0} restarts", a.value),
+            threshold: String::new(),
+        },
+        CRASH => Words {
+            title: format!("{app}: container stopped"),
+            text: "Its container is not running, so it serves nothing.".into(),
+            resolved_title: format!("{app}: running again"),
+            resolved_text: "Its container runs again.".into(),
+            href: page,
+            action: "Open app",
+            value: String::new(),
+            threshold: String::new(),
+        },
+        RESTARTS => Words {
+            title: format!(
+                "{app}: restarting over and over ({:.0} restarts in {} minutes)",
+                a.value,
+                QUIET_SECS / 60
+            ),
+            text: "It exits soon after each start. Check its logs, or roll back.".into(),
+            resolved_title: format!("{app}: restarts stopped"),
+            resolved_text: quiet,
+            href: page,
+            action: "Open app",
+            value: format!("{:.0} restarts", a.value),
+            threshold: format!("{:.0} in {} minutes", a.threshold, QUIET_SECS / 60),
+        },
+        UNREACHABLE => {
+            let name = server.unwrap_or("?");
+            Words {
+                title: format!("Server {name}: out of reach"),
+                text: "The panel cannot reach it over SSH, or its Docker does not answer. \
+                       Its Apps may still run; deploys and checks there fail until it is back."
+                    .into(),
+                resolved_title: format!("Server {name}: reachable again"),
+                resolved_text: "Its Docker answers again.".into(),
+                href: "/settings/servers".into(),
+                action: "Check servers",
+                value: String::new(),
+                threshold: String::new(),
+            }
+        }
+        BACKUP => {
+            let who = slug.map_or_else(|| "Panel".to_string(), str::to_string);
+            Words {
+                title: format!("{who} backup: no good backup for {}", age(a.value)),
+                text: "Backups run daily; none has finished since. Check the bucket on the \
+                       Settings page and the backup schedule."
+                    .into(),
+                resolved_title: format!("{who} backup: a backup finished again"),
+                resolved_text: "The schedule works again.".into(),
+                href: slug.map_or_else(
+                    || "/settings".to_string(),
+                    |s| format!("/apps/{s}/settings"),
+                ),
+                action: "Backup settings",
+                value: format!("{:.0} h", a.value),
+                threshold: format!("{:.0} h", a.threshold),
+            }
+        }
+        _ => return None,
+    };
+    Some(w)
 }

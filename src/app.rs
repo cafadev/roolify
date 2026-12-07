@@ -139,6 +139,7 @@ impl Hooks for App {
             crate::backup::spawn_scheduler(ctx.clone());
             crate::schedule::spawn_scheduler(ctx.clone());
             crate::metrics::spawn_sampler(ctx.clone());
+            crate::health::spawn(ctx.clone());
             crate::drains::spawn(ctx.clone());
         }
         let ids = crate::deploy::recover(ctx).await?;

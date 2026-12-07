@@ -344,25 +344,10 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backups::
     if saved.status == "done" {
         prune(ctx, &op, job).await?;
     } else {
-        let settings = crate::settings::Settings::from_ctx(ctx)?;
-        let page = app.as_ref().map_or_else(
-            || "/settings".to_string(),
-            |a| format!("/apps/{}/settings", a.slug),
-        );
-        crate::notify::notify(
+        failed(
             ctx,
-            crate::notify::Message {
-                event: crate::notify::Event::BackupFailed,
-                title: format!("Backup of {folder} failed"),
-                text: saved
-                    .error
-                    .clone()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(500)
-                    .collect(),
-                url: crate::notify::panel_url(&settings).map(|u| format!("{u}{page}")),
-            },
+            app.as_ref(),
+            saved.error.as_deref().unwrap_or_default(),
         )
         .await;
     }
@@ -399,6 +384,15 @@ static RESTORING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet
 /// Held while a component's restore runs; dropping it frees the component.
 #[derive(Debug)]
 pub struct Restoring(i64);
+
+/// Whether a restore of component `app_id` runs now: it may be stopped.
+#[must_use]
+pub fn restoring(app_id: i64) -> bool {
+    RESTORING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&app_id)
+}
 
 impl Restoring {
     /// Claims `app_id` for a restore; `None` while another one runs.
@@ -522,16 +516,56 @@ pub fn spawn_scheduler(ctx: AppContext) {
             let now = Utc::now();
             let wait = 60 - u64::from(now.second());
             tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
-            let Ok(jobs) = backup_jobs::Entity::find().all(&ctx.db).await else {
-                continue;
-            };
-            for job in jobs.iter().filter(|j| due(j, Utc::now())) {
-                if let Err(e) = run(&ctx, job).await {
-                    tracing::warn!(job = job.id, error = %e, "backup did not run");
-                }
-            }
+            run_due(&ctx, Utc::now()).await;
         }
     });
+}
+
+/// Run each job due at `now`, one after another. A job that cannot even
+/// start (no bucket, a component on another server) is reported like a
+/// failed backup.
+pub async fn run_due(ctx: &AppContext, now: DateTime<Utc>) {
+    let Ok(jobs) = backup_jobs::Entity::find().all(&ctx.db).await else {
+        return;
+    };
+    for job in jobs.iter().filter(|j| due(j, now)) {
+        let Err(e) = run(ctx, job).await else {
+            continue;
+        };
+        tracing::warn!(job = job.id, error = %e, "backup did not run");
+        let app = match job.app_id {
+            Some(id) => apps::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        failed(ctx, app.as_ref(), &e.to_string()).await;
+    }
+}
+
+/// Tell the channels a backup of `app` (the panel for `None`) failed.
+async fn failed(ctx: &AppContext, app: Option<&apps::Model>, why: &str) {
+    let folder = app.map_or("panel", |a| a.slug.as_str());
+    let page = app.map_or_else(
+        || "/settings".to_string(),
+        |a| format!("/apps/{}/settings", a.slug),
+    );
+    let url = crate::settings::Settings::from_ctx(ctx)
+        .ok()
+        .and_then(|s| crate::notify::panel_url(&s))
+        .map(|u| format!("{u}{page}"));
+    crate::notify::notify(
+        ctx,
+        crate::notify::Message {
+            event: crate::notify::Event::BackupFailed,
+            title: format!("Backup of {folder} failed"),
+            text: why.chars().take(500).collect(),
+            url,
+        },
+    )
+    .await;
 }
 
 /// The real dumper: the docker CLI, with stdout and stdin on files.

@@ -254,3 +254,39 @@ async fn mariadb_backs_up_as_a_dump_and_clickhouse_as_its_volume() {
         w.dumper.calls()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_job_that_cannot_start_is_reported_like_a_failed_backup() {
+    use roolify::notify::{self, ChannelConfig, Notifier};
+    // No bucket: the run stops before it makes a backup row.
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    notify::create(
+        &ctx.db,
+        &key,
+        "ops",
+        &ChannelConfig::Webhook {
+            url: "https://a.example.com".into(),
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let fake = support::fake_notifier::FakeNotifier::default();
+    ctx.shared_store
+        .insert::<Arc<dyn Notifier>>(Arc::new(fake.clone()));
+    job(&ctx, None, 7).await;
+
+    backup::run_due(&ctx, Utc.with_ymd_and_hms(2026, 12, 3, 4, 0, 0).unwrap()).await;
+    assert_eq!(fake.titles(), vec!["Backup of panel failed".to_string()]);
+    assert!(backups::Entity::find()
+        .all(&ctx.db)
+        .await
+        .unwrap()
+        .is_empty());
+}

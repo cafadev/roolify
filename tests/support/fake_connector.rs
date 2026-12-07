@@ -49,6 +49,10 @@ impl FakeConnector {
     pub fn unreachable(&self, id: i64, msg: &str) {
         self.0.lock().unwrap().unreachable.insert(id, msg.into());
     }
+    /// Connecting to server `id` works again.
+    pub fn reachable(&self, id: i64) {
+        self.0.lock().unwrap().unreachable.remove(&id);
+    }
 }
 
 #[async_trait]
