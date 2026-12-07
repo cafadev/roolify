@@ -241,6 +241,10 @@ Set these variables to skip the questions or change the source:
   the password about a 4% chance of guessing a code in 30 days.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
+  A queued deploy can be cancelled, and a Git deploy still cloning or
+  building can be stopped (Cancel deploy / Stop build on its page, a
+  Developer or above). The running version keeps serving and no channel is
+  told. Past the build a deploy runs to its end; roll back instead.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
   sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
   and an alert when an uploaded certificate is 14 days from expiry.
@@ -639,6 +643,33 @@ Settings > Registries: the registry host (`ghcr.io`), a username and a
 token that can read packages. A deploy sends the login only to the
 registry its image comes from. Compose apps do not use these logins yet.
 
+### Build settings
+
+A Git component's Settings > Build sets how its repository becomes an
+image, on the panel host and on a build server alike:
+
+- **Base directory**: the folder the build runs in (`services/api` in a
+  monorepo). Empty is the repository root.
+- **Dockerfile**: relative to the base directory (`docker/Prod.Dockerfile`).
+  Empty uses the base directory's `Dockerfile`, or Railpack without one.
+  Both must stay inside the repository, also through symlinks.
+- **Build args**: `KEY=VALUE` lines, passed as `--build-arg`. They stay in
+  the image's history, so keep tokens out of them.
+- **Build secrets**: `KEY=VALUE` lines, stored sealed with the panel key
+  and shown back by name only. They reach `docker build` as BuildKit
+  secrets through the `docker` process's environment, never its arguments,
+  so nothing lands in the image or its history. A Dockerfile reads one as a
+  file during one step:
+  `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`. Their values
+  (4 characters or more) are masked in the deploy log and in a failed
+  build's error. Saving the field replaces them all; empty keeps them.
+
+Without a Dockerfile, Railpack plans with the build args' values and only
+the secrets' names (a placeholder stands in for each value), then gets both
+as BuildKit secrets. `RAILPACK_*` settings change the plan, so they go in
+build args, not secrets. Stopping a build kills its whole process group, the
+buildx plugin and git's ssh included.
+
 ### Build on a build server
 
 A Git component can build on one of your servers instead of where it runs,
@@ -794,6 +825,10 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/deployments/42
 
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/deployments/42/cancel
+# {"deployment":{"id":42,"status":"cancelled"}}, or 409 past its build
+
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   "https://panel.example.com/api/components?app=shop"
 # {"components":[{"slug":"shop-web","name":"web","app":"shop","role":"public",
@@ -823,7 +858,7 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 ### MCP server
 
 `/api/mcp` lets an AI agent work the panel: list Apps and components,
-deploy, read a deploy's status and logs, and set variables and domains. It
+deploy or cancel a deploy, read a deploy's status and logs, and set variables and domains. It
 speaks MCP over Streamable HTTP and takes the same token. Each tool calls
 one endpoint above, and an API error comes back as the tool's text. A Viewer
 token only sees the read tools. Send one JSON-RPC message per request:
@@ -836,6 +871,7 @@ stream, and it refuses a browser request whose `Origin` is another site.
 | `list_components` | `GET /api/components` |
 | `deploy` | `POST /api/apps/{app}/deploy` |
 | `get_deployment` | `GET /api/deployments/{id}` |
+| `cancel_deployment` | `POST /api/deployments/{id}/cancel` |
 | `list_variables` | `GET /api/apps/{app}/variables` |
 | `set_variable` | `PUT /api/apps/{app}/variables` |
 | `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |

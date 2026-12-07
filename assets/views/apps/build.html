@@ -1,0 +1,30 @@
+{% extends "apps/_form.html" %}
+{% block title %}Build · {{ app.slug }} · Roolify{% endblock title %}
+{% block heading %}Build{% endblock heading %}
+{% block sub %}<p class="page-sub">How the repository becomes an image, here or on the build server. Applies on the next deploy.</p>{% endblock sub %}
+{% block form %}
+{% set e = build_settings.errors %}
+<form class="panel form" method="post" action="/apps/{{ app.slug }}/build">
+  {{ csrf_field() | safe }}
+  <div class="cols">
+  <label class="field"><span>Base directory</span>
+    <input class="input mono" name="build_dir" value="{{ build_settings.dir }}" placeholder="services/api" autocomplete="off"{% if e.build_dir %} aria-invalid="true"{% endif %}>
+    {% if e.build_dir %}<span class="err">{{ e.build_dir }}</span>{% else %}<span class="help">The folder the build runs in. Empty is the repository root.</span>{% endif %}
+  </label>
+  <label class="field"><span>Dockerfile</span>
+    <input class="input mono" name="dockerfile" value="{{ build_settings.dockerfile }}" placeholder="Dockerfile" autocomplete="off"{% if e.dockerfile %} aria-invalid="true"{% endif %}>
+    {% if e.dockerfile %}<span class="err">{{ e.dockerfile }}</span>{% else %}<span class="help">Relative to the base directory. Empty uses its Dockerfile, or Railpack without one.</span>{% endif %}
+  </label>
+  <label class="field span-2"><span>Build args</span>
+    <textarea class="input mono" name="build_args" rows="3" spellcheck="false" placeholder="NODE_VERSION=22"{% if e.build_args %} aria-invalid="true"{% endif %}>{{ build_settings.args }}</textarea>
+    {% if e.build_args %}<span class="err">{{ e.build_args }}</span>{% else %}<span class="help">KEY=VALUE, one per line, passed as --build-arg. They stay in the image's history: put tokens in build secrets.</span>{% endif %}
+  </label>
+  <label class="field span-2"><span>Build secrets</span>
+    <textarea class="input mono" name="build_secrets" rows="3" spellcheck="false" autocomplete="off" placeholder="{% if build_settings.secret_names | length > 0 %}Sealed: {{ build_settings.secret_names | join(sep=", ") }}. Type KEY=VALUE lines to replace them all.{% else %}NPM_TOKEN=…{% endif %}"{% if e.build_secrets %} aria-invalid="true"{% endif %}></textarea>
+    {% if e.build_secrets %}<span class="err">{{ e.build_secrets }}</span>{% else %}<span class="help">KEY=VALUE, one per line. At least 4 characters each. Stored sealed and never shown again; masked in the deploy log. Without a Dockerfile, Railpack sees only their names while it plans. A Dockerfile reads one with <code>RUN --mount=type=secret,id=KEY</code>; nothing reaches the image or its history. Empty keeps the saved ones.</span>{% endif %}
+  </label>
+  {% if build_settings.secret_names | length > 0 %}<label class="check span-2"><input type="checkbox" name="clear_secrets" value="on"> Remove every saved build secret</label>{% endif %}
+  </div>
+  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Save build</button><a class="btn btn-ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
+</form>
+{% endblock form %}

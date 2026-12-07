@@ -108,3 +108,36 @@ fn a_small_free_disk_drops_the_whole_build_cache() {
     assert_eq!(cache_trim_args(3 * gib), ["--all"]);
     assert_eq!(cache_trim_args(20 * gib), ["--max-used-space", "2gb"]);
 }
+
+#[tokio::test]
+async fn a_dropped_command_takes_its_children_with_it() {
+    let pidfile = std::env::temp_dir().join(format!("roolify-group-{}", uuid::Uuid::new_v4()));
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.arg("-c")
+        .arg(format!("sleep 60 & echo $! > {}; wait", pidfile.display()));
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        roolify::builder::run_cmd(&mut cmd, &|_| {}),
+    )
+    .await;
+    assert!(cut.is_err(), "still running when dropped");
+    let pid = std::fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .to_string();
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", &pid])
+            .status()
+            .unwrap()
+            .success()
+    };
+    for _ in 0..50 {
+        if !alive() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!alive(), "the grandchild sleep {pid} was killed");
+    let _ = std::fs::remove_file(&pidfile);
+}

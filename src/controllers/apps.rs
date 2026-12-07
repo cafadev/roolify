@@ -723,6 +723,7 @@ async fn settings_view(
     data["tunnel"] = tunnel_data(ctx, app).await;
     if app.is_git() {
         data["build"] = build_data(ctx, app, None, None).await?;
+        data["build_settings"] = build_settings_data(ctx, app, None, &FormErrors::new())?;
     }
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
@@ -1040,6 +1041,93 @@ async fn routing(
                 &app,
                 ROUTING,
                 serde_json::json!({"routing": routing}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+        Err(Err(db)) => Err(db.into()),
+    }
+}
+
+/// The Build card and drawer: as saved, or as typed when refused. Secret
+/// values are never sent back, typed or saved: only their names.
+fn build_settings_data(
+    ctx: &AppContext,
+    app: &apps::Model,
+    typed: Option<&apps::BuildForm>,
+    errors: &FormErrors,
+) -> Result<serde_json::Value> {
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let saved = |v: &Option<String>| v.clone().unwrap_or_default();
+    let args = typed.map_or_else(|| saved(&app.build_args), |f| f.build_args.clone());
+    let arg_names: Vec<String> = apps::var_lines(&args)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    Ok(serde_json::json!({
+        "dir": typed.map_or_else(|| saved(&app.build_dir), |f| f.build_dir.clone()),
+        "dockerfile": typed.map_or_else(|| saved(&app.dockerfile), |f| f.dockerfile.clone()),
+        "args": args,
+        "arg_names": arg_names,
+        "secret_names": app.build_secret_names(&key),
+        "errors": errors,
+    }))
+}
+
+const BUILD_SETTINGS: &str = "apps/build.html";
+
+/// A Git component's build settings, in the drawer from its Settings tab.
+async fn build_settings_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let settings = build_settings_data(&ctx, &app, None, &FormErrors::new())?;
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        BUILD_SETTINGS,
+        serde_json::json!({ "build_settings": settings }),
+        StatusCode::OK,
+    )
+    .await
+}
+
+/// Save a Git component's build settings. Apply on the next deploy.
+async fn build_settings(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<apps::BuildForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    match app.set_build(&ctx.db, &key, &form).await {
+        Ok(_) => super::navigate(&headers, &format!("/apps/{}/settings#build", app.slug)),
+        Err(Ok(errors)) => {
+            let settings = build_settings_data(&ctx, &app, Some(&form), &errors)?;
+            form_page(
+                &ctx,
+                &v,
+                &app,
+                BUILD_SETTINGS,
+                serde_json::json!({ "build_settings": settings }),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
             .await
@@ -1651,6 +1739,8 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/routing", get(routing_form))
         .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/tunnel", post(tunnel))
+        .add("/apps/{slug}/build", get(build_settings_form))
+        .add("/apps/{slug}/build", post(build_settings))
         .add("/apps/{slug}/build-server", get(build_server_form))
         .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
