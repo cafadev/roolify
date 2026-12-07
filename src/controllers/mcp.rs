@@ -30,6 +30,8 @@ struct Tool {
     /// `confirm: true` it does nothing and says this instead. `{arg}` is
     /// the argument's value.
     confirm: Option<&'static str>,
+    /// The boolean argument that makes `confirm` needed; `None`: always.
+    confirm_if: Option<&'static str>,
     /// `(argument, JSON type, description)`; `array` is a list of strings.
     args: &'static [(&'static str, &'static str, &'static str)],
     required: &'static [&'static str],
@@ -60,6 +62,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[],
         required: &[],
     },
@@ -70,6 +73,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[("app", "string", "Only the components of this App slug")],
         required: &[],
     },
@@ -80,6 +84,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[],
         required: &[],
     },
@@ -90,6 +95,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[
             ("slug", "string", "A new App's name: lowercase letters, digits and dashes"),
             ("app", "string", "An existing App to add the component to, with name"),
@@ -116,6 +122,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[
             ("name", "string", "A new App's name, or the database's name in app"),
             ("kind", "string", "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
@@ -133,6 +140,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: Some("delete_component would delete {app}: its containers, route, variables, backup schedule and deploy history. Its volumes stay on the server."),
+        confirm_if: None,
         args: &[COMPONENT, CONFIRM],
         required: &["app"],
     },
@@ -143,6 +151,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[
             APP,
             ("all", "boolean", "Deploy every component of the component's App"),
@@ -156,6 +165,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: Some("rollback would replace what {app} runs now with an earlier image: deployment {deployment}, or with none given, the last successful deploy before the live one."),
+        confirm_if: None,
         args: &[
             COMPONENT,
             ("deployment", "integer", "The deploy to go back to; the one before the live one without it"),
@@ -170,6 +180,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[("id", "integer", "Deployment id, as deploy returned it")],
         required: &["id"],
     },
@@ -180,6 +191,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[("id", "integer", "Deployment id, as deploy returned it")],
         required: &["id"],
     },
@@ -190,6 +202,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[APP, SHARED],
         required: &["app"],
     },
@@ -200,6 +213,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[
             APP,
             ("key", "string", "Upper-case name, like DATABASE_URL"),
@@ -215,6 +229,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: Some("delete_variable would remove variable {key} from {app}; its value cannot be read back, and the next deploy runs without it."),
+        confirm_if: None,
         args: &[APP, ("key", "string", "The variable name"), SHARED, CONFIRM],
         required: &["app", "key"],
     },
@@ -225,6 +240,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[COMPONENT, ("domain", "string", "Like app.example.com, or empty")],
         required: &["app", "domain"],
     },
@@ -235,6 +251,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[
             COMPONENT,
             ("domains", "array", "Up to 20, each a domain or a domain and path such as example.com/api"),
@@ -248,6 +265,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: true,
         confirm: None,
+        confirm_if: None,
         args: &[
             COMPONENT,
             ("lines", "integer", "How many lines, 1 to 1000 (default 200)"),
@@ -261,6 +279,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[COMPONENT],
         required: &["app"],
     },
@@ -271,6 +290,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: Some("stop would stop {app}'s containers: it serves nothing until started or deployed again."),
+        confirm_if: None,
         args: &[COMPONENT, CONFIRM],
         required: &["app"],
     },
@@ -281,7 +301,52 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[COMPONENT],
+        required: &["app"],
+    },
+    Tool {
+        name: "link_database",
+        description: "Write a database's connection URL, password included, as a variable of a component (or with shared, of its App). The value is never returned; it applies on the next deploy. The database must be in the same project and on the same server.",
+        endpoint: ("POST", "/api/apps/{slug}/link"),
+        write: true,
+        reads_output: false,
+        confirm: Some("link_database would replace variable {variable} of {app} (DATABASE_URL when no variable is given) with the connection URL of {database}; the old value cannot be read back."),
+        confirm_if: Some("overwrite"),
+        args: &[
+            APP,
+            ("database", "string", "The database component's slug"),
+            ("variable", "string", "The variable to write; DATABASE_URL by default"),
+            ("overwrite", "boolean", "Replace the variable if it is set; needs confirm"),
+            SHARED,
+            CONFIRM,
+        ],
+        required: &["app", "database"],
+    },
+    Tool {
+        name: "list_projects",
+        description: "The projects, by slug and name, for create_app and create_database.",
+        endpoint: ("GET", "/api/projects"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[],
+        required: &[],
+    },
+    Tool {
+        name: "list_deployments",
+        description: "A component's deploys, newest first, a page at a time, with their ids for rollback.",
+        endpoint: ("GET", "/api/apps/{slug}/deployments"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+            ("page", "integer", "From 1 (default)"),
+            ("per_page", "integer", "1 to 100 (default 20)"),
+        ],
         required: &["app"],
     },
     Tool {
@@ -291,6 +356,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[COMPONENT],
         required: &["app"],
     },
@@ -301,6 +367,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: None,
+        confirm_if: None,
         args: &[COMPONENT],
         required: &["app"],
     },
@@ -311,6 +378,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: Some("restore_backup would replace the data of backup {id}'s component with that backup: everything written since is lost."),
+        confirm_if: None,
         args: &[("id", "integer", "Backup id, from list_backups"), CONFIRM],
         required: &["id"],
     },
@@ -441,6 +509,19 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
                 .ok_or_else(|| Error::string("unknown action"))?;
             api::control(ctx, role, s("app"), action).await
         }
+        "link_database" => {
+            let link = api::Link {
+                database: s("database").into(),
+                variable: s("variable").into(),
+                overwrite: b("overwrite"),
+            };
+            api::link(ctx, role, s("app"), b("shared"), link).await
+        }
+        "list_projects" => api::projects_list(ctx).await,
+        "list_deployments" => {
+            let n = |k: &str| a.get(k).and_then(Value::as_u64);
+            api::deployments_list(ctx, s("app"), n("page"), n("per_page")).await
+        }
         "list_backups" => api::backups(ctx, s("app")).await,
         "backup_now" => api::backup_now(ctx, role, s("app")).await,
         "restore_backup" => api::restore(ctx, role, id()).await,
@@ -486,7 +567,10 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     {
         return Err(json!({"code": -32602, "message": format!("{name}: expected {ty}")}));
     }
-    if let Some(what) = tool.confirm {
+    let needed = tool
+        .confirm_if
+        .is_none_or(|flag| args.get(flag) == Some(&Value::Bool(true)));
+    if let (Some(what), true) = (tool.confirm, needed) {
         if args.get("confirm") != Some(&Value::Bool(true)) {
             return Ok(text(unconfirmed(what, &args), true));
         }
@@ -586,7 +670,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, back up and restore, delete. Tools that destroy or interrupt (delete_component, delete_variable, rollback, restore_backup, stop) only say what they would do until called again with confirm: true; ask the user before confirming.",
+                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, delete. Tools that destroy or interrupt (delete_component, delete_variable, rollback, restore_backup, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
             }))
         }
         "ping" => Ok(json!({})),

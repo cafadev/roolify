@@ -316,16 +316,185 @@ pub(crate) async fn set_variable(
     if let Err(e) = env_vars::validate_key(key) {
         return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()));
     }
+    write_variable(ctx, &owner, key, value).await?;
+    variables(ctx, slug, app).await
+}
+
+/// Seal `value` and store it as `owner`'s variable `key`.
+async fn write_variable(ctx: &AppContext, owner: &Owner, key: &str, value: &str) -> Result<()> {
     let sealed = ctx
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?
         .seal(value);
     match owner {
-        Owner::Component(id) => env_vars::upsert(&ctx.db, id, key, sealed).await?,
-        Owner::App(id) => crate::models::groups::env_upsert(&ctx.db, id, key, sealed).await?,
+        Owner::Component(id) => env_vars::upsert(&ctx.db, *id, key, sealed).await?,
+        Owner::App(id) => crate::models::groups::env_upsert(&ctx.db, *id, key, sealed).await?,
     }
-    variables(ctx, slug, app).await
+    Ok(())
+}
+
+/// Which database to link, and under which variable.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Link {
+    pub(crate) database: String,
+    #[serde(default)]
+    pub(crate) variable: String,
+    #[serde(default)]
+    pub(crate) overwrite: bool,
+}
+
+/// The project and server (`None`: the panel host) of what `owner` names.
+async fn placement(ctx: &AppContext, owner: &Owner) -> Result<(i64, Option<i64>)> {
+    Ok(match owner {
+        Owner::Component(id) => {
+            let c = apps::Entity::find_by_id(*id)
+                .one(&ctx.db)
+                .await?
+                .ok_or(Error::NotFound)?;
+            let server = deploy::Deps::server_of(&ctx.db, &c).await?;
+            (c.project_id, server.map(|s| s.id))
+        }
+        Owner::App(id) => {
+            let g = app_groups::Entity::find_by_id(*id)
+                .one(&ctx.db)
+                .await?
+                .ok_or(Error::NotFound)?;
+            (g.project_id, g.server_id)
+        }
+    })
+}
+
+/// Write database `l.database`'s connection URL, password included, as
+/// variable `l.variable` (`DATABASE_URL` by default) of `slug`, as
+/// [`set_variable`] does. The URL is built and sealed here and never
+/// returned. Only a database of the same project on the same server: the
+/// App reaches it by name over the server's network.
+pub(crate) async fn link(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    app: bool,
+    l: Link,
+) -> Result<Reply> {
+    let unprocessable = |m: String| Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, m));
+    let Some(owner) = owner(ctx, slug, app).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+    };
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+        return Ok(fail(StatusCode::FORBIDDEN, why));
+    }
+    let Some(db) = crate::models::apps::Model::find_by_slug(&ctx.db, l.database.trim()).await?
+    else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such database"));
+    };
+    if crate::models::databases::find(&db.kind).is_none() {
+        return unprocessable(format!("{} is not a database", db.slug));
+    }
+    // An open port makes the password an Admin's, as in the panel's reveal.
+    if let Some(r) = locked(role, &db) {
+        return Ok(r);
+    }
+    let (project, server) = placement(ctx, &owner).await?;
+    if db.project_id != project {
+        return unprocessable(format!("{} is in another project", db.slug));
+    }
+    let db_server = deploy::Deps::server_of(&ctx.db, &db).await?.map(|s| s.id);
+    if db_server != server {
+        return unprocessable(format!(
+            "{} runs on another server, out of this App's reach",
+            db.slug
+        ));
+    }
+    let key = match l.variable.trim() {
+        "" => "DATABASE_URL",
+        k => k,
+    };
+    if let Err(e) = env_vars::validate_key(key) {
+        return unprocessable(e.to_string());
+    }
+    let (_, names) = variables(ctx, slug, app).await?;
+    let taken = names["variables"]
+        .as_array()
+        .is_some_and(|v| v.iter().any(|n| n == key));
+    if taken && !l.overwrite {
+        return Ok(fail(
+            StatusCode::CONFLICT,
+            format!("{key} is already set; send overwrite: true to replace it"),
+        ));
+    }
+    let url = super::apps::connection(ctx, &db, true)
+        .await?
+        .ok_or_else(|| Error::string("database without a connection URL"))?;
+    write_variable(ctx, &owner, key, &url).await?;
+    Ok((
+        StatusCode::OK,
+        json!({
+            "linked": {"database": db.slug, "variable": key, "to": slug, "shared": app},
+            "applies": "on the next deploy",
+        }),
+    ))
+}
+
+/// The projects, by name.
+pub(crate) async fn projects_list(ctx: &AppContext) -> Result<Reply> {
+    let rows: Vec<Value> = crate::models::_entities::projects::Entity::find()
+        .order_by_asc(crate::models::_entities::projects::Column::Name)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|p| json!({"slug": p.slug, "name": p.name, "description": p.description}))
+        .collect();
+    Ok((StatusCode::OK, json!({"projects": rows})))
+}
+
+/// The most deploys one page holds.
+const MAX_PER_PAGE: u64 = 100;
+
+/// Component `slug`'s deploys, newest first, `per_page` (20 by default,
+/// at most 100) at a time from page 1.
+pub(crate) async fn deployments_list(
+    ctx: &AppContext,
+    slug: &str,
+    page: Option<u64>,
+    per_page: Option<u64>,
+) -> Result<Reply> {
+    use sea_orm::QuerySelect;
+    let Some(page) = page.unwrap_or(1).checked_sub(1) else {
+        return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "pages start at 1"));
+    };
+    let per_page = per_page.unwrap_or(20).clamp(1, MAX_PER_PAGE);
+    let c = match component_or_404(ctx, slug).await? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    let mut rows = deployments::Entity::find()
+        .filter(deployments::Column::AppId.eq(c.id))
+        .order_by_desc(deployments::Column::Id)
+        .offset(page.saturating_mul(per_page))
+        .limit(per_page + 1)
+        .all(&ctx.db)
+        .await?;
+    let has_more = u64::try_from(rows.len()).unwrap_or(u64::MAX) > per_page;
+    rows.truncate(usize::try_from(per_page).unwrap_or(usize::MAX));
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|d| {
+            json!({
+                "id": d.id, "status": d.status, "source": d.source, "image": d.image,
+                "commit": d.commit_sha, "error": d.error, "live": c.current_deployment_id == Some(d.id),
+                "created_at": d.created_at, "finished_at": d.finished_at,
+            })
+        })
+        .collect();
+    Ok((
+        StatusCode::OK,
+        json!({
+            "component": c.slug, "page": page + 1, "per_page": per_page,
+            "has_more": has_more, "deployments": list,
+        }),
+    ))
 }
 
 pub(crate) async fn delete_variable(
@@ -1227,6 +1396,47 @@ async fn restore_backup(
     Ok(send(answer(restore(&ctx, role, id).await)))
 }
 
+async fn link_database(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<ScopeQuery>,
+    Body(l): Body<Link>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(link(&ctx, role, &slug, q.app, l).await)))
+}
+
+async fn list_projects(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(answer(projects_list(&ctx).await)))
+}
+
+#[derive(serde::Deserialize)]
+struct PageQuery {
+    page: Option<u64>,
+    per_page: Option<u64>,
+}
+
+async fn list_deployments(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(answer(
+        deployments_list(&ctx, &slug, q.page, q.per_page).await,
+    )))
+}
+
 async fn list_servers(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
@@ -1536,6 +1746,46 @@ const ENDPOINTS: &[Endpoint] = &[
         ],
         ok: 201,
         route: || post(create_database),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/link",
+        id: "link_database",
+        summary: "Write a database's connection URL, password included, as a sealed variable of a component (or with app=true, of its App); the value is never returned. It applies on the next deploy",
+        role: DEV,
+        query: &[VARIABLES_OF_APP],
+        body: &[
+            ("database", "string", true, "The database component's slug, in the same project and on the same server"),
+            ("variable", "string", false, "The variable to write; DATABASE_URL by default"),
+            ("overwrite", "boolean", false, "Replace the variable if it is set; without it a set variable answers 409"),
+        ],
+        ok: 200,
+        route: || post(link_database),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/apps/{slug}/deployments",
+        id: "list_deployments",
+        summary: "A component's deploys, newest first, a page at a time; `has_more` says whether another page follows",
+        role: ANY,
+        query: &[
+            ("page", "integer", false, "From 1 (default)"),
+            ("per_page", "integer", false, "1 to 100 (default 20)"),
+        ],
+        body: &[],
+        ok: 200,
+        route: || get(list_deployments),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/projects",
+        id: "list_projects",
+        summary: "The projects, by slug and name, for create_app and create_database",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(list_projects),
     },
     Endpoint {
         method: "get",

@@ -23,7 +23,7 @@ use super::{
     support::{config, signed_in},
 };
 
-fn fakes(ctx: &AppContext) -> (FakeEngine, FakeProxy) {
+pub(super) fn fakes(ctx: &AppContext) -> (FakeEngine, FakeProxy) {
     let engine = FakeEngine::default();
     let proxy = FakeProxy::default();
     ctx.shared_store
