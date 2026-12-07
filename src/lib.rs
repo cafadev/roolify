@@ -12,6 +12,7 @@ pub mod controllers;
 pub mod convert;
 pub mod data;
 pub mod deploy;
+pub mod disk;
 pub mod drains;
 pub mod engine;
 pub mod github;

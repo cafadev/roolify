@@ -6,6 +6,7 @@
     {% if can(role="admin") %}<a {% if section == "log_drains" %}class="on" aria-current="page" {% endif %}href="/settings/log-drains">Log drains</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "registries" %}class="on" aria-current="page" {% endif %}href="/settings/registries">Registries</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "servers" %}class="on" aria-current="page" {% endif %}href="/settings/servers">Servers</a>{% endif %}
+    {% if can(role="admin") %}<a {% if section == "disk" %}class="on" aria-current="page" {% endif %}href="/settings/disk">Disk</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "members" %}class="on" aria-current="page" {% endif %}href="/settings/members">Members</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "sign-in" %}class="on" aria-current="page" {% endif %}href="/settings/sign-in">Sign-in</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "api" %}class="on" aria-current="page" {% endif %}href="/settings/api">API</a>{% endif %}

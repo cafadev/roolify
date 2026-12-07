@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}Disk · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Disk</h1>
+  <p class="page-sub">What Docker keeps on a server. Clean up removes the build cache and every image no deployment names. Images of past deployments stay, so Roll back keeps working, and Docker refuses to remove an image a container uses. Volumes and stopped containers are never touched.</p></div>
+  <div class="page-actions">
+    {% if servers | length > 0 %}<nav class="seg" aria-label="Server"><a {% if selected == 0 %}aria-current="true" {% endif %}href="/settings/disk">This server</a>{% for s in servers %}<a {% if selected == s.id %}aria-current="true" {% endif %}href="/settings/disk?server={{ s.id }}">{{ s.name }}</a>{% endfor %}</nav>{% endif %}
+    <form method="post" action="/settings/disk/clean{{ q }}" hx-post="/settings/disk/clean{{ q }}" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove the build cache and the images no deployment names? The next build starts with an empty cache.">{{ csrf_field() | safe }}<button class="btn btn-primary" type="submit" data-busy="Cleaning up…">Clean up</button></form>
+  </div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+<div class="grid">
+  {% if error %}
+  <div class="mtile mtile--wide mtile--down"><span class="k">Docker</span><span class="v">No answer</span><span class="foot">{{ error }}</span></div>
+  {% else %}
+  <div class="mtile mtile--full scroll"><table class="data">
+    <thead><tr><th>Kind</th><th>Count</th><th>In use</th><th>Size</th><th>Reclaimable</th></tr></thead>
+    <tbody>
+    {% for r in rows %}<tr><td>{{ r.kind }}</td><td>{{ r.total }}</td><td>{{ r.active }}</td><td class="mono">{{ r.size }}</td><td class="mono">{{ r.reclaimable }}</td></tr>{% else %}<tr><td colspan="5">Docker reported nothing.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endblock body %}

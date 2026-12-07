@@ -215,6 +215,19 @@ Set these variables to skip the questions or change the source:
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
   sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
   and an alert when an uploaded certificate is 14 days from expiry.
+- **Health alerts.** Checked every minute: a component whose container
+  stays stopped for two checks, or that Docker restarted (crash); 3 or more
+  restarts within 10 minutes (restart loop); a server the panel cannot reach
+  over SSH, or whose Docker does not answer, for two checks in a row; and a
+  backup job with no good backup for 25 hours. Each alert is sent once when
+  it opens and once when it resolves, and shows on the dashboard. A backup
+  that cannot even start (no bucket, a component on another server) is
+  reported as a failed backup.
+- **Disk.** Settings > Disk (Admin) shows `docker system df` for this server
+  and each added one. Clean up removes the build cache and every image no
+  deployment names, so Roll back keeps working; Docker refuses an image a
+  container uses, and volumes and containers are never touched. It waits
+  while a deploy runs.
 - **Notifications.** Deploys, alerts, failed backups and failed job runs by
   email (SMTP), webhook, Discord, Telegram, Slack, Microsoft Teams (a
   Workflows or incoming webhook URL), Pushover, ntfy (ntfy.sh or your own
