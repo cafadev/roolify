@@ -3,7 +3,7 @@
 //! server are read through that server's Docker instead.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -183,6 +183,8 @@ pub struct Sampler {
     /// `(cpu_ns, system_ns)` of each container on a remote server, by
     /// (server id, container id).
     remote: HashMap<(i64, String), (u64, u64)>,
+    /// Apps on a server the last [`Sampler::tick_servers`] could not read.
+    unread: HashSet<i64>,
 }
 
 #[derive(Default)]
@@ -236,10 +238,14 @@ impl Sampler {
                 });
             }
         }
+        // An App placed on a server is read there, even if a container of
+        // its from before the move still runs here.
+        let placed = crate::status::placements(db).await?;
         let ids: HashMap<String, i64> = apps::Entity::find()
             .all(db)
             .await?
             .into_iter()
+            .filter(|a| crate::status::server_of(&placed, a).is_none())
             .map(|a| (a.slug, a.id))
             .collect();
         // Docker being down or slow costs this tick its app rows, not the
@@ -293,6 +299,13 @@ impl Sampler {
         Ok(out)
     }
 
+    /// Apps on a server the last [`Sampler::tick_servers`] could not read:
+    /// no rows for them means unknown, not idle.
+    #[must_use]
+    pub fn unread(&self) -> &HashSet<i64> {
+        &self.unread
+    }
+
     /// Read the Apps on each remote server through its Docker and write
     /// their rows. A server that cannot be reached in time costs its own
     /// rows only.
@@ -318,6 +331,7 @@ impl Sampler {
             }
         }
         let mut out = Vec::new();
+        self.unread.clear();
         for (sid, (server, ids)) in by_server {
             let read = tokio::time::timeout(REMOTE_TIMEOUT, async {
                 let on = deps.on(Some(server)).await?;
@@ -338,10 +352,12 @@ impl Sampler {
                 Ok(Ok(r)) => r,
                 Ok(Err(e)) => {
                     tracing::warn!(server = sid, error = %e, "could not sample a server");
+                    self.unread.extend(ids.values());
                     continue;
                 }
                 Err(_) => {
                     tracing::warn!(server = sid, "sampling a server timed out");
+                    self.unread.extend(ids.values());
                     continue;
                 }
             };
@@ -451,7 +467,7 @@ async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
     if let Err(e) = prune(&ctx.db, at).await {
         tracing::warn!(error = %e, "could not prune metrics");
     }
-    if let Err(e) = crate::alerts::evaluate(&ctx.db, at).await {
+    if let Err(e) = crate::alerts::evaluate(&ctx.db, at, sampler.unread()).await {
         tracing::warn!(error = %e, "could not evaluate alerts");
     }
     crate::alerts::deliver(&ctx.db, &deps.settings, &deps.key, deps.notifier.as_ref()).await

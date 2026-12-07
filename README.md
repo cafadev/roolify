@@ -521,7 +521,10 @@ runs on the panel host, as before.
 
 The panel keeps one `ssh` connection per server and reaches the server's
 Docker and Caddy through it, so nothing on the server listens beyond SSH,
-80 and 443. Deploys pull, build (Git Apps build on their server), start,
+80 and 443. When the server rejects the panel's key, the panel
+waits before it logs in again (15 s, doubling up to 15 minutes), so
+fail2ban on the server does not ban the panel's address; Check on the
+server page tries at once. Deploys pull, build (Git Apps build on their server), start,
 check and switch there; the server's Caddy routes the App's domain and
 its sslip.io host, which uses the server's IP when its host is an IPv4
 address (with a host name, give the App a domain). Terminal, status,
