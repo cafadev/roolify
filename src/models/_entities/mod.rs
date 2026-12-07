@@ -8,6 +8,7 @@ pub mod api_tokens;
 pub mod app_groups;
 pub mod app_volumes;
 pub mod apps;
+pub mod audit_events;
 pub mod backup_jobs;
 pub mod backup_targets;
 pub mod backups;

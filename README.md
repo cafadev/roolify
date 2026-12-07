@@ -329,6 +329,19 @@ Set these variables to skip the questions or change the source:
   are not stored. The shell sees the container's environment, so whoever
   opens it can read the App's secrets with `env`: that is why it takes the
   Developer role.
+- **Audit log.** Settings > Audit log (Admin) lists the last 200 changes
+  made by members and API tokens: who, what, on which target, when and from
+  which IP. Every request that changes something and succeeds is written,
+  from the panel, the API and MCP: deploys, deletes, variables, backups and
+  restores, members, invites, tokens, 2FA resets and every Settings form.
+  Sign-ins are written too, and failed ones (a wrong password or code) when
+  the email is a member's. A row names the route and its target, never a
+  form's values, so passwords, variable values and tokens never reach it.
+  Rows are kept 90 days; the database refuses to edit them, or to delete
+  one sooner. Deploys a Git push or a schedule starts have no person behind
+  them and show in the App's deployments instead. The IP is the one Caddy
+  saw. Writing a row never fails the change itself: a row that cannot be
+  written goes to the panel's log.
 - **Members and roles.** An admin invites people by email from Settings >
   Members as Admin, Developer or Viewer; the invite link (valid 7 days, used
   once) sets their password. It goes out through the first email channel in

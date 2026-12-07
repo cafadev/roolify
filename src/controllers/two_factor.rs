@@ -122,6 +122,7 @@ async fn reset(State(ctx): State<AppContext>, Path(pid): Path<String>) -> Result
         .await
         .map_err(|_| Error::NotFound)?;
     two_factors::reset(&ctx.db, user.id).await?;
+    super::audit::target(user.email);
     format::redirect("/settings/members")
 }
 
