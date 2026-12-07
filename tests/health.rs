@@ -445,3 +445,48 @@ async fn the_panel_hosts_own_docker_out_of_reach_alerts_after_two_checks() {
     assert_eq!(metrics(&now), vec![health::UNREACHABLE]);
     assert_eq!((now[0].app_id, now[0].subject_id), (None, None));
 }
+
+#[tokio::test]
+#[serial]
+async fn a_failed_restore_drill_alerts_until_one_passes_or_drills_are_off() {
+    let w = world().await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut watch = Watch::default();
+    let job = backup_job(&w.ctx, T - 3600).await;
+    let set = |ok: Option<bool>, days: i32| {
+        let ctx = w.ctx.clone();
+        let job = job.clone();
+        async move {
+            let mut row: backup_jobs::ActiveModel = job.into();
+            row.drilled_at = Set(Some(at(T)));
+            row.drill_ok = Set(ok);
+            row.drill_days = Set(days);
+            row.update(&ctx.db).await.unwrap();
+        }
+    };
+    set(Some(false), 30).await;
+    health::round(&deps, &mut watch, T).await.unwrap();
+    let now = open(&w.ctx).await;
+    assert_eq!(metrics(&now), vec![health::DRILL]);
+    assert_eq!(now[0].subject_id, Some(job.id));
+    let page = roolify::alerts::open(&w.ctx.db).await.unwrap();
+    assert!(page
+        .iter()
+        .any(|a| a.title == "Panel backup: restore drill failed" && a.href == "/settings"));
+
+    // While the next drill runs nothing changes; a pass resolves it.
+    set(None, 30).await;
+    health::round(&deps, &mut watch, T + 60).await.unwrap();
+    assert_eq!(metrics(&open(&w.ctx).await), vec![health::DRILL]);
+    set(Some(true), 30).await;
+    health::round(&deps, &mut watch, T + 120).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty());
+
+    // Turning drills off resolves a failed one too.
+    set(Some(false), 30).await;
+    health::round(&deps, &mut watch, T + 180).await.unwrap();
+    assert_eq!(metrics(&open(&w.ctx).await), vec![health::DRILL]);
+    set(Some(false), 0).await;
+    health::round(&deps, &mut watch, T + 240).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty());
+}

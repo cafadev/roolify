@@ -1,6 +1,6 @@
 //! Alerts no metric threshold catches: a component whose container stopped
-//! or keeps restarting, a server the panel cannot reach, and a backup job
-//! with no good backup for a day. Checked every minute and kept in the
+//! or keeps restarting, a server the panel cannot reach, a backup job
+//! with no good backup for a day, and a restore drill that failed. Checked every minute and kept in the
 //! `alerts` table like threshold alerts, which also sends them.
 
 use std::{
@@ -37,6 +37,8 @@ pub const INTERVAL: Duration = Duration::from_secs(60);
 /// A crash closes after this long without a restart.
 pub const QUIET_SECS: i64 = 600;
 pub const LOOP_RESTARTS: i64 = 3;
+/// The newest restore drill of a backup job failed.
+pub const DRILL: &str = "drill";
 /// Backups run daily: an hour of slack over a day.
 pub const BACKUP_LATE_HOURS: i64 = 25;
 /// Misses in a row before a stopped container or a server counts: a
@@ -170,6 +172,7 @@ const fn streak(n: u32) -> Option<bool> {
 pub async fn round(deps: &Deps, watch: &mut Watch, now: i64) -> Result<Vec<Transition>> {
     let mut found = containers(deps, watch, now).await?;
     found.extend(late_backups(&deps.db, now).await?);
+    found.extend(failed_drills(&deps.db).await?);
     apply(&deps.db, now, &found).await
 }
 
@@ -288,6 +291,25 @@ async fn late_backups(db: &DatabaseConnection, now: i64) -> Result<Vec<Finding>>
     Ok(out)
 }
 
+/// Each backup job's last restore drill: open when it failed, resolved
+/// when it passed or drills were turned off, unknown while one runs.
+async fn failed_drills(db: &DatabaseConnection) -> Result<Vec<Finding>> {
+    Ok(backup_jobs::Entity::find()
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|job| {
+            let mut f = finding(DRILL, job.app_id, Some(job.id));
+            f.open = if job.drill_days == 0 {
+                Some(false)
+            } else {
+                job.drill_ok.map(|ok| !ok)
+            };
+            f
+        })
+        .collect())
+}
+
 /// Open what is found wrong and has no alert open; resolve what is found
 /// fine. An open alert whose subject went (a deleted App, server or job)
 /// closes without a message.
@@ -297,7 +319,7 @@ async fn apply(db: &DatabaseConnection, now: i64, found: &[Finding]) -> Result<V
         .into();
     let open = alerts::Entity::find()
         .filter(alerts::Column::ResolvedAt.is_null())
-        .filter(alerts::Column::Metric.is_in([CRASH, RESTARTS, UNREACHABLE, BACKUP]))
+        .filter(alerts::Column::Metric.is_in([CRASH, RESTARTS, UNREACHABLE, BACKUP, DRILL]))
         .all(db)
         .await?;
     let mut out = Vec::new();
