@@ -285,8 +285,8 @@ Set these variables to skip the questions or change the source:
   falls behind drops its oldest lines and says how many, and after a panel
   restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
   containers on the panel host are drained for now, not remote servers.
-- **Backups.** Scheduled or on demand, to any S3-compatible bucket or an
-  SFTP server, encrypted in the panel before upload: logical
+- **Backups.** Scheduled or on demand, to any S3-compatible bucket, an
+  SFTP server or a WebDAV server, encrypted in the panel before upload: logical
   dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
   rest, taken while the database runs. A ClickHouse tarball can catch a
   merge in progress: for a consistent copy, stop it first or use ClickHouse
@@ -840,7 +840,13 @@ storage, `roolify/<app>/<id>/`. The storage can be:
   keep yourself (or use S3): a disaster restore needs it. The server's host
   key is trusted on first use and pinned in root's `~/.ssh/known_hosts`. If
   the SFTP server is rebuilt, remove the old one with
-  `sudo ssh-keygen -R '[host]:port'` (or `sudo ssh-keygen -R host` on port 22).
+  `sudo ssh-keygen -R '[host]:port'` (or `sudo ssh-keygen -R host` on port 22);
+- a WebDAV server (Nextcloud, ownCloud, a NAS): URL, user, password and an
+  optional folder. Use `https://`: Settings warns when the URL is `http://`
+  outside a private network, since whoever reads the password can replace or
+  delete your backups. WebDAV takes each file in one upload, so a file is
+  stored as numbered parts of at most 8 MiB (`dump.000`, `dump.001`, ...); a
+  missing or reordered part is refused on restore.
 
 Every file is encrypted in the panel before it leaves, with AES-256-GCM
 under a key derived from the recovery key. The storage only ever holds
@@ -876,7 +882,10 @@ To move the panel to a new server:
    `region` defaults to `us-east-1`. For SFTP add `kind:sftp`, give the host
    as `endpoint`, the user as `access_key`, the folder as `bucket` and
    `key_file:<path>` for your own private key that the server accepts (no
-   `ROOLIFY_S3_SECRET`); the panel's own key went with the old panel.
+   `ROOLIFY_S3_SECRET`); the panel's own key went with the old panel. For
+   WebDAV add `kind:webdav`, give the URL as `endpoint`, the user as
+   `access_key`, the folder as `bucket`, and the password in
+   `ROOLIFY_WEBDAV_PASSWORD` instead of `ROOLIFY_S3_SECRET`.
    Without `from`, the newest panel backup is used. A panel backup made
    before encryption needs `unencrypted:true`. Use it only for a backup you
    made with 0.3 or earlier: anyone with write access to the storage could
@@ -886,6 +895,26 @@ To move the panel to a new server:
    beside the new ones with an `.old` suffix.
 
 4. Start it again: `systemctl start roolify`.
+
+### Opening a backup without a panel
+
+`roolify backup decrypt` opens one backup file with the recovery key alone,
+on any machine with the `roolify` binary. Copy the file out of the storage
+keeping its path, so the command can read the name it was sealed under:
+
+```sh
+read -rsp 'Recovery key: ' ROOLIFY_RECOVERY_KEY; echo; export ROOLIFY_RECOVERY_KEY
+roolify backup decrypt roolify/blog/12/dump --out blog.dump
+```
+
+Saved somewhere else, give that name with
+`--name roolify/blog/12/dump`. For WebDAV parts, put `dump.000`,
+`dump.001`, ... side by side and name `dump`. Without `--out`, the plaintext
+goes to `<file>.decrypted`; an existing file is never written over, and
+nothing is left behind when the file was changed or the key is wrong. A
+Postgres dump then loads with `pg_restore`, a MySQL or MariaDB one with
+`mysql`, a MongoDB one with `mongorestore --archive`, and a volume backup
+is a `.tar.gz`.
 
 ## API
 
@@ -1068,6 +1097,7 @@ roolify deploy blog --all                 # deploys every component of the App b
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
 roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
+roolify backup decrypt roolify/blog/12/dump  # no panel needed; see "Opening a backup without a panel"
 ```
 
 `login` checks the token, then writes the URL and token to
