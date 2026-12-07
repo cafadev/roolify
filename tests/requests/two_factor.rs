@@ -559,6 +559,11 @@ async fn requiring_2fa_needs_your_own_first() {
         full_login(&server, &ctx, &user).await;
         switch(&server, "true").await.assert_status_see_other();
         assert!(required(&ctx).await);
+        let last = roolify::models::audit_events::recent(&ctx.db)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(last.action, "POST /settings/members/require-two-factor");
         assert!(server
             .get("/settings/members")
             .await
