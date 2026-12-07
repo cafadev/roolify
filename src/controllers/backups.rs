@@ -67,12 +67,26 @@ pub async fn section(ctx: &AppContext, app_id: Option<i64>) -> Result<serde_json
             })
         })
         .collect();
+    let drill = serde_json::json!({
+        "every": job.drill_days,
+        "state": match (job.drilled_at, job.drill_ok) {
+            (None, _) => "never",
+            (Some(_), None) => "running",
+            (Some(_), Some(true)) => "passed",
+            (Some(_), Some(false)) => "failed",
+        },
+        "at": job.drilled_at.map(|t| t.format("%Y-%m-%d %H:%M").to_string()),
+        "note": job.drill_note,
+    });
+    let has_backup = list.iter().any(|b| b.status == "done");
     let target = backup_targets::Entity::find().one(&ctx.db).await?;
     let has_target = target.is_some() || ctx.shared_store.contains::<backup::TestStore>();
     Ok(serde_json::json!({
         "job": job,
         "time": format!("{:02}:{:02}", job.hour, job.minute),
         "list": rows,
+        "drill": drill,
+        "has_backup": has_backup,
         "has_target": has_target,
         "target": target,
     }))
@@ -267,6 +281,9 @@ pub struct ScheduleForm {
     pub keep: String,
     #[serde(default)]
     pub enabled: Option<String>,
+    /// Days between restore drills, 0 for none; empty keeps the current.
+    #[serde(default)]
+    pub drill_days: String,
 }
 
 /// The app a form names (empty: the panel) and the page to go back to.
@@ -308,11 +325,20 @@ async fn schedule(
         .ok()
         .filter(|k| (1..=90).contains(k))
         .ok_or_else(|| Error::BadRequest("Keep between 1 and 90 backups.".into()))?;
+    let drill_days = match form.drill_days.trim() {
+        "" => job.drill_days,
+        d => d
+            .parse::<i32>()
+            .ok()
+            .filter(|d| (0..=365).contains(d))
+            .ok_or_else(|| Error::BadRequest("Drill every 0 (never) to 365 days.".into()))?,
+    };
     backup_jobs::ActiveModel {
         id: sea_orm::ActiveValue::Unchanged(job.id),
         hour: Set(h),
         minute: Set(m),
         keep: Set(keep),
+        drill_days: Set(drill_days),
         enabled: Set(form.enabled.is_some()),
         // The first run is the next slot to come, not a catch-up right now.
         last_run_at: Set(Some(chrono::Utc::now().into())),
@@ -350,6 +376,28 @@ async fn now(
             tracing::warn!(job = job.id, error = %e, "backup did not run");
         }
     });
+    super::navigate(&headers, &back)
+}
+
+/// Restore the newest backup into a throwaway container now; the page
+/// shows the drill running until it ends.
+async fn drill_now(
+    State(ctx): State<AppContext>,
+    member: super::session::Member,
+    headers: HeaderMap,
+    Form(form): Form<NowForm>,
+) -> Result<Response> {
+    let (app, back) = owner(&ctx, form.app.trim()).await?;
+    if let Some(r) = app
+        .as_ref()
+        .and_then(|a| super::session::locked(member.0.role(), a))
+    {
+        return Ok(r);
+    }
+    let job = job_for(&ctx.db, app.as_ref().map(|a| a.id)).await?;
+    crate::drill::start(&ctx, job)
+        .await
+        .map_err(|e| Error::BadRequest(e.to_string()))?;
     super::navigate(&headers, &back)
 }
 
@@ -405,5 +453,6 @@ pub fn routes() -> Routes {
         .add("/settings/backups/check", post(check_target))
         .add("/backups/schedule", post(schedule))
         .add("/backups/now", post(now))
+        .add("/backups/drill", post(drill_now))
         .add("/backups/{id}/restore", post(restore))
 }

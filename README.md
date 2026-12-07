@@ -291,7 +291,8 @@ Set these variables to skip the questions or change the source:
   rest, taken while the database runs. A ClickHouse tarball can catch a
   merge in progress: for a consistent copy, stop it first or use ClickHouse
   `BACKUP`. The panel database too. Apps restore from the panel; the panel
-  itself restores with a CLI task (see below).
+  itself restores with a CLI task (see below). Every 30 days a restore
+  drill proves the newest backup restores (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start. Follow the stable or the edge
   channel, read what changed before installing, and turn on automatic
@@ -849,6 +850,32 @@ on restore. Each file has a key of its own, derived with HKDF-SHA256 from
 the recovery key and a random salt. Keep the recovery key: without it no
 backup can be opened, and changing it is not supported yet. Backups made
 before encryption (Roolify 0.3 and earlier) still restore.
+
+### Restore drills
+
+A backup is only proven once it restored. After a scheduled backup, every
+30 days by default (set per backup job next to the schedule; 0 turns it
+off), the panel restores the newest backup into a throwaway container and
+checks it:
+
+- Postgres, MySQL, MariaDB and MongoDB: a container of the component's own
+  image, on the component's own server, with a password of its own and no
+  network. The dump loads (Postgres without owners and grants, whose roles
+  live outside the dump), the drill counts the tables (databases for
+  MongoDB), and the container goes with its volumes. The running component
+  is not touched, and no component lock is taken.
+- Other components: each volume tarball is read whole in a helper
+  container with no network, and its files are counted.
+- The panel: its backup opens as SQLite, passes `PRAGMA integrity_check`,
+  and holds the panel's tables.
+
+The backup section shows the last drill: passed or failed, when, and what
+it found or why it failed. **Drill now** runs one at once. A failed drill
+opens an alert (sent to the notification channels like any alert) until a
+drill passes or drills are turned off; it is tried again after the next
+backup. Drills run one at a time, after the backups of that minute. A
+throwaway container a panel restart left behind on the panel host is
+removed when the panel starts.
 
 To move the panel to a new server:
 
