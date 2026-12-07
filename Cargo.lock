@@ -4043,6 +4043,7 @@ dependencies = [
  "rustix",
  "rustls",
  "sea-orm",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml_ng",

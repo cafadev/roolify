@@ -33,6 +33,7 @@ fn server(id: i64) -> servers::Model {
         last_error: None,
         checked_at: None,
         swarm: false,
+        base_domain: None,
     }
 }
 
