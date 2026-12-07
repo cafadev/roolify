@@ -51,7 +51,7 @@ fn tag_class(status: &str) -> &'static str {
     match status {
         "succeeded" => "status status-succeeded",
         "failed" => "status status-failed",
-        "skipped" => "status status-skipped",
+        "skipped" | "cancelled" => "status status-skipped",
         "running" => "status status-running",
         _ => "status status-queued",
     }
@@ -83,6 +83,8 @@ pub fn step_states(source: &str, status: Status, at: Option<Step>) -> Vec<(Step,
                 (Status::Queued, _) | (_, None) => "pending",
                 (_, Some(a)) if i < a => "done",
                 (Status::Failed, Some(a)) if i == a => "failed",
+                (Status::Cancelled, Some(a)) if i == a => "cancelled",
+                (Status::Cancelled, _) => "pending",
                 (_, Some(a)) if i == a => "current",
                 _ => "pending",
             };
@@ -106,6 +108,7 @@ pub fn steps_html(source: &str, status: Status, at: Option<Step>, oob: bool) -> 
                 "done" => "Done",
                 "current" => "In progress",
                 "failed" => "Failed",
+                "cancelled" => "Cancelled",
                 _ => "Pending",
             };
             format!(
@@ -154,7 +157,12 @@ async fn show(
     ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let d = find(&ctx, id).await?;
+    show_page(&ctx, &v, id, None).await
+}
+
+/// A deployment's page; `notice` says why a cancel was refused.
+async fn show_page(ctx: &AppContext, v: &Views, id: i64, notice: Option<&str>) -> Result<Response> {
+    let d = find(ctx, id).await?;
     let app = apps::Entity::find_by_id(d.app_id)
         .one(&ctx.db)
         .await?
@@ -162,9 +170,9 @@ async fn show(
     let lines = deployment_logs::since(&ctx.db, id, 0).await?;
     let last_seq = lines.last().map_or(0, |l| l.seq);
     let lines: Vec<&str> = lines.iter().map(|l| l.line.as_str()).collect();
-    let frame = super::apps::frame(&ctx, &app, "deployments").await?;
-    format::render().view(
-        &v,
+    let frame = super::apps::frame(ctx, &app, "deployments").await?;
+    let html = format::render().view(
+        v,
         "deployments/show.html",
         data!({
             "d": d, "app": app, "project": frame["project"], "section": "deployments",
@@ -177,8 +185,47 @@ async fn show(
                 false,
             ),
             "finished": Status::parse(&d.status).is_some_and(Status::is_finished),
+            "cancellable": d.cancellable(),
+            "notice": notice,
         }),
-    )
+    )?;
+    let status = if notice.is_some() {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, html).into_response())
+}
+
+/// Why a deploy could not be cancelled.
+pub const NOT_CANCELLABLE: &str =
+    "Only a queued deploy, or one still cloning or building, can be cancelled. Roll back once it ends.";
+
+/// Cancel a queued deploy, or stop its clone or build.
+async fn cancel(
+    State(ctx): State<AppContext>,
+    member: super::session::Member,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let d = find(&ctx, id).await?;
+    let app = apps::Entity::find_by_id(d.app_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    if let Some(r) = super::session::locked(member.0.role(), &app) {
+        return Ok(r);
+    }
+    let hub = ctx
+        .shared_store
+        .get::<LogHub>()
+        .ok_or_else(|| Error::string("log hub missing"))?;
+    if deploy::cancel(&ctx.db, &hub, id).await? {
+        super::navigate(&headers, &format!("/deployments/{id}"))
+    } else {
+        show_page(&ctx, &v, id, Some(NOT_CANCELLABLE)).await
+    }
 }
 
 #[derive(Deserialize)]
@@ -557,6 +604,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/run", post(run_now))
         .add("/apps/{slug}/deployments", get(app_deployments))
         .add("/deployments/{id}/rollback", post(rollback))
+        .add("/deployments/{id}/cancel", post(cancel))
         .add("/apps/{slug}/delete", post(delete_app))
         .add("/deployments/{id}", get(show))
         .add("/deployments/{id}/stream", get(stream_logs))

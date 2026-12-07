@@ -7,7 +7,7 @@
 <div class="grid">
   <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
     <span class="k">General</span>
-    <p class="help">Image, repository, port and health check apply on the next deploy. A new domain applies when you save.</p>
+    <p class="help">Image, repository, port and health check apply on the next deploy. New domains apply when you save.</p>
     {% for n in routing_notices | default(value=[]) %}<p class="notice notice--ok" role="status">{{ n }}</p>{% endfor %}
     {{ csrf_field() | safe }}
     <div class="cols">
@@ -20,6 +20,10 @@
     {% set f = fields.port %}{% include "apps/_field.html" %}
     {% set f = fields.domain %}{% include "apps/_field.html" %}
     {% set f = fields.health_path %}{% include "apps/_field.html" %}
+    {% set f = fields.domains %}<label class="field span-2"><span>{{ f.label }}</span>
+      <textarea class="input mono" name="domains" rows="{% if f.value %}4{% else %}2{% endif %}" spellcheck="false" placeholder="example.com/api"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
+    </label>
     </div>
     {% if app.kind != "compose" %}{% include "apps/_component.html" %}
     {% set f = fields.advanced %}<label class="field"><span>{{ f.label }}</span>
@@ -88,6 +92,16 @@
     <p class="help">Add it to the repository as a read-only deploy key.</p>
     <textarea class="input mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
     {% else %}<p class="muted">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
+  </div>
+  <div class="mtile mtile--wide" id="build">
+    <span class="k">Build</span>
+    <dl class="kv">
+      <dt>Base directory</dt><dd>{% if build_settings.dir %}<code>{{ build_settings.dir }}</code>{% else %}Repository root{% endif %}</dd>
+      <dt>Dockerfile</dt><dd>{% if build_settings.dockerfile %}<code>{{ build_settings.dockerfile }}</code>{% else %}Dockerfile, or Railpack without one{% endif %}</dd>
+      <dt>Build args</dt><dd>{% if build_settings.arg_names | length > 0 %}{{ build_settings.arg_names | join(sep=", ") }}{% else %}None{% endif %}</dd>
+      <dt>Build secrets</dt><dd>{% if build_settings.secret_names | length > 0 %}{{ build_settings.secret_names | join(sep=", ") }} (sealed){% else %}None{% endif %}</dd>
+    </dl>
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/build" data-drawer>Edit build</a></div>{% endif %}
   </div>
   <div class="mtile mtile--wide" id="build-server">
     <span class="k">Build server</span>

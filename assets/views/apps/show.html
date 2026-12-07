@@ -16,6 +16,7 @@
       {% if app.role in ["public", "internal"] %}<dt>Port</dt><dd>{{ app.port }}</dd>{% endif %}
       {% if address and app.role == "public" %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
       {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
+      {% if routes and app.role == "public" %}<dt>More domains</dt><dd>{% for r in routes %}<a href="https://{{ r }}">https://{{ r }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
       {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
     </dl>
   </div>
@@ -51,7 +52,7 @@
   </div>
   {% endif %}
   {% if status and status.latest %}
-  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% elif status.latest.status != "skipped" %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
+  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% elif status.latest.status not in ["skipped", "cancelled"] %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
     <span class="k">{% if app.role == "job" %}Last run{% else %}Last deploy{% endif %}</span>
     <span class="v">#{{ status.latest.id }}</span>
     <span class="status status-{{ status.latest.status }}">{{ status.latest.status }}</span>

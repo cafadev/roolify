@@ -77,6 +77,14 @@ const TOOLS: &[Tool] = &[
         required: &["id"],
     },
     Tool {
+        name: "cancel_deployment",
+        description: "Cancel a queued deploy, or stop one still cloning or building. POST /api/deployments/{id}/cancel",
+        write: true,
+        reads_output: false,
+        args: &[("id", "integer", "Deployment id, as deploy returned it")],
+        required: &["id"],
+    },
+    Tool {
         name: "list_variables",
         description: "Variable names of a component or an App; values are never returned. GET /api/apps/{app}/variables",
         write: false,
@@ -189,6 +197,10 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
         "get_deployment" => {
             let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
             api::deployment(ctx, id).await
+        }
+        "cancel_deployment" => {
+            let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
+            api::cancel_deployment(ctx, role, id).await
         }
         "list_variables" => api::variables(ctx, s("app"), b("shared")).await,
         "set_variable" => {

@@ -62,10 +62,12 @@ globset = "0.4"
 getrandom = "0.3"
 # API tokens are stored as SHA-256; already in the tree.
 sha2 = "0.10"
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
 # Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
 opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory"] }
 minisign-verify = "0.3.0"
+# Release tags compare as semver, pre-releases included; already in the tree.
+semver = "1"
 totp-rs = { version = "6", features = ["otpauth"] }
 qrcode = { version = "0.15", default-features = false, features = ["svg", "std"] }
 # Basic auth: Caddy checks bcrypt hashes.

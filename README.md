@@ -57,6 +57,7 @@ Set these variables to skip the questions or change the source:
 | `ROOLIFY_ADMIN_PASSWORD` | Admin password |
 | `ROOLIFY_PANEL_DOMAIN` | Panel domain; set it empty to use the IP |
 | `ROOLIFY_ACME_EMAIL` | Email for Let's Encrypt |
+| `ROOLIFY_BASE_DOMAIN` | Base domain of this server (see Base domain per server); empty for none |
 | `ROOLIFY_VERSION` | A release tag (default: the latest) |
 | `ROOLIFY_REPO` | `owner/name` to download from (default `cafadev/roolify`) |
 | `ROOLIFY_TARBALL` | A local release tarball, with its `.minisig` beside it |
@@ -79,7 +80,8 @@ Set these variables to skip the questions or change the source:
   a status that cannot be posted is logged and never fails the deploy.
 - **Pull request previews.** Off by default; turned on from the App page,
   each pull request into the branch a Git component deploys runs as a copy
-  of the App at `<app>-pr-<number>` on the sslip.io host, built from the
+  of the App at `<app>-pr-<number>` on the sslip.io host (or under the
+  server's base domain, with HTTPS), built from the
   pull request's branch. It gets a copy of the App's variables and empty
   volumes of its own, deploys again on new commits, and is removed with its
   containers, volumes and route when the pull request closes or merges. At
@@ -155,6 +157,33 @@ Set these variables to skip the questions or change the source:
   Docker socket) and show why.
 - **Domains and HTTPS.** Caddy routes each app and gets certificates from
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
+- **More domains and path routing.** Besides its main domain, a public
+  component takes up to 20 more under More domains in its Settings, one per
+  line: a domain (`shop.example.org`) or a domain and a path
+  (`example.com/api`, which takes `/api` and everything under it; the path
+  reaches the container unchanged). On one domain the longest path wins and
+  the domain without a path takes the rest, so `example.com` on the web
+  component and `example.com/api` on the API split one site. Only
+  components of the same App share a domain, each on its own path; a name
+  another App, the panel, or a redirect uses is refused. Basic auth and the
+  Cloudflare Tunnel cover every route of the component (a path on a
+  tunnelled domain is served through the tunnel only); the redirect and an
+  uploaded certificate apply to the main domain.
+- **Base domain per server.** Point a wildcard DNS record such as
+  `*.apps.example.com` at a server and set `apps.example.com` as its base
+  domain (Settings > Servers > Base domain, Admin only; for this server,
+  `ROOLIFY_BASE_DOMAIN` in the panel's environment). Every public component
+  there, previews included, then answers on `<slug>.apps.example.com` over
+  HTTPS without a domain of its own, and that is its address on the panel.
+  Names one label under a base domain are kept for this: no component takes
+  one as a domain, and a server cannot take a base domain a component's
+  name already sits under. Off by default; a tunnelled component gets none.
+- **Deploy context variables.** Every container gets `ROOLIFY_URL` (a
+  public component's address: its domain, its base-domain name or its
+  sslip.io host), `ROOLIFY_COMMIT_SHA` (the commit a Git build resolved),
+  `ROOLIFY_ENVIRONMENT` (its environment's name) and `ROOLIFY_PREVIEW`
+  (`true` in a pull request preview, else `false`). Variables can use them,
+  as in `NEXTAUTH_URL=${ROOLIFY_URL}`, and a variable of the same name wins.
 - **Routing options.** A public component's Settings page has a Routing
   card, applied when you save. Redirect www to the apex domain or the
   reverse with a permanent redirect that keeps the path and query; both names
@@ -212,6 +241,10 @@ Set these variables to skip the questions or change the source:
   the password about a 4% chance of guessing a code in 30 days.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
+  A queued deploy can be cancelled, and a Git deploy still cloning or
+  building can be stopped (Cancel deploy / Stop build on its page, a
+  Developer or above). The running version keeps serving and no channel is
+  told. Past the build a deploy runs to its end; roll back instead.
 - **Metrics and alerts.** CPU, RAM and disk for the host and each app,
   sampled every 15 s and kept for 24 h. Threshold alerts over 5 minutes,
   and an alert when an uploaded certificate is 14 days from expiry.
@@ -241,7 +274,9 @@ Set these variables to skip the questions or change the source:
   `BACKUP`. The panel database too. Apps restore from the panel; the panel
   itself restores with a CLI task (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
-  rollback if the new version does not start.
+  rollback if the new version does not start. Follow the stable or the edge
+  channel, read what changed before installing, and turn on automatic
+  updates if you want them (off by default).
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
 - **Runtime logs, start, stop, restart.** A component's Logs tab shows the
   last 200 lines its running container printed (a Compose App's
@@ -627,6 +662,33 @@ Settings > Registries: the registry host (`ghcr.io`), a username and a
 token that can read packages. A deploy sends the login only to the
 registry its image comes from. Compose apps do not use these logins yet.
 
+### Build settings
+
+A Git component's Settings > Build sets how its repository becomes an
+image, on the panel host and on a build server alike:
+
+- **Base directory**: the folder the build runs in (`services/api` in a
+  monorepo). Empty is the repository root.
+- **Dockerfile**: relative to the base directory (`docker/Prod.Dockerfile`).
+  Empty uses the base directory's `Dockerfile`, or Railpack without one.
+  Both must stay inside the repository, also through symlinks.
+- **Build args**: `KEY=VALUE` lines, passed as `--build-arg`. They stay in
+  the image's history, so keep tokens out of them.
+- **Build secrets**: `KEY=VALUE` lines, stored sealed with the panel key
+  and shown back by name only. They reach `docker build` as BuildKit
+  secrets through the `docker` process's environment, never its arguments,
+  so nothing lands in the image or its history. A Dockerfile reads one as a
+  file during one step:
+  `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`. Their values
+  (4 characters or more) are masked in the deploy log and in a failed
+  build's error. Saving the field replaces them all; empty keeps them.
+
+Without a Dockerfile, Railpack plans with the build args' values and only
+the secrets' names (a placeholder stands in for each value), then gets both
+as BuildKit secrets. `RAILPACK_*` settings change the plan, so they go in
+build args, not secrets. Stopping a build kills its whole process group, the
+buildx plugin and git's ssh included.
+
 ### Build on a build server
 
 A Git component can build on one of your servers instead of where it runs,
@@ -657,13 +719,49 @@ the panel must idle within 40 MiB and Caddy within 24 MiB.
 
 ## Updating
 
-Open Settings > Update in the panel. Roolify reads the latest release,
-verifies its minisign signature against the key embedded in the binary,
-snapshots `roolify.db`, keeps the current binary and config as `.prev`,
-swaps in the new ones and restarts. If the new version fails to start, the
-`roolify-rollback.service` unit puts the previous binary, config and
-database back. Self-update only runs under the systemd unit that
-`install.sh` writes.
+Open Settings > Update in the panel. It shows the newest release on the
+panel's channel, the release notes of every release between the running
+version and that one, and a pre-flight check. The Update button stays off
+until every check passes:
+
+- the panel runs under the systemd unit that `install.sh` writes, which
+  restarts it and rolls it back;
+- the last update has stayed up 90 seconds;
+- no deploy is queued or running and no backup is running, since the
+  restart would cut them short;
+- the data folder has room for the database snapshot plus 256 MiB;
+- the folder of the `roolify` binary is writable.
+
+Then Roolify downloads the release, verifies its minisign signature against
+the key embedded in the binary, checks that the signature's trusted comment
+names the same tag (so an older signed release cannot pass as a newer one),
+snapshots `roolify.db`, keeps the current
+binary and config as `.prev`, swaps in the new ones and restarts. If the new
+version fails to start, the `roolify-rollback.service` unit puts the
+previous binary, config and database back.
+
+**Channels.** *Stable*, the default, gets releases only. *Edge* also gets
+pre-releases (`v0.4.0-rc.1`), which come out earlier and carry more risk.
+Versions compare as semver, so `v0.4.0-rc.2` comes before `v0.4.0`. A panel
+that moves from edge back to stable stays on its pre-release until a stable
+release is newer.
+
+**Automatic updates** are off by default. Turned on (Edit update settings),
+the panel looks for a release on its channel every 6 hours and installs it
+when the pre-flight passes; a check that fails waits for the next round and
+is logged. A release that was installed and then rolled back is not tried
+again automatically; the page says so, and the Update button still installs
+it by hand.
+
+The panel reads up to 300 releases, following the list's pages. When the
+newest release has no signed build for the server's CPU yet, it offers the
+newest one that has.
+
+`ROOLIFY_RELEASES_API` points the panel at another releases list (the
+GitHub API's `/repos/<owner>/<name>/releases` format). It replaces
+`ROOLIFY_RELEASE_API` from v0.3.0 and earlier, which pointed at
+`/releases/latest` and is no longer read: a panel that still has it set logs
+a warning at start. Remove it, or set `ROOLIFY_RELEASES_API` to the list.
 
 ## Backups and restoring the panel
 
@@ -748,6 +846,10 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/deployments/42
 
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  https://panel.example.com/api/deployments/42/cancel
+# {"deployment":{"id":42,"status":"cancelled"}}, or 409 past its build
+
 curl -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   "https://panel.example.com/api/components?app=shop"
 # {"components":[{"slug":"shop-web","name":"web","app":"shop","role":"public",
@@ -786,8 +888,8 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 ### MCP server
 
 `/api/mcp` lets an AI agent work the panel: list Apps and components,
-deploy, read a deploy's status and logs, read what a component prints,
-start, stop or restart it, and set variables and domains. It
+deploy or cancel a deploy, read a deploy's status and logs, read what a
+component prints, start, stop or restart it, and set variables and domains. It
 speaks MCP over Streamable HTTP and takes the same token. Each tool calls
 one endpoint above, and an API error comes back as the tool's text. A Viewer
 token only sees the read tools, and not `get_logs`. Send one JSON-RPC message per request:
@@ -800,6 +902,7 @@ stream, and it refuses a browser request whose `Origin` is another site.
 | `list_components` | `GET /api/components` |
 | `deploy` | `POST /api/apps/{app}/deploy` |
 | `get_deployment` | `GET /api/deployments/{id}` |
+| `cancel_deployment` | `POST /api/deployments/{id}/cancel` |
 | `list_variables` | `GET /api/apps/{app}/variables` |
 | `set_variable` | `PUT /api/apps/{app}/variables` |
 | `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
@@ -898,8 +1001,16 @@ scripts/dev-stack.sh down
 ## Releasing
 
 1. Bump `version` in `Cargo.toml`.
-2. Push a tag `vX.Y.Z` that matches it. The release workflow fails if they
-   differ.
+2. Push a tag that matches it. The release workflow fails if they differ.
+   - `vX.Y.Z` is a **stable** release: panels on either channel get it, and
+     `releases/latest` (what `install.sh` installs) points at it.
+   - `vX.Y.Z-rc.N` (any tag with a hyphen, so a semver pre-release) is an
+     **edge** release: the workflow publishes it as a GitHub pre-release,
+     which only panels on the edge channel see. To install one on a new
+     server, set `ROOLIFY_VERSION` to its tag.
+
+GitHub's pre-release flag decides the channel; promote or demote a release
+by editing that flag on GitHub.
 
 The workflow builds static musl binaries for x86_64 and aarch64, packs each
 with `scripts/package-release.sh`, signs them with minisign, and publishes

@@ -52,6 +52,11 @@ jobs:
           merge-multiple: true
           path: dist
       - run: cp scripts/install.sh dist/install.sh
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Roolify $GITHUB_REF_NAME" --generate-notes
+      # A tag with a hyphen (v0.4.0-rc.1) is an edge release: a GitHub
+      # pre-release, which releases/latest and the stable channel skip.
+      - run: |
+          pre=()
+          case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Roolify $GITHUB_REF_NAME" --generate-notes "${pre[@]}"
         env:
           GH_TOKEN: ${{ github.token }}

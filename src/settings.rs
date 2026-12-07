@@ -18,6 +18,10 @@ pub struct Settings {
     pub panel_domain: Option<String>,
     #[serde(deserialize_with = "empty_none")]
     pub acme_email: Option<String>,
+    /// The panel host's base domain: its public components answer on
+    /// `<slug>.<base_domain>`. A wildcard DNS record points it here.
+    #[serde(deserialize_with = "empty_none")]
+    pub base_domain: Option<String>,
     pub health_timeout_secs: u64,
     /// How long a worker must stay up, with no restart, to pass its check.
     pub worker_settle_secs: u64,
@@ -27,8 +31,9 @@ pub struct Settings {
     pub cgroup_root: PathBuf,
     /// Where the host's /proc is mounted.
     pub proc_root: PathBuf,
-    /// GitHub's "latest release" JSON for self-update.
-    pub release_api: String,
+    /// GitHub's releases list JSON for self-update; the panel picks the
+    /// newest on its channel.
+    pub releases_api: String,
     /// GitHub's API root, for commit statuses.
     pub github_api: String,
 }
@@ -54,12 +59,14 @@ impl Default for Settings {
             public_ip: None,
             panel_domain: None,
             acme_email: None,
+            base_domain: None,
             health_timeout_secs: 60,
             worker_settle_secs: 10,
             manage_runtime: false,
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             proc_root: PathBuf::from("/proc"),
-            release_api: "https://api.github.com/repos/cafadev/roolify/releases/latest".into(),
+            releases_api: "https://api.github.com/repos/cafadev/roolify/releases?per_page=30"
+                .into(),
             github_api: "https://api.github.com".into(),
         }
     }

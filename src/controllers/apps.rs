@@ -91,6 +91,13 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             &form.domain,
         ),
         (
+            "domains",
+            "More domains (optional)",
+            "textarea",
+            "One per line: a domain, or a domain and a path such as example.com/api, which takes /api and everything under it. Other components of this App may take other paths of the same domain. Each gets HTTPS from Let's Encrypt; the redirect and an uploaded certificate apply to the main domain only.",
+            &form.domains,
+        ),
+        (
             "health_path",
             "Health check path (optional)",
             "text",
@@ -316,7 +323,7 @@ async fn create(
     match form
         .validate(
             &ctx.db,
-            settings.panel_domain.as_deref(),
+            &crate::routing::Reserved::load(&ctx.db, &settings).await?,
             me.role() < users::Role::Admin,
         )
         .await
@@ -517,7 +524,15 @@ pub async fn overview_typed(
     let server = crate::deploy::Deps::server_of(&ctx.db, &app).await?;
     // The App's own server answers at its sslip host and published ports.
     let public_ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
-    let address = public_ip.map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)));
+    // Its name under the server's base domain, else its sslip host.
+    let address = match crate::proxy::base_domain(&deps.settings, server.as_ref()) {
+        Some(base) if app.tunnel_token.is_none() => Some(format!("https://{}.{base}", app.slug)),
+        _ => public_ip.map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip))),
+    };
+    data["routes"] = serde_json::json!(crate::routing::extra_routes(&app)
+        .into_iter()
+        .map(|r| format!("{}{}", r.host, r.path.unwrap_or_default()))
+        .collect::<Vec<_>>());
     if let Some(kind) = crate::models::databases::find(&app.kind) {
         data["public_port"] = serde_json::json!({
             "open": app.public_port,
@@ -721,6 +736,7 @@ async fn settings_view(
     data["tunnel"] = tunnel_data(ctx, app).await;
     if app.is_git() {
         data["build"] = build_data(ctx, app, None, None).await?;
+        data["build_settings"] = build_settings_data(ctx, app, None, &FormErrors::new())?;
     }
     let volumes = crate::models::app_volumes::for_app(&ctx.db, app.id).await?;
     data["volumes"] = serde_json::json!(volumes
@@ -813,7 +829,12 @@ async fn update(
         ..form
     };
     match form
-        .validate_edit(&ctx.db, settings.panel_domain.as_deref(), &app, screen)
+        .validate_edit(
+            &ctx.db,
+            &crate::routing::Reserved::load(&ctx.db, &settings).await?,
+            &app,
+            screen,
+        )
         .await
     {
         Ok(row) => {
@@ -824,7 +845,8 @@ async fn update(
             if saved.domain != app.domain {
                 follow_address(&ctx, &app, &saved, &settings).await?;
             }
-            if saved.domain != app.domain || saved.role != app.role {
+            if saved.domain != app.domain || saved.domains != app.domains || saved.role != app.role
+            {
                 // The Caddy of the server the App runs on.
                 crate::deploy::Deps::from_ctx(&ctx)?
                     .for_app(&saved)
@@ -1005,7 +1027,13 @@ async fn routing(
         .ok_or_else(|| Error::string("secret key missing"))?;
     let now = chrono::Utc::now().timestamp();
     match form
-        .check(&ctx.db, &app, settings.panel_domain.as_deref(), &key, now)
+        .check(
+            &ctx.db,
+            &app,
+            &crate::routing::Reserved::load(&ctx.db, &settings).await?,
+            &key,
+            now,
+        )
         .await
     {
         Ok(row) => {
@@ -1026,6 +1054,93 @@ async fn routing(
                 &app,
                 ROUTING,
                 serde_json::json!({"routing": routing}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+        Err(Err(db)) => Err(db.into()),
+    }
+}
+
+/// The Build card and drawer: as saved, or as typed when refused. Secret
+/// values are never sent back, typed or saved: only their names.
+fn build_settings_data(
+    ctx: &AppContext,
+    app: &apps::Model,
+    typed: Option<&apps::BuildForm>,
+    errors: &FormErrors,
+) -> Result<serde_json::Value> {
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let saved = |v: &Option<String>| v.clone().unwrap_or_default();
+    let args = typed.map_or_else(|| saved(&app.build_args), |f| f.build_args.clone());
+    let arg_names: Vec<String> = apps::var_lines(&args)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    Ok(serde_json::json!({
+        "dir": typed.map_or_else(|| saved(&app.build_dir), |f| f.build_dir.clone()),
+        "dockerfile": typed.map_or_else(|| saved(&app.dockerfile), |f| f.dockerfile.clone()),
+        "args": args,
+        "arg_names": arg_names,
+        "secret_names": app.build_secret_names(&key),
+        "errors": errors,
+    }))
+}
+
+const BUILD_SETTINGS: &str = "apps/build.html";
+
+/// A Git component's build settings, in the drawer from its Settings tab.
+async fn build_settings_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let settings = build_settings_data(&ctx, &app, None, &FormErrors::new())?;
+    form_page(
+        &ctx,
+        &v,
+        &app,
+        BUILD_SETTINGS,
+        serde_json::json!({ "build_settings": settings }),
+        StatusCode::OK,
+    )
+    .await
+}
+
+/// Save a Git component's build settings. Apply on the next deploy.
+async fn build_settings(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<apps::BuildForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    if !app.is_git() {
+        return Err(Error::NotFound);
+    }
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    match app.set_build(&ctx.db, &key, &form).await {
+        Ok(_) => super::navigate(&headers, &format!("/apps/{}/settings#build", app.slug)),
+        Err(Ok(errors)) => {
+            let settings = build_settings_data(&ctx, &app, Some(&form), &errors)?;
+            form_page(
+                &ctx,
+                &v,
+                &app,
+                BUILD_SETTINGS,
+                serde_json::json!({ "build_settings": settings }),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
             .await
@@ -1138,10 +1253,11 @@ pub(crate) async fn follow_address(
     after: &apps::Model,
     settings: &Settings,
 ) -> Result<()> {
+    let server = crate::deploy::Deps::server_of(&ctx.db, after).await?;
     let (Some(g), Some(old), Some(new)) = (
         after.group_id,
-        crate::proxy::app_url(before, settings),
-        crate::proxy::app_url(after, settings),
+        crate::proxy::app_url(before, settings, server.as_ref()),
+        crate::proxy::app_url(after, settings, server.as_ref()),
     ) else {
         return Ok(());
     };
@@ -1636,6 +1752,8 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/routing", get(routing_form))
         .add("/apps/{slug}/routing", post(routing))
         .add("/apps/{slug}/tunnel", post(tunnel))
+        .add("/apps/{slug}/build", get(build_settings_form))
+        .add("/apps/{slug}/build", post(build_settings))
         .add("/apps/{slug}/build-server", get(build_server_form))
         .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))

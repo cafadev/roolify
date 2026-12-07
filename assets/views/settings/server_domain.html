@@ -1,0 +1,14 @@
+{% extends "settings/_form.html" %}
+{% block title %}Base domain · {{ name }} · Servers · Settings · Roolify{% endblock title %}
+{% block back %}/settings/servers{% endblock back %}
+{% block back_label %}Servers{% endblock back_label %}
+{% block heading %}Base domain of {{ name }}{% endblock heading %}
+{% block sub %}<p class="page-sub">Point a wildcard DNS record, such as <code>*.apps.example.com</code>, at this server. Each public component on it then answers on <code>&lt;name&gt;.apps.example.com</code> over HTTPS, previews included, without typing a domain. Names one label under it are kept for that; a component can still have a domain of its own.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/servers/{{ id }}/domain">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Base domain</span><input class="input mono" name="base_domain" value="{{ base_domain | default(value="") }}" placeholder="apps.example.com">
+    <span class="help">Empty turns it off. Let's Encrypt issues one certificate per name, so the DNS record must point here first.</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save</button><a class="btn btn-ghost" href="/settings/servers" data-close>Cancel</a></div>
+</form>
+{% endblock form %}
