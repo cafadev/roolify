@@ -76,8 +76,6 @@ impl Hooks for App {
         ctx.shared_store.insert(key);
         // Logins a push cut short left behind.
         let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::builder::PUSH_DIR));
-        // SFTP backup keys a crash left on disk.
-        let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
         let builder: Arc<dyn crate::builder::Builder> = Arc::new(
             crate::builder::CliBuilder::local(settings.data_dir.join("known_hosts")),
         );
@@ -123,6 +121,10 @@ impl Hooks for App {
     /// any deploy a restart cut short; each step is idempotent.
     async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
         let settings = crate::settings::Settings::from_ctx(ctx)?;
+        // SFTP backup keys a crash left on disk. Only here, where the server
+        // starts: `roolify task` runs after_context too, and must not take
+        // the key of a backup the running server is using.
+        let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
