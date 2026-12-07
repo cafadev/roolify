@@ -236,10 +236,7 @@ async fn the_api_imports_an_upload_or_a_storage_file() {
         assert!(dumper.calls()[1].ends_with("CREATE TABLE u();"));
 
         for (body, says) in [
-            (
-                json!({"url": "http://example.com/d.sql"}),
-                "https://",
-            ),
+            (json!({"url": "http://example.com/d.sql"}), "https://"),
             (
                 json!({"url": "https://169.254.169.254/x"}),
                 "public address",
@@ -303,7 +300,10 @@ async fn the_mcp_tool_says_what_it_would_do_until_confirmed() {
         let asked = call(json!({"app": "db", "key": "d.sql"})).await;
         assert_eq!(asked["result"]["isError"], true);
         let text = asked["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("import_dump would load the dump into db"), "{text}");
+        assert!(
+            text.contains("import_dump would load the dump into db"),
+            "{text}"
+        );
         assert!(dumper.calls().is_empty());
 
         let done = call(json!({"app": "db", "key": "d.sql", "confirm": true})).await;
