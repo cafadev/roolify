@@ -29,6 +29,10 @@ pub const MAX_TAIL: usize = 1000;
 pub const POLL: Duration = Duration::from_secs(2);
 /// How long one Docker call may take before the read gives up.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// What a start, or a stop past its grace period, may take while it holds
+/// a component's lock before it is given up, so a hung Docker cannot keep
+/// deploys out for good.
+pub const ENGINE_SLACK: Duration = Duration::from_secs(10);
 
 pub const JOB: &str = "A job runs once: each run keeps its log under Deployments.";
 pub const NOT_DEPLOYED: &str = "Nothing runs yet: deploy it first.";
@@ -192,7 +196,18 @@ fn refuse(why: &str) -> Error {
 }
 
 async fn timed<T>(f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::time::timeout(TIMEOUT, f)
+    within(TIMEOUT, f).await
+}
+
+/// `f`, or an error once `limit` passed.
+///
+/// # Errors
+/// `f` failed, or Docker did not answer within `limit`.
+pub async fn within<T>(
+    limit: Duration,
+    f: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(limit, f)
         .await
         .map_err(|_| Error::string("Docker did not answer in time"))?
 }
@@ -337,10 +352,14 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
             let engine = engine.clone();
             async move {
                 if matches!(action, Action::Stop | Action::Restart) {
-                    engine.stop_graceful(&t.container, grace).await?;
+                    within(
+                        grace + ENGINE_SLACK,
+                        engine.stop_graceful(&t.container, grace),
+                    )
+                    .await?;
                 }
                 if matches!(action, Action::Start | Action::Restart) {
-                    engine.start(&t.container).await?;
+                    within(ENGINE_SLACK, engine.start(&t.container)).await?;
                 }
                 Ok::<_, Error>(())
             }

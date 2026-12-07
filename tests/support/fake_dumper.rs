@@ -18,6 +18,8 @@ pub struct FakeDumper {
     pub empty: Arc<Mutex<bool>>,
     /// When set, `restore_db` waits here until notified, like a long load.
     pub hold: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
+    /// When set, `stop` waits here until notified, like a slow shutdown.
+    pub stop_hold: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
 }
 
 impl FakeDumper {
@@ -61,7 +63,12 @@ impl Dumper for FakeDumper {
         self.note(format!("restore_volume {volume} {body}"))
     }
     async fn stop(&self, c: &str) -> Result<()> {
-        self.note(format!("stop {c}"))
+        let r = self.note(format!("stop {c}"));
+        let hold = self.stop_hold.lock().unwrap().take();
+        if let Some(n) = hold {
+            n.notified().await;
+        }
+        r
     }
     async fn start(&self, c: &str) -> Result<()> {
         self.note(format!("start {c}"))

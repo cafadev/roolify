@@ -3455,3 +3455,26 @@ async fn a_restart_during_a_deploy_is_refused() {
         w.engine.calls()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_hung_docker_stop_lets_go_of_the_component() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| a.grace_secs = Set(0)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // The stop never returns, like a wedged Docker daemon.
+    let _gate = w.engine.hold_stop("roolify-blog-1");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Stop,
+    )
+    .await
+    .unwrap();
+    let limit = roolify::runtime::ENGINE_SLACK + std::time::Duration::from_secs(5);
+    let held = tokio::time::timeout(limit, roolify::runtime::hold(&[w.app_id])).await;
+    assert!(held.is_ok(), "a hung stop kept deploys out");
+    drop(held);
+    let why = roolify::runtime::last_failure(w.app_id).unwrap_or_default();
+    assert!(why.contains("did not answer"), "{why}");
+}

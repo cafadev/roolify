@@ -705,6 +705,9 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
     let dumper = dumper(ctx)?;
     let dir = data_dir(ctx)?.join("restores").join(id.to_string());
     tokio::fs::create_dir_all(&dir).await?;
+    // Stopped, refilled and started again with no deploy in between: a
+    // deploy would start a second container on the same volume.
+    let held = crate::runtime::hold(&[app.id]).await;
     let outcome = async {
         let container = live_container(&ctx.db, &app).await?;
         if DUMPED.contains(&app.kind.as_str()) {
@@ -714,8 +717,10 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
             download(&op, &format!("{}dump", b.prefix), &file, seal).await?;
             return dumper.restore_db(&container, &app.kind, &file).await;
         }
+        // Docker's own stop waits 10 s before it kills.
+        let stop_limit = std::time::Duration::from_secs(10) + crate::runtime::ENGINE_SLACK;
         if let Some(c) = &container {
-            dumper.stop(c).await?;
+            crate::runtime::within(stop_limit, dumper.stop(c)).await?;
         }
         let mut result = Ok(());
         for v in app_volumes::for_app(&ctx.db, app.id).await? {
@@ -734,11 +739,12 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
         }
         // The app comes back either way: a half restore beats an outage.
         if let Some(c) = &container {
-            dumper.start(c).await?;
+            crate::runtime::within(crate::runtime::ENGINE_SLACK, dumper.start(c)).await?;
         }
         result
     }
     .await;
+    drop(held);
     let _ = tokio::fs::remove_dir_all(&dir).await;
     outcome
 }
