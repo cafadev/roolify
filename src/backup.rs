@@ -382,7 +382,7 @@ impl<'a> Stored<'a> {
                     .range(from - start..to - start)
                     .await
                     .map_err(failed)?;
-                out.extend_from_slice(&bytes.to_vec());
+                bytes.for_each(|b| out.extend_from_slice(&b));
             }
             start += len;
         }
@@ -403,15 +403,29 @@ async fn sealed(op: &Operator, name: &str) -> Result<bool> {
 /// copied as it is for a backup made before encryption (`None`).
 async fn download(op: &Operator, name: &str, path: &Path, seal: Option<&BackupKey>) -> Result<()> {
     match seal {
-        Some(seal) => download_in(op, name, name, path, seal, CHUNK).await,
+        Some(seal) => download_in(op, name, name, private(path, false)?, seal, CHUNK).await,
         None => copy_down(op, name, path).await,
     }
+}
+
+/// A file for decrypted data, readable by the panel's user only. `new`
+/// refuses one that exists, a symlink included.
+fn private(path: &Path, new: bool) -> std::io::Result<tokio::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).mode(0o600);
+    if new {
+        o.create_new(true);
+    } else {
+        o.create(true).truncate(true);
+    }
+    o.open(path).map(tokio::fs::File::from_std)
 }
 
 async fn copy_down(op: &Operator, name: &str, path: &Path) -> Result<()> {
     let obj = Stored::open(op, name).await?;
     let size = obj.size();
-    let mut file = tokio::fs::File::create(path).await?;
+    let mut file = private(path, false)?;
     let mut at = 0u64;
     while at < size {
         let end = (at + CHUNK as u64).min(size);
@@ -423,12 +437,12 @@ async fn copy_down(op: &Operator, name: &str, path: &Path) -> Result<()> {
 }
 
 /// Open the object stored as `name`, sealed under the name `sealed_as`
-/// (the same, except for a copy outside the storage), into `path`.
+/// (the same, except for a copy outside the storage), into `file`.
 async fn download_in(
     op: &Operator,
     name: &str,
     sealed_as: &str,
-    path: &Path,
+    mut file: tokio::fs::File,
     seal: &BackupKey,
     seg: usize,
 ) -> Result<()> {
@@ -457,7 +471,6 @@ async fn download_in(
         )));
     }
     let key = seal.object(&head, sealed_as);
-    let mut file = tokio::fs::File::create(path).await?;
     let mut at = header;
     let mut i = 0u32;
     loop {
@@ -1185,15 +1198,24 @@ pub async fn decrypt(file: &Path, name: Option<&str>, out: &Path, key: &str) -> 
                 }
             }
         };
-    if out.exists() {
-        return Err(Error::string(&format!(
-            "{} exists; choose another --out",
-            out.display()
-        )));
+    // A part of a WebDAV object is not an object on its own.
+    if let Some((base, n)) = local.rsplit_once('.') {
+        if n.len() >= 3 && n.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::string(&format!(
+                "{local} is one part of {base}: name {base}, with all its parts beside it"
+            )));
+        }
     }
+    let file = private(out, true).map_err(|e| {
+        Error::string(&if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} exists; choose another --out", out.display())
+        } else {
+            format!("{}: {e}", out.display())
+        })
+    })?;
     let op = Operator::new(opendal::services::Fs::default().root(&dir.display().to_string()))
         .map_err(|e| Error::string(&e.to_string()))?;
-    if let Err(e) = download_in(&op, local, &name, out, &seal, CHUNK).await {
+    if let Err(e) = download_in(&op, local, &name, file, &seal, CHUNK).await {
         // What was opened before the failure is not trustworthy.
         let _ = tokio::fs::remove_file(out).await;
         return Err(e);
@@ -1228,7 +1250,7 @@ mod tests {
     }
 
     async fn open(op: &Operator, name: &str, seal: &BackupKey, dir: &Path) -> Result<Vec<u8>> {
-        download_in(op, name, name, &dir.join("out"), seal, 4).await?;
+        download_in(op, name, name, private(&dir.join("out"), false)?, seal, 4).await?;
         Ok(std::fs::read(dir.join("out")).unwrap())
     }
 

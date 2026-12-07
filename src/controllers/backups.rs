@@ -86,7 +86,12 @@ pub async fn section(ctx: &AppContext, app_id: Option<i64>) -> Result<serde_json
 /// counts as public.
 #[must_use]
 pub fn in_clear(endpoint: &str) -> bool {
-    let Some(rest) = endpoint.trim().strip_prefix("http://") else {
+    let endpoint = endpoint.trim();
+    let Some(rest) = endpoint
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("http://"))
+        .map(|_| &endpoint[7..])
+    else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();

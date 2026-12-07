@@ -237,6 +237,7 @@ fn only_http_outside_private_networks_counts_as_in_the_clear() {
         "http://dav.example.com/dav",
         "http://203.0.113.9:8080",
         "http://user@[2001:db8::1]/x",
+        "HTTP://dav.example.com",
     ] {
         assert!(in_clear(public), "{public}");
     }

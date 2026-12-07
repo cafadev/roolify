@@ -228,7 +228,21 @@ async fn backup_decrypt_opens_an_object_or_its_parts_with_the_recovery_key_alone
         .unwrap();
     assert_eq!(name, "roolify/blog/7/dump");
     assert_eq!(std::fs::read(&out).unwrap(), b"PGDMP blog");
-    // An existing --out is never written over.
+    // Readable by its owner only.
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // An existing --out is never written over, a symlink included.
+    let link = dir.path().join("link.sql");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), &link).unwrap();
+    let err = backup::decrypt(&file, None, &link, &key_b64())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("exists"), "{err}");
+    assert!(!dir.path().join("elsewhere").exists());
     let err = backup::decrypt(&file, None, &out, &key_b64())
         .await
         .unwrap_err()
@@ -238,6 +252,17 @@ async fn backup_decrypt_opens_an_object_or_its_parts_with_the_recovery_key_alone
     // WebDAV parts, copied next to each other, open by their shared name.
     copied_out(dir.path(), "roolify/panel/9/roolify.db", b"SQLite", true).await;
     assert!(dir.path().join("roolify/panel/9/roolify.db.000").exists());
+    // A single part is named by what the parts share.
+    let err = backup::decrypt(
+        &dir.path().join("roolify/panel/9/roolify.db.000"),
+        None,
+        &dir.path().join("part.db"),
+        &key_b64(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("one part of roolify.db"), "{err}");
     let out = dir.path().join("panel.db");
     backup::decrypt(
         &dir.path().join("roolify/panel/9/roolify.db"),
