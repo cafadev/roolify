@@ -242,6 +242,11 @@ Set these variables to skip the questions or change the source:
   passwords each allow 5 wrong tries per 15 minutes; the count is kept in
   memory, so a restart clears it. That leaves an attacker who already has
   the password about a 4% chance of guessing a code in 30 days.
+  An admin who has 2FA on can turn on **Require 2FA for everyone** in
+  Settings > Members (off by default). From then on a member without 2FA,
+  however they sign in (password or a sign-in provider), and any session
+  already open, reaches only Settings > Security until they set it up, and
+  their API tokens answer `403` until then.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
   A queued deploy can be cancelled, and a Git deploy still cloning or
@@ -893,7 +898,8 @@ API shows each token's owner.
 A token has a role, and acts with the lower of its role and its owner's.
 Admin and Developer tokens read and change; a Viewer token, or any token of
 a Viewer, only reads, and any change answers `403`. A token whose owner was
-removed answers `401`, and resetting a member's 2FA revokes their tokens
+removed answers `401`, while 2FA is required a token whose owner has not
+turned it on answers `403`, and resetting a member's 2FA revokes their tokens
 (tokens with no owner, made before roles existed, are not touched).
 Tokens made before roles existed are Admin tokens. The variables of an App
 that runs an admin's unscreened Compose file answer `403` to a token that
