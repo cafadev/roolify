@@ -14,7 +14,7 @@ Do not open a public issue, pull request or discussion for a vulnerability.
 
 Include what you can of:
 
-- the Roolify version (Settings shows it) and how it was installed;
+- the Roolify version (Admins see it in Settings) and how it was installed;
 - what an attacker needs first (network access, a Viewer account, a
   Developer account, a token);
 - the steps to reproduce, or a proof of concept;
