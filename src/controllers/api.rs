@@ -1,7 +1,8 @@
 //! The JSON API, for CI, scripts, agents and the MCP endpoint: create
 //! components and databases, list them and the servers, deploy, roll back
 //! or cancel, read a deploy and what a component prints, start, stop or
-//! restart it, set variables and domains, back up and restore, delete.
+//! restart it, set variables and domains, back up and restore, import a
+//! database dump, delete.
 //! Every call but the OpenAPI spec needs `Authorization: Bearer <token>`;
 //! tokens are made and revoked on Settings > API. A token acts with its own
 //! role capped by its owner's: a viewer token, or any token of a Viewer,
@@ -1071,6 +1072,78 @@ pub(crate) async fn restore(ctx: &AppContext, role: Role, id: i64) -> Result<Rep
 
 /// The servers Apps can run on; an App on none runs on the panel's host.
 /// Their SSH keys and users stay in the panel.
+/// The database component `slug` a caller with `role` may import into, or
+/// the reply that says why not.
+async fn import_target(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+) -> Result<std::result::Result<apps::Model, Reply>> {
+    let Some(c) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
+        return Ok(Err(fail(StatusCode::NOT_FOUND, "no such component")));
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(Err(r));
+    }
+    Ok(Ok(c))
+}
+
+fn import_started(id: i64) -> Reply {
+    (
+        StatusCode::ACCEPTED,
+        json!({"import": {"id": id, "url": format!("/api/imports/{id}")}}),
+    )
+}
+
+/// Load a dump from `url` or the backup storage's `key` into component
+/// `slug`, in the background: `202` with the import's id.
+pub(crate) async fn import_dump(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    url: &str,
+    key: &str,
+) -> Result<Reply> {
+    let app = match import_target(ctx, role, slug).await? {
+        Ok(a) => a,
+        Err(r) => return Ok(r),
+    };
+    let source = crate::dump_import::named_source(url, key).await?;
+    let job = crate::dump_import::Import::begin(ctx, &app, source).await?;
+    let id = job.id();
+    job.spawn(ctx, Ok(()));
+    Ok(import_started(id))
+}
+
+/// What a viewer token hears when it asks for an import's log.
+const IMPORT_NEEDS_DEVELOPER: &str =
+    "an import's log needs a developer token: a database's errors can quote its data";
+
+/// An import's status and the steps it logged.
+pub(crate) async fn read_import(ctx: &AppContext, role: Role, id: i64) -> Result<Reply> {
+    if role < Role::Developer {
+        return Ok(fail(StatusCode::FORBIDDEN, IMPORT_NEEDS_DEVELOPER));
+    }
+    let Some(i) = crate::models::_entities::dump_imports::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+    else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such import"));
+    };
+    let app = apps::Entity::find_by_id(i.app_id).one(&ctx.db).await?;
+    Ok((
+        StatusCode::OK,
+        json!({
+            "import": {
+                "id": i.id, "component": app.map(|a| a.slug), "source": i.source,
+                "status": i.status, "error": i.error,
+                "created_at": i.created_at, "finished_at": i.finished_at,
+            },
+            "log": i.log.lines().collect::<Vec<_>>(),
+        }),
+    ))
+}
+
 pub(crate) async fn servers_list(ctx: &AppContext) -> Result<Reply> {
     let rows: Vec<Value> = crate::models::servers::all(&ctx.db)
         .await?
@@ -1456,6 +1529,86 @@ async fn list_deployments(
     )))
 }
 
+#[derive(serde::Deserialize)]
+struct NewImport {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    key: String,
+}
+
+async fn start_import(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Body(i): Body<NewImport>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(
+        import_dump(&ctx, role, &slug, &i.url, &i.key).await,
+    )))
+}
+
+/// The request body is the dump: it streams to disk, never past the limit.
+async fn upload_import(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    body: axum::body::Body,
+) -> Result<Response> {
+    use futures_util::StreamExt;
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    let reply = async {
+        let app = match import_target(&ctx, role, &slug).await? {
+            Ok(a) => a,
+            Err(r) => return Ok(r),
+        };
+        let mut job = crate::dump_import::Import::begin(
+            &ctx,
+            &app,
+            crate::dump_import::Source::Upload("via the API".into()),
+        )
+        .await?;
+        let mut stream = body.into_data_stream();
+        let received = async {
+            while let Some(chunk) = stream.next().await {
+                let chunk =
+                    chunk.map_err(|e| Error::BadRequest(format!("The upload stopped: {e}")))?;
+                job.receive(&chunk).await?;
+            }
+            Ok::<(), Error>(())
+        }
+        .await;
+        let id = job.id();
+        let failed = received.as_ref().err().map(crate::dump_import::message);
+        job.spawn(&ctx, received);
+        Ok(match failed {
+            None => import_started(id),
+            Some(why) => fail(StatusCode::BAD_REQUEST, why),
+        })
+    }
+    .await;
+    Ok(send(answer(reply)))
+}
+
+async fn get_import(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, false).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(read_import(&ctx, role, id).await)))
+}
+
 async fn list_servers(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
@@ -1747,6 +1900,42 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[],
         ok: 200,
         route: || post(restore_backup),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/import",
+        id: "import_dump",
+        summary: "Load a database dump into a Postgres, MySQL, MariaDB or MongoDB component, inside its container, from an https URL on a public address or a file in the backup storage: plain SQL, pg_dump -Fc or mongodump --archive, gzipped or not. Runs in the background; read it at the returned URL",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("url", "string", false, "An https URL whose host resolves only to public addresses; no redirect is followed"),
+            ("key", "string", false, "Or a file's path in the backup storage; a Roolify backup of another component opens with the panel's key"),
+        ],
+        ok: 202,
+        route: || post(start_import),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/import/upload",
+        id: "upload_dump",
+        summary: "The same as import_dump, with the dump as the raw request body (application/octet-stream), streamed to disk up to the import limit",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 202,
+        route: || post(upload_import).layer(axum::extract::DefaultBodyLimit::disable()),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/imports/{id}",
+        id: "get_import",
+        summary: "A dump import's status, error and log. Needs a Developer token: a database's errors can quote its data",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(get_import),
     },
     Endpoint {
         method: "post",

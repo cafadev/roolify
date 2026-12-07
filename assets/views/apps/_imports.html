@@ -1,0 +1,24 @@
+<section class="mtile mtile--full" id="import">
+  <span class="k">Import a dump</span>
+  <p class="help">Load a dump from another server into this database: a file, an https URL or a file in the backup storage. It runs inside this database's container.</p>
+  {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/import" data-drawer>Import a dump</a></div>{% endif %}
+  {% set_global importing = false %}{% for i in imports.list %}{% if i.status == "running" %}{% set_global importing = true %}{% endif %}{% endfor %}
+  {% if importing %}<p class="live" role="status" data-live>Importing… this page updates by itself when it is done.</p>{% endif %}
+  {% if imports.list | length > 0 %}
+  <div class="scroll"><table class="data">
+    <thead><tr><th>Import</th><th>Source</th><th>Status</th><th>Started (UTC)</th></tr></thead>
+    <tbody>
+    {% for i in imports.list %}
+      <tr>
+        <td>#{{ i.id }}</td>
+        <td class="mono">{{ i.source }}</td>
+        <td><span class="status status-{% if i.status == "done" %}succeeded{% elif i.status == "failed" %}failed{% else %}running{% endif %}">{{ i.status }}</span></td>
+        <td>{{ i.at }}</td>
+      </tr>
+      {#- A database's errors can quote its rows: the log is for Developers. -#}
+      {% if i.log and can(role="developer") %}<tr><td colspan="4"><details{% if i.status != "done" %} open{% endif %}><summary>Log of #{{ i.id }}</summary><pre class="log">{{ i.log }}</pre></details></td></tr>{% endif %}
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</section>
