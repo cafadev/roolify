@@ -1,0 +1,155 @@
+//! The audit log as requests write it, and Settings > Audit log, which
+//! lists it for Admins.
+//!
+//! One middleware, [`layer`], writes a row for every change a member or an
+//! API token makes: any request other than GET, HEAD or OPTIONS that
+//! succeeds (status under 400). It names the route (`POST
+//! /apps/{slug}/env`) and the values of its path (`blog`), never the body,
+//! so no password, variable value or token reaches the log. Handlers say
+//! who is acting with [`actor`], and may name the action or the target
+//! better with [`action`] and [`target`]; a handler that names its action
+//! is recorded whatever its status, which is how a failed sign-in is.
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+
+use axum::{
+    extract::{ConnectInfo, FromRequestParts, MatchedPath, RawPathParams, Request},
+    http::{HeaderMap, Method},
+    middleware::Next,
+};
+use loco_rs::prelude::*;
+use serde_json::json;
+
+use crate::{models::audit_events, views::Views};
+
+/// The MCP endpoint: every message is a POST, reads included, so only the
+/// tools that change something are recorded, by name (see `mcp::call`).
+const MCP: &str = "/api/mcp";
+
+#[derive(Default)]
+struct Note {
+    actor: Option<String>,
+    action: Option<String>,
+    target: Option<String>,
+}
+
+tokio::task_local! {
+    static NOTE: Arc<Mutex<Note>>;
+}
+
+fn note(f: impl FnOnce(&mut Note)) {
+    let _ = NOTE.try_with(|n| {
+        if let Ok(mut n) = n.lock() {
+            f(&mut n);
+        }
+    });
+}
+
+/// Who is acting in this request: a member's email, or a token's name and
+/// its owner's.
+pub fn actor(who: impl Into<String>) {
+    let who = who.into();
+    note(|n| n.actor = Some(who));
+}
+
+/// Name what this request does; it is then recorded whatever its status.
+pub fn action(what: impl Into<String>) {
+    let what = what.into();
+    note(|n| n.action = Some(what));
+}
+
+/// Name what this request acts on, in place of its path's values.
+pub fn target(on: impl Into<String>) {
+    let on = on.into();
+    note(|n| n.target = Some(on));
+}
+
+/// The client's address: the last `X-Forwarded-For` hop, which Caddy in
+/// front of the panel writes from the connection it took (it trusts no
+/// earlier hop), else the peer of a direct TCP connection.
+fn client_ip(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> Option<String> {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .or_else(|| peer.map(|c| c.0.ip().to_string()))
+}
+
+/// Records the request once it is answered; see the module docs.
+pub async fn layer(ctx: AppContext, req: Request, next: Next) -> Response {
+    let (mut parts, body) = req.into_parts();
+    let method = parts.method.clone();
+    let route = parts
+        .extensions
+        .get::<MatchedPath>()
+        .map(|p| p.as_str().to_string());
+    // A path's token (an invite link) is a credential: never its value.
+    let values: Vec<String> = RawPathParams::from_request_parts(&mut parts, &())
+        .await
+        .map(|p| {
+            p.iter()
+                .filter(|(k, _)| *k != "token")
+                .map(|(_, v)| v.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let ip = client_ip(&parts.headers, parts.extensions.get());
+    let slot = Arc::new(Mutex::new(Note::default()));
+    let res = NOTE
+        .scope(slot.clone(), next.run(Request::from_parts(parts, body)))
+        .await;
+    let n = std::mem::take(
+        &mut *slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    let Some(who) = n.actor else {
+        return res;
+    };
+    let change = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && res.status().as_u16() < 400
+        && route.as_deref() != Some(MCP);
+    let Some(what) = n
+        .action
+        .or_else(|| change.then(|| format!("{method} {}", route.as_deref().unwrap_or_default())))
+    else {
+        return res;
+    };
+    let on = n.target.unwrap_or_else(|| values.join(" "));
+    if let Err(e) = audit_events::record(&ctx.db, &who, &what, &on, ip.as_deref()).await {
+        tracing::warn!(error = %e, action = %what, "could not write the audit log");
+    }
+    res
+}
+
+/// Settings > Audit log: the last rows, newest first.
+async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    let rows: Vec<_> = audit_events::recent(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|e| {
+            json!({
+                "at": e.created_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+                "actor": e.actor, "action": e.action, "target": e.target, "ip": e.ip,
+            })
+        })
+        .collect();
+    format::render().view(
+        &v,
+        "settings/audit.html",
+        data!({
+            "section": "audit", "events": rows,
+            "shown": audit_events::SHOWN, "kept_days": audit_events::KEPT_DAYS,
+        }),
+    )
+}
+
+pub fn routes() -> Routes {
+    Routes::new().add("/settings/audit", get(show))
+}

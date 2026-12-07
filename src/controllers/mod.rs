@@ -1,6 +1,7 @@
 pub mod alerts;
 pub mod api;
 pub mod apps;
+pub mod audit;
 pub mod backups;
 pub mod databases;
 pub mod deployments;

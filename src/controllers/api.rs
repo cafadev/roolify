@@ -98,6 +98,7 @@ pub(crate) async fn authorized(
     if write && role < Role::Developer {
         return Err(send(fail(StatusCode::FORBIDDEN, READ_ONLY)));
     }
+    super::audit::actor(format!("token {} ({})", t.name, owner.email));
     Ok(role)
 }
 
@@ -2189,10 +2190,14 @@ async fn create(
         },
     };
     let (_, token) = api_tokens::issue(&ctx.db, name, role, me.id).await?;
+    super::audit::target(name);
     token_form(&v, Some((name, &token)))
 }
 
 async fn revoke(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+    if let Some(t) = api_tokens::Entity::find_by_id(id).one(&ctx.db).await? {
+        super::audit::target(t.name);
+    }
     api_tokens::Entity::delete_by_id(id).exec(&ctx.db).await?;
     format::redirect("/settings/api")
 }

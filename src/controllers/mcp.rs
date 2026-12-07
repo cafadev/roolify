@@ -389,6 +389,7 @@ const TOOLS: &[Tool] = &[
         write: true,
         reads_output: false,
         confirm: Some("import_dump would load the dump into {app}: a pg_dump custom-format dump replaces the tables it holds, a mongodump archive the collections it holds, and a SQL dump runs its statements on the data there now."),
+        confirm_if: None,
         args: &[
             ("app", "string", "Database component slug"),
             ("url", "string", "An https URL on a public address"),
@@ -404,6 +405,7 @@ const TOOLS: &[Tool] = &[
         write: false,
         reads_output: true,
         confirm: None,
+        confirm_if: None,
         args: &[("id", "integer", "Import id, as import_dump returned it")],
         required: &["id"],
     },
@@ -605,6 +607,17 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.
     let (status, body) = api::answer(run(ctx, role, tool, &args).await);
+    if tool.write && status.is_success() {
+        super::audit::action(format!("mcp {}", tool.name));
+        let on = ["app", "slug", "id", "deployment", "project", "name"]
+            .iter()
+            .find_map(|k| match args.get(*k) {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            });
+        super::audit::target(on.unwrap_or_default());
+    }
     Ok(if status.is_success() {
         text(body.to_string(), false)
     } else {
