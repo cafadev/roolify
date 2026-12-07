@@ -30,7 +30,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
     models::{
-        _entities::{apps, backup_jobs, backup_targets, backups, deployments},
+        _entities::{apps, backup_jobs, backup_targets, backups, deployments, dump_imports},
         app_volumes,
     },
     secrets::SecretKey,
@@ -43,7 +43,7 @@ const CHUNK: usize = 8 * 1024 * 1024;
 /// Databases saved with their own dump tool; other kinds save volumes.
 /// The image volume backups and restores run, kept by disk cleanup.
 pub const HELPER_IMAGE: &str = "alpine:3.20";
-const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"];
+pub(crate) const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"];
 
 #[async_trait]
 pub trait Dumper: Send + Sync {
@@ -55,6 +55,8 @@ pub trait Dumper: Send + Sync {
     async fn dump_volume(&self, volume: &str, out: &Path) -> Result<()>;
     /// Replace the named volume's contents with the tarball `input`.
     async fn restore_volume(&self, volume: &str, input: &Path) -> Result<()>;
+    /// Pipe `input` into the shell snippet `script`, run inside `container`.
+    async fn load(&self, container: &str, script: &str, input: &Path) -> Result<()>;
     async fn stop(&self, container: &str) -> Result<()>;
     async fn start(&self, container: &str) -> Result<()>;
 }
@@ -163,7 +165,7 @@ impl ObjectKey {
 }
 
 /// The key the panel seals its backups with.
-fn backup_key(ctx: &AppContext) -> Result<BackupKey> {
+pub(crate) fn backup_key(ctx: &AppContext) -> Result<BackupKey> {
     let key = ctx
         .shared_store
         .get::<SecretKey>()
@@ -298,7 +300,7 @@ async fn put_in(
 }
 
 /// Whether the object `name` is an encrypted backup.
-async fn sealed(op: &Operator, name: &str) -> Result<bool> {
+pub(crate) async fn sealed(op: &Operator, name: &str) -> Result<bool> {
     let failed = |e: opendal::Error| Error::string(&format!("download {name}: {e}"));
     let size = op.stat(name).await.map_err(failed)?.content_length();
     if size < MAGIC.len() as u64 {
@@ -314,7 +316,12 @@ async fn sealed(op: &Operator, name: &str) -> Result<bool> {
 
 /// Stream the object `name` into a local file: opened with `seal`, or
 /// copied as it is for a backup made before encryption (`None`).
-async fn download(op: &Operator, name: &str, path: &Path, seal: Option<&BackupKey>) -> Result<()> {
+pub(crate) async fn download(
+    op: &Operator,
+    name: &str,
+    path: &Path,
+    seal: Option<&BackupKey>,
+) -> Result<()> {
     match seal {
         Some(seal) => download_in(op, name, path, seal, CHUNK).await,
         None => copy_down(op, name, path).await,
@@ -394,7 +401,10 @@ async fn download_in(
 }
 
 /// The container serving an app now, if any.
-async fn live_container(db: &DatabaseConnection, app: &apps::Model) -> Result<Option<String>> {
+pub(crate) async fn live_container(
+    db: &DatabaseConnection,
+    app: &apps::Model,
+) -> Result<Option<String>> {
     let Some(id) = app.current_deployment_id else {
         return Ok(None);
     };
@@ -457,7 +467,7 @@ fn data_dir(ctx: &AppContext) -> Result<PathBuf> {
         .data_dir)
 }
 
-/// Drop an app's schedule and backup rows when the app goes. The objects
+/// Drop an app's schedule, backup and import rows when the app goes. The objects
 /// stay in the bucket: the admin removes them there if they want.
 ///
 /// # Errors
@@ -470,6 +480,10 @@ pub async fn forget_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<()> {
         .into_iter()
         .map(|j| j.id)
         .collect();
+    dump_imports::Entity::delete_many()
+        .filter(dump_imports::Column::AppId.eq(app_id))
+        .exec(db)
+        .await?;
     backups::Entity::delete_many()
         .filter(backups::Column::JobId.is_in(jobs.clone()))
         .exec(db)
@@ -494,7 +508,7 @@ pub const REMOTE_BACKUP: &str =
 /// Backups reach containers and volumes through the panel host's Docker:
 /// a component on another server is refused, never confused with a local
 /// container of the same name.
-async fn on_panel_host(ctx: &AppContext, app: &apps::Model) -> Result<()> {
+pub(crate) async fn on_panel_host(ctx: &AppContext, app: &apps::Model) -> Result<()> {
     match crate::deploy::Deps::server_of(&ctx.db, app).await? {
         Some(_) => Err(Error::BadRequest(REMOTE_BACKUP.into())),
         None => Ok(()),
@@ -937,6 +951,15 @@ impl Dumper for CliDumper {
                 "-c",
                 "find /v -mindepth 1 -delete && tar xzf - -C /v",
             ],
+            Some(input),
+            None,
+        )
+        .await
+    }
+
+    async fn load(&self, container: &str, script: &str, input: &Path) -> Result<()> {
+        docker(
+            &["exec", "-i", container, "sh", "-c", script],
             Some(input),
             None,
         )

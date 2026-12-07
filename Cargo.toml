@@ -80,6 +80,8 @@ bcrypt = { version = "0.17", default-features = false, features = ["std", "alloc
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 # Job schedules: five-field cron, next run and a description in words.
 croner = "5"
+# Gzipped dump imports; already in the tree through tower-http's compression.
+flate2 = "1"
 
 [[bin]]
 name = "roolify"

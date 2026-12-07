@@ -14,6 +14,7 @@ pub mod backups;
 pub mod component_files;
 pub mod deployment_logs;
 pub mod deployments;
+pub mod dump_imports;
 pub mod env_vars;
 pub mod environment_env_vars;
 pub mod environments;
