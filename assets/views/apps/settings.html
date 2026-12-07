@@ -89,6 +89,16 @@
     <textarea class="input mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
     {% else %}<p class="muted">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
   </div>
+  <div class="mtile mtile--wide" id="build">
+    <span class="k">Build</span>
+    <dl class="kv">
+      <dt>Base directory</dt><dd>{% if build_settings.dir %}<code>{{ build_settings.dir }}</code>{% else %}Repository root{% endif %}</dd>
+      <dt>Dockerfile</dt><dd>{% if build_settings.dockerfile %}<code>{{ build_settings.dockerfile }}</code>{% else %}Dockerfile, or Railpack without one{% endif %}</dd>
+      <dt>Build args</dt><dd>{% if build_settings.arg_names | length > 0 %}{{ build_settings.arg_names | join(sep=", ") }}{% else %}None{% endif %}</dd>
+      <dt>Build secrets</dt><dd>{% if build_settings.secret_names | length > 0 %}{{ build_settings.secret_names | join(sep=", ") }} (sealed){% else %}None{% endif %}</dd>
+    </dl>
+    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/build" data-drawer>Edit build</a></div>{% endif %}
+  </div>
   <div class="mtile mtile--wide" id="build-server">
     <span class="k">Build server</span>
     {% set_global build_on = "Where it runs" %}{% for bs in build.servers %}{% if bs.selected %}{% set_global build_on = bs.name %}{% endif %}{% endfor %}

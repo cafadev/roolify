@@ -103,7 +103,7 @@
     {% if history | length == 0 %}<p class="muted">No App deploy yet. Deploy all builds or pulls every image, runs the jobs, then switches internal components, workers and public ones, in that order.</p>{% else %}
     <ul class="rows">
       {% for h in history %}
-      <li><span class="status status-{% if h.status == "succeeded" %}up{% elif h.status == "failed" %}down{% else %}deploying{% endif %}">{{ h.status }}</span><span class="m">{{ h.created_at }}</span>{% if h.error %}<span class="faint">{{ h.error }}</span>{% endif %}
+      <li><span class="status status-{% if h.status == "succeeded" %}up{% elif h.status == "failed" %}down{% elif h.status == "cancelled" %}skipped{% else %}deploying{% endif %}">{{ h.status }}</span><span class="m">{{ h.created_at }}</span>{% if h.error %}<span class="faint">{{ h.error }}</span>{% endif %}
         {% for d in h.deployments %}<a class="mono" href="/deployments/{{ d.id }}">{{ d.name }} #{{ d.id }}</a> {% endfor %}</li>
       {% endfor %}
     </ul>

@@ -77,6 +77,73 @@ pub const KEEP_IMAGES: usize = 3;
 
 pub type OnLine<'a> = &'a (dyn Fn(String) + Send + Sync);
 
+/// How a Git component builds, from its Build settings. No `Debug`: it
+/// holds the secrets' values.
+#[derive(Clone, Default)]
+pub struct BuildOptions {
+    /// The folder of the repository the build runs in; empty is its root.
+    pub dir: String,
+    /// The Dockerfile, relative to `dir`; empty uses `Dockerfile` when
+    /// there is one, else Railpack.
+    pub dockerfile: String,
+    /// Build args, as `--build-arg`.
+    pub args: Vec<(String, String)>,
+    /// `BuildKit` secrets by id. Their values reach the build through the
+    /// `docker` process's environment, never its arguments.
+    pub secrets: Vec<(String, String)>,
+}
+
+impl BuildOptions {
+    /// `line` with every secret value masked, for the deploy log.
+    #[must_use]
+    pub fn redact(&self, line: &str) -> String {
+        self.secrets
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .fold(line.to_string(), |l, (_, v)| {
+                l.replace(v.as_str(), "********")
+            })
+    }
+
+    /// Pass the build args and the secrets to a `docker build`. Railpack
+    /// sees every variable as a secret, so `all_secret` passes the args
+    /// as secrets too.
+    fn pass(&self, cmd: &mut Command, all_secret: bool) {
+        let (args, secrets): (&[_], Vec<_>) = if all_secret {
+            (&[], self.args.iter().chain(&self.secrets).collect())
+        } else {
+            (&self.args, self.secrets.iter().collect())
+        };
+        for (k, v) in args {
+            cmd.arg("--build-arg").arg(format!("{k}={v}"));
+        }
+        if !secrets.is_empty() {
+            // Secrets need BuildKit; Docker 23+ builds with it anyway.
+            cmd.env("DOCKER_BUILDKIT", "1");
+        }
+        for (i, (k, v)) in secrets.into_iter().enumerate() {
+            // A name of our own: a secret called DOCKER_HOST must not aim
+            // the build elsewhere.
+            let var = format!("ROOLIFY_BUILD_SECRET_{i}");
+            cmd.arg("--secret")
+                .arg(format!("id={k},env={var}"))
+                .env(var, v);
+        }
+    }
+}
+
+/// `path`, refused unless it exists inside `root`, symlinks followed.
+fn inside(root: &Path, path: &Path, what: &str) -> Result<std::path::PathBuf> {
+    let missing = || Error::string(&format!("{what} not found in the repository"));
+    let root = root.canonicalize().map_err(|_| missing())?;
+    let real = path.canonicalize().map_err(|_| missing())?;
+    if real.starts_with(&root) {
+        Ok(real)
+    } else {
+        Err(Error::string(&format!("{what} is outside the repository")))
+    }
+}
+
 #[async_trait]
 pub trait Builder: Send + Sync {
     /// A new ed25519 key pair: (private key in `OpenSSH` format, public key).
@@ -92,8 +159,16 @@ pub trait Builder: Send + Sync {
         work: &Path,
         on_line: OnLine<'_>,
     ) -> Result<String>;
-    /// Build `work/src` into the image `tag`, labelled with the app.
-    async fn build(&self, work: &Path, tag: &str, slug: &str, on_line: OnLine<'_>) -> Result<()>;
+    /// Build `work/src` into the image `tag`, labelled with the app, as
+    /// `opts` say.
+    async fn build(
+        &self,
+        work: &Path,
+        tag: &str,
+        slug: &str,
+        opts: &BuildOptions,
+        on_line: OnLine<'_>,
+    ) -> Result<()>;
     /// Push `tag` to its registry with `login`, then remove it from this
     /// Docker: the server that runs it pulls it from the registry.
     async fn push(&self, tag: &str, login: &Login, on_line: OnLine<'_>) -> Result<()>;
@@ -177,6 +252,16 @@ fn quiet(_: String) {}
 /// `s` as one POSIX shell word.
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// A digest of every variable Railpack sees, names and values.
+fn secrets_hash(opts: &BuildOptions) -> String {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    for (k, v) in opts.args.iter().chain(&opts.secrets) {
+        h.update(format!("{k}={v}\n"));
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The real builder.
@@ -312,32 +397,67 @@ impl Builder for CliBuilder {
             .ok_or_else(|| Error::string("git rev-parse printed nothing"))
     }
 
-    async fn build(&self, work: &Path, tag: &str, slug: &str, on_line: OnLine<'_>) -> Result<()> {
+    async fn build(
+        &self,
+        work: &Path,
+        tag: &str,
+        slug: &str,
+        opts: &BuildOptions,
+        on_line: OnLine<'_>,
+    ) -> Result<()> {
         let src = work.join("src");
+        let dir = inside(
+            &src,
+            &src.join(&opts.dir),
+            &format!("base directory /{}", opts.dir),
+        )?;
         let label = format!("roolify.app={slug}");
-        if src.join("Dockerfile").exists() {
+        let dockerfile = if opts.dockerfile.is_empty() {
+            // A Dockerfile linked to a file of the host is refused too.
+            match dir.join("Dockerfile") {
+                d if d.exists() => Some(inside(&src, &d, "Dockerfile")?),
+                _ => None,
+            }
+        } else {
+            Some(inside(
+                &src,
+                &dir.join(&opts.dockerfile),
+                &format!("Dockerfile {}", opts.dockerfile),
+            )?)
+        };
+        if let Some(file) = dockerfile {
             on_line("Dockerfile found: docker build".into());
-            let built = run(
-                self.docker()
-                    .args(["build", "--progress", "plain", "-t", tag, "--label", &label])
-                    .arg(&src),
-                on_line,
-            )
-            .await;
+            let mut cmd = self.docker();
+            cmd.args([
+                "build",
+                "--progress",
+                "plain",
+                "-t",
+                tag,
+                "--label",
+                &label,
+                "-f",
+            ])
+            .arg(&file);
+            opts.pass(&mut cmd, false);
+            let built = run(cmd.arg(&dir), on_line).await;
             trim_cache(self, None).await;
             return built.map(|_| ());
         }
         on_line("No Dockerfile: railpack".into());
         let plan = src.join("railpack-plan.json");
-        run(
-            Command::new("railpack")
-                .arg("prepare")
-                .arg(&src)
-                .arg("--plan-out")
-                .arg(&plan),
-            on_line,
-        )
-        .await?;
+        let mut prepare = Command::new("railpack");
+        prepare
+            .arg("prepare")
+            .arg(&dir)
+            .arg("--plan-out")
+            .arg(&plan);
+        // Railpack records the names in the plan and mounts the values as
+        // BuildKit secrets; it takes them only as arguments.
+        for (k, v) in opts.args.iter().chain(&opts.secrets) {
+            prepare.arg("--env").arg(format!("{k}={v}"));
+        }
+        run(&mut prepare, on_line).await?;
         // Railpack's plans need BuildKit's merge op. Docker's built-in
         // builder has it with the containerd image store (Docker 29's
         // default): build there, with no second copy of the layers. Older
@@ -383,10 +503,16 @@ impl Builder for CliBuilder {
         cmd.args([
             "--build-arg",
             &format!("BUILDKIT_SYNTAX={RAILPACK_FRONTEND}"),
-        ])
-        .args(["-t", tag, "--label", &label, "-f"])
-        .arg(&plan)
-        .arg(&src);
+        ]);
+        if !opts.args.is_empty() || !opts.secrets.is_empty() {
+            // Railpack's cache key for its secrets: a changed value rebuilds.
+            cmd.arg("--build-arg")
+                .arg(format!("secrets-hash={}", secrets_hash(opts)));
+        }
+        opts.pass(&mut cmd, true);
+        cmd.args(["-t", tag, "--label", &label, "-f"])
+            .arg(&plan)
+            .arg(&dir);
         let built = run(&mut cmd, on_line).await;
         // Trim while the builder still runs (a stopped one answers "driver
         // not running" and keeps everything), whether the build worked or

@@ -1,5 +1,5 @@
 //! The JSON API, for CI, scripts and the MCP endpoint: list apps and
-//! components, trigger a deploy, read its status and logs, set variables and
+//! components, trigger or cancel a deploy, read its status and logs, set variables and
 //! domains. Every call needs `Authorization: Bearer <token>`; tokens are made
 //! and revoked on Settings > API. A token acts with its own role capped by
 //! its owner's: a viewer token, or any token of a Viewer, only reads.
@@ -204,6 +204,31 @@ pub(crate) async fn deployment(ctx: &AppContext, id: i64) -> Result<Reply> {
             "logs": logs,
         }),
     ))
+}
+
+pub(crate) async fn cancel_deployment(ctx: &AppContext, role: Role, id: i64) -> Result<Reply> {
+    let Some(d) = deployments::Entity::find_by_id(id).one(&ctx.db).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such deployment"));
+    };
+    let app = apps::Entity::find_by_id(d.app_id).one(&ctx.db).await?;
+    if let Some(r) = app.as_ref().and_then(|a| locked(role, a)) {
+        return Ok(r);
+    }
+    let hub = ctx
+        .shared_store
+        .get::<crate::loghub::LogHub>()
+        .ok_or_else(|| Error::string("log hub missing"))?;
+    if deploy::cancel(&ctx.db, &hub, id).await? {
+        Ok((
+            StatusCode::OK,
+            json!({"deployment": {"id": id, "status": "cancelled"}}),
+        ))
+    } else {
+        Ok(fail(
+            StatusCode::CONFLICT,
+            super::deployments::NOT_CANCELLABLE,
+        ))
+    }
 }
 
 /// Whose variables a call reaches: one component's, or its App's, which
@@ -444,6 +469,18 @@ async fn deploy_app(
     Ok(send(answer(deploy(&ctx, role, &slug, q.all).await)))
 }
 
+async fn cancel_deployment_call(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(cancel_deployment(&ctx, role, id).await)))
+}
+
 async fn read_deployment(
     State(ctx): State<AppContext>,
     headers: HeaderMap,
@@ -647,6 +684,7 @@ pub fn routes() -> Routes {
         .add("/api/apps", get(list_apps))
         .add("/api/apps/{slug}/deploy", post(deploy_app))
         .add("/api/deployments/{id}", get(read_deployment))
+        .add("/api/deployments/{id}/cancel", post(cancel_deployment_call))
         .add("/api/components", get(list_components))
         .add(
             "/api/apps/{slug}/variables",

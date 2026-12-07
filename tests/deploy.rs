@@ -3144,3 +3144,131 @@ async fn config_files_do_not_reach_a_server() {
         .calls()
         .contains(&"run roolify-blog-2".to_string()));
 }
+
+/// Give "blog" build settings through the model, as the drawer does.
+async fn with_build_settings(w: &World) {
+    let key: SecretKey = w.ctx.shared_store.get().unwrap();
+    let form = roolify::models::apps::BuildForm {
+        build_dir: "services/api".into(),
+        dockerfile: "Prod.Dockerfile".into(),
+        build_args: "NODE_VERSION=22".into(),
+        build_secrets: "NPM_TOKEN=npm-very-secret".into(),
+        clear_secrets: None,
+    };
+    let saved = app(&w.ctx, w.app_id)
+        .await
+        .set_build(&w.ctx.db, &key, &form)
+        .await;
+    assert!(saved.is_ok());
+}
+
+fn expected_opts() -> Option<fake_builder::Opts> {
+    Some((
+        "services/api".into(),
+        "Prod.Dockerfile".into(),
+        vec![("NODE_VERSION".into(), "22".into())],
+        vec![("NPM_TOKEN".into(), "npm-very-secret".into())],
+    ))
+}
+
+#[tokio::test]
+#[serial]
+async fn build_settings_reach_the_build_and_secrets_stay_out_of_the_log() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    with_build_settings(&w).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert_eq!(builder.last_opts(), expected_opts());
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(lines.contains(&"echo ********".to_string()), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("npm-very-secret")));
+}
+
+#[tokio::test]
+#[serial]
+async fn build_settings_reach_a_build_server_too() {
+    let (w, _panel, remote) = build_server_world(healthy_port().await).await;
+    with_build_settings(&w).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert_eq!(remote.last_opts(), expected_opts());
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(
+        !lines.iter().any(|l| l.contains("npm-very-secret")),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_cancelled_queued_deploy_never_runs() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let hub: roolify::loghub::LogHub = w.ctx.shared_store.get().unwrap();
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    assert!(deploy::cancel(&w.ctx.db, &hub, id).await.unwrap());
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "cancelled");
+    assert_eq!(d.error.as_deref(), Some(deploy::CANCELLED));
+    assert!(builder.calls().is_empty(), "{:?}", builder.calls());
+    assert!(!deploy::cancel(&w.ctx.db, &hub, id).await.unwrap(), "once");
+}
+
+#[tokio::test]
+#[serial]
+async fn stopping_a_running_build_keeps_the_old_version_and_tells_nobody() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let fake = channel(&w).await;
+    builder.hang_build();
+    let hub: roolify::loghub::LogHub = w.ctx.shared_store.get().unwrap();
+    let serving = app(&w.ctx, w.app_id).await.current_deployment_id;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let running = tokio::spawn(async move { deploy::run(&deps, id).await });
+    for _ in 0..100 {
+        if deployment(&w.ctx, id).await.step.as_deref() == Some("build") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(deploy::cancel(&w.ctx.db, &hub, id).await.unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the build stops")
+        .unwrap()
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "cancelled");
+    assert_eq!(d.step.as_deref(), Some("build"));
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, serving);
+    assert_eq!(w.engine.names(), ["roolify-blog-1"], "nothing started");
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(lines.contains(&"==> cancelled".to_string()), "{lines:?}");
+    assert!(!lines.contains(&"#1 DONE".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_past_its_build_cannot_be_cancelled() {
+    let w = world(healthy_port().await).await;
+    let hub: roolify::loghub::LogHub = w.ctx.shared_store.get().unwrap();
+    // The serving deploy has ended; a running one past its build goes on.
+    let one = app(&w.ctx, w.app_id).await.current_deployment_id.unwrap();
+    assert!(!deploy::cancel(&w.ctx.db, &hub, one).await.unwrap());
+    let mut d: deployments::ActiveModel = deployment(&w.ctx, one).await.into();
+    d.status = Set("running".into());
+    d.source = Set("git".into());
+    d.step = Set(Some("health".into()));
+    d.update(&w.ctx.db).await.unwrap();
+    assert!(!deploy::cancel(&w.ctx.db, &hub, one).await.unwrap());
+    assert_eq!(deployment(&w.ctx, one).await.status, "running");
+}
