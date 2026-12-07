@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block title %}Imported from Coolify · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/settings/import">Import</a> /</p><h1 class="page-title">Imported from Coolify</h1>
+  <p class="page-sub">Nothing is deployed yet. Open each one to check its settings, then deploy. A database starts empty: load its data with a dump import.</p></div>
+</header>
+<div class="grid">
+  <div class="mtile mtile--full scroll"><table class="data">
+    <thead><tr><th>In Coolify</th><th>In Roolify</th><th></th></tr></thead>
+    <tbody>
+    {% for o in outcomes %}
+    <tr><td>{{ o.name }}</td><td>{% if o.slug %}<a class="mono" href="/apps/{{ o.slug }}">{{ o.slug }}</a>{% else %}Not made{% endif %}</td><td class="help">{% if o.problem %}{{ o.problem }}{% endif %}</td></tr>
+    {% else %}
+    <tr><td colspan="3">Nothing was picked.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock body %}

@@ -659,7 +659,7 @@ pub(super) fn new_secret() -> String {
 /// Give a git app what it needs to clone and to be pushed to: a deploy key
 /// when its URL is SSH and it has none, and a webhook secret when it has
 /// none (or always, with `rotate`). Returns the new secret, if any.
-async fn git_credentials(
+pub(crate) async fn git_credentials(
     ctx: &AppContext,
     app: &apps::Model,
     rotate: bool,
