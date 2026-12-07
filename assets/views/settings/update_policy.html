@@ -1,0 +1,19 @@
+{% extends "settings/_form.html" %}
+{% block title %}Update settings · Settings · Roolify{% endblock title %}
+{% block back %}/settings/update{% endblock back %}
+{% block back_label %}Update{% endblock back_label %}
+{% block heading %}Update settings{% endblock heading %}
+{% block sub %}<p class="page-sub">Stable gets tested releases. Edge also gets pre-releases (tags like <code>v0.4.0-rc.1</code>) a few days earlier, with more risk.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/update/policy">
+  {{ csrf_field() | safe }}
+  <fieldset class="field">
+    <legend>Channel</legend>
+    <label><input type="radio" name="channel" value="stable"{% if channel != "edge" %} checked{% endif %}> Stable</label>
+    <label><input type="radio" name="channel" value="edge"{% if channel == "edge" %} checked{% endif %}> Edge</label>
+  </fieldset>
+  <label class="check"><input type="checkbox" name="auto" value="on"{% if auto %} checked{% endif %}> Install new releases automatically</label>
+  <p class="help">Every 6 hours the panel looks for a release on its channel and installs it when the pre-flight checks pass: no deploy or backup running, enough disk, and the last update settled. A release that was rolled back is not tried again by itself.</p>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save</button><a class="btn btn-ghost" href="/settings/update" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

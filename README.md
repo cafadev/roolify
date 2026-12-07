@@ -241,7 +241,9 @@ Set these variables to skip the questions or change the source:
   `BACKUP`. The panel database too. Apps restore from the panel; the panel
   itself restores with a CLI task (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
-  rollback if the new version does not start.
+  rollback if the new version does not start. Follow the stable or the edge
+  channel, read what changed before installing, and turn on automatic
+  updates if you want them (off by default).
 - **JSON API.** List apps, trigger a deploy, read its status and logs.
 - **Container terminal.** A component's Terminal tab opens a shell (bash,
   else sh) in its running container, in the browser. It closes after 15
@@ -638,13 +640,49 @@ the panel must idle within 40 MiB and Caddy within 24 MiB.
 
 ## Updating
 
-Open Settings > Update in the panel. Roolify reads the latest release,
-verifies its minisign signature against the key embedded in the binary,
-snapshots `roolify.db`, keeps the current binary and config as `.prev`,
-swaps in the new ones and restarts. If the new version fails to start, the
-`roolify-rollback.service` unit puts the previous binary, config and
-database back. Self-update only runs under the systemd unit that
-`install.sh` writes.
+Open Settings > Update in the panel. It shows the newest release on the
+panel's channel, the release notes of every release between the running
+version and that one, and a pre-flight check. The Update button stays off
+until every check passes:
+
+- the panel runs under the systemd unit that `install.sh` writes, which
+  restarts it and rolls it back;
+- the last update has stayed up 90 seconds;
+- no deploy is queued or running and no backup is running, since the
+  restart would cut them short;
+- the data folder has room for the database snapshot plus 256 MiB;
+- the folder of the `roolify` binary is writable.
+
+Then Roolify downloads the release, verifies its minisign signature against
+the key embedded in the binary, checks that the signature's trusted comment
+names the same tag (so an older signed release cannot pass as a newer one),
+snapshots `roolify.db`, keeps the current
+binary and config as `.prev`, swaps in the new ones and restarts. If the new
+version fails to start, the `roolify-rollback.service` unit puts the
+previous binary, config and database back.
+
+**Channels.** *Stable*, the default, gets releases only. *Edge* also gets
+pre-releases (`v0.4.0-rc.1`), which come out earlier and carry more risk.
+Versions compare as semver, so `v0.4.0-rc.2` comes before `v0.4.0`. A panel
+that moves from edge back to stable stays on its pre-release until a stable
+release is newer.
+
+**Automatic updates** are off by default. Turned on (Edit update settings),
+the panel looks for a release on its channel every 6 hours and installs it
+when the pre-flight passes; a check that fails waits for the next round and
+is logged. A release that was installed and then rolled back is not tried
+again automatically; the page says so, and the Update button still installs
+it by hand.
+
+The panel reads up to 300 releases, following the list's pages. When the
+newest release has no signed build for the server's CPU yet, it offers the
+newest one that has.
+
+`ROOLIFY_RELEASES_API` points the panel at another releases list (the
+GitHub API's `/repos/<owner>/<name>/releases` format). It replaces
+`ROOLIFY_RELEASE_API` from v0.3.0 and earlier, which pointed at
+`/releases/latest` and is no longer read: a panel that still has it set logs
+a warning at start. Remove it, or set `ROOLIFY_RELEASES_API` to the list.
 
 ## Backups and restoring the panel
 
@@ -863,8 +901,16 @@ scripts/dev-stack.sh down
 ## Releasing
 
 1. Bump `version` in `Cargo.toml`.
-2. Push a tag `vX.Y.Z` that matches it. The release workflow fails if they
-   differ.
+2. Push a tag that matches it. The release workflow fails if they differ.
+   - `vX.Y.Z` is a **stable** release: panels on either channel get it, and
+     `releases/latest` (what `install.sh` installs) points at it.
+   - `vX.Y.Z-rc.N` (any tag with a hyphen, so a semver pre-release) is an
+     **edge** release: the workflow publishes it as a GitHub pre-release,
+     which only panels on the edge channel see. To install one on a new
+     server, set `ROOLIFY_VERSION` to its tag.
+
+GitHub's pre-release flag decides the channel; promote or demote a release
+by editing that flag on GitHub.
 
 The workflow builds static musl binaries for x86_64 and aarch64, packs each
 with `scripts/package-release.sh`, signs them with minisign, and publishes

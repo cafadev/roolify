@@ -7,25 +7,54 @@
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">Update</h1>
   <p class="page-sub">Updates are signed. Before one installs, the panel saves a copy of its database and keeps the current version; if the new one cannot start, systemd puts both back. Your apps and Caddy keep running.</p></div>
+  <div class="page-actions"><a class="btn" href="/settings/update/policy" data-drawer>Edit update settings</a></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if rolled_back and not updating %}<p class="notice" role="status">{{ rolled_back }} was installed but did not stay up, so the panel went back to v{{ current }}. Automatic updates skip it; update by hand to try it again.</p>{% endif %}
 <div class="grid">
   <div class="mtile"><span class="k">Running</span><span class="v">v{{ current }}</span></div>
+  <a class="mtile" href="/settings/update/policy" data-drawer>
+    <span class="k">Channel</span><span class="v">{% if channel == "edge" %}Edge{% else %}Stable{% endif %}</span>
+    <span class="foot">{% if channel == "edge" %}Releases and pre-releases{% else %}Releases only{% endif %}</span>
+  </a>
+  <a class="mtile" href="/settings/update/policy" data-drawer>
+    <span class="k">Automatic updates</span><span class="v">{% if auto %}On{% else %}Off{% endif %}</span>
+    <span class="foot">{% if auto %}Checks every 6 hours; installs when the pre-flight passes{% else %}You install each release from this page{% endif %}</span>
+  </a>
   {% if updating %}
   <div class="mtile mtile--wide mtile--run"><span class="k">Updating</span><span class="v">{{ updating }}</span>
     <p class="live" role="status" data-reconnect="/settings/update">Restarting the panel… this page reconnects by itself.</p></div>
   {% elif available %}
-  <form class="mtile mtile--wide mtile--ok form" data-hold method="post" action="/settings/update">
+  <form class="mtile mtile--wide{% if ready %} mtile--ok{% endif %} form" data-hold method="post" action="/settings/update">
     <span class="k">New release</span>
     <span class="v">{{ available }} is available</span>
+    <ul class="checks" aria-label="Pre-flight checks">
+      {% for c in checks %}<li><span class="status {% if c.ok %}status-up{% else %}status-down{% endif %}">{{ c.label }}</span> <span class="muted">{{ c.detail }}</span></li>{% endfor %}
+    </ul>
     {{ csrf_field() | safe }}
+    {% if ready %}
     <button class="btn btn-primary" type="submit" data-busy="Starting the update…">Update to {{ available }}</button>
     <p class="live busy-note" role="status">Downloading and checking the signed release. Keep this page open.</p>
+    {% else %}
+    <button class="btn btn-primary" type="submit" disabled>Update to {{ available }}</button>
+    <span class="foot">The update waits until every check passes.</span>
+    {% endif %}
   </form>
   {% elif error %}
   <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v">Unknown</span><span class="foot">Could not check: {{ error }}</span></div>
   {% else %}
   <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v">Up to date</span></div>
+  {% endif %}
+  {% if available and not updating %}
+  <p class="label mtile--full">What changed since v{{ current }}</p>
+  {% for n in notes %}
+  <article class="mtile mtile--full">
+    <span class="k">{{ n.tag }}{% if n.prerelease %} · pre-release{% endif %}{% if n.date %} · {{ n.date }}{% endif %}</span>
+    <span class="name">{{ n.name }}</span>
+    {% if n.body %}<pre class="log">{{ n.body }}</pre>{% else %}<span class="muted">No notes.</span>{% endif %}
+    {% if n.url %}<a class="foot" href="{{ n.url }}" rel="noopener noreferrer" target="_blank">Read on GitHub</a>{% endif %}
+  </article>
+  {% endfor %}
   {% endif %}
 </div>
 {% endblock body %}

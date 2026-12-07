@@ -134,4 +134,4 @@ settings:
   acme_email: "<%= get_env(name="ROOLIFY_ACME_EMAIL", default="") %>"
   manage_runtime: true
   cgroup_root: <%= get_env(name="ROOLIFY_CGROUP_ROOT", default="/sys/fs/cgroup") %>
-  release_api: <%= get_env(name="ROOLIFY_RELEASE_API", default="https://api.github.com/repos/cafadev/roolify/releases/latest") %>
+  releases_api: <%= get_env(name="ROOLIFY_RELEASES_API", default="https://api.github.com/repos/cafadev/roolify/releases?per_page=30") %>
