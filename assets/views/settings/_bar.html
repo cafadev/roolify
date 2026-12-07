@@ -12,6 +12,7 @@
     {% if can(role="admin") %}<a {% if section == "api" %}class="on" aria-current="page" {% endif %}href="/settings/api">API</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/settings/terminal">Terminal</a>{% endif %}
     <a {% if section == "security" %}class="on" aria-current="page" {% endif %}href="/settings/security">Security</a>
+    {% if can(role="admin") %}<a {% if section == "import" %}class="on" aria-current="page" {% endif %}href="/settings/import">Import</a>{% endif %}
     {% if can(role="admin") %}<a {% if section == "update" %}class="on" aria-current="page" {% endif %}href="/settings/update">Update</a>{% endif %}
   </nav>
 </aside>
