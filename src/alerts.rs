@@ -63,6 +63,7 @@ pub fn label(metric: &str) -> &'static str {
         crate::health::RESTARTS => "Restarts",
         crate::health::UNREACHABLE => "Server",
         crate::health::BACKUP => "Backup",
+        crate::health::DRILL => "Restore drill",
         _ => "Disk",
     }
 }
@@ -538,7 +539,7 @@ fn age(hours: f64) -> String {
 
 /// The words for a health alert; `None` for a threshold or certificate one.
 fn health_words(a: &alerts::Model, slug: Option<&str>, server: Option<&str>) -> Option<Words> {
-    use crate::health::{BACKUP, CRASH, QUIET_SECS, RESTARTS, UNREACHABLE};
+    use crate::health::{BACKUP, CRASH, DRILL, QUIET_SECS, RESTARTS, UNREACHABLE};
     let app = slug.unwrap_or("A component");
     let page = slug.map_or_else(|| "/projects".to_string(), |s| format!("/apps/{s}"));
     let quiet = format!("No restart for {} minutes.", QUIET_SECS / 60);
@@ -609,6 +610,24 @@ fn health_words(a: &alerts::Model, slug: Option<&str>, server: Option<&str>) -> 
                 action: "Backup settings",
                 value: format!("{:.0} h", a.value),
                 threshold: format!("{:.0} h", a.threshold),
+            }
+        }
+        DRILL => {
+            let who = slug.map_or_else(|| "Panel".to_string(), str::to_string);
+            Words {
+                title: format!("{who} backup: restore drill failed"),
+                text: "The newest backup did not restore into a throwaway container. The \
+                       backup settings say why; until a drill passes, do not count on it."
+                    .into(),
+                resolved_title: format!("{who} backup: restore drill passed"),
+                resolved_text: "The newest backup restored and passed its check.".into(),
+                href: slug.map_or_else(
+                    || "/settings".to_string(),
+                    |s| format!("/apps/{s}/settings"),
+                ),
+                action: "Backup settings",
+                value: String::new(),
+                threshold: String::new(),
             }
         }
         _ => return None,
