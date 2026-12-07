@@ -168,6 +168,19 @@ async fn happy_path_switches_and_removes_the_previous_container() {
     );
 }
 
+#[tokio::test]
+#[serial]
+async fn a_deploy_clears_a_user_stop() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.stopped_at = Set(Some(chrono::Utc::now().into()));
+    })
+    .await;
+    let d = deploy_once(&w).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    assert!(app(&w.ctx, w.app_id).await.stopped_at.is_none());
+}
+
 /// Change the component's columns before a deploy.
 async fn set_component(ctx: &AppContext, id: i64, f: impl FnOnce(&mut apps::ActiveModel)) {
     let mut a: apps::ActiveModel = app(ctx, id).await.into();

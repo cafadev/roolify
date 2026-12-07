@@ -185,6 +185,11 @@ pub trait Builder: Send + Sync {
     /// Remove the images whose `repository:tag` starts with `prefix`, except
     /// `keep`. Builds trim their cache.
     async fn prune(&self, prefix: &str, keep: &[String]) -> Result<Vec<String>>;
+    /// What this Docker's disk holds, as `docker system df` counts it.
+    async fn disk_usage(&self) -> Result<Vec<crate::disk::DiskRow>>;
+    /// Remove every image no name in `keep` names (Docker refuses one a
+    /// container uses), then the whole build cache.
+    async fn clean(&self, keep: &[String]) -> Result<crate::disk::Cleaned>;
 }
 
 /// Run `cmd`, sending each output line to `on_line`. Fails with the last
@@ -641,5 +646,50 @@ impl Builder for CliBuilder {
             }
         }
         Ok(removed)
+    }
+
+    async fn disk_usage(&self) -> Result<Vec<crate::disk::DiskRow>> {
+        let lines = run(
+            self.docker()
+                .args(["system", "df", "--format", "{{json .}}"]),
+            &quiet,
+        )
+        .await?;
+        Ok(crate::disk::parse_usage(&lines))
+    }
+
+    async fn clean(&self, keep: &[String]) -> Result<crate::disk::Cleaned> {
+        let lines = run(
+            self.docker().args([
+                "image",
+                "ls",
+                "--all",
+                "--digests",
+                "--no-trunc",
+                "--format",
+                "{{json .}}",
+            ]),
+            &quiet,
+        )
+        .await?;
+        let images = crate::disk::parse_images(&lines);
+        let mut out = crate::disk::Cleaned::default();
+        for names in crate::disk::removable(&images, keep) {
+            // Refused while a container (running or not) uses it, or while
+            // another image builds on it: both stay.
+            if run(self.docker().args(["image", "rm"]).args(&names), &quiet)
+                .await
+                .is_ok()
+            {
+                out.images.push(names.join(" "));
+            }
+        }
+        let cache = run(
+            self.docker().args(["builder", "prune", "--all", "-f"]),
+            &quiet,
+        )
+        .await?;
+        out.cache = cache.last().cloned().unwrap_or_default();
+        Ok(out)
     }
 }

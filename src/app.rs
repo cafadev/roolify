@@ -143,6 +143,7 @@ impl Hooks for App {
             crate::backup::spawn_scheduler(ctx.clone());
             crate::schedule::spawn_scheduler(ctx.clone());
             crate::metrics::spawn_sampler(ctx.clone());
+            crate::health::spawn(ctx.clone());
             crate::drains::spawn(ctx.clone());
         }
         // The environment is not checked when typed, so say it here.
@@ -172,6 +173,7 @@ impl Hooks for App {
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())
             .add_route(controllers::alerts::routes())
+            .add_route(controllers::disk::routes())
             .add_route(controllers::log_drains::routes())
             .add_route(controllers::update::routes())
             .add_route(controllers::api::routes())

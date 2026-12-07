@@ -22,6 +22,7 @@ struct State {
     fail_clone: Option<String>,
     fail_build: Option<String>,
     fail_push: Option<String>,
+    usage: Vec<roolify::disk::DiskRow>,
     hang_build: bool,
     /// (dir, dockerfile, args, secrets) of the last build.
     opts: Option<Opts>,
@@ -41,6 +42,10 @@ impl FakeBuilder {
     }
     pub fn fail_build(&self, msg: &str) {
         self.0.lock().unwrap().fail_build = Some(msg.into());
+    }
+    /// What `disk_usage` reports.
+    pub fn set_usage(&self, rows: Vec<roolify::disk::DiskRow>) {
+        self.0.lock().unwrap().usage = rows;
     }
     /// The next build never ends on its own.
     pub fn hang_build(&self) {
@@ -143,5 +148,22 @@ impl Builder for FakeBuilder {
             .calls
             .push(format!("prune {prefix} keep={}", keep.join(",")));
         Ok(Vec::new())
+    }
+
+    async fn disk_usage(&self) -> Result<Vec<roolify::disk::DiskRow>> {
+        self.0.lock().unwrap().calls.push("disk_usage".into());
+        Ok(self.0.lock().unwrap().usage.clone())
+    }
+
+    async fn clean(&self, keep: &[String]) -> Result<roolify::disk::Cleaned> {
+        self.0
+            .lock()
+            .unwrap()
+            .calls
+            .push(format!("clean keep={}", keep.join(",")));
+        Ok(roolify::disk::Cleaned {
+            images: vec!["old:1".into()],
+            cache: "Total: 1.2GB".into(),
+        })
     }
 }

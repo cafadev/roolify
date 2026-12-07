@@ -4,6 +4,7 @@ pub mod apps;
 pub mod backups;
 pub mod databases;
 pub mod deployments;
+pub mod disk;
 pub mod groups;
 pub mod hooks;
 pub mod log_drains;
