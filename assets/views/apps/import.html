@@ -1,0 +1,25 @@
+{% extends "apps/_form.html" %}
+{% block title %}Import a dump · {{ app.slug }} · Roolify{% endblock title %}
+{% block heading %}Import a dump{% endblock heading %}
+{% block sub %}<p class="page-sub">Loads a plain SQL dump, a pg_dump custom-format dump (-Fc) or a mongodump --archive, gzipped or not, into {{ app.slug }}, inside its container. A pg_dump custom-format dump replaces the tables it holds; a SQL dump runs its statements as they are.</p>{% endblock sub %}
+{% block form %}
+{#- Multipart, with the file last: the panel checks the other fields before it reads the file. -#}
+<form class="panel form" method="post" action="/apps/{{ app.slug }}/import" enctype="multipart/form-data">
+  {{ csrf_field() | safe }}
+  {% if import_error %}<p class="notice" role="alert">{{ import_error }}</p>{% endif %}
+  <label class="field"><span>Type {{ app.slug }} to confirm</span>
+    <input class="input" name="confirm" autocomplete="off" required{% if import_error %} aria-invalid="true"{% endif %}></label>
+  <label class="field"><span>From a URL</span>
+    <input class="input mono" type="url" name="url" placeholder="https://example.com/app.sql.gz" autocomplete="off">
+    <span class="help">https only, on a public address, with no redirect. A presigned S3 link works; its query is never stored.</span></label>
+  {% if has_target %}
+  <label class="field"><span>Or from the backup storage</span>
+    <input class="input mono" name="key" placeholder="dumps/app.dump" autocomplete="off">
+    <span class="help">The file's path in the bucket or SFTP folder. A Roolify backup of another database of the same engine works too, like <code>roolify/&lt;component&gt;/&lt;id&gt;/dump</code>.</span></label>
+  {% endif %}
+  <label class="field"><span>Or upload a file</span>
+    <input class="input" type="file" name="file">
+    <span class="help">Up to {{ max_mb }} MB, also once unpacked.</span></label>
+  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Import dump</button><a class="btn btn-ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
+</form>
+{% endblock form %}

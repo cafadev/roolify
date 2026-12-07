@@ -292,6 +292,9 @@ Set these variables to skip the questions or change the source:
   merge in progress: for a consistent copy, stop it first or use ClickHouse
   `BACKUP`. The panel database too. Apps restore from the panel; the panel
   itself restores with a CLI task (see below).
+- **Dump import.** Load a dump from another host into a Postgres, MySQL,
+  MariaDB or MongoDB component: upload it, give an https URL, or name a
+  file in the backup storage (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start. Follow the stable or the edge
   channel, read what changed before installing, and turn on automatic
@@ -849,6 +852,49 @@ To move the panel to a new server:
 
 4. Start it again: `systemctl start roolify`.
 
+## Importing a database dump
+
+A database component's Settings tab has **Import a dump**, for a Developer
+or an Admin. It loads a dump made elsewhere (Coolify, Heroku, Render, a
+VPS) into the running database, inside its own container, the way a
+restore does:
+
+| Engine | Takes | Loaded with |
+| --- | --- | --- |
+| Postgres | a pg_dump custom-format dump (`-Fc`) | `pg_restore --single-transaction --clean --if-exists --no-owner --no-privileges` into `postgres` |
+| Postgres | a plain SQL dump of one database | `psql --single-transaction -v ON_ERROR_STOP=1` into `postgres` |
+| MySQL, MariaDB | a plain SQL dump | the `mysql` or `mariadb` client as root |
+| MongoDB | a `mongodump --archive` | `mongorestore --archive --drop` |
+
+Any of them can be gzipped. A Postgres import is one transaction: it
+lands whole or not at all. A plain SQL dump runs as it is, so one that
+sets owners needs those roles; dump with `--no-owner`, or use the
+custom format, which skips owners and grants. A MySQL dump must name its
+database (`mysqldump --databases app` or `--all-databases`). zip, xz,
+bzip2, zstd and tar are refused with what to use instead.
+
+The dump comes from one of:
+
+- **an upload**, from the drawer or `POST /api/apps/{slug}/import/upload`;
+- **an https URL** on a public address. Every address the host resolves to
+  must be public (no private, loopback, link-local or shared ones), the
+  download connects only to the addresses checked, and a redirect is
+  refused: give the final URL. A presigned S3 link works; the panel shows
+  and keeps only its host and path, never its query;
+- **a file in the backup storage**, by its path. A Roolify backup of
+  another database of the same engine works too (`roolify/<component>/<id>/dump`):
+  it is decrypted with the panel's key, which copies production into
+  staging in one step.
+
+The file streams to the data dir, never whole in memory, and is refused
+past 10 GiB, before and after unpacking; set `ROOLIFY_IMPORT_MAX_MB` in
+`roolify.env` for another limit. The load holds the component as a
+restore does, so no deploy, start, stop or restart, restore or second
+import runs beside it. The Settings tab shows each import's steps while
+it runs, and what failed and why. The log can quote a database's rows in
+an error, so only a Developer or an Admin sees it. Components on another
+server are refused for now, as backups are.
+
 ## API
 
 Create a token in Settings > API. The token is shown once and can be
@@ -877,6 +923,9 @@ is not Admin, as in the panel.
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
 | `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
 | `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action holds the component |
+| `POST` | `/api/apps/{slug}/import` | Import a dump into a database component from `{"url"}` (https, public addresses only) or `{"key"}` (a file in the backup storage), with `"confirm": true`; answers `202` with the import's id and URL. Without `confirm` it answers `400` saying what it would do |
+| `POST` | `/api/apps/{slug}/import/upload?confirm=true` | The same, with the dump as the request body |
+| `GET` | `/api/imports/{id}` | An import's status, error and log. Needs a Developer token |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which
@@ -933,16 +982,21 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" -d '{"domain":"shop.example.com"}' \
   https://panel.example.com/api/apps/shop-web/domain
 # {"component":{"slug":"shop-web","domain":"shop.example.com","url":"https://shop.example.com"}}
+
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" --data-binary @app.dump.gz \
+  "https://panel.example.com/api/apps/shop-db/import/upload?confirm=true"
+# {"import":{"id":7,"url":"/api/imports/7"}}
 ```
 
 ### MCP server
 
 `/api/mcp` lets an AI agent work the panel: list Apps and components,
 deploy or cancel a deploy, read a deploy's status and logs, read what a
-component prints, start, stop or restart it, and set variables and domains. It
+component prints, start, stop or restart it, set variables and domains, and
+import a database dump. It
 speaks MCP over Streamable HTTP and takes the same token. Each tool calls
 one endpoint above, and an API error comes back as the tool's text. A Viewer
-token only sees the read tools, and not `get_logs`. Send one JSON-RPC message per request:
+token only sees the read tools, and not `get_logs` or `get_import`. Send one JSON-RPC message per request:
 batches answer `-32600`. The server answers with JSON and opens no event
 stream, and it refuses a browser request whose `Origin` is another site.
 
@@ -958,6 +1012,8 @@ stream, and it refuses a browser request whose `Origin` is another site.
 | `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
 | `set_domain` | `PUT /api/apps/{app}/domain` |
 | `get_logs` | `GET /api/apps/{app}/logs` |
+| `import_dump` | `POST /api/apps/{app}/import` (URL or backup storage; needs `confirm: true`) |
+| `get_import` | `GET /api/imports/{id}` |
 | `start`, `stop`, `restart` | `POST /api/apps/{app}/start` (`/stop`, `/restart`) |
 
 Register it in Claude Code:

@@ -1,7 +1,7 @@
 //! The JSON API, for CI, scripts and the MCP endpoint: list apps and
 //! components, trigger or cancel a deploy, read its status and logs, read
 //! what a component prints and start, stop or restart it, set variables and
-//! domains. Every call needs `Authorization: Bearer <token>`; tokens are made
+//! domains, and import a database dump. Every call needs `Authorization: Bearer <token>`; tokens are made
 //! and revoked on Settings > API. A token acts with its own role capped by
 //! its owner's: a viewer token, or any token of a Viewer, only reads.
 
@@ -482,6 +482,95 @@ pub(crate) async fn control(
     ))
 }
 
+/// What a caller hears when it starts an import without `confirm`.
+fn import_unconfirmed(slug: &str) -> Reply {
+    fail(
+        StatusCode::BAD_REQUEST,
+        format!(
+            "This loads the dump into {slug}, inside its container: a pg_dump custom-format \
+             dump replaces the tables it holds, a SQL dump runs its statements, a mongodump \
+             archive replaces the collections it holds. Send confirm: true to go ahead."
+        ),
+    )
+}
+
+/// The database component `slug` a caller with `role` may import into, or
+/// the reply that says why not.
+async fn import_target(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    confirm: bool,
+) -> Result<std::result::Result<apps::Model, Reply>> {
+    let Some(c) = crate::models::apps::Model::find_by_slug(&ctx.db, slug).await? else {
+        return Ok(Err(fail(StatusCode::NOT_FOUND, "no such component")));
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(Err(r));
+    }
+    if !confirm {
+        return Ok(Err(import_unconfirmed(slug)));
+    }
+    Ok(Ok(c))
+}
+
+fn import_started(id: i64) -> Reply {
+    (
+        StatusCode::ACCEPTED,
+        json!({"import": {"id": id, "url": format!("/api/imports/{id}")}}),
+    )
+}
+
+/// Load a dump from `url` or the backup storage's `key` into component
+/// `slug`, in the background: `202` with the import's id.
+pub(crate) async fn import_dump(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    url: &str,
+    key: &str,
+    confirm: bool,
+) -> Result<Reply> {
+    let app = match import_target(ctx, role, slug, confirm).await? {
+        Ok(a) => a,
+        Err(r) => return Ok(r),
+    };
+    let source = crate::import::named_source(url, key).await?;
+    let job = crate::import::Import::begin(ctx, &app, source).await?;
+    let id = job.id();
+    job.spawn(ctx, Ok(()));
+    Ok(import_started(id))
+}
+
+/// What a viewer token hears when it asks for an import's log.
+const IMPORT_NEEDS_DEVELOPER: &str =
+    "an import's log needs a developer token: a database's errors can quote its data";
+
+/// An import's status and the steps it logged.
+pub(crate) async fn read_import(ctx: &AppContext, role: Role, id: i64) -> Result<Reply> {
+    if role < Role::Developer {
+        return Ok(fail(StatusCode::FORBIDDEN, IMPORT_NEEDS_DEVELOPER));
+    }
+    let Some(i) = crate::models::_entities::dump_imports::Entity::find_by_id(id)
+        .one(&ctx.db)
+        .await?
+    else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such import"));
+    };
+    let app = apps::Entity::find_by_id(i.app_id).one(&ctx.db).await?;
+    Ok((
+        StatusCode::OK,
+        json!({
+            "import": {
+                "id": i.id, "component": app.map(|a| a.slug), "source": i.source,
+                "status": i.status, "error": i.error,
+                "created_at": i.created_at, "finished_at": i.finished_at,
+            },
+            "log": i.log.lines().collect::<Vec<_>>(),
+        }),
+    ))
+}
+
 /// A JSON body whose rejection answers `{"error": ...}` like every other
 /// API error, not axum's plain text.
 struct Body<T>(T);
@@ -700,6 +789,95 @@ async fn restart(
     act(&ctx, &headers, &slug, crate::runtime::Action::Restart).await
 }
 
+#[derive(serde::Deserialize)]
+struct NewImport {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn start_import(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Body(i): Body<NewImport>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(
+        import_dump(&ctx, role, &slug, &i.url, &i.key, i.confirm).await,
+    )))
+}
+
+#[derive(serde::Deserialize, Default)]
+struct ConfirmQuery {
+    #[serde(default)]
+    confirm: bool,
+}
+
+/// The request body is the dump: it streams to disk, never past the limit.
+async fn upload_import(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<ConfirmQuery>,
+    body: axum::body::Body,
+) -> Result<Response> {
+    use futures_util::StreamExt;
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    let reply = async {
+        let app = match import_target(&ctx, role, &slug, q.confirm).await? {
+            Ok(a) => a,
+            Err(r) => return Ok(r),
+        };
+        let mut job = crate::import::Import::begin(
+            &ctx,
+            &app,
+            crate::import::Source::Upload("via the API".into()),
+        )
+        .await?;
+        let mut stream = body.into_data_stream();
+        let received = async {
+            while let Some(chunk) = stream.next().await {
+                let chunk =
+                    chunk.map_err(|e| Error::BadRequest(format!("The upload stopped: {e}")))?;
+                job.receive(&chunk).await?;
+            }
+            Ok::<(), Error>(())
+        }
+        .await;
+        let id = job.id();
+        let failed = received.as_ref().err().map(crate::import::message);
+        job.spawn(&ctx, received);
+        Ok(match failed {
+            None => import_started(id),
+            Some(why) => fail(StatusCode::BAD_REQUEST, why),
+        })
+    }
+    .await;
+    Ok(send(answer(reply)))
+}
+
+async fn get_import(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, false).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(read_import(&ctx, role, id).await)))
+}
+
 /// The new-token form, opened in the drawer from the API page. Once made,
 /// it shows the token once, with no-store so no cache keeps it.
 fn token_form(v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
@@ -812,6 +990,12 @@ pub fn routes() -> Routes {
         .add("/api/apps/{slug}/start", post(start))
         .add("/api/apps/{slug}/stop", post(stop))
         .add("/api/apps/{slug}/restart", post(restart))
+        .add("/api/apps/{slug}/import", post(start_import))
+        .add(
+            "/api/apps/{slug}/import/upload",
+            post(upload_import).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .add("/api/imports/{id}", get(get_import))
         .add("/api/mcp", post(super::mcp::rpc))
         .add("/settings/api", get(show))
         .add("/settings/api/tokens", post(create))

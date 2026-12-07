@@ -159,6 +159,27 @@ const TOOLS: &[Tool] = &[
         args: &[("app", "string", "Component slug")],
         required: &["app"],
     },
+    Tool {
+        name: "import_dump",
+        description: "Load a database dump into a Postgres, MySQL, MariaDB or MongoDB component, inside its container, from an https URL or a file in the backup storage (plain SQL, pg_dump -Fc or mongodump --archive, gzipped or not). Without confirm: true it only says what it would do. Runs in the background: read it with get_import. POST /api/apps/{app}/import",
+        write: true,
+        reads_output: false,
+        args: &[
+            ("app", "string", "Database component slug"),
+            ("url", "string", "An https URL on a public address"),
+            ("key", "string", "Or a file's path in the backup storage"),
+            ("confirm", "boolean", "true to load it; the dump can replace tables or collections"),
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "get_import",
+        description: "A dump import's status, error and log. GET /api/imports/{id}",
+        write: false,
+        reads_output: true,
+        args: &[("id", "integer", "Import id, as import_dump returned it")],
+        required: &["id"],
+    },
 ];
 
 impl Tool {
@@ -219,6 +240,13 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
             let action = crate::runtime::Action::parse(t.name)
                 .ok_or_else(|| Error::string("unknown action"))?;
             api::control(ctx, role, s("app"), action).await
+        }
+        "import_dump" => {
+            api::import_dump(ctx, role, s("app"), s("url"), s("key"), b("confirm")).await
+        }
+        "get_import" => {
+            let id = a.get("id").and_then(Value::as_i64).unwrap_or_default();
+            api::read_import(ctx, role, id).await
         }
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
@@ -343,7 +371,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on one server. An App groups components; deploy, read status and logs, read what a component prints and start, stop or restart it, set variables and domains.",
+                "instructions": "Roolify deploys containers on one server. An App groups components; deploy, read status and logs, read what a component prints and start, stop or restart it, set variables and domains, import a database dump.",
             }))
         }
         "ping" => Ok(json!({})),

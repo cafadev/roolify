@@ -7,7 +7,7 @@
 (() => {
   const VERBS = {
     add: 'Adding', back: 'Backing up', check: 'Checking', clone: 'Cloning', create: 'Creating',
-    delete: 'Deleting', deploy: 'Deploying', dismiss: 'Dismissing', install: 'Installing',
+    delete: 'Deleting', deploy: 'Deploying', dismiss: 'Dismissing', import: 'Importing', install: 'Installing',
     join: 'Joining', move: 'Moving', new: 'Making', remove: 'Removing', replace: 'Replacing',
     reset: 'Resetting', restart: 'Restarting', restore: 'Restoring', reveal: 'Revealing', revoke: 'Revoking',
     roll: 'Rolling back', run: 'Running', save: 'Saving', search: 'Searching', send: 'Sending',
