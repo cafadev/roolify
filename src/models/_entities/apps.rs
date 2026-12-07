@@ -18,6 +18,9 @@ pub struct Model {
     pub domain: Option<String>,
     pub health_path: Option<String>,
     pub current_deployment_id: Option<i64>,
+    /// When a user stopped it: health checks leave it alone until Start or
+    /// a deploy clears this.
+    pub stopped_at: Option<DateTimeWithTimeZone>,
     pub project_id: i64,
     pub git_url: Option<String>,
     pub git_branch: Option<String>,

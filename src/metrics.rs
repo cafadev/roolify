@@ -338,7 +338,9 @@ pub fn spawn_sampler(ctx: AppContext) {
 async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
     let deps = crate::deploy::Deps::from_ctx(ctx)?;
     let at = chrono::Utc::now().timestamp();
-    sampler
+    // Each step stands alone: one failing must not skip the others, and
+    // health alerts are sent even where nothing can be sampled.
+    if let Err(e) = sampler
         .tick(
             &ctx.db,
             deps.engine.as_ref(),
@@ -346,8 +348,10 @@ async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
             Instant::now(),
             at,
         )
-        .await?;
-    // Each step stands alone: one failing must not skip the others.
+        .await
+    {
+        tracing::warn!(error = %e, "could not sample metrics");
+    }
     if let Err(e) = prune(&ctx.db, at).await {
         tracing::warn!(error = %e, "could not prune metrics");
     }
