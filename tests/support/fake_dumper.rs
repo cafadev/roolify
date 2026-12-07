@@ -20,6 +20,8 @@ pub struct FakeDumper {
     pub hold: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     /// When set, `stop` waits here until notified, like a slow shutdown.
     pub stop_hold: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
+    /// The `DOCKER_HOST` this copy is aimed at; `None` is the panel host's.
+    pub host: Option<String>,
 }
 
 impl FakeDumper {
@@ -27,6 +29,10 @@ impl FakeDumper {
         self.calls.lock().unwrap().clone()
     }
     fn note(&self, c: String) -> Result<()> {
+        let c = match &self.host {
+            Some(h) => format!("{c} on {h}"),
+            None => c,
+        };
         self.calls.lock().unwrap().push(c);
         if *self.fail.lock().unwrap() {
             return Err(Error::string("pg_dump: connection refused"));
@@ -37,6 +43,12 @@ impl FakeDumper {
 
 #[async_trait]
 impl Dumper for FakeDumper {
+    fn on(&self, docker_host: &str) -> Arc<dyn Dumper> {
+        Arc::new(Self {
+            host: Some(docker_host.into()),
+            ..self.clone()
+        })
+    }
     async fn dump_db(&self, container: &str, kind: &str, out: &Path) -> Result<()> {
         self.note(format!("dump_db {container} {kind}"))?;
         let body: &[u8] = if *self.empty.lock().unwrap() {

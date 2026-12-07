@@ -435,7 +435,7 @@ async fn deployed_on_server(
 
 #[tokio::test]
 #[serial]
-async fn status_and_terminal_read_the_apps_server_and_backups_refuse_it() {
+async fn status_terminal_and_backups_use_the_apps_server() {
     use super::fakes::fake_engine::FakeEngine;
     use roolify::{engine::Engine, status::AppState};
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
@@ -487,8 +487,12 @@ async fn status_and_terminal_read_the_apps_server_and_backups_refuse_it() {
         ctx.shared_store.insert(roolify::backup::TestStore(
             opendal::Operator::new(opendal::services::Memory::default()).unwrap(),
         ));
+        // Down, the server fails the backup; the panel host never stands in.
         let err = roolify::backup::run(&ctx, &job).await.unwrap_err();
-        assert!(err.to_string().contains("panel host only"), "{err}");
+        assert!(
+            err.to_string().contains("could not reach server edge"),
+            "{err}"
+        );
     })
     .await;
 }

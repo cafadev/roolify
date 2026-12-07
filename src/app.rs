@@ -82,7 +82,7 @@ impl Hooks for App {
         ctx.shared_store.insert(builder);
         let compose: Arc<dyn crate::compose::Compose> = Arc::new(crate::compose::CliCompose);
         ctx.shared_store.insert(compose);
-        let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper);
+        let dumper: Arc<dyn crate::backup::Dumper> = Arc::new(crate::backup::CliDumper::default());
         ctx.shared_store.insert(dumper);
         let settings_dir = settings.data_dir.clone();
         ctx.shared_store.insert(settings);
