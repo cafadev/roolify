@@ -20,7 +20,8 @@ use bollard::{
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
         ListTasksOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-        RemoveVolumeOptionsBuilder, StopContainerOptionsBuilder, UpdateServiceOptionsBuilder,
+        RemoveVolumeOptionsBuilder, StatsOptionsBuilder, StopContainerOptionsBuilder,
+        UpdateServiceOptionsBuilder,
     },
     Docker,
 };
@@ -133,6 +134,11 @@ pub trait Engine: Send + Sync {
     async fn start(&self, name: &str) -> Result<()>;
     /// `(container id, app slug)` for every running container of an app.
     async fn running_apps(&self) -> Result<Vec<(String, String)>>;
+    /// A running container's CPU and memory counters, as `docker stats`
+    /// reads them; `None` once it is gone.
+    async fn stats(&self, name: &str) -> Result<Option<Stats>>;
+    /// The memory of the machine Docker runs on, in bytes.
+    async fn memory_total(&self) -> Result<u64>;
     /// Join a running container to another network under `aliases`.
     /// Already joined is not an error.
     async fn connect(&self, name: &str, network: &str, aliases: &[String]) -> Result<()>;
@@ -200,6 +206,41 @@ pub trait Engine: Send + Sync {
     /// Remove the local networks named `prefix*` that no container uses;
     /// the names removed.
     async fn remove_unused_networks(&self, prefix: &str) -> Result<Vec<String>>;
+}
+
+/// A container's counters at one moment. CPU percent is the share of
+/// `system_ns` (all the machine's CPUs) `cpu_ns` grew by between two reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// CPU time the container used, in ns.
+    pub cpu_ns: u64,
+    /// CPU time of the whole machine, in ns.
+    pub system_ns: u64,
+    /// Memory in use, the page cache the kernel can drop aside.
+    pub mem: u64,
+}
+
+/// [`Stats`] out of Docker's answer; `None` when it lacks a counter (a
+/// container that stopped between the list and the read).
+#[must_use]
+pub fn stats_of(r: &bollard::models::ContainerStatsResponse) -> Option<Stats> {
+    let cpu = r.cpu_stats.as_ref()?;
+    let mem = r.memory_stats.as_ref()?;
+    // cgroup v2 names it inactive_file, v1 total_inactive_file.
+    let cache = mem
+        .stats
+        .as_ref()
+        .and_then(|s| {
+            s.get("inactive_file")
+                .or_else(|| s.get("total_inactive_file"))
+        })
+        .copied()
+        .unwrap_or(0);
+    Some(Stats {
+        cpu_ns: cpu.cpu_usage.as_ref()?.total_usage?,
+        system_ns: cpu.system_cpu_usage?,
+        mem: mem.usage?.saturating_sub(cache),
+    })
 }
 
 /// A Swarm seen from its manager. No `Debug`: the token lets a machine
@@ -1006,6 +1047,28 @@ impl Engine for DockerEngine {
             .into_iter()
             .filter_map(|c| Some((c.id?, c.labels?.remove("roolify.app")?)))
             .collect())
+    }
+
+    async fn stats(&self, name: &str) -> Result<Option<Stats>> {
+        // One read, no wait for a second one: the sampler keeps the last.
+        let opts = StatsOptionsBuilder::new()
+            .stream(false)
+            .one_shot(true)
+            .build();
+        match self.0.stats(name, Some(opts)).next().await {
+            Some(Ok(r)) => Ok(stats_of(&r)),
+            Some(Err(e)) if not_found(&e) => Ok(None),
+            Some(Err(e)) => Err(message(e)),
+            None => Ok(None),
+        }
+    }
+
+    async fn memory_total(&self) -> Result<u64> {
+        let info = self.0.info().await.map_err(message)?;
+        Ok(info
+            .mem_total
+            .and_then(|m| u64::try_from(m).ok())
+            .unwrap_or(0))
     }
 
     async fn image_exists(&self, image: &str) -> Result<bool> {

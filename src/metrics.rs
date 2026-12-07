@@ -1,5 +1,6 @@
 //! CPU, RAM and disk for the host and each app. A sampler reads cgroup v2
-//! and /proc every 15 s and keeps 24 h of rows in SQLite.
+//! and /proc every 15 s and keeps 24 h of rows in SQLite. Apps on a remote
+//! server are read through that server's Docker instead.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -13,13 +14,16 @@ use serde::Serialize;
 
 use crate::{
     engine::Engine,
-    models::_entities::{apps, metrics as rows},
+    models::_entities::{apps, metrics as rows, servers},
     settings::Settings,
 };
 
 pub const INTERVAL: Duration = Duration::from_secs(15);
 pub const KEEP_SECS: i64 = 24 * 3600;
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one remote server gets to answer a tick, its SSH login
+/// included.
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The value of `key` in a "key value" per line file.
 fn field(text: &str, key: &str) -> Option<u64> {
@@ -176,6 +180,9 @@ pub struct Reading {
 pub struct Sampler {
     host: Option<(u64, u64)>,
     containers: HashMap<String, (u64, Instant)>,
+    /// `(cpu_ns, system_ns)` of each container on a remote server, by
+    /// (server id, container id).
+    remote: HashMap<(i64, String), (u64, u64)>,
 }
 
 #[derive(Default)]
@@ -282,21 +289,107 @@ impl Sampler {
                 disk_pct: None,
             })
         }));
-        if !out.is_empty() {
-            rows::Entity::insert_many(out.iter().map(|r| rows::ActiveModel {
-                at: sea_orm::ActiveValue::Set(at),
-                app_id: sea_orm::ActiveValue::Set(r.app_id),
-                cpu: sea_orm::ActiveValue::Set(r.cpu),
-                mem: sea_orm::ActiveValue::Set(i64::try_from(r.mem).unwrap_or(i64::MAX)),
-                mem_pct: sea_orm::ActiveValue::Set(r.mem_pct),
-                disk_pct: sea_orm::ActiveValue::Set(r.disk_pct),
-                ..Default::default()
-            }))
-            .exec(db)
-            .await?;
-        }
+        write(db, at, &out).await?;
         Ok(out)
     }
+
+    /// Read the Apps on each remote server through its Docker and write
+    /// their rows. A server that cannot be reached in time costs its own
+    /// rows only.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn tick_servers(
+        &mut self,
+        deps: &crate::deploy::Deps,
+        at: i64,
+    ) -> Result<Vec<Reading>> {
+        let placed = crate::status::placements(&deps.db).await?;
+        // The Apps each server runs, by slug: a container there of an App
+        // placed elsewhere is not counted.
+        let mut by_server: BTreeMap<i64, (servers::Model, HashMap<String, i64>)> = BTreeMap::new();
+        for a in apps::Entity::find().all(&deps.db).await? {
+            if let Some(s) = crate::status::server_of(&placed, &a) {
+                by_server
+                    .entry(s.id)
+                    .or_insert_with(|| (s.clone(), HashMap::new()))
+                    .1
+                    .insert(a.slug, a.id);
+            }
+        }
+        let mut out = Vec::new();
+        for (sid, (server, ids)) in by_server {
+            let read = tokio::time::timeout(REMOTE_TIMEOUT, async {
+                let on = deps.on(Some(server)).await?;
+                let total = on.engine.memory_total().await?;
+                let mut found = Vec::new();
+                for (cid, slug) in on.engine.running_apps().await? {
+                    let Some(&app_id) = ids.get(&slug) else {
+                        continue;
+                    };
+                    if let Some(s) = on.engine.stats(&cid).await? {
+                        found.push((app_id, cid, s));
+                    }
+                }
+                Ok::<_, Error>((total, found))
+            })
+            .await;
+            let (total, found) = match read {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    tracing::warn!(server = sid, error = %e, "could not sample a server");
+                    continue;
+                }
+                Err(_) => {
+                    tracing::warn!(server = sid, "sampling a server timed out");
+                    continue;
+                }
+            };
+            let mut totals: BTreeMap<i64, AppTotal> = BTreeMap::new();
+            let mut seen = HashMap::new();
+            for (app_id, cid, s) in found {
+                let t = totals.entry(app_id).or_default();
+                t.mem += s.mem;
+                if let Some(&(pc, ps)) = self.remote.get(&(sid, cid.clone())) {
+                    if s.system_ns > ps && s.cpu_ns >= pc {
+                        *t.cpu.get_or_insert(0.0) += ratio(s.cpu_ns - pc, s.system_ns - ps);
+                    }
+                }
+                seen.insert((sid, cid), (s.cpu_ns, s.system_ns));
+            }
+            // Containers gone from this server are forgotten.
+            self.remote.retain(|(s, _), _| *s != sid);
+            self.remote.extend(seen);
+            out.extend(totals.into_iter().filter_map(|(app_id, t)| {
+                Some(Reading {
+                    app_id: Some(app_id),
+                    cpu: t.cpu?,
+                    mem: t.mem,
+                    mem_pct: if total > 0 { ratio(t.mem, total) } else { 0.0 },
+                    disk_pct: None,
+                })
+            }));
+        }
+        write(&deps.db, at, &out).await?;
+        Ok(out)
+    }
+}
+
+async fn write(db: &DatabaseConnection, at: i64, out: &[Reading]) -> Result<()> {
+    if !out.is_empty() {
+        rows::Entity::insert_many(out.iter().map(|r| rows::ActiveModel {
+            at: sea_orm::ActiveValue::Set(at),
+            app_id: sea_orm::ActiveValue::Set(r.app_id),
+            cpu: sea_orm::ActiveValue::Set(r.cpu),
+            mem: sea_orm::ActiveValue::Set(i64::try_from(r.mem).unwrap_or(i64::MAX)),
+            mem_pct: sea_orm::ActiveValue::Set(r.mem_pct),
+            disk_pct: sea_orm::ActiveValue::Set(r.disk_pct),
+            ..Default::default()
+        }))
+        .exec(db)
+        .await?;
+    }
+    Ok(())
 }
 
 /// `(usage_usec, memory bytes)` of one container, or `None` when it is gone.
@@ -351,6 +444,9 @@ async fn round(ctx: &AppContext, sampler: &mut Sampler) -> Result<()> {
         .await
     {
         tracing::warn!(error = %e, "could not sample metrics");
+    }
+    if let Err(e) = sampler.tick_servers(&deps, at).await {
+        tracing::warn!(error = %e, "could not sample servers");
     }
     if let Err(e) = prune(&ctx.db, at).await {
         tracing::warn!(error = %e, "could not prune metrics");
@@ -525,14 +621,17 @@ pub async fn latest_by_app(db: &DatabaseConnection, now: i64) -> Result<HashMap<
     Ok(latest)
 }
 
-/// The apps of the newest app rows, with their names.
+/// The panel host's apps of the newest app rows, with their names. Apps on
+/// a remote server use that server's CPU and memory, not this host's.
 async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows::Model)>> {
     let latest = latest_by_app(db, now).await?;
+    let placed = crate::status::placements(db).await?;
     let names: HashMap<i64, String> = apps::Entity::find()
         .filter(apps::Column::Id.is_in(latest.keys().copied()))
         .all(db)
         .await?
         .into_iter()
+        .filter(|a| crate::status::server_of(&placed, a).is_none())
         .map(|a| (a.id, a.name.unwrap_or(a.slug)))
         .collect();
     Ok(latest

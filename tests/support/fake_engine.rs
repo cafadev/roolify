@@ -10,7 +10,9 @@ use std::{
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use roolify::{
-    engine::{ContainerSpec, Engine, LogLine, Logs, ServiceState, SwarmNode, SwarmState, Tty},
+    engine::{
+        ContainerSpec, Engine, LogLine, Logs, ServiceState, Stats, SwarmNode, SwarmState, Tty,
+    },
     registry::Login,
 };
 
@@ -67,12 +69,23 @@ struct State {
     fail_start: Option<String>,
     /// Stopping a container fails with this message.
     fail_stop: Option<String>,
+    /// What `stats` reports per container; none for any other.
+    stats: BTreeMap<String, Stats>,
+    /// The machine's memory; 1 GiB when unset.
+    memory_total: Option<u64>,
 }
 
 #[derive(Clone, Default)]
 pub struct FakeEngine(Arc<Mutex<State>>);
 
 impl FakeEngine {
+    /// `stats` of `name` reports these counters from now on.
+    pub fn set_stats(&self, name: &str, stats: Stats) {
+        self.0.lock().unwrap().stats.insert(name.into(), stats);
+    }
+    pub fn set_memory_total(&self, bytes: u64) {
+        self.0.lock().unwrap().memory_total = Some(bytes);
+    }
     /// The next stop of `name` waits until the returned `Notify` fires.
     pub fn hold_stop(&self, name: &str) -> Arc<tokio::sync::Notify> {
         let gate = Arc::new(tokio::sync::Notify::new());
@@ -409,6 +422,14 @@ impl Engine for FakeEngine {
     }
     /// Every running container with a `roolify.app` label, its name
     /// standing in for the id.
+    async fn stats(&self, name: &str) -> Result<Option<Stats>> {
+        self.record(format!("stats {name}"));
+        Ok(self.0.lock().unwrap().stats.get(name).cloned())
+    }
+    async fn memory_total(&self) -> Result<u64> {
+        self.record("memory_total".into());
+        Ok(self.0.lock().unwrap().memory_total.unwrap_or(1 << 30))
+    }
     async fn running_apps(&self) -> Result<Vec<(String, String)>> {
         let s = self.0.lock().unwrap();
         Ok(s.containers
