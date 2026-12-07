@@ -252,6 +252,35 @@ async fn the_api_imports_an_upload_or_a_storage_file() {
             assert!(res.text().contains(says), "{}", res.text());
         }
 
+        // A Roolify backup is never read by an import, whoever asks.
+        op.write("roolify/prod-db/42/dump", b"roolify-backup sealed".to_vec())
+            .await
+            .unwrap();
+        let rows = dump_imports::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .len();
+        for key in ["roolify/prod-db/42/dump", "roolify/panel/1/roolify.db"] {
+            let res = server
+                .post("/api/apps/db/import")
+                .authorization_bearer(&dev)
+                .json(&json!({"key": key}))
+                .await;
+            assert_eq!(res.status_code(), 400);
+            assert!(res.text().contains("Use Restore for Roolify backups"));
+        }
+        assert_eq!(
+            dump_imports::Entity::find()
+                .all(&ctx.db)
+                .await
+                .unwrap()
+                .len(),
+            rows,
+            "nothing started"
+        );
+        assert_eq!(dumper.calls().len(), 2);
+
         // A viewer token neither imports nor reads an import.
         let viewer = token(&ctx, "viewer").await;
         let res = server

@@ -15,7 +15,7 @@
   {% if has_target %}
   <label class="field"><span>Or from the backup storage</span>
     <input class="input mono" name="key" placeholder="dumps/app.dump" autocomplete="off">
-    <span class="help">The file's path in the bucket or SFTP folder. A Roolify backup of another database of the same engine works too, like <code>roolify/&lt;component&gt;/&lt;id&gt;/dump</code>.</span></label>
+    <span class="help">The path of a dump you put in the bucket or SFTP folder yourself. Roolify's own backups, under <code>roolify/</code>, are restored with Restore instead.</span></label>
   {% endif %}
   <label class="field"><span>Or upload a file</span>
     <input class="input" type="file" name="file">

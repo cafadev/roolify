@@ -109,6 +109,7 @@ async fn a_url_must_be_https_and_reach_only_public_addresses() {
         "https://[fd00::1]/d.sql",
         "https://[::ffff:127.0.0.1]/d.sql",
         "https://[64:ff9b::a00:1]/d.sql",
+        "https://[fec0::1]/d.sql",
         // Resolves without the network, to loopback.
         "https://localhost/d.sql",
     ] {
@@ -153,6 +154,13 @@ fn a_dump_is_known_by_its_first_bytes() {
         Format::Sql
     );
     assert!(import::sniff(b"PK\x03\x04rest").is_err());
+    // Binary or UTF-16 is not a SQL dump.
+    assert!(import::sniff(b"\x00\x01\x02garbage").is_err());
+    assert!(import::sniff(b"\xff\xfeC\x00R\x00").is_err());
+    assert_eq!(
+        import::sniff("-- caf\u{e9}\r\n\tINSERT 'x';\n".as_bytes()).unwrap(),
+        Format::Sql
+    );
     let mut tar = vec![0u8; 512];
     tar[257..262].copy_from_slice(b"ustar");
     assert!(import::sniff(&tar).is_err());
@@ -214,7 +222,7 @@ async fn a_gzipped_upload_is_unpacked_and_loaded_in_the_database_container() {
 
 #[tokio::test]
 #[serial]
-async fn a_storage_object_loads_as_it_is_or_opened_when_roolify_sealed_it() {
+async fn a_storage_object_loads_as_it_is_and_roolify_backups_are_never_read() {
     let w = world().await;
     let db = live(&w.ctx, "db", "postgres").await;
     w.op.write("dumps/plain.dump", b"PGDMP plain".to_vec())
@@ -232,24 +240,38 @@ async fn a_storage_object_loads_as_it_is_or_opened_when_roolify_sealed_it() {
     assert!(w.dumper.calls()[0].ends_with("PGDMP plain"));
     assert!(w.dumper.calls()[0].contains("pg_restore"));
 
-    // Another component's backup: sealed with the panel's key.
+    // Another component's backup, the panel's, or one copied elsewhere:
+    // refused, never decrypted.
     let src = live(&w.ctx, "prod", "postgres").await;
     let j = roolify::controllers::backups::job_for(&w.ctx.db, Some(src.id))
         .await
         .unwrap();
     let b = backup::run(&w.ctx, &j).await.unwrap();
-    let key = format!("{}dump", b.prefix);
-    let job = Import::begin(&w.ctx, &db, import::bucket_source(&key).unwrap())
-        .await
-        .unwrap();
+    for key in [
+        format!("{}dump", b.prefix),
+        "roolify/panel/1/roolify.db".into(),
+        "/roolify/prod/1/dump".into(),
+        "./roolify/prod/1/dump".into(),
+        "dumps//roolify/x".into(),
+    ] {
+        assert!(import::bucket_source(&key).is_err(), "{key}");
+    }
+    let sealed = w.op.read(&format!("{}dump", b.prefix)).await.unwrap();
+    w.op.write("dumps/moved.dump", sealed).await.unwrap();
+    let job = Import::begin(
+        &w.ctx,
+        &db,
+        import::bucket_source("dumps/moved.dump").unwrap(),
+    )
+    .await
+    .unwrap();
     let row = job.run(&w.ctx, Ok(())).await.unwrap();
-    assert_eq!(row.status, "done", "{:?}", row.error);
-    assert!(w
-        .dumper
-        .calls()
-        .last()
+    assert_eq!(row.status, "failed");
+    assert!(row
+        .error
         .unwrap()
-        .ends_with("PGDMP fake dump"));
+        .starts_with("Use Restore for Roolify backups"));
+    assert_eq!(w.dumper.calls().len(), 2, "only the backup's own dump ran");
 }
 
 #[tokio::test]

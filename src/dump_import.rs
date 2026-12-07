@@ -94,6 +94,8 @@ pub fn public(ip: IpAddr) -> bool {
                 || a.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00
                 || (s[0] & 0xffc0) == 0xfe80
+                // Site-local: deprecated, still routed inside some networks.
+                || (s[0] & 0xffc0) == 0xfec0
                 || (s[0] == 0x2001 && s[1] == 0x0db8)
                 // NAT64 and IPv4-compatible addresses reach IPv4 ones.
                 || (s[0] == 0x64 && s[1] == 0xff9b)
@@ -146,13 +148,26 @@ pub async fn url_source(raw: &str) -> Result<Source> {
 /// `BadRequest` for an empty name or one that climbs out with `..`.
 pub fn bucket_source(raw: &str) -> Result<Source> {
     let key = raw.trim().trim_start_matches('/');
-    if key.is_empty() || key.ends_with('/') || key.split('/').any(|p| p == "..") {
+    if key.is_empty()
+        || key
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+    {
         return Err(Error::BadRequest(
             "Give the name of a file in the backup storage, like dumps/app.sql.gz.".into(),
         ));
     }
+    // Roolify's own backups restore with Restore, which checks who may
+    // restore what; an import never reads them, the panel's included.
+    if key.split('/').next() == Some(ROOLIFY_PREFIX) {
+        return Err(Error::BadRequest(USE_RESTORE.into()));
+    }
     Ok(Source::Bucket(key.to_string()))
 }
+
+/// The folder Roolify keeps its backups under, in the backup storage.
+const ROOLIFY_PREFIX: &str = "roolify";
+const USE_RESTORE: &str = "Use Restore for Roolify backups: an import reads only dumps you put in the backup storage yourself, outside roolify/.";
 
 /// The source a form or an API call names: a URL or a file in the backup
 /// storage, not both.
@@ -229,6 +244,17 @@ pub fn sniff(head: &[u8]) -> Result<Format> {
     }
     if head.get(257..262) == Some(b"ustar") {
         return refuse("tar");
+    }
+    // A SQL dump is text: control bytes other than tab, newlines, form feed
+    // and escape mean a binary file (or UTF-16), which psql or mysql would
+    // only choke on, quoting its bytes into the log.
+    if head
+        .iter()
+        .any(|b| *b < 0x20 && !matches!(*b, b'\t' | b'\n' | b'\r' | 0x0c | 0x1b))
+    {
+        return Err(Error::BadRequest(
+            "This file is not a dump this import reads: a plain SQL dump is UTF-8 text. Import a plain SQL dump, a pg_dump custom-format dump (-Fc) or a mongodump --archive, gzipped or not.".into(),
+        ));
     }
     Ok(Format::Sql)
 }
@@ -577,11 +603,23 @@ pub fn message(e: &Error) -> String {
     }
 }
 
+/// The longest a URL download may take, start to end.
+/// ponytail: fixed; a setting if real dumps need longer.
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 /// Stream `url` into `path`, connecting only to `addrs` and following no
 /// redirect.
 async fn download(url: &reqwest::Url, addrs: &[SocketAddr], path: &Path, cap: u64) -> Result<u64> {
-    let failed =
-        |e: reqwest::Error| Error::BadRequest(format!("Download failed: {}", e.without_url()));
+    let failed = |e: reqwest::Error| {
+        Error::BadRequest(if e.is_timeout() {
+            format!(
+                "The download did not finish within {} minutes.",
+                DOWNLOAD_LIMIT.as_secs() / 60
+            )
+        } else {
+            format!("Download failed: {}", e.without_url())
+        })
+    };
     let host = url.host_str().unwrap_or_default();
     let client = reqwest::Client::builder()
         .https_only(true)
@@ -590,6 +628,8 @@ async fn download(url: &reqwest::Url, addrs: &[SocketAddr], path: &Path, cap: u6
         .resolve_to_addrs(host, addrs)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(60))
+        // A slow drip must not hold the component's restore claim forever.
+        .timeout(DOWNLOAD_LIMIT)
         .user_agent(concat!("roolify/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(failed)?;
@@ -615,9 +655,7 @@ async fn download(url: &reqwest::Url, addrs: &[SocketAddr], path: &Path, cap: u6
     sink.finish().await
 }
 
-/// Copy object `key` from the backup storage into `path`: opened with the
-/// panel's key when Roolify sealed it (a backup of another component), as
-/// it is otherwise.
+/// Copy object `key` from the backup storage into `path`, as it is.
 async fn from_storage(ctx: &AppContext, key: &str, path: &Path, cap: u64) -> Result<u64> {
     let op = backup::store(ctx)
         .await?
@@ -630,9 +668,12 @@ async fn from_storage(ctx: &AppContext, key: &str, path: &Path, cap: u64) -> Res
     if size > cap {
         return Err(too_large(cap));
     }
-    let seal = backup::backup_key(ctx)?;
-    let sealed = backup::sealed(&op, key).await?;
-    backup::download(&op, key, path, sealed.then_some(&seal)).await?;
+    // A sealed object is a Roolify backup moved out of roolify/: never
+    // opened here.
+    if backup::sealed(&op, key).await? {
+        return Err(Error::BadRequest(USE_RESTORE.into()));
+    }
+    backup::download(&op, key, path, None).await?;
     Ok(tokio::fs::metadata(path).await?.len())
 }
 
