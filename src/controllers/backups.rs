@@ -69,13 +69,45 @@ pub async fn section(ctx: &AppContext, app_id: Option<i64>) -> Result<serde_json
         .collect();
     let target = backup_targets::Entity::find().one(&ctx.db).await?;
     let has_target = target.is_some() || ctx.shared_store.contains::<backup::TestStore>();
+    let in_clear = target.as_ref().is_some_and(|t| in_clear(&t.endpoint));
     Ok(serde_json::json!({
         "job": job,
         "time": format!("{:02}:{:02}", job.hour, job.minute),
         "list": rows,
         "has_target": has_target,
         "target": target,
+        "in_clear": in_clear,
     }))
+}
+
+/// An `http://` endpoint not on this machine or a private network: its
+/// password or key crosses the internet readable, and whoever reads it
+/// can replace or delete every backup. A host name is not resolved, so it
+/// counts as public.
+#[must_use]
+pub fn in_clear(endpoint: &str) -> bool {
+    let endpoint = endpoint.trim();
+    let Some(rest) = endpoint
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("http://"))
+        .map(|_| &endpoint[7..])
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    let private = match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
+    };
+    !private
 }
 
 /// 1536 bytes reads "1.5 KB".
@@ -97,18 +129,18 @@ pub fn human_size(bytes: i64) -> String {
 
 #[derive(Deserialize)]
 pub struct TargetForm {
-    /// `s3` (the default) or `sftp`.
+    /// `s3` (the default), `sftp` or `webdav`.
     #[serde(default)]
     pub kind: String,
     pub endpoint: String,
     #[serde(default)]
     pub region: String,
-    /// The bucket for S3; the folder for SFTP.
+    /// The bucket for S3; the folder for SFTP and WebDAV.
     #[serde(default)]
     pub bucket: String,
-    /// The access key for S3; the user for SFTP.
+    /// The access key for S3; the user for SFTP and WebDAV.
     pub access_key: String,
-    /// The S3 secret key. Empty keeps the stored one.
+    /// The S3 secret key or the WebDAV password. Empty keeps the stored one.
     #[serde(default)]
     pub secret: String,
 }
@@ -182,8 +214,23 @@ async fn save_target(
                 );
             }
         }
+        "webdav" => {
+            if !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
+                errors.insert(
+                    "endpoint",
+                    "Use the WebDAV URL, like https://cloud.example.com/remote.php/dav/files/me."
+                        .into(),
+                );
+            }
+            if user.is_empty() {
+                errors.insert("access_key", "User is required.".into());
+            }
+            if form.secret.is_empty() && !same_kind {
+                errors.insert("secret", "Password is required.".into());
+            }
+        }
         _ => {
-            errors.insert("kind", "Choose S3 or SFTP.".into());
+            errors.insert("kind", "Choose S3, SFTP or WebDAV.".into());
         }
     }
     if kind == "s3" && form.bucket.trim().is_empty() {

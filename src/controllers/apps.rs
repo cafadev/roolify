@@ -469,7 +469,11 @@ async fn reveal(
 }
 
 /// How apps connect to a database app; the password masked unless `reveal`.
-async fn connection(ctx: &AppContext, app: &apps::Model, reveal: bool) -> Result<Option<String>> {
+pub(crate) async fn connection(
+    ctx: &AppContext,
+    app: &apps::Model,
+    reveal: bool,
+) -> Result<Option<String>> {
     let Some(kind) = crate::models::databases::find(&app.kind) else {
         return Ok(None);
     };

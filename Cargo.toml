@@ -67,7 +67,7 @@ getrandom = "0.3"
 sha2 = "0.10"
 rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
 # Backups stream to S3 through the opendal that loco's storage_aws_s3 brings.
-opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory", "services-sftp"] }
+opendal = { version = "0.58.1", default-features = false, features = ["services-s3", "services-memory", "services-sftp", "services-webdav", "services-fs"] }
 minisign-verify = "0.3.0"
 # Release tags compare as semver, pre-releases included; already in the tree.
 semver = "1"
