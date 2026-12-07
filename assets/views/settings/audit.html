@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block title %}Audit log · Settings · Roolify{% endblock title %}
+{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
+{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Audit log</h1>
+  <p class="page-sub">The last {{ shown }} changes made by members and API tokens: sign-ins, deploys, deletes, variables, backups, members, tokens and settings. Values such as passwords, variables and tokens are never written here. Kept {{ kept_days }} days; nobody can edit or delete an entry.</p></div>
+</header>
+<div class="panel">
+  {% if events | length == 0 %}<p class="muted">Nothing recorded yet.</p>{% else %}
+  <div class="scroll"><table class="data">
+    <thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Target</th><th>IP</th></tr></thead>
+    <tbody>
+      {% for e in events %}
+      <tr><td>{{ e.at }}</td><td>{{ e.actor }}</td><td><code>{{ e.action }}</code></td><td>{% if e.target %}<code>{{ e.target }}</code>{% endif %}</td><td>{% if e.ip %}{{ e.ip }}{% else %}<span class="muted">Unknown</span>{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endblock body %}

@@ -108,6 +108,12 @@ async fn create(
             .await
             .map_err(Error::wrap)?;
     let Some(u) = verified else {
+        // Only a member's own email is named: a guess at an unknown one
+        // would name nobody, and a flood of them must not fill the log.
+        if let Ok(known) = users::Model::find_by_email(&ctx.db, &form.email).await {
+            super::audit::actor(known.email);
+            super::audit::action("sign-in failed: wrong password");
+        }
         return page(&ctx, &v, StatusCode::UNAUTHORIZED, Some(WRONG), &form.email).await;
     };
     lockout.reset(&form.email);
@@ -128,6 +134,9 @@ pub async fn after_first_factor(
     let second = two_factors::for_user(&ctx.db, u.id).await?;
     let pid = u.pid.to_string();
     let now = two_factors::now_ms();
+    if !second.as_ref().is_some_and(|t| t.enabled) {
+        signed_in_as(u);
+    }
     Ok(match second {
         Some(t) if t.enabled => {
             let pending = (pid, chrono::Utc::now().timestamp());
@@ -149,6 +158,12 @@ pub async fn after_first_factor(
         }
         _ => (sign_in(session, pid, now)?, format::redirect("/projects")?).into_response(),
     })
+}
+
+/// The audit row for a sign-in that opened a session.
+fn signed_in_as(u: &users::Model) {
+    super::audit::actor(u.email.clone());
+    super::audit::action("sign in");
 }
 
 #[derive(Deserialize)]
@@ -203,9 +218,12 @@ async fn check_code(
     };
     let key = key(&ctx)?;
     if !two_factors::verify(&ctx.db, &key, &row, &user.email, &form.code).await? {
+        super::audit::actor(user.email);
+        super::audit::action("sign-in failed: wrong code");
         return code_page(&v, StatusCode::UNAUTHORIZED, Some(WRONG_CODE));
     }
     lockout.reset(&guard);
+    signed_in_as(&user);
     Ok((
         sign_in(session, pid, two_factors::now_ms())?,
         format::redirect("/projects")?,
@@ -393,6 +411,8 @@ pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Respon
         return forbidden();
     }
     let role = user.role();
+    // Only now: a redirect away from a stale session changes nothing.
+    super::audit::actor(user.email.clone());
     parts.extensions.insert(user);
     ROLE.scope(role, next.run(Request::from_parts(parts, body)))
         .await

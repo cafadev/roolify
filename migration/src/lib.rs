@@ -37,6 +37,7 @@ mod m20261213_000003_health_alerts;
 mod m20261213_000004_build_settings;
 mod m20261213_000005_domains;
 mod m20261213_000006_backup_encryption;
+mod m20261214_000006_audit_log;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -78,6 +79,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261213_000004_build_settings::Migration),
             Box::new(m20261213_000005_domains::Migration),
             Box::new(m20261213_000006_backup_encryption::Migration),
+            Box::new(m20261214_000006_audit_log::Migration),
             // inject-above (do not remove this comment)
         ]
     }

@@ -14,5 +14,10 @@
     "uuid": "d0local00000000000000003", "name": "local-sqlite", "description": null,
     "database_type": "standalone-sqlite", "image": "keinos/sqlite3:latest", "status": "running:healthy",
     "environment_id": 2, "sqlite_databases": "app.db"
+  },
+  {
+    "uuid": "d0oddimg00000000000000004", "name": "odd-image", "description": null,
+    "database_type": "standalone-postgresql", "image": "postgres 16", "status": "exited",
+    "environment_id": 1
   }
 ]

@@ -2,6 +2,7 @@ mod agent_api;
 mod agent_links;
 mod api;
 mod apps;
+mod audit;
 mod backup_targets;
 mod build_server;
 mod build_settings;
