@@ -382,6 +382,33 @@ const TOOLS: &[Tool] = &[
         args: &[("id", "integer", "Backup id, from list_backups"), CONFIRM],
         required: &["id"],
     },
+    Tool {
+        name: "import_dump",
+        description: "Load a database dump into a Postgres, MySQL, MariaDB or MongoDB component, inside its container, from an https URL or a file in the backup storage (plain SQL, pg_dump -Fc or mongodump --archive, gzipped or not). Runs in the background: follow it with get_import.",
+        endpoint: ("POST", "/api/apps/{slug}/import"),
+        write: true,
+        reads_output: false,
+        confirm: Some("import_dump would load the dump into {app}: a pg_dump custom-format dump replaces the tables it holds, a mongodump archive the collections it holds, and a SQL dump runs its statements on the data there now."),
+        confirm_if: None,
+        args: &[
+            ("app", "string", "Database component slug"),
+            ("url", "string", "An https URL on a public address"),
+            ("key", "string", "Or a file's path in the backup storage"),
+            CONFIRM,
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "get_import",
+        description: "A dump import's status, error and log.",
+        endpoint: ("GET", "/api/imports/{id}"),
+        write: false,
+        reads_output: true,
+        confirm: None,
+        confirm_if: None,
+        args: &[("id", "integer", "Import id, as import_dump returned it")],
+        required: &["id"],
+    },
 ];
 
 /// Each tool's API call, `(method, path)`, so a test can hold them to the
@@ -525,6 +552,8 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
         "list_backups" => api::backups(ctx, s("app")).await,
         "backup_now" => api::backup_now(ctx, role, s("app")).await,
         "restore_backup" => api::restore(ctx, role, id()).await,
+        "import_dump" => api::import_dump(ctx, role, s("app"), s("url"), s("key")).await,
+        "get_import" => api::read_import(ctx, role, id()).await,
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
 }
@@ -538,6 +567,8 @@ async fn in_scope(ctx: &AppContext, tool: &Tool, args: &Value) -> Result<bool> {
     }
     let by_id = if tool.name.contains("backup") {
         Kind::Backup
+    } else if tool.name.contains("import") {
+        Kind::Import
     } else {
         Kind::Deployment
     };
@@ -708,7 +739,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, delete. Tools that destroy or interrupt (delete_component, delete_variable, rollback, restore_backup, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
+                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, delete. Tools that destroy or interrupt (delete_component, delete_variable, rollback, restore_backup, import_dump, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
             }))
         }
         "ping" => Ok(json!({})),

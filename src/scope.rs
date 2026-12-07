@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 
 use crate::models::{
-    _entities::{app_groups, apps, backup_jobs, backups, deployments, projects},
+    _entities::{app_groups, apps, backup_jobs, backups, deployments, dump_imports, projects},
     users::Role,
 };
 
@@ -140,6 +140,8 @@ pub enum Kind {
     Group,
     Deployment,
     Backup,
+    /// A dump import, by id.
+    Import,
 }
 
 /// The project `value` (of kind `kind`) is in; `None` when there is no
@@ -190,6 +192,13 @@ pub async fn project_of<C: ConnectionTrait>(
             }
             None => None,
         },
+        Kind::Import => match id() {
+            Some(i) => {
+                let row = dump_imports::Entity::find_by_id(i).one(db).await?;
+                app_project(db, row.map(|r| r.app_id)).await?
+            }
+            None => None,
+        },
         Kind::Backup => {
             let Some(b) = (match id() {
                 Some(i) => backups::Entity::find_by_id(i).one(db).await?,
@@ -232,6 +241,8 @@ fn kind_of(route: &str) -> Option<(Kind, &'static str)> {
         Some((Kind::Deployment, "id"))
     } else if under("/backups/{id}") {
         Some((Kind::Backup, "id"))
+    } else if under("/imports/{id}") {
+        Some((Kind::Import, "id"))
     } else {
         None
     }
@@ -352,6 +363,10 @@ mod tests {
         assert!(matches!(
             kind_of("/projects/{slug}"),
             Some((Kind::Project, "slug"))
+        ));
+        assert!(matches!(
+            kind_of("/api/imports/{id}"),
+            Some((Kind::Import, "id"))
         ));
         assert!(kind_of("/projects/new").is_none());
         assert!(kind_of("/apps").is_none());

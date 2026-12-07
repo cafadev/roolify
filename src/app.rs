@@ -125,6 +125,8 @@ impl Hooks for App {
         // starts: `roolify task` runs after_context too, and must not take
         // the key of a backup the running server is using.
         let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
+        // Imports a stop cut short: failed, and their files gone.
+        crate::dump_import::sweep(ctx).await;
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
@@ -174,6 +176,7 @@ impl Hooks for App {
             .add_route(controllers::databases::routes())
             .add_route(controllers::services::routes())
             .add_route(controllers::backups::routes())
+            .add_route(controllers::dump_import::routes())
             .add_route(controllers::deployments::routes())
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())

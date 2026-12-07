@@ -37,6 +37,7 @@ mod m20261213_000003_health_alerts;
 mod m20261213_000004_build_settings;
 mod m20261213_000005_domains;
 mod m20261213_000006_backup_encryption;
+mod m20261214_000001_dump_imports;
 mod m20261214_000006_audit_log;
 mod m20261214_000006_scoped_access;
 pub struct Migrator;
@@ -80,6 +81,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261213_000004_build_settings::Migration),
             Box::new(m20261213_000005_domains::Migration),
             Box::new(m20261213_000006_backup_encryption::Migration),
+            Box::new(m20261214_000001_dump_imports::Migration),
             Box::new(m20261214_000006_audit_log::Migration),
             Box::new(m20261214_000006_scoped_access::Migration),
             // inject-above (do not remove this comment)

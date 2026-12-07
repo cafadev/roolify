@@ -133,6 +133,7 @@ settings:
   panel_domain: "<%= get_env(name="ROOLIFY_PANEL_DOMAIN", default="") %>"
   acme_email: "<%= get_env(name="ROOLIFY_ACME_EMAIL", default="") %>"
   base_domain: "<%= get_env(name="ROOLIFY_BASE_DOMAIN", default="") %>"
+  import_max_mb: <%= get_env(name="ROOLIFY_IMPORT_MAX_MB", default="10240") %>
   manage_runtime: true
   cgroup_root: <%= get_env(name="ROOLIFY_CGROUP_ROOT", default="/sys/fs/cgroup") %>
   releases_api: <%= get_env(name="ROOLIFY_RELEASES_API", default="https://api.github.com/repos/cafadev/roolify/releases?per_page=30") %>

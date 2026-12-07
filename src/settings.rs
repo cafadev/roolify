@@ -36,6 +36,9 @@ pub struct Settings {
     pub releases_api: String,
     /// GitHub's API root, for commit statuses.
     pub github_api: String,
+    /// The largest database dump an import takes, in MiB, before and after
+    /// gunzip. The file sits in the data dir while it loads.
+    pub import_max_mb: u64,
 }
 
 /// Env-templated config yields `""` for an unset variable: treat it as none.
@@ -68,6 +71,7 @@ impl Default for Settings {
             releases_api: "https://api.github.com/repos/cafadev/roolify/releases?per_page=30"
                 .into(),
             github_api: "https://api.github.com".into(),
+            import_max_mb: 10_240,
         }
     }
 }

@@ -757,6 +757,19 @@ async fn settings_view(
     if app.kind != "compose" && (app.kind != "app" || !volumes.is_empty()) {
         data["backups"] = super::backups::section(ctx, Some(app.id)).await?;
     }
+    if crate::backup::DUMPED.contains(&app.kind.as_str()) {
+        let list: Vec<_> = crate::dump_import::recent(ctx, app.id)
+            .await?
+            .into_iter()
+            .map(|i| {
+                serde_json::json!({
+                    "id": i.id, "source": i.source, "status": i.status, "log": i.log,
+                    "at": i.created_at.format("%Y-%m-%d %H:%M").to_string(),
+                })
+            })
+            .collect();
+        data["imports"] = serde_json::json!({ "list": list });
+    }
     // Moving an App that runs an admin's Compose file is for admins (move_app).
     data["move_role"] = serde_json::json!(role_for(match app.group_id {
         Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
@@ -933,7 +946,7 @@ fn routing_data(
 
 /// A form of the Settings tab on a page of its own (`apps/_form.html`),
 /// which the tab opens in the drawer.
-async fn form_page(
+pub(crate) async fn form_page(
     ctx: &AppContext,
     v: &Views,
     app: &apps::Model,

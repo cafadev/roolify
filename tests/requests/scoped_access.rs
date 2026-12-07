@@ -278,6 +278,23 @@ async fn a_scoped_token_reaches_only_its_projects() {
         let r = mcp(&server, &tok, "list_variables", json!({"app": "blog-web"})).await;
         assert_eq!(r["isError"], true);
         assert_eq!(r["content"][0]["text"], "not found");
+        let r = mcp(
+            &server,
+            &tok,
+            "import_dump",
+            json!({"app": "blog-web", "url": "https://example.com/d.sql", "confirm": true}),
+        )
+        .await;
+        assert_eq!(r["content"][0]["text"], "not found", "{r}");
+        assert_eq!(
+            server
+                .post("/api/apps/blog-web/import")
+                .authorization_bearer(&tok)
+                .json(&json!({"url": "https://example.com/d.sql"}))
+                .await
+                .status_code(),
+            404
+        );
         let r = mcp(&server, &tok, "list_variables", json!({"app": "shop-web"})).await;
         assert_eq!(r["isError"], false, "{r}");
     })

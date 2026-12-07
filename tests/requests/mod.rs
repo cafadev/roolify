@@ -11,6 +11,7 @@ mod coolify_import;
 mod deployments;
 mod disk;
 mod domains;
+mod dump_import;
 mod environments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]

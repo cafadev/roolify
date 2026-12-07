@@ -151,6 +151,11 @@ pub async fn after_first_factor(
             format::redirect(SETUP_PAGE)?,
         )
             .into_response(),
+        // The panel requires 2FA: set it up first; `require_member` holds
+        // every other page until then.
+        _ if two_factors::required(&ctx.db, &key(ctx)?).await? => {
+            (sign_in(session, pid, now)?, format::redirect(SETUP_PAGE)?).into_response()
+        }
         _ => (sign_in(session, pid, now)?, format::redirect("/projects")?).into_response(),
     })
 }
@@ -211,10 +216,7 @@ async fn check_code(
     let Some(row) = two_factors::for_user(&ctx.db, user.id).await? else {
         return Ok((session.clear(), format::redirect("/login")?).into_response());
     };
-    let key = ctx
-        .shared_store
-        .get::<SecretKey>()
-        .ok_or_else(|| Error::string("secret key missing"))?;
+    let key = key(&ctx)?;
     if !two_factors::verify(&ctx.db, &key, &row, &user.email, &form.code).await? {
         super::audit::actor(user.email);
         super::audit::action("sign-in failed: wrong code");
@@ -423,7 +425,7 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     if !session_current(&ctx, &session, &user).await {
         return (session.clear(), super::navigate(&parts.headers, "/login")).into_response();
     }
-    if let Some(held) = enrollment_hold(&session, &parts) {
+    if let Some(held) = enrollment_hold(&ctx, &session, &parts, &user).await {
         return held;
     }
     if user.role() < required_role(&parts.method, parts.uri.path()) {
@@ -451,11 +453,32 @@ async fn session_current(ctx: &AppContext, session: &Session, user: &users::Mode
         .unwrap_or(false)
 }
 
-/// A member whose 2FA was reset reaches only the setup page and logout
-/// until they enroll again.
-fn enrollment_hold(session: &Session, parts: &Parts) -> Option<Response> {
+/// A member whose 2FA was reset, or who has none while the panel requires
+/// it, reaches only the setup page and logout until they enroll. A database
+/// error holds them too (fail closed).
+async fn enrollment_hold(
+    ctx: &AppContext,
+    session: &Session,
+    parts: &Parts,
+    user: &users::Model,
+) -> Option<Response> {
     let path = parts.uri.path();
     let open = path == SETUP_PAGE || path.starts_with("/settings/security/") || path == "/logout";
-    (session.get::<bool>(MUST_ENROLL) == Some(true) && !open)
-        .then(|| super::navigate(&parts.headers, SETUP_PAGE).into_response())
+    if open {
+        return None;
+    }
+    let held = session.get::<bool>(MUST_ENROLL) == Some(true)
+        || match key(ctx) {
+            Ok(k) => two_factors::missing(&ctx.db, &k, user.id)
+                .await
+                .unwrap_or(true),
+            Err(_) => true,
+        };
+    held.then(|| super::navigate(&parts.headers, SETUP_PAGE).into_response())
+}
+
+fn key(ctx: &AppContext) -> Result<SecretKey> {
+    ctx.shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))
 }
