@@ -282,6 +282,15 @@ async fn projects_and_deployments_are_listed() {
         let clamped: Value = page("?per_page=1000").await.json();
         assert_eq!(clamped["per_page"], 100);
         assert_eq!(page("?page=0").await.status_code(), 422);
+        // Past what SQLite's OFFSET takes: refused, not a 500.
+        assert_eq!(
+            page("?page=18446744073709551615&per_page=100")
+                .await
+                .status_code(),
+            422
+        );
+        let empty: Value = page("?page=1000000").await.json();
+        assert_eq!(empty["deployments"], json!([]));
         assert_eq!(
             server
                 .get("/api/apps/nope/deployments")
