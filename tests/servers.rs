@@ -334,6 +334,66 @@ async fn a_failed_login_says_why_and_leaves_no_key() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn a_rejected_login_waits_longer_each_time_up_to_15_minutes() {
+    use roolify::servers::backoff;
+    use std::time::Duration;
+    assert_eq!(backoff(1), Duration::from_secs(15));
+    assert_eq!(backoff(2), Duration::from_secs(30));
+    assert_eq!(backoff(6), Duration::from_secs(480));
+    assert_eq!(backoff(7), Duration::from_secs(900));
+    assert_eq!(backoff(u32::MAX), Duration::from_secs(900));
+}
+
+#[tokio::test]
+async fn a_rejected_key_is_not_tried_again_until_its_backoff_ends() {
+    let root = temp_root();
+    let c = connector_with(
+        &root,
+        fake_ssh(
+            &root,
+            0,
+            Some("deploy@203.0.113.7: Permission denied (publickey)."),
+        ),
+    );
+    let s = server(8);
+    let spawned = || std::fs::read_to_string(root.join("spawned")).unwrap();
+    c.connect(&s, "PRIVATE").await.err().unwrap();
+    // A second caller within the backoff does not log in again: sshd's
+    // fail2ban would ban the panel.
+    let err = c.connect(&s, "PRIVATE").await.err().unwrap().to_string();
+    assert!(err.contains("Permission denied (publickey)"), "{err}");
+    assert!(err.contains("next try in"), "{err}");
+    assert_eq!(spawned(), "x\n");
+    // Check (and any change to the server) forgets the connection and
+    // tries at once.
+    c.forget(8).await;
+    c.connect(&s, "PRIVATE").await.err().unwrap();
+    assert_eq!(spawned(), "x\nx\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_server_that_is_down_is_tried_again_at_once() {
+    let root = temp_root();
+    let c = connector_with(
+        &root,
+        fake_ssh(
+            &root,
+            0,
+            Some("ssh: connect to host 203.0.113.7 port 22: Connection refused"),
+        ),
+    );
+    let s = server(9);
+    c.connect(&s, "PRIVATE").await.err().unwrap();
+    c.connect(&s, "PRIVATE").await.err().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("spawned")).unwrap(),
+        "x\nx\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn the_masters_stderr_is_read_for_its_whole_life() {
     let root = temp_root();
