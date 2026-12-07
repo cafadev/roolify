@@ -27,8 +27,9 @@ pub struct Settings {
     pub cgroup_root: PathBuf,
     /// Where the host's /proc is mounted.
     pub proc_root: PathBuf,
-    /// GitHub's "latest release" JSON for self-update.
-    pub release_api: String,
+    /// GitHub's releases list JSON for self-update; the panel picks the
+    /// newest on its channel.
+    pub releases_api: String,
     /// GitHub's API root, for commit statuses.
     pub github_api: String,
 }
@@ -59,7 +60,8 @@ impl Default for Settings {
             manage_runtime: false,
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             proc_root: PathBuf::from("/proc"),
-            release_api: "https://api.github.com/repos/cafadev/roolify/releases/latest".into(),
+            releases_api: "https://api.github.com/repos/cafadev/roolify/releases?per_page=30"
+                .into(),
             github_api: "https://api.github.com".into(),
         }
     }
