@@ -208,10 +208,21 @@ pub async fn clean(deps: &Deps) -> Result<Cleaned> {
     if running > 0 {
         return Err(Error::BadRequest(BUSY.into()));
     }
+    // Every component's lock: a deploy queued meanwhile waits, so it cannot
+    // pull an image this cleanup then removes.
+    let ids: Vec<i64> = apps::Entity::find()
+        .all(&deps.db)
+        .await?
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    let held = crate::runtime::hold(&ids).await;
     let keep = kept(&deps.db).await?;
-    tokio::time::timeout(CLEAN_TIMEOUT, deps.builder.clean(&keep))
+    let out = tokio::time::timeout(CLEAN_TIMEOUT, deps.builder.clean(&keep))
         .await
-        .map_err(|_| Error::string("Docker did not finish the cleanup in 10 minutes"))?
+        .map_err(|_| Error::string("Docker did not finish the cleanup in 10 minutes"))?;
+    drop(held);
+    out
 }
 
 /// What Docker's disk holds on the host `deps` reach.

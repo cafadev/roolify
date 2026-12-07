@@ -10,7 +10,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use loco_rs::{Error, Result};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 
 use crate::{
     deploy::Deps,
@@ -107,6 +107,12 @@ fn slots() -> std::sync::MutexGuard<'static, HashMap<i64, Slot>> {
 
 fn lock_of(id: i64) -> Arc<tokio::sync::Mutex<()>> {
     slots().entry(id).or_default().lock.clone()
+}
+
+/// Whether a deploy, or a start, stop or restart, holds component `id`.
+#[must_use]
+pub fn held(id: i64) -> bool {
+    lock_of(id).try_lock().is_err()
 }
 
 /// Take the locks of components `ids` for a deploy, waiting for any start,
@@ -326,6 +332,17 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
         return Err(refuse(BUSY));
     };
     let found = targets(deps, app).await?;
+    // A Stop is deliberate: health checks leave the component alone until
+    // a Start, a Restart or a deploy.
+    apps::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(app.id),
+        stopped_at: sea_orm::ActiveValue::Set(
+            (action == Action::Stop).then(|| Utc::now().into()),
+        ),
+        ..Default::default()
+    }
+    .update(&deps.db)
+    .await?;
     if let Some(s) = slots().get_mut(&app.id) {
         s.action = Some(action);
         s.failed = None;
