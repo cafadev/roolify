@@ -9,9 +9,9 @@
     add: 'Adding', back: 'Backing up', check: 'Checking', clone: 'Cloning', create: 'Creating',
     delete: 'Deleting', deploy: 'Deploying', dismiss: 'Dismissing', install: 'Installing',
     join: 'Joining', move: 'Moving', new: 'Making', remove: 'Removing', replace: 'Replacing',
-    reset: 'Resetting', restore: 'Restoring', reveal: 'Revealing', revoke: 'Revoking',
+    reset: 'Resetting', restart: 'Restarting', restore: 'Restoring', reveal: 'Revealing', revoke: 'Revoking',
     roll: 'Rolling back', run: 'Running', save: 'Saving', search: 'Searching', send: 'Sending',
-    set: 'Setting up', sign: 'Signing', test: 'Testing', turn: 'Turning', update: 'Updating',
+    set: 'Setting up', sign: 'Signing', start: 'Starting', stop: 'Stopping', test: 'Testing', turn: 'Turning', update: 'Updating',
     verify: 'Verifying', cancel: 'Cancelling',
   };
   const label = (b) => {

@@ -368,3 +368,57 @@ async fn a_url_that_is_not_a_panel_is_an_error() {
         assert!(err.contains("Roolify panel"), "{err}");
     }
 }
+
+#[tokio::test]
+#[serial]
+async fn logs_of_a_component_and_restart_go_to_its_containers() {
+    use roolify::engine::{ContainerSpec, Engine};
+    let (ctx, url, token) = panel().await;
+    let engine = super::fakes::fake_engine::FakeEngine::default();
+    ctx.shared_store
+        .insert::<std::sync::Arc<dyn Engine>>(std::sync::Arc::new(engine.clone()));
+    let app = apps::Entity::find()
+        .filter(apps::Column::Slug.eq("blog"))
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(app.id),
+        status: Set("succeeded".into()),
+        image: Set("img:1".into()),
+        container_name: Set(Some("roolify-blog-1".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = app.into();
+    a.current_deployment_id = Set(Some(d.id));
+    a.update(&ctx.db).await.unwrap();
+    engine.add(ContainerSpec {
+        name: "roolify-blog-1".into(),
+        ..ContainerSpec::default()
+    });
+    engine.print("roolify-blog-1", chrono::Utc::now(), "listening on :80");
+
+    let c = client(&url, &token);
+    let mut out = Vec::new();
+    c.runtime_logs("blog", 50, &mut out).await.unwrap();
+    assert_eq!(text(out), "listening on :80\n");
+    assert!(engine
+        .calls()
+        .contains(&"tail roolify-blog-1 50".to_string()));
+    let mut out = Vec::new();
+    c.act("blog", "restart", &mut out).await.unwrap();
+    assert_eq!(text(out), "blog: restart started\n");
+    for _ in 0..200 {
+        if engine.calls().iter().any(|c| c == "start roolify-blog-1") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(engine.calls().contains(&"start roolify-blog-1".to_string()));
+    let err = c.act("nope", "stop", &mut Vec::new()).await.unwrap_err();
+    assert!(err.contains("no such component"), "{err}");
+}

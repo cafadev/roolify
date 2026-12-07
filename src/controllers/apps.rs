@@ -548,6 +548,19 @@ pub async fn overview_typed(
         .filter(|s| s.deploying.is_some() || s.state == crate::status::AppState::Down)
         .map(|s| serde_json::json!({"app": app, "project": data["project"]["name"], "status": s, "here": true}))
         .collect();
+    // Start, Stop and Restart in the header, once a container was
+    // deployed; "Deploying…" or "Restarting…" instead while one runs.
+    data["busy"] = serde_json::json!(crate::runtime::busy(&ctx.db, &app).await?);
+    data["runtime_failure"] = serde_json::json!(crate::runtime::last_failure(app.id));
+    let containers = app.role() != crate::models::apps::Role::Job
+        && !crate::runtime::is_service(&ctx.db, &app).await?;
+    if let Some(s) = status.as_ref().filter(|_| containers) {
+        match s.state {
+            crate::status::AppState::Up => data["running"] = serde_json::json!(true),
+            crate::status::AppState::Down => data["running"] = serde_json::json!(false),
+            _ => {}
+        }
+    }
     data["address"] = serde_json::json!(address);
     data["status"] = serde_json::json!(status);
     data["accents"] = serde_json::json!(accents);

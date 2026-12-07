@@ -179,6 +179,7 @@ impl Hooks for App {
             .add_route(controllers::servers::routes())
             .add_route(controllers::groups::routes())
             .add_route(controllers::terminal::routes())
+            .add_route(controllers::runtime::routes())
             .add_route(controllers::two_factor::routes())
             .add_route(controllers::members::routes())
             .add_route(controllers::swarm::routes())

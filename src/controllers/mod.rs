@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod members;
 pub mod projects;
 pub mod registries;
+pub mod runtime;
 pub mod servers;
 pub mod services;
 pub mod session;
