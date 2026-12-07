@@ -385,6 +385,27 @@ impl<S: Send + Sync> FromRequestParts<S> for Member {
 /// page what their role may not do. HTMX requests get `HX-Redirect`, so the
 /// whole page navigates instead of swapping the login form into a fragment.
 pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Response {
+    // Every request runs with its route and path values at hand, so the
+    // project scope can be checked here for members and in
+    // `api::authorized` for tokens.
+    let (mut parts, body) = req.into_parts();
+    let route = parts
+        .extensions
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str().to_string());
+    let params = axum::extract::RawPathParams::from_request_parts(&mut parts, &())
+        .await
+        .map(|p| {
+            p.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let req = Request::from_parts(parts, body);
+    crate::scope::serve(route, params, gate(ctx, req, next)).await
+}
+
+async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     if is_public(req.uri().path()) {
         return next.run(req).await;
     }
@@ -409,6 +430,11 @@ pub async fn require_member(ctx: AppContext, req: Request, next: Next) -> Respon
         return forbidden();
     }
     let role = user.role();
+    // Outside the member's projects: as if it did not exist.
+    let access = crate::scope::Access::of_member(role, user.projects.as_deref());
+    if !crate::scope::enter(&ctx.db, access).await.unwrap_or(false) {
+        return Error::NotFound.into_response();
+    }
     // Only now: a redirect away from a stale session changes nothing.
     super::audit::actor(user.email.clone());
     parts.extensions.insert(user);

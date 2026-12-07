@@ -56,6 +56,10 @@ pub fn answer(result: Result<Reply>) -> Reply {
     result.unwrap_or_else(|e| match e {
         Error::BadRequest(msg) => fail(StatusCode::BAD_REQUEST, msg),
         Error::NotFound => fail(StatusCode::NOT_FOUND, "not found"),
+        // A save hook refused a project outside the caller's scope.
+        e if e.to_string().contains(crate::scope::OUTSIDE) => {
+            fail(StatusCode::NOT_FOUND, "not found")
+        }
         e => {
             tracing::error!(error = %e, "api call failed");
             fail(StatusCode::INTERNAL_SERVER_ERROR, INTERNAL)
@@ -97,12 +101,20 @@ pub(crate) async fn authorized(
     if write && role < Role::Developer {
         return Err(send(fail(StatusCode::FORBIDDEN, READ_ONLY)));
     }
+    // The token reaches its owner's projects, narrowed to its own list; a
+    // path outside them answers as if it did not exist.
+    let access = crate::scope::Access::of_member(owner.role(), owner.projects.as_deref())
+        .and(crate::scope::Access::parse(t.projects.as_deref()));
+    if !crate::scope::enter(&ctx.db, access).await.unwrap_or(false) {
+        return Err(send(fail(StatusCode::NOT_FOUND, "not found")));
+    }
     super::audit::actor(format!("token {} ({})", t.name, owner.email));
     Ok(role)
 }
 
 pub(crate) async fn apps_list(ctx: &AppContext) -> Result<Reply> {
     let rows: Vec<_> = apps::Entity::find()
+        .filter(crate::scope::filter(apps::Column::ProjectId))
         .all(&ctx.db)
         .await?
         .into_iter()
@@ -118,8 +130,13 @@ pub(crate) async fn apps_list(ctx: &AppContext) -> Result<Reply> {
 
 /// Every component, or those of the App `app`, with the App they are in.
 pub(crate) async fn components(ctx: &AppContext, app: Option<&str>) -> Result<Reply> {
-    let groups = app_groups::Entity::find().all(&ctx.db).await?;
-    let mut q = apps::Entity::find().order_by_asc(apps::Column::Slug);
+    let groups = app_groups::Entity::find()
+        .filter(crate::scope::filter(app_groups::Column::ProjectId))
+        .all(&ctx.db)
+        .await?;
+    let mut q = apps::Entity::find()
+        .filter(crate::scope::filter(apps::Column::ProjectId))
+        .order_by_asc(apps::Column::Slug);
     if let Some(slug) = app {
         let Some(g) = groups.iter().find(|g| g.slug == slug) else {
             return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
@@ -440,6 +457,9 @@ pub(crate) async fn link(
 /// The projects, by name.
 pub(crate) async fn projects_list(ctx: &AppContext) -> Result<Reply> {
     let rows: Vec<Value> = crate::models::_entities::projects::Entity::find()
+        .filter(crate::scope::filter(
+            crate::models::_entities::projects::Column::Id,
+        ))
         .order_by_asc(crate::models::_entities::projects::Column::Name)
         .all(&ctx.db)
         .await?
@@ -1916,14 +1936,27 @@ pub fn openapi() -> Value {
 
 /// The new-token form, opened in the drawer from the API page. Once made,
 /// it shows the token once, with no-store so no cache keeps it.
-fn token_form(v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
+fn token_form(
+    v: &Views,
+    fresh: Option<(&str, &str)>,
+    choices: &[Value],
+    error: Option<&str>,
+) -> Result<Response> {
+    let status = if error.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
     let mut res = super::settings::form_page(
         v,
         "settings/token_new.html",
         "api",
-        json!({"fresh_name": fresh.map(|f| f.0), "fresh_token": fresh.map(|f| f.1)}),
-        None,
-        StatusCode::OK,
+        json!({
+            "fresh_name": fresh.map(|f| f.0), "fresh_token": fresh.map(|f| f.1),
+            "project_choices": choices, "scope_only": false,
+        }),
+        error,
+        status,
     )?;
     if fresh.is_some() {
         res.headers_mut()
@@ -1932,8 +1965,12 @@ fn token_form(v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
     Ok(res)
 }
 
-async fn new_token(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    token_form(&v, None)
+async fn new_token(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    let choices = super::members::project_choices(&ctx, &crate::scope::Access::All).await?;
+    token_form(&v, None, &choices, None)
 }
 
 async fn tokens_page(ctx: &AppContext, v: &Views) -> Result<Response> {
@@ -1945,11 +1982,26 @@ async fn tokens_page(ctx: &AppContext, v: &Views) -> Result<Response> {
         .into_iter()
         .map(|u| (u.id, u.email))
         .collect();
+    let names: std::collections::HashMap<i64, String> =
+        crate::models::_entities::projects::Entity::find()
+            .all(&ctx.db)
+            .await?
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect();
     let rows: Vec<_> = tokens
         .iter()
         .map(|t| {
             json!({
                 "id": t.id, "name": t.name, "role": t.role,
+                "projects": match crate::scope::Access::parse(t.projects.as_deref()) {
+                    crate::scope::Access::All => "All projects".to_string(),
+                    crate::scope::Access::Only(ids) => ids
+                        .iter()
+                        .filter_map(|i| names.get(i).cloned())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                },
                 "owner": t.user_id.and_then(|id| owners.get(&id)),
                 "created": t.created_at.format("%Y-%m-%d").to_string(),
                 "used": t.last_used_at.map(|u| u.format("%Y-%m-%d %H:%M").to_string()),
@@ -1973,13 +2025,18 @@ struct NewToken {
     name: String,
     #[serde(default)]
     role: String,
+    /// `all` or `only`; see `_scope.html`.
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    projects: Vec<i64>,
 }
 
 async fn create(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     super::session::Member(me): super::session::Member,
-    Form(f): Form<NewToken>,
+    axum_extra::extract::Form(f): axum_extra::extract::Form<NewToken>,
 ) -> Result<Response> {
     let name = match f.name.trim() {
         "" => "token",
@@ -2000,9 +2057,15 @@ async fn create(
             }
         },
     };
-    let (_, token) = api_tokens::issue(&ctx.db, name, role, me.id).await?;
+    let all = super::members::project_choices(&ctx, &crate::scope::Access::All).await?;
+    let access = match super::members::chosen(&ctx, &f.scope, &f.projects).await? {
+        Ok(a) => a,
+        Err(why) => return token_form(&v, None, &all, Some(why)),
+    };
+    let (_, token) =
+        api_tokens::issue_scoped(&ctx.db, name, role, me.id, access.to_column()).await?;
     super::audit::target(name);
-    token_form(&v, Some((name, &token)))
+    token_form(&v, Some((name, &token)), &all, None)
 }
 
 async fn revoke(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {

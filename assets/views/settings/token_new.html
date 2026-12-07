@@ -16,6 +16,7 @@
   {{ csrf_field() | safe }}
   <label class="field"><span>Name</span><input class="input" name="name" placeholder="GitHub Actions"></label>
   <label class="field"><span>Role</span><select class="input" name="role"><option value="admin">Admin: reads and changes</option><option value="developer">Developer: reads and changes</option><option value="viewer">Viewer: reads only</option></select></label>
+  {% set scope_help = "The token never reaches more than you do. Only these: every other project answers 404 to it." %}{% include "settings/_scope.html" %}
   <div class="form-acts"><button class="btn btn-primary" type="submit">Create token</button><a class="btn btn-ghost" href="/settings/api" data-close>Cancel</a></div>
 </form>
 {% endif %}

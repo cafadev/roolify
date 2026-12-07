@@ -12,6 +12,9 @@ pub struct Model {
     pub id: i64,
     pub email: String,
     pub role: String,
+    /// JSON array of project ids; `None` reaches every project.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub projects: Option<String>,
     #[sea_orm(unique)]
     #[serde(skip)]
     pub token_hash: String,

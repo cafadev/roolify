@@ -5,7 +5,7 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">Members</h1>
-  <p class="page-sub">A Viewer reads every page. A Developer also deploys and edits Apps. An Admin also manages Settings and members.</p></div>
+  <p class="page-sub">A Viewer reads every page. A Developer also deploys and edits Apps. An Admin also manages Settings and members. A Developer or Viewer can be limited to some projects; an Admin reaches them all.</p></div>
   <div class="page-actions"><a class="btn btn-primary" href="/settings/members/invites/new" data-drawer>Invite a member</a></div>
 </header>
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
@@ -14,8 +14,9 @@
   <div class="mtile mtile--wide">
     <span class="k">{{ m.role }}</span>
     <span class="name">{{ m.name }}{% if m.you %} (you){% endif %}</span>
-    <span class="foot">{{ m.email }}{% if m.two_factor %} · 2FA on{% endif %}</span>
+    <span class="foot">{{ m.email }}{% if m.two_factor %} · 2FA on{% endif %} · {{ m.projects }}</span>
     <div class="acts">
+      <a class="btn btn-sm" href="/settings/members/{{ m.pid }}/access" data-drawer>Access</a>
       {% include "settings/_two_factor_reset.html" %}
       <form method="post" action="/settings/members/{{ m.pid }}/delete" hx-post="/settings/members/{{ m.pid }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove {{ m.email }}? Their sessions end and their API tokens stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form>
     </div>

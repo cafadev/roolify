@@ -31,6 +31,7 @@ async fn project_or_404(ctx: &AppContext, slug: &str) -> Result<Project> {
 /// Database failure.
 pub async fn with_apps(ctx: &AppContext) -> Result<Vec<(projects::Model, Vec<apps::Model>)>> {
     let list = projects::Entity::find()
+        .filter(crate::scope::filter(projects::Column::Id))
         .order_by_asc(projects::Column::Name)
         .all(&ctx.db)
         .await?;
@@ -57,6 +58,7 @@ pub async fn with_apps(ctx: &AppContext) -> Result<Vec<(projects::Model, Vec<app
 /// Database failure.
 pub async fn options(ctx: &AppContext, selected: i64) -> Result<Vec<serde_json::Value>> {
     let list = projects::Entity::find()
+        .filter(crate::scope::filter(projects::Column::Id))
         .order_by_asc(projects::Column::Name)
         .all(&ctx.db)
         .await?;
@@ -193,7 +195,9 @@ async fn tiles(
         .into_iter()
         .filter(|a| match a.app_id {
             Some(id) => ids.contains(&id),
-            None => only.is_none(),
+            // Panel-wide alerts (servers, backups) only for whoever
+            // reaches every project.
+            None => only.is_none() && crate::scope::current() == crate::scope::Access::All,
         })
         .collect();
     // A project lists Apps; an App of one opens its component directly.
@@ -329,7 +333,14 @@ async fn project_tiles(
     format::render().view(&v, "projects/_project_tiles.html", data)
 }
 
+/// Why a member limited to some projects cannot create one.
+const SCOPED_NO_NEW: &str =
+    "You reach only some projects, so you cannot create one. Ask an admin of this panel.";
+
 async fn new(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    if !crate::scope::may_create_project() {
+        return Ok(super::session::forbidden_because(SCOPED_NO_NEW));
+    }
     form_view(
         &v,
         &ProjectForm::default(),
@@ -344,6 +355,9 @@ async fn create(
     headers: HeaderMap,
     Form(form): Form<ProjectForm>,
 ) -> Result<Response> {
+    if !crate::scope::may_create_project() {
+        return Ok(super::session::forbidden_because(SCOPED_NO_NEW));
+    }
     match form.validate(&ctx.db, None).await {
         Ok(row) => {
             let p = row.insert(&ctx.db).await?;

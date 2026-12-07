@@ -1,0 +1,18 @@
+{% extends "settings/_form.html" %}
+{% block title %}Access · Members · Settings · Roolify{% endblock title %}
+{% block back %}/settings/members{% endblock back %}
+{% block back_label %}Members{% endblock back_label %}
+{% block heading %}Access of {{ email }}{% endblock heading %}
+{% block sub %}<p class="page-sub">The role applies in the projects the member reaches; they do not see the others. An Admin reaches every project.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/members/{{ pid }}/access">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Role</span>
+    <select class="input" name="role">
+      {% for r in roles %}<option value="{{ r }}"{% if r == role %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}
+    </select>
+  </label>
+  {% set scope_help = "Only these: the member sees and changes nothing else, and their API tokens reach no more." %}{% include "settings/_scope.html" %}
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save access</button><a class="btn btn-ghost" href="/settings/members" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

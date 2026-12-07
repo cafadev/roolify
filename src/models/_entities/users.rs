@@ -25,6 +25,9 @@ pub struct Model {
     pub magic_link_token: Option<String>,
     pub magic_link_expiration: Option<DateTimeWithTimeZone>,
     pub role: String,
+    /// JSON array of project ids; `None` reaches every project.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub projects: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

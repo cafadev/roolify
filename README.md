@@ -338,7 +338,10 @@ Set these variables to skip the questions or change the source:
   the email is a member's. A row names the route and its target, never a
   form's values, so passwords, variable values and tokens never reach it.
   Rows are kept 90 days; the database refuses to edit them, or to delete
-  one sooner. Deploys a Git push or a schedule starts have no person behind
+  one sooner. That guards the log against a bug in the panel, not against
+  someone with root on the server, who can edit the SQLite file. A POST
+  that changes nothing (a storage, channel or drain test, the Coolify
+  import preview) writes no row. Deploys a Git push or a schedule starts have no person behind
   them and show in the App's deployments instead. The IP is the one Caddy
   saw. Writing a row never fails the change itself: a row that cannot be
   written goes to the panel's log.
@@ -351,6 +354,13 @@ Set these variables to skip the questions or change the source:
   buttons and forms their role can use; Settings in the sidebar takes a
   Developer or Viewer to their own Security page. Removing a member ends their
   sessions and revokes their API tokens; the last admin cannot be removed.
+  **Project access:** the Access button on a member (and the invite form)
+  limits a Developer or Viewer to chosen projects. They then see only those
+  projects and their Apps, components, deployments and backups; anything
+  else answers 404, as if it did not exist, and they cannot create a
+  project, or create or move anything into a project outside their list.
+  Panel-wide alerts and the panel's own backup are for members who reach
+  every project. An Admin always reaches every project.
 - **Sign in with GitHub, Google or SSO.** An admin adds an OAuth client in
   Settings > Sign-in (any OpenID Connect provider takes its authorize, token
   and userinfo URLs, all https) and registers the callback URL the page
@@ -936,6 +946,11 @@ revoked. Every call sends it as `Authorization: Bearer <token>`. Settings >
 API shows each token's owner.
 
 A token has a role, and acts with the lower of its role and its owner's.
+It can also be limited to some projects when it is made: it then reaches
+those projects only, and never more than its owner reaches. Lists leave
+out the rest, and a call that names an App, component, deployment, backup
+or project outside them answers `404` (over MCP, the tool text
+`not found`).
 Admin and Developer tokens read and change; a Viewer token, or any token of
 a Viewer, only reads, and any change answers `403`. A token whose owner was
 removed answers `401`, and resetting a member's 2FA revokes their tokens

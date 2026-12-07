@@ -27,6 +27,20 @@ pub async fn create(
     email: &str,
     role: Role,
 ) -> Result<(Model, String, bool), DbErr> {
+    create_scoped(db, email, role, None).await
+}
+
+/// [`create`], for a member who reaches only `projects` (a stored
+/// `crate::scope::Access`; `None` is every project).
+///
+/// # Errors
+/// Database failure.
+pub async fn create_scoped(
+    db: &DatabaseConnection,
+    email: &str,
+    role: Role,
+    projects: Option<String>,
+) -> Result<(Model, String, bool), DbErr> {
     let token = format!(
         "inv_{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -47,6 +61,7 @@ pub async fn create(
     let row = ActiveModel {
         email: Set(email.to_string()),
         role: Set(role.as_str().to_string()),
+        projects: Set(projects),
         token_hash: Set(hash(&token)),
         expires_at: Set((Utc::now() + Duration::days(VALID_DAYS)).into()),
         ..Default::default()
@@ -145,6 +160,14 @@ async fn redeem(
         Ok(u) => u,
         Err(ModelError::EntityAlreadyExists) => return Ok(None),
         Err(e) => return Err(e),
+    };
+    // The member reaches the projects the invite named.
+    let user = if invite.projects.is_some() {
+        let mut a: super::_entities::users::ActiveModel = user.into();
+        a.projects = sea_orm::ActiveValue::Set(invite.projects.clone());
+        a.update(&txn).await?
+    } else {
+        user
     };
     Entity::delete_by_id(invite.id).exec(&txn).await?;
     txn.commit().await?;

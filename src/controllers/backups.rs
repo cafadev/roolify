@@ -319,12 +319,19 @@ pub struct ScheduleForm {
 }
 
 /// The app a form names (empty: the panel) and the page to go back to.
+/// The component a backup form names, within the member's projects; none
+/// for the panel's own backup, which needs every project in reach.
 async fn owner(ctx: &AppContext, slug: &str) -> Result<(Option<apps::Model>, String)> {
+    let access = crate::scope::current();
     if slug.is_empty() {
+        if !access.allows(crate::scope::NO_PROJECT) {
+            return Err(Error::NotFound);
+        }
         return Ok((None, "/settings#backups".into()));
     }
     let app = crate::models::apps::Model::find_by_slug(&ctx.db, slug)
         .await?
+        .filter(|a| access.allows(a.project_id))
         .ok_or(Error::NotFound)?;
     let back = format!("/apps/{}/settings#backups", app.slug);
     Ok((Some(app), back))
