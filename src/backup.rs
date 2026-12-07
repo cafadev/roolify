@@ -43,7 +43,7 @@ const CHUNK: usize = 8 * 1024 * 1024;
 /// Databases saved with their own dump tool; other kinds save volumes.
 /// The image volume backups and restores run, kept by disk cleanup.
 pub const HELPER_IMAGE: &str = "alpine:3.20";
-const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"];
+pub(crate) const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"];
 
 #[async_trait]
 pub trait Dumper: Send + Sync {
@@ -60,6 +60,15 @@ pub trait Dumper: Send + Sync {
     async fn restore_volume(&self, volume: &str, input: &Path) -> Result<()>;
     async fn stop(&self, container: &str) -> Result<()>;
     async fn start(&self, container: &str) -> Result<()>;
+    /// Load the dump `input` of `kind` into a throwaway container of
+    /// `image` with no network, check it, and remove the container. Returns
+    /// what the check found, like "12 tables".
+    async fn drill_db(&self, image: &str, kind: &str, input: &Path) -> Result<String>;
+    /// Read the volume tarball `input` whole in a throwaway container with
+    /// no network. Returns what it holds, like "1204 files".
+    async fn drill_volume(&self, input: &Path) -> Result<String>;
+    /// Remove the throwaway containers a stopped panel left behind.
+    async fn sweep_drills(&self) -> Result<()>;
 }
 
 /// A store handed in by tests (an in-memory bucket).
@@ -166,7 +175,7 @@ impl ObjectKey {
 }
 
 /// The key the panel seals its backups with.
-fn backup_key(ctx: &AppContext) -> Result<BackupKey> {
+pub(crate) fn backup_key(ctx: &AppContext) -> Result<BackupKey> {
     let key = ctx
         .shared_store
         .get::<SecretKey>()
@@ -317,7 +326,12 @@ async fn sealed(op: &Operator, name: &str) -> Result<bool> {
 
 /// Stream the object `name` into a local file: opened with `seal`, or
 /// copied as it is for a backup made before encryption (`None`).
-async fn download(op: &Operator, name: &str, path: &Path, seal: Option<&BackupKey>) -> Result<()> {
+pub(crate) async fn download(
+    op: &Operator,
+    name: &str,
+    path: &Path,
+    seal: Option<&BackupKey>,
+) -> Result<()> {
     match seal {
         Some(seal) => download_in(op, name, path, seal, CHUNK).await,
         None => copy_down(op, name, path).await,
@@ -446,13 +460,13 @@ async fn dump(
     Ok(files)
 }
 
-fn dumper(ctx: &AppContext) -> Result<Arc<dyn Dumper>> {
+pub(crate) fn dumper(ctx: &AppContext) -> Result<Arc<dyn Dumper>> {
     ctx.shared_store
         .get::<Arc<dyn Dumper>>()
         .ok_or_else(|| Error::string("dumper missing"))
 }
 
-fn data_dir(ctx: &AppContext) -> Result<PathBuf> {
+pub(crate) fn data_dir(ctx: &AppContext) -> Result<PathBuf> {
     Ok(ctx
         .shared_store
         .get::<Settings>()
@@ -487,7 +501,7 @@ pub async fn forget_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<()> {
 /// The dumper for the server `app` runs on: the panel host's, or one aimed
 /// at the server's Docker. A server it cannot reach is an error, never the
 /// panel host's container of the same name.
-async fn dumper_for(ctx: &AppContext, app: &apps::Model) -> Result<Arc<dyn Dumper>> {
+pub(crate) async fn dumper_for(ctx: &AppContext, app: &apps::Model) -> Result<Arc<dyn Dumper>> {
     let local = dumper(ctx)?;
     let Some(server) = crate::deploy::Deps::server_of(&ctx.db, app).await? else {
         return Ok(local);
@@ -770,6 +784,7 @@ pub fn spawn_scheduler(ctx: AppContext) {
             .filter(backups::Column::Status.eq("running"))
             .exec(&ctx.db)
             .await;
+        crate::drill::recover(&ctx).await;
         loop {
             let now = Utc::now();
             let wait = 60 - u64::from(now.second());
@@ -779,16 +794,23 @@ pub fn spawn_scheduler(ctx: AppContext) {
     });
 }
 
-/// Run each job due at `now`, one after another. A job that cannot even
-/// start (no bucket, a server it cannot reach) is reported like a
-/// failed backup.
+/// Run each job due at `now`, one after another, then the restore drills
+/// those backups made due. A job that cannot even start (no bucket, a
+/// server it cannot reach) is reported like a failed backup.
 pub async fn run_due(ctx: &AppContext, now: DateTime<Utc>) {
     let Ok(jobs) = backup_jobs::Entity::find().all(&ctx.db).await else {
         return;
     };
+    let mut drills = Vec::new();
     for job in jobs.iter().filter(|j| due(j, now)) {
-        let Err(e) = run(ctx, job).await else {
-            continue;
+        let e = match run(ctx, job).await {
+            Ok(b) => {
+                if b.status == "done" && crate::drill::due(job, now) {
+                    drills.push(job);
+                }
+                continue;
+            }
+            Err(e) => e,
         };
         tracing::warn!(job = job.id, error = %e, "backup did not run");
         let app = match job.app_id {
@@ -800,6 +822,12 @@ pub async fn run_due(ctx: &AppContext, now: DateTime<Utc>) {
             None => None,
         };
         failed(ctx, app.as_ref(), &e.to_string()).await;
+    }
+    // After every backup of this minute, so a long restore delays none.
+    for job in drills {
+        if let Err(e) = crate::drill::run(ctx, job).await {
+            tracing::warn!(job = job.id, error = %e, "restore drill did not run");
+        }
     }
 }
 
@@ -975,6 +1003,155 @@ impl Dumper for CliDumper {
     async fn start(&self, container: &str) -> Result<()> {
         self.docker(&["start", container], None, None).await
     }
+
+    async fn drill_db(&self, image: &str, kind: &str, input: &Path) -> Result<String> {
+        let mut pw = [0u8; 16];
+        getrandom::fill(&mut pw).map_err(|e| Error::string(&format!("random bytes: {e}")))?;
+        let pw: String = pw.iter().map(|b| format!("{b:02x}")).collect();
+        let name = format!("roolify-drill-{}", &pw[..12]);
+        let args = drill_run_args(&name, image, kind, &pw);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.docker(&args, None, None).await?;
+        let outcome = async {
+            // Ready once it answers over TCP: the images' first-start setup
+            // runs with networking off, then restarts the server.
+            let ready = drill_ready_script(kind);
+            let deadline = std::time::Instant::now() + DRILL_READY;
+            while self
+                .docker(&["exec", &name, "sh", "-c", ready], None, None)
+                .await
+                .is_err()
+            {
+                if std::time::Instant::now() > deadline {
+                    return Err(Error::string(&format!(
+                        "the {kind} container did not start within {} s",
+                        DRILL_READY.as_secs()
+                    )));
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            let out = input.with_extension("check");
+            self.docker(
+                &["exec", "-i", &name, "sh", "-c", drill_script(kind)],
+                Some(input),
+                Some(&out),
+            )
+            .await?;
+            let found = tokio::fs::read_to_string(&out).await?;
+            counted(
+                &found,
+                if kind == "mongodb" {
+                    "databases"
+                } else {
+                    "tables"
+                },
+            )
+        }
+        .await;
+        // With its anonymous volumes: the restored data goes too.
+        let _ = self.docker(&["rm", "-f", "-v", &name], None, None).await;
+        outcome
+    }
+
+    async fn drill_volume(&self, input: &Path) -> Result<String> {
+        let out = input.with_extension("check");
+        self.docker(
+            &[
+                "run",
+                "--rm",
+                "-i",
+                "--network",
+                "none",
+                "--label",
+                DRILL_LABEL,
+                HELPER_IMAGE,
+                "sh",
+                "-c",
+                "tar tzf - > /tmp/list && wc -l < /tmp/list",
+            ],
+            Some(input),
+            Some(&out),
+        )
+        .await?;
+        counted(&tokio::fs::read_to_string(&out).await?, "files")
+    }
+
+    async fn sweep_drills(&self) -> Result<()> {
+        let mut cmd = tokio::process::Command::new("docker");
+        if let Some(h) = &self.docker_host {
+            cmd.env("DOCKER_HOST", h);
+        }
+        let filter = format!("label={DRILL_LABEL}");
+        let out = cmd
+            .args(["ps", "-aq", "--filter", &filter])
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| Error::string(&format!("could not run docker: {e}")))?;
+        for id in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+            self.docker(&["rm", "-f", "-v", id], None, None).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Marks a restore drill's throwaway containers, so a crash leaves none.
+const DRILL_LABEL: &str = "roolify.drill=1";
+/// How long a drill's database may take to start.
+const DRILL_READY: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// `docker run` for a drill's database: the component's image with a
+/// password of its own and no network, so nothing reaches it and it
+/// reaches nothing. MongoDB starts without its first-start setup (no
+/// users, no auth), which would otherwise restart it under the restore.
+fn drill_run_args(name: &str, image: &str, kind: &str, password: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["run", "-d", "--name", name, "--label", DRILL_LABEL]
+        .iter()
+        .chain(&["--network", "none"])
+        .map(ToString::to_string)
+        .collect();
+    if let Some(var) = crate::models::databases::find(kind)
+        .filter(|k| k.kind != "mongodb")
+        .map(|k| k.password_var)
+    {
+        args.extend(["-e".to_string(), format!("{var}={password}")]);
+    }
+    args.push(image.to_string());
+    args
+}
+
+fn drill_ready_script(kind: &str) -> &'static str {
+    match kind {
+        "postgres" => "pg_isready -q -h 127.0.0.1 -U postgres",
+        "mysql" => "mysqladmin ping --silent -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\"",
+        "mariadb" => "mariadb-admin ping --silent -h 127.0.0.1 -uroot -p\"$MARIADB_ROOT_PASSWORD\"",
+        _ => "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'",
+    }
+}
+
+/// Load the dump from stdin, then print how many tables (databases for
+/// MongoDB) hold data. Postgres skips owners and grants: the roles they
+/// name live outside the dump. MySQL and MariaDB load and count in one
+/// session, since the dump replaces the users.
+fn drill_script(kind: &str) -> &'static str {
+    match kind {
+        "postgres" => "pg_restore --no-owner --no-privileges -U postgres -d postgres && psql -U postgres -d postgres -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')\"",
+        "mysql" => "{ cat; echo \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys');\"; } | mysql -N -uroot -p\"$MYSQL_ROOT_PASSWORD\"",
+        "mariadb" => "{ cat; echo \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys');\"; } | mariadb -N -uroot -p\"$MARIADB_ROOT_PASSWORD\"",
+        _ => "mongorestore --quiet --archive --drop && mongosh --quiet --eval 'db.adminCommand({listDatabases: 1}).databases.filter(d => ![\"admin\", \"local\", \"config\"].includes(d.name)).length'",
+    }
+}
+
+/// "12 tables" from a check that printed 12 as its last line.
+fn counted(out: &str, what: &str) -> Result<String> {
+    let last = out
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("");
+    last.parse::<u64>()
+        .map(|n| format!("{n} {what}"))
+        .map_err(|_| Error::string(&format!("the check printed {last:?}, not a count")))
 }
 
 /// What `restore_panel` puts back, and where.
@@ -1190,6 +1367,23 @@ mod tests {
             open(&op, "b", &seal, dir.path()).await.unwrap(),
             b"0123456789"
         );
+    }
+
+    #[test]
+    fn a_drill_container_has_no_network_a_password_of_its_own_and_a_label() {
+        let args = drill_run_args("roolify-drill-x", "postgres:17-alpine", "postgres", "pw");
+        let s = args.join(" ");
+        assert!(s.contains("--network none"), "{s}");
+        assert!(s.contains("--label roolify.drill=1"), "{s}");
+        assert!(s.contains("-e POSTGRES_PASSWORD=pw"), "{s}");
+        assert!(s.ends_with("postgres:17-alpine"), "{s}");
+        // MongoDB starts with no first-start setup, so no restart mid-load.
+        let mongo = drill_run_args("x", "mongo:7", "mongodb", "pw").join(" ");
+        assert!(!mongo.contains("-e "), "{mongo}");
+        assert!(drill_script("postgres").contains("--no-owner"));
+        assert!(drill_ready_script("mysql").contains("-h 127.0.0.1"));
+        assert_eq!(counted("note\n 12\n", "tables").unwrap(), "12 tables");
+        assert!(counted("ERROR 1045", "tables").is_err());
     }
 
     #[test]

@@ -16,6 +16,15 @@ pub struct Model {
     pub keep: i32,
     pub enabled: bool,
     pub last_run_at: Option<DateTimeWithTimeZone>,
+    /// Days between restore drills; 0 is off (m20261214_000003).
+    pub drill_days: i32,
+    /// When the last drill started.
+    pub drilled_at: Option<DateTimeWithTimeZone>,
+    /// Whether it passed; `None` while it runs.
+    pub drill_ok: Option<bool>,
+    /// What it found, or why it failed.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub drill_note: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -22,6 +22,8 @@ pub struct FakeDumper {
     pub stop_hold: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     /// The `DOCKER_HOST` this copy is aimed at; `None` is the panel host's.
     pub host: Option<String>,
+    /// Restore drills fail, like a dump that does not load.
+    pub drill_fail: Arc<Mutex<bool>>,
 }
 
 impl FakeDumper {
@@ -84,5 +86,24 @@ impl Dumper for FakeDumper {
     }
     async fn start(&self, c: &str) -> Result<()> {
         self.note(format!("start {c}"))
+    }
+    async fn drill_db(&self, image: &str, kind: &str, input: &Path) -> Result<String> {
+        let body = std::fs::read_to_string(input).unwrap();
+        self.note(format!("drill_db {image} {kind} {body}"))?;
+        if *self.drill_fail.lock().unwrap() {
+            return Err(Error::string("pg_restore: input file is too short"));
+        }
+        Ok("3 tables".into())
+    }
+    async fn drill_volume(&self, input: &Path) -> Result<String> {
+        let body = std::fs::read_to_string(input).unwrap();
+        self.note(format!("drill_volume {body}"))?;
+        if *self.drill_fail.lock().unwrap() {
+            return Err(Error::string("gzip: stdin: not in gzip format"));
+        }
+        Ok("2 files".into())
+    }
+    async fn sweep_drills(&self) -> Result<()> {
+        self.note("sweep_drills".into())
     }
 }
