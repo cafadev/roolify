@@ -858,6 +858,26 @@ To move the panel to a new server:
 
 4. Start it again: `systemctl start roolify`.
 
+### Opening a backup without a panel
+
+`roolify backup decrypt` opens one backup file with the recovery key alone,
+on any machine with the `roolify` binary. Copy the file out of the storage
+keeping its path, so the command can read the name it was sealed under:
+
+```sh
+read -rsp 'Recovery key: ' ROOLIFY_RECOVERY_KEY; echo; export ROOLIFY_RECOVERY_KEY
+roolify backup decrypt roolify/blog/12/dump --out blog.dump
+```
+
+Saved somewhere else, give that name with
+`--name roolify/blog/12/dump`. For WebDAV parts, put `dump.000`,
+`dump.001`, ... side by side and name `dump`. Without `--out`, the plaintext
+goes to `<file>.decrypted`; an existing file is never written over, and
+nothing is left behind when the file was changed or the key is wrong. A
+Postgres dump then loads with `pg_restore`, a MySQL or MariaDB one with
+`mysql`, a MongoDB one with `mongorestore --archive`, and a volume backup
+is a `.tar.gz`.
+
 ## API
 
 Create a token in Settings > API. The token is shown once and can be
@@ -1002,6 +1022,7 @@ roolify deploy blog --all                 # deploys every component of the App b
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
 roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
+roolify backup decrypt roolify/blog/12/dump  # no panel needed; see "Opening a backup without a panel"
 ```
 
 `login` checks the token, then writes the URL and token to

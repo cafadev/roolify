@@ -1147,6 +1147,60 @@ fn recovery_key(b64: &str) -> Result<Vec<u8>> {
         .ok_or_else(|| Error::string("the recovery key must be base64 of 32 bytes"))
 }
 
+/// `roolify backup decrypt`: open a backup object copied out of the
+/// storage, with the recovery key alone and no panel. `file` is the object,
+/// or the name its numbered parts share (`dump` for `dump.000`, ...).
+/// `name` is its path in the storage, which was sealed with it; by default
+/// the end of `file`'s path when that reads `roolify/<folder>/<id>/<file>`.
+/// Returns the name it opened.
+///
+/// # Errors
+/// A bad key, an unknown name, an `out` that exists, a changed or
+/// truncated object, or I/O. Nothing is left at `out` on failure.
+pub async fn decrypt(file: &Path, name: Option<&str>, out: &Path, key: &str) -> Result<String> {
+    let seal = BackupKey::new(
+        &SecretKey::from_bytes(&recovery_key(key)?).map_err(|e| Error::string(&e.to_string()))?,
+    );
+    let file = std::path::absolute(file)?;
+    let (Some(dir), Some(local)) = (file.parent(), file.file_name().and_then(|f| f.to_str()))
+    else {
+        return Err(Error::string("name a backup file"));
+    };
+    let name =
+        match name {
+            Some(n) => n.trim_matches('/').to_string(),
+            None => {
+                let tail: Vec<&str> = file
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .filter_map(|c| c.to_str())
+                    .collect();
+                match tail.as_slice() {
+                    [f, id, folder, "roolify"] => format!("roolify/{folder}/{id}/{f}"),
+                    _ => return Err(Error::string(
+                        "pass --name roolify/<folder>/<backup id>/<file>, the object's path in \
+                         the storage: it is sealed into the object",
+                    )),
+                }
+            }
+        };
+    if out.exists() {
+        return Err(Error::string(&format!(
+            "{} exists; choose another --out",
+            out.display()
+        )));
+    }
+    let op = Operator::new(opendal::services::Fs::default().root(&dir.display().to_string()))
+        .map_err(|e| Error::string(&e.to_string()))?;
+    if let Err(e) = download_in(&op, local, &name, out, &seal, CHUNK).await {
+        // What was opened before the failure is not trustworthy.
+        let _ = tokio::fs::remove_file(out).await;
+        return Err(e);
+    }
+    Ok(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
