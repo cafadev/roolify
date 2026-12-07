@@ -77,11 +77,16 @@ fn at(unix: i64) -> sea_orm::prelude::DateTimeWithTimeZone {
 /// resolve each open alert whose latest sample is under the rule's
 /// threshold, whose rule was turned off, or whose series stopped while the
 /// host kept reporting. With no host samples (the panel was down) nothing
-/// is known, so nothing resolves.
+/// is known, so nothing resolves; nor does an App in `unread`, whose
+/// server could not be read.
 ///
 /// # Errors
 /// Database failure.
-pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transition>> {
+pub async fn evaluate(
+    db: &DatabaseConnection,
+    now: i64,
+    unread: &std::collections::HashSet<i64>,
+) -> Result<Vec<Transition>> {
     let rules = alert_rules::Entity::find().all(db).await?;
     let recent = metrics::Entity::find()
         .filter(metrics::Column::At.gt(now - WINDOW_SECS))
@@ -97,6 +102,8 @@ pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transitio
     series.extend(open.iter().map(|a| a.app_id));
     let mut out = Vec::new();
     for app_id in series {
+        // A silent series is idle only while its source reports.
+        let known = sampling && !app_id.is_some_and(|id| unread.contains(&id));
         for rule in &rules {
             let samples: Vec<(i64, f64)> = recent
                 .iter()
@@ -129,7 +136,7 @@ pub async fn evaluate(db: &DatabaseConnection, now: i64) -> Result<Vec<Transitio
                         threshold: rule.threshold,
                     });
                 }
-                Some(a) if !rule.enabled || last.map_or(sampling, |v| v < rule.threshold) => {
+                Some(a) if !rule.enabled || last.map_or(known, |v| v < rule.threshold) => {
                     let mut row: alerts::ActiveModel = a.clone().into();
                     row.resolved_at = Set(Some(at(now)));
                     row.resolved_value = Set(last);
