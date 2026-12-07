@@ -157,7 +157,9 @@ async fn set_domain(
         .to_ascii_lowercase();
     let base = (!base.is_empty()).then_some(base);
     if let Some(b) = &base {
-        if let Some(why) = crate::routing::base_refused(&ctx.db, &deps.settings, b, id).await? {
+        if let Some(why) =
+            crate::routing::base_refused(&ctx.db, &deps.settings, b, Some(id)).await?
+        {
             let form = serde_json::json!({"id": s.id, "name": s.name, "base_domain": b});
             return super::settings::form_page(
                 &v,

@@ -165,10 +165,11 @@ Set these variables to skip the questions or change the source:
   the domain without a path takes the rest, so `example.com` on the web
   component and `example.com/api` on the API split one site. Only
   components of the same App share a domain, each on its own path; a name
-  another App, the panel, or a redirect uses is refused. Basic auth and the
-  Cloudflare Tunnel cover every route of the component (a path on a
-  tunnelled domain is served through the tunnel only); the redirect and an
-  uploaded certificate apply to the main domain.
+  another App, the panel, or a redirect uses is refused. Basic auth covers
+  every route of the component; the redirect and an uploaded certificate
+  apply to the main domain. A component behind the Cloudflare Tunnel takes
+  no more domains, since the tunnel carries its main domain only, and a
+  sibling's path on a tunnelled domain is served through the tunnel only.
 - **Base domain per server.** Point a wildcard DNS record such as
   `*.apps.example.com` at a server and set `apps.example.com` as its base
   domain (Settings > Servers > Base domain, Admin only; for this server,
@@ -178,9 +179,11 @@ Set these variables to skip the questions or change the source:
   Names one label under a base domain are kept for this: no component takes
   one as a domain, and a server cannot take a base domain a component's
   name already sits under. Off by default; a tunnelled component gets none.
+  The panel checks `ROOLIFY_BASE_DOMAIN` at start and logs a warning when a
+  name in use sits under it.
 - **Deploy context variables.** Every container gets `ROOLIFY_URL` (a
-  public component's address: its domain, its base-domain name or its
-  sslip.io host), `ROOLIFY_COMMIT_SHA` (the commit a Git build resolved),
+  public component's address: its domain, else its first other route with
+  its path, else its base-domain name, else its sslip.io host), `ROOLIFY_COMMIT_SHA` (the commit a Git build resolved),
   `ROOLIFY_ENVIRONMENT` (its environment's name) and `ROOLIFY_PREVIEW`
   (`true` in a pull request preview, else `false`). Variables can use them,
   as in `NEXTAUTH_URL=${ROOLIFY_URL}`, and a variable of the same name wins.

@@ -1464,6 +1464,11 @@ async fn tunnel_token(
             "Remove the ports in Advanced first: they go around the tunnel.",
         ));
     }
+    if app.domains.is_some() {
+        return Ok(Err(
+            "Remove More domains first: the tunnel carries only the main domain.",
+        ));
+    }
     let group = match app.group_id {
         Some(g) => {
             crate::models::groups::Entity::find_by_id(g)

@@ -60,6 +60,46 @@ impl Role {
 }
 
 /// The role a new component gets when none is given.
+/// The role `row` will have: the one set on it, else `saved` (an edit),
+/// else the default for its kind.
+fn row_role(row: &ActiveModel, saved: Option<Role>) -> Role {
+    use sea_orm::ActiveValue::Set;
+    if let Set(r) = &row.role {
+        return Role::parse(r).unwrap_or(Role::Public);
+    }
+    saved.unwrap_or_else(|| {
+        let kind = match &row.kind {
+            Set(k) => k.as_str(),
+            _ => "app",
+        };
+        let service = match &row.compose_service {
+            Set(s) => s.as_deref(),
+            _ => None,
+        };
+        default_role(kind, service)
+    })
+}
+
+/// More domains reach only a public component, and only off the tunnel,
+/// which carries the main domain alone. A name nothing serves would still
+/// keep it from everyone else.
+fn refuse_unrouted(row: &ActiveModel, role: Role, tunnel: bool, errors: &mut FormErrors) {
+    if !matches!(&row.domains, sea_orm::ActiveValue::Set(Some(_))) {
+        return;
+    }
+    if role != Role::Public {
+        errors.insert(
+            "domains",
+            "Only a public component takes more domains.".into(),
+        );
+    } else if tunnel {
+        errors.insert(
+            "domains",
+            "The tunnel carries only the main domain. An Admin turns the tunnel off first.".into(),
+        );
+    }
+}
+
 fn default_role(kind: &str, compose_service: Option<&str>) -> Role {
     match kind {
         k if super::databases::find(k).is_some() => Role::Internal,
@@ -83,19 +123,7 @@ async fn in_a_group<C: ConnectionTrait>(
         this.name = Set(Some(slug.clone()));
     }
     if matches!(this.role, NotSet) {
-        let kind = match &this.kind {
-            Set(k) => Some(k.clone()),
-            _ => None,
-        };
-        let service = match &this.compose_service {
-            Set(s) => s.clone(),
-            _ => None,
-        };
-        this.role = Set(
-            default_role(kind.as_deref().unwrap_or("app"), service.as_deref())
-                .as_str()
-                .into(),
-        );
+        this.role = Set(row_role(&this, None).as_str().into());
     }
     if matches!(this.group_id, NotSet | Set(None)) {
         let project_id = match &this.project_id {
@@ -766,6 +794,7 @@ impl AppForm {
             &mut errors,
         )
         .await;
+        refuse_unrouted(&row, row_role(&row, None), false, &mut errors);
         if let Some(g) = &group {
             row.group_id = Set(Some(g.id));
             row.name = Set(Some(self.name.trim().to_string()));
@@ -865,6 +894,12 @@ impl AppForm {
         }
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
+        refuse_unrouted(
+            &row,
+            row_role(&row, Some(app.role())),
+            app.tunnel_token.is_some(),
+            &mut errors,
+        );
         // Ports an Admin set stay when a Developer saves the rest.
         if screen && row.advanced != sea_orm::ActiveValue::Set(app.advanced.clone()) {
             refuse_host_ports(&row, &mut errors);

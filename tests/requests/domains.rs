@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use super::{
-    fakes::{fake_connector::FakeConnector, fake_proxy::FakeProxy},
+    fakes::{fake_connector::FakeConnector, fake_engine::FakeEngine, fake_proxy::FakeProxy},
     support::{config, signed_in},
 };
 
@@ -295,6 +295,118 @@ async fn a_servers_base_domain_names_its_apps_and_is_kept_for_them() {
         assert!(!https(&connector.proxy(edge.id))
             .iter()
             .any(|r| r["match"][0]["host"] == json!(["shop.apps.example.com"])));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn more_domains_go_only_to_a_public_component_off_the_tunnel() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (_proxy, shop) = live_shop(&ctx).await;
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::engine::Engine>>(Arc::new(FakeEngine::default()));
+        let t = signed_in(&mut server, &ctx).await;
+        let save = |extra: &'static [(&'static str, &'static str)]| {
+            let mut f = vec![
+                ("image", "img"),
+                ("port", "80"),
+                ("domain", "shop.example.com"),
+                ("domains", "extra.example.org"),
+            ];
+            f.extend_from_slice(extra);
+            server.post("/apps/shop/settings").form(&form(&t, &f))
+        };
+
+        // A worker is never routed, so it holds no names.
+        let res = save(&[("role", "worker")]).await;
+        assert_eq!(res.status_code(), 422);
+        let text = plain(&res.text());
+        assert!(
+            text.contains("Only a public component takes more domains."),
+            "{text}"
+        );
+
+        // Cloudflare carries only the main domain through the tunnel.
+        let mut row: apps::ActiveModel = shop.clone().into();
+        row.tunnel_token = Set(Some(vec![1, 2, 3]));
+        row.update(&ctx.db).await.unwrap();
+        let res = save(&[]).await;
+        assert_eq!(res.status_code(), 422);
+        let text = plain(&res.text());
+        assert!(
+            text.contains("The tunnel carries only the main domain"),
+            "{text}"
+        );
+
+        // And the tunnel waits until More domains is empty.
+        let mut row: apps::ActiveModel = shop.into();
+        row.tunnel_token = Set(None);
+        row.domains = Set(Some("extra.example.org".into()));
+        row.update(&ctx.db).await.unwrap();
+        let res = server
+            .post("/apps/shop/tunnel")
+            .form(&[("authenticity_token", t.as_str()), ("token", "x")])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(plain(&res.text()).contains("Remove More domains first"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_address_is_the_first_route_with_its_path() {
+    request_with_config::<App, _, _>(config(), |_server, ctx| async move {
+        let (_proxy, shop) = live_shop(&ctx).await;
+        let mut row: apps::ActiveModel = shop.into();
+        row.domain = Set(None);
+        row.domains = Set(Some("example.com/api\nother.example.org".into()));
+        let shop = row.update(&ctx.db).await.unwrap();
+        let settings = roolify::settings::Settings {
+            public_ip: Some("203.0.113.7".parse().unwrap()),
+            base_domain: Some("apps.example.com".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            roolify::proxy::app_url(&shop, &settings, None),
+            Some("https://example.com/api".into())
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_panel_hosts_base_domain_from_the_environment_is_checked_at_boot() {
+    request_with_config::<App, _, _>(config(), |_server, ctx| async move {
+        let (_proxy, _shop) = live_shop(&ctx).await;
+        let with = |base: &str| roolify::settings::Settings {
+            base_domain: Some(base.into()),
+            ..Default::default()
+        };
+        // shop.example.com sits one label under example.com.
+        let why = roolify::routing::panel_base_refused(&ctx.db, &with("example.com"))
+            .await
+            .unwrap();
+        assert_eq!(
+            why.as_deref(),
+            Some("shop.example.com is under example.com and used by shop: remove it there first.")
+        );
+        // A free base is not "already this host's".
+        assert_eq!(
+            roolify::routing::panel_base_refused(&ctx.db, &with("apps.example.com"))
+                .await
+                .unwrap(),
+            None
+        );
+        // Unset is nothing to check.
+        assert_eq!(
+            roolify::routing::panel_base_refused(&ctx.db, &roolify::settings::Settings::default())
+                .await
+                .unwrap(),
+            None
+        );
     })
     .await;
 }
