@@ -141,6 +141,13 @@ impl Watch {
     }
 }
 
+/// Component `id`'s findings while it is not watched, its stopped count
+/// started over.
+fn quiet(watch: &mut Watch, id: i64) -> (Finding, Finding) {
+    watch.stopped.remove(&id);
+    (finding(CRASH, Some(id), None), finding(RESTARTS, Some(id), None))
+}
+
 /// Open after [`MISSES`] misses in a row, close on none, wait in between.
 const fn streak(n: u32) -> Option<bool> {
     if n == 0 {
@@ -190,6 +197,8 @@ async fn containers(deps: &Deps, watch: &mut Watch, now: i64) -> Result<Vec<Find
         .into_iter()
         .map(|s| (s.id, s))
         .collect();
+    // Every server is checked, the panel host too, components or not.
+    by_server.entry(None).or_default();
     for id in all.keys() {
         by_server.entry(Some(*id)).or_default();
     }
@@ -204,12 +213,26 @@ async fn containers(deps: &Deps, watch: &mut Watch, now: i64) -> Result<Vec<Find
         .await
         .ok()
         .and_then(Result::ok);
-        if let Some(s) = &target {
-            let mut f = finding(UNREACHABLE, None, Some(s.id));
-            f.open = watch.server(s.id, reached.is_some());
-            out.push(f);
-        }
+        // The panel host is server 0 in the miss count.
+        let mut f = finding(UNREACHABLE, None, server);
+        f.open = watch.server(server.unwrap_or(0), reached.is_some());
+        out.push(f);
         for (a, name) in members {
+            // Stopped by a user: nothing to report, and an open alert closes.
+            if a.stopped_at.is_some() {
+                let (mut crash, mut looping) = quiet(watch, a.id);
+                crash.open = Some(false);
+                looping.open = Some(false);
+                out.extend([crash, looping]);
+                continue;
+            }
+            // A deploy, or a start, stop or restart, stops containers on
+            // purpose: unknown until it ends.
+            if crate::runtime::held(a.id) || crate::runtime::deploying(&deps.db, a.id).await? {
+                let (crash, looping) = quiet(watch, a.id);
+                out.extend([crash, looping]);
+                continue;
+            }
             let Some(on) = &reached else {
                 // Unknown: the alert about the server says it all.
                 out.push(finding(CRASH, Some(a.id), None));

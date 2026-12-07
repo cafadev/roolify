@@ -1854,6 +1854,7 @@ async fn switch(deps: &Deps, app: &apps::Model, id: i64) -> Result<()> {
     apps::ActiveModel {
         id: Unchanged(app.id),
         current_deployment_id: Set(Some(id)),
+        stopped_at: Set(None),
         ..Default::default()
     }
     .update(&txn)

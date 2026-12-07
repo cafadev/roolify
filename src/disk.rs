@@ -163,8 +163,9 @@ pub fn removable(images: &[Image], keep: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Every image a deployment the panel records ran, and every component's
-/// configured image: rollbacks reuse them from the host.
+/// Every image a deployment the panel records ran, every component's
+/// configured image, and the image backups run: rollbacks reuse them from
+/// the host, and a backup should not need a registry.
 ///
 /// # Errors
 /// Database failure.
@@ -181,6 +182,7 @@ pub async fn kept(db: &DatabaseConnection) -> Result<Vec<String>> {
                 .into_iter()
                 .map(|a| a.image),
         )
+        .chain([crate::backup::HELPER_IMAGE.to_string()])
         .filter(|i| !i.is_empty())
         .collect();
     keep.sort();

@@ -356,3 +356,92 @@ async fn health_alerts_reach_the_channels_in_words() {
         .iter()
         .any(|a| a.title == "Panel backup: no good backup for 2 days" && a.href == "/settings"));
 }
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_under_way_raises_no_stopped_alert() {
+    let w = world().await;
+    let app = live(&w.ctx, &w.engine, "db").await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut watch = Watch::default();
+    // A stop-first deploy: the old container is down through a slow
+    // health step of the new one.
+    let d = deployments::ActiveModel {
+        app_id: Set(app.id),
+        status: Set("running".into()),
+        image: Set("img".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    w.engine.exit("roolify-db-1");
+    for i in 0..3 {
+        health::round(&deps, &mut watch, T + i * 60).await.unwrap();
+    }
+    assert!(open(&w.ctx).await.is_empty(), "a deploy row: quiet");
+
+    // Its components' lock held (the deploy runs, or a start/stop/restart).
+    let mut done: deployments::ActiveModel = d.into();
+    done.status = Set("succeeded".into());
+    done.update(&w.ctx.db).await.unwrap();
+    let held = roolify::runtime::hold(&[app.id]).await;
+    for i in 3..6 {
+        health::round(&deps, &mut watch, T + i * 60).await.unwrap();
+    }
+    assert!(open(&w.ctx).await.is_empty(), "lock held: quiet");
+    drop(held);
+
+    // A crash still alerts after two misses.
+    health::round(&deps, &mut watch, T + 360).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty(), "one miss is not enough");
+    health::round(&deps, &mut watch, T + 420).await.unwrap();
+    assert_eq!(metrics(&open(&w.ctx).await), vec![health::CRASH]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_user_stop_raises_no_alert_until_start() {
+    use roolify::runtime::{self, Action};
+    let w = world().await;
+    let app = live(&w.ctx, &w.engine, "web").await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut watch = Watch::default();
+    runtime::act(&deps, &app, Action::Stop).await.unwrap();
+    drop(runtime::hold(&[app.id]).await);
+    let app = apps::Entity::find_by_id(app.id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(app.stopped_at.is_some(), "Stop records itself");
+    for i in 0..3 {
+        health::round(&deps, &mut watch, T + i * 60).await.unwrap();
+    }
+    assert!(open(&w.ctx).await.is_empty(), "stopped on purpose: quiet");
+
+    runtime::act(&deps, &app, Action::Start).await.unwrap();
+    drop(runtime::hold(&[app.id]).await);
+    let app = apps::Entity::find_by_id(app.id)
+        .one(&w.ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(app.stopped_at.is_none(), "Start clears it");
+}
+
+#[tokio::test]
+#[serial]
+async fn the_panel_hosts_own_docker_out_of_reach_alerts_after_two_checks() {
+    let w = world().await;
+    live(&w.ctx, &w.engine, "blog").await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut watch = Watch::default();
+    w.engine.fail_inspect("Cannot connect to the Docker daemon");
+    health::round(&deps, &mut watch, T).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty(), "one miss is not enough");
+    health::round(&deps, &mut watch, T + 60).await.unwrap();
+    let now = open(&w.ctx).await;
+    assert_eq!(metrics(&now), vec![health::UNREACHABLE]);
+    assert_eq!((now[0].app_id, now[0].subject_id), (None, None));
+}

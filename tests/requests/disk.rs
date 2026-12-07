@@ -79,7 +79,7 @@ async fn the_disk_page_shows_usage_and_cleans_up_keeping_deployed_images() {
         assert!(cleaned.contains("Removed 1 image"), "{cleaned}");
         assert!(fake
             .calls()
-            .contains(&"clean keep=nginx:1.27,roolify/blog:7".to_string()));
+            .contains(&"clean keep=alpine:3.20,nginx:1.27,roolify/blog:7".to_string()));
     })
     .await;
 }

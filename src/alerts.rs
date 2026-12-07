@@ -571,13 +571,14 @@ fn health_words(a: &alerts::Model, slug: Option<&str>, server: Option<&str>) -> 
             threshold: format!("{:.0} in {} minutes", a.threshold, QUIET_SECS / 60),
         },
         UNREACHABLE => {
-            let name = server.unwrap_or("?");
+            // No subject: the panel's own host.
+            let name = server.map_or_else(|| "This server".to_string(), |n| format!("Server {n}"));
             Words {
-                title: format!("Server {name}: out of reach"),
+                title: format!("{name}: out of reach"),
                 text: "The panel cannot reach it over SSH, or its Docker does not answer. \
                        Its Apps may still run; deploys and checks there fail until it is back."
                     .into(),
-                resolved_title: format!("Server {name}: reachable again"),
+                resolved_title: format!("{name}: reachable again"),
                 resolved_text: "Its Docker answers again.".into(),
                 href: "/settings/servers".into(),
                 action: "Check servers",

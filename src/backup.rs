@@ -34,6 +34,8 @@ use crate::{
 const CHUNK: usize = 8 * 1024 * 1024;
 
 /// Databases saved with their own dump tool; other kinds save volumes.
+/// The image volume backups and restores run, kept by disk cleanup.
+pub const HELPER_IMAGE: &str = "alpine:3.20";
 const DUMPED: [&str; 4] = ["postgres", "mysql", "mariadb", "mongodb"];
 
 #[async_trait]
@@ -656,7 +658,7 @@ impl Dumper for CliDumper {
                 "--rm",
                 "-v",
                 &mount,
-                "alpine:3.20",
+                HELPER_IMAGE,
                 "tar",
                 "czf",
                 "-",
@@ -679,7 +681,7 @@ impl Dumper for CliDumper {
                 "-i",
                 "-v",
                 &mount,
-                "alpine:3.20",
+                HELPER_IMAGE,
                 "sh",
                 "-c",
                 "find /v -mindepth 1 -delete && tar xzf - -C /v",
