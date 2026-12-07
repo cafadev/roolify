@@ -113,6 +113,22 @@ async fn create(
     headers: HeaderMap,
     Form(form): Form<DatabaseForm>,
 ) -> Result<Response> {
+    match create_database(&ctx, &form).await? {
+        Ok((app, _)) => super::navigate(&headers, &format!("/apps/{}", app.slug)),
+        Err(errors) => form_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await,
+    }
+}
+
+/// Make the database `form` describes, with its volume and generated
+/// credentials, and queue its first deploy: the component and that
+/// deploy's id, or why not, by field. For the panel and the API alike.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn create_database(
+    ctx: &AppContext,
+    form: &DatabaseForm,
+) -> Result<std::result::Result<(app_rows::Model, i64), FormErrors>> {
     let name = form.slug.trim();
     let mut errors = FormErrors::new();
     let group = match form.group.trim() {
@@ -168,7 +184,7 @@ async fn create(
         errors.insert("project_id", "Pick a project.".into());
     }
     let (Some(kind), Some(project), true) = (kind, project, errors.is_empty()) else {
-        return form_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await;
+        return Ok(Err(errors));
     };
     let key = ctx
         .shared_store
@@ -210,8 +226,13 @@ async fn create(
     if group.is_none() {
         crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
     }
-    deploy::enqueue(&ctx, app.id, None).await?;
-    super::navigate(&headers, &format!("/apps/{}", app.slug))
+    // Placing it set its App.
+    let app = app_rows::Entity::find_by_id(app.id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let deployment = deploy::enqueue(ctx, app.id, None).await?;
+    Ok(Ok((app, deployment)))
 }
 
 #[derive(Deserialize, Default)]
