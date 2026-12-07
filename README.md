@@ -531,6 +531,35 @@ key stays in `authorized_keys` until you remove that line. Deleting an App
 on a server removes its containers but leaves its images there; prune them
 with `docker image prune -a` on the server.
 
+## Import from Coolify
+
+Settings > Import > Import from Coolify (Admins only) moves a Coolify
+setup over without retyping it. Paste Coolify's address and an API token
+from Coolify's Keys & Tokens page: `read` is enough to list things, and
+`read:sensitive` brings variable values too. The token is used for that
+one read and never stored or shown again.
+
+Roolify reads Coolify's API v4 (projects, environments, applications with
+their variables, databases) and shows what it would make; you tick what to
+bring. Each picked item becomes an App of its own in a project and
+environment named like Coolify's, made when missing:
+
+- an application from an image or a Git repository (Nixpacks, Railpack,
+  static or Dockerfile), with its port, domains, health check path, base
+  directory, Dockerfile and runtime variables (sealed like any other).
+  A GitHub source's `owner/repo` becomes its public HTTPS URL; for a
+  private repository, switch it to the SSH URL to get a deploy key.
+- a standalone PostgreSQL, MySQL, MariaDB, MongoDB, Redis, KeyDB,
+  Dragonfly or ClickHouse database with the same image, a data volume and
+  a new password. Its public port stays closed.
+
+Nothing deploys on its own. Data is not copied: deploy the database, load
+its data with a dump import, then point the Apps' variables at it. The
+preview lists what stays in Coolify and why: Docker Compose applications,
+SQLite, preview-only variables, lower-case variable names, build-only
+variables and Coolify's generated sslip.io addresses. Coolify services
+(one-click templates) are not read; install them from the catalog.
+
 ## Docker Swarm
 
 A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**
