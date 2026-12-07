@@ -465,6 +465,13 @@ pub(crate) async fn deployments_list(
         return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "pages start at 1"));
     };
     let per_page = per_page.unwrap_or(20).clamp(1, MAX_PER_PAGE);
+    // SQLite takes an offset up to i64::MAX; a page past that is refused.
+    let Some(offset) = page
+        .checked_mul(per_page)
+        .filter(|o| i64::try_from(*o).is_ok())
+    else {
+        return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "page is too large"));
+    };
     let c = match component_or_404(ctx, slug).await? {
         Ok(c) => c,
         Err(r) => return Ok(r),
@@ -472,7 +479,7 @@ pub(crate) async fn deployments_list(
     let mut rows = deployments::Entity::find()
         .filter(deployments::Column::AppId.eq(c.id))
         .order_by_desc(deployments::Column::Id)
-        .offset(page.saturating_mul(per_page))
+        .offset(offset)
         .limit(per_page + 1)
         .all(&ctx.db)
         .await?;
