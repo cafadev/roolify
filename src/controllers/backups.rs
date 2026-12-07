@@ -287,6 +287,8 @@ async fn check_target(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
     let notice = match backup::store(&ctx).await {
         Ok(Some(op)) => {
             let key = "roolify/.check";

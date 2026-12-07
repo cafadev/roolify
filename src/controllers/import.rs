@@ -53,6 +53,8 @@ async fn read(
     headers: HeaderMap,
     Form(f): Form<ReadForm>,
 ) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
     let refused = |why: String| form_view(&v, &f.url, Some(&why), StatusCode::UNPROCESSABLE_ENTITY);
     let base = match coolify::base_url(&f.url) {
         Ok(b) => b,
