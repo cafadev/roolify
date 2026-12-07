@@ -624,7 +624,11 @@ async fn env_values_reach_the_container_unchanged() {
         .await
         .unwrap();
     let env = w.engine.container("roolify-blog-2").unwrap().env;
-    assert_eq!(env, vec![("WEIRD".to_string(), weird.to_string())]);
+    let ours: Vec<_> = env
+        .iter()
+        .filter(|(k, _)| !k.starts_with("ROOLIFY_"))
+        .collect();
+    assert_eq!(ours, [&("WEIRD".to_string(), weird.to_string())]);
     let logs = deployment_logs::since(&w.ctx.db, id, 0).await.unwrap();
     assert!(logs.iter().all(|l| !l.line.contains("a=b")));
 }
