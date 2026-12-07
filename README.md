@@ -519,13 +519,19 @@ Docker and Caddy through it, so nothing on the server listens beyond SSH,
 80 and 443. Deploys pull, build (Git Apps build on their server), start,
 check and switch there; the server's Caddy routes the App's domain and
 its sslip.io host, which uses the server's IP when its host is an IPv4
-address (with a host name, give the App a domain). Terminal, status and
-scheduled jobs follow the App to its server. Clones and previews run on
-the original App's server.
+address (with a host name, give the App a domain). Terminal, status,
+scheduled jobs, backups and restores follow the App to its server: a
+database dump or a volume tarball is made by the server's Docker and
+streams back to the panel through the same SSH connection, where it is
+encrypted and uploaded as for any App. A backup whose server cannot be
+reached fails and says so; the panel host's Docker never stands in. The
+CPU and memory card reads the server's Docker every 15 s too: CPU is a
+share of the server's CPUs and memory a share of its memory, and the
+panel host's usage card lists only the Apps on the panel host. Clones and
+previews run on the original App's server.
 
 Not on a server yet: Compose Apps and components with config files (the
-panel refuses to place them there), backups (refused for an App on a
-server) and per-App metrics. A server an App runs on cannot be deleted.
+panel refuses to place them there). A server an App runs on cannot be deleted.
 Deleting a server removes Roolify's Caddy and network there; the panel's
 key stays in `authorized_keys` until you remove that line. Deleting an App
 on a server removes its containers but leaves its images there; prune them

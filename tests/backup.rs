@@ -9,11 +9,15 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     backup::{self, Dumper, TestStore},
-    models::_entities::{app_volumes, apps, backup_jobs, backups, deployments},
+    models::{
+        _entities::{app_groups, app_volumes, apps, backup_jobs, backups, deployments},
+        servers::{self, NewServer},
+    },
+    servers::Connector,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serial_test::serial;
-use support::fake_dumper::FakeDumper;
+use support::{fake_connector::FakeConnector, fake_dumper::FakeDumper};
 
 struct World {
     ctx: AppContext,
@@ -142,6 +146,101 @@ async fn a_database_backup_uploads_its_dump_and_keeps_the_newest() {
         2
     );
     assert!(w.dumper.calls()[0] == "dump_db roolify-db-1 postgres");
+}
+
+/// Put `app` on server edge, reached through `connector`.
+async fn on_server(ctx: &AppContext, connector: &FakeConnector, app: &apps::Model) -> i64 {
+    ctx.shared_store
+        .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    let s = servers::create(
+        &ctx.db,
+        &key,
+        &NewServer {
+            name: "edge".into(),
+            host: "203.0.113.7".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap();
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.server_id = Set(Some(s.id));
+    g.update(&ctx.db).await.unwrap();
+    s.id
+}
+
+#[tokio::test]
+#[serial]
+async fn a_database_on_a_server_backs_up_and_restores_through_its_docker() {
+    let w = world().await;
+    let connector = FakeConnector::default();
+    let db = live(&w.ctx, "db", "postgres").await;
+    let s = on_server(&w.ctx, &connector, &db).await;
+    let j = job(&w.ctx, Some(db.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(b.status, "done", "{:?}", b.error);
+    backup::restore(&w.ctx, b.id).await.unwrap();
+    let on = format!("on fake://{s}");
+    assert_eq!(
+        w.dumper.calls(),
+        [
+            format!("dump_db roolify-db-1 postgres {on}"),
+            format!("restore_db roolify-db-1 postgres PGDMP fake dump {on}"),
+        ]
+    );
+
+    // A server the panel cannot reach is reported; the panel host's Docker
+    // is never asked instead.
+    connector.unreachable(s, "connection refused");
+    let err = backup::run(&w.ctx, &j).await.unwrap_err().to_string();
+    assert!(err.contains("could not reach server edge"), "{err}");
+    let err = backup::restore(&w.ctx, b.id).await.unwrap_err().to_string();
+    assert!(err.contains("could not reach server edge"), "{err}");
+    assert_eq!(w.dumper.calls().len(), 2);
+}
+
+#[tokio::test]
+#[serial]
+async fn volumes_on_a_server_are_saved_and_refilled_there() {
+    let w = world().await;
+    let connector = FakeConnector::default();
+    let app = live(&w.ctx, "web", "app").await;
+    app_volumes::ActiveModel {
+        app_id: Set(app.id),
+        name: Set("data".into()),
+        mount_path: Set("/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let s = on_server(&w.ctx, &connector, &app).await;
+    let j = job(&w.ctx, Some(app.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(b.status, "done", "{:?}", b.error);
+    backup::restore(&w.ctx, b.id).await.unwrap();
+    let on = format!("on fake://{s}");
+    assert_eq!(
+        w.dumper.calls(),
+        [
+            format!("dump_volume roolify-web_data {on}"),
+            format!("stop roolify-web-1 {on}"),
+            format!("restore_volume roolify-web_data tar of roolify-web_data {on}"),
+            format!("start roolify-web-1 {on}"),
+        ]
+    );
 }
 
 #[tokio::test]
