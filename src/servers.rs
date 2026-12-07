@@ -241,7 +241,35 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The private key on disk for as long as this lives, however the login
 /// ends: done, failed, or cut short.
-struct KeyFile(PathBuf);
+pub struct KeyFile(PathBuf);
+
+impl KeyFile {
+    /// Write `private_key` to a new file of its own (mode 0600) in `dir`
+    /// (mode 0700).
+    ///
+    /// # Errors
+    /// I/O failure.
+    pub async fn write(dir: &Path, private_key: &str) -> Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::create_dir_all(dir).await?;
+        tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).await?;
+        let path = dir.join(uuid::Uuid::new_v4().to_string());
+        let mut f = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .await?;
+        let file = Self(path);
+        tokio::io::AsyncWriteExt::write_all(&mut f, private_key.as_bytes()).await?;
+        Ok(file)
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
 
 impl Drop for KeyFile {
     fn drop(&mut self) {

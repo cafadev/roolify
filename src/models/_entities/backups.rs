@@ -17,6 +17,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub error: Option<String>,
     pub finished_at: Option<DateTimeWithTimeZone>,
+    /// Sealed before upload (m20261213_000006); older backups were not.
+    pub encrypted: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

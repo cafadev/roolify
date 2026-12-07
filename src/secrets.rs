@@ -14,8 +14,10 @@ use aes_gcm::{
 
 const NONCE_LEN: usize = 12;
 
+/// The panel's key: seals values, and derives keys for other uses (each
+/// backup object's) so the recovery key alone opens everything.
 #[derive(Clone)]
-pub struct SecretKey(Aes256Gcm);
+pub struct SecretKey(Aes256Gcm, [u8; 32]);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
@@ -65,9 +67,32 @@ impl SecretKey {
             return Err(SecretError::Permissions(shown, mode));
         }
         let bytes = std::fs::read(path).map_err(io)?;
-        Aes256Gcm::new_from_slice(&bytes)
-            .map(Self)
-            .map_err(|_| SecretError::Length(shown))
+        Self::from_bytes(&bytes).map_err(|_| SecretError::Length(shown))
+    }
+
+    /// The key from its 32 bytes, as the recovery key holds them.
+    ///
+    /// # Errors
+    /// Anything but 32 bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SecretError> {
+        let raw: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| SecretError::Length("key".into()))?;
+        let cipher =
+            Aes256Gcm::new_from_slice(&raw).map_err(|_| SecretError::Length("key".into()))?;
+        Ok(Self(cipher, raw))
+    }
+
+    /// HKDF-SHA256 (RFC 5869): a 32-byte key for `info` from this key and
+    /// `salt`. Here this key is only the HKDF input, never an HMAC key, so it
+    /// keys one primitive only: AES-GCM in [`Self::seal`].
+    #[must_use]
+    pub fn hkdf(&self, salt: &[u8], info: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        hkdf::Hkdf::<sha2_11::Sha256>::new(Some(salt), &self.1)
+            .expand(info.as_bytes(), &mut out)
+            .expect("32 bytes is a valid HKDF-SHA256 length");
+        out
     }
 
     /// A fresh 12-byte nonce followed by the ciphertext and tag.

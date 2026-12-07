@@ -254,3 +254,86 @@ async fn mariadb_backs_up_as_a_dump_and_clickhouse_as_its_volume() {
         w.dumper.calls()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn the_bucket_only_ever_holds_encrypted_backups() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let b = backup::run(&w.ctx, &job(&w.ctx, Some(db.id), 7).await)
+        .await
+        .unwrap();
+    assert!(b.encrypted);
+    let stored =
+        w.op.read(&format!("roolify/db/{}/dump", b.id))
+            .await
+            .unwrap()
+            .to_vec();
+    assert!(stored.starts_with(b"roolify-backup\x01\x01"));
+    assert!(!String::from_utf8_lossy(&stored).contains("PGDMP"));
+    // The size is what was backed up, not what the bucket holds.
+    assert_eq!(b.size, Some(15));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_backup_made_before_encryption_still_restores() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id), 7).await;
+    let old = backups::ActiveModel {
+        job_id: Set(j.id),
+        prefix: Set("roolify/db/1/".into()),
+        status: Set("done".into()),
+        encrypted: Set(false),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    w.op.write("roolify/db/1/dump", b"PGDMP old dump".to_vec())
+        .await
+        .unwrap();
+    backup::restore(&w.ctx, old.id).await.unwrap();
+    assert_eq!(
+        w.dumper.calls().last().unwrap(),
+        "restore_db roolify-db-1 postgres PGDMP old dump"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_changed_or_swapped_backup_is_refused() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let b = backup::run(&w.ctx, &job(&w.ctx, Some(db.id), 7).await)
+        .await
+        .unwrap();
+    let key = format!("roolify/db/{}/dump", b.id);
+    let mut stored = w.op.read(&key).await.unwrap().to_vec();
+    let last = stored.len() - 1;
+    stored[last] ^= 1;
+    w.op.write(&key, stored).await.unwrap();
+    let err = backup::restore(&w.ctx, b.id).await.unwrap_err().to_string();
+    assert!(err.contains("could not be decrypted"), "{err}");
+
+    // Plaintext put in place of an encrypted backup is not loaded either.
+    w.op.write(&key, b"PGDMP planted".to_vec()).await.unwrap();
+    let err = backup::restore(&w.ctx, b.id).await.unwrap_err().to_string();
+    assert!(err.contains("not an encrypted"), "{err}");
+    assert!(
+        !w.dumper.calls().iter().any(|c| c.starts_with("restore_db")),
+        "{:?}",
+        w.dumper.calls()
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn sftp_keys_a_crash_left_behind_go_at_boot() {
+    let dir = std::path::Path::new("target/test-data").join(backup::KEY_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("stale"), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
+    let _w = world().await;
+    assert!(!dir.join("stale").exists());
+}
