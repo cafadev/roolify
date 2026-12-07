@@ -900,6 +900,13 @@ them with `install.sh` as a GitHub release. It needs the
 `packaging/minisign.pub`; it is also embedded in the binary and in
 `install.sh`.
 
+## Security
+
+Report a vulnerability privately through GitHub, never in a public issue.
+[SECURITY.md](SECURITY.md) has the steps and our promise: within 72 hours
+of a report of a confirmed critical or high severity issue, a fixed release,
+or, when a fix takes longer, a published workaround and a date.
+
 ## Credits and license
 
 Roolify is licensed under the [Apache License 2.0](LICENSE).
