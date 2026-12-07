@@ -189,3 +189,122 @@ async fn a_plaintext_backup_newer_than_an_encrypted_one_is_refused() {
         b"old"
     );
 }
+
+/// `body` sealed under `[7; 32]` as `name`, copied out of the storage into
+/// `dir` the way it is stored there (whole, or numbered parts).
+async fn copied_out(dir: &std::path::Path, name: &str, body: &[u8], parts: bool) {
+    let op = opendal::Operator::new(opendal::services::Memory::default())
+        .unwrap()
+        .layer(opendal::layers::CapabilityOverrideLayer::new(
+            move |mut c| {
+                c.write_can_multi = !parts;
+                c
+            },
+        ));
+    let file = dir.join("upload");
+    std::fs::write(&file, body).unwrap();
+    let seal =
+        backup::BackupKey::new(&roolify::secrets::SecretKey::from_bytes(&[7u8; 32]).unwrap());
+    backup::put(&op, name, &file, &seal).await.unwrap();
+    for e in op.list_with("").recursive(true).await.unwrap() {
+        if e.path().ends_with('/') {
+            continue;
+        }
+        let to = dir.join(e.path());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, op.read(e.path()).await.unwrap().to_vec()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn backup_decrypt_opens_an_object_or_its_parts_with_the_recovery_key_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    copied_out(dir.path(), "roolify/blog/7/dump", b"PGDMP blog", false).await;
+    let file = dir.path().join("roolify/blog/7/dump");
+    let out = dir.path().join("dump.sql");
+    // The name sealed with it comes from the path.
+    let name = backup::decrypt(&file, None, &out, &key_b64())
+        .await
+        .unwrap();
+    assert_eq!(name, "roolify/blog/7/dump");
+    assert_eq!(std::fs::read(&out).unwrap(), b"PGDMP blog");
+    // Readable by its owner only.
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // An existing --out is never written over, a symlink included.
+    let link = dir.path().join("link.sql");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), &link).unwrap();
+    let err = backup::decrypt(&file, None, &link, &key_b64())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("exists"), "{err}");
+    assert!(!dir.path().join("elsewhere").exists());
+    let err = backup::decrypt(&file, None, &out, &key_b64())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("exists"), "{err}");
+
+    // WebDAV parts, copied next to each other, open by their shared name.
+    copied_out(dir.path(), "roolify/panel/9/roolify.db", b"SQLite", true).await;
+    assert!(dir.path().join("roolify/panel/9/roolify.db.000").exists());
+    // A single part is named by what the parts share.
+    let err = backup::decrypt(
+        &dir.path().join("roolify/panel/9/roolify.db.000"),
+        None,
+        &dir.path().join("part.db"),
+        &key_b64(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("one part of roolify.db"), "{err}");
+    let out = dir.path().join("panel.db");
+    backup::decrypt(
+        &dir.path().join("roolify/panel/9/roolify.db"),
+        None,
+        &out,
+        &key_b64(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), b"SQLite");
+}
+
+#[tokio::test]
+async fn backup_decrypt_needs_the_right_key_and_the_object_name_and_leaves_nothing_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    copied_out(dir.path(), "roolify/blog/7/dump", b"PGDMP blog", false).await;
+    let file = dir.path().join("roolify/blog/7/dump");
+    let out = dir.path().join("dump.sql");
+    let wrong = base64::engine::general_purpose::STANDARD.encode([8u8; 32]);
+    let err = backup::decrypt(&file, None, &out, &wrong)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("could not be decrypted"), "{err}");
+    assert!(!out.exists());
+
+    // Saved under another path, it needs the name it was stored under.
+    let loose = dir.path().join("dump");
+    std::fs::copy(&file, &loose).unwrap();
+    let err = backup::decrypt(&loose, None, &out, &key_b64())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("--name"), "{err}");
+    let err = backup::decrypt(&loose, Some("roolify/blog/8/dump"), &out, &key_b64())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("could not be decrypted"), "{err}");
+    assert!(!out.exists());
+    backup::decrypt(&loose, Some("roolify/blog/7/dump"), &out, &key_b64())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), b"PGDMP blog");
+}

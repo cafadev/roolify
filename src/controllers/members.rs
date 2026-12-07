@@ -175,6 +175,7 @@ async fn invite(
         return refuse("That person is already a member.");
     }
     let (_, token, replaced) = invites::create(&ctx.db, &email, role).await?;
+    super::audit::target(format!("{email} as {}", role.as_str()));
     let link = format!("{}/invite/{token}", base_url(&ctx, &headers));
     let m = Message {
         event: Event::MemberInvited,
@@ -209,6 +210,9 @@ async fn invite(
 }
 
 async fn revoke_invite(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
+    if let Some(i) = invites::Entity::find_by_id(id).one(&ctx.db).await? {
+        super::audit::target(i.email);
+    }
     invites::Entity::delete_by_id(id).exec(&ctx.db).await?;
     format::redirect("/settings/members")
 }
@@ -222,6 +226,7 @@ async fn remove(
     let Ok(user) = users::Model::find_by_pid(&ctx.db, &pid).await else {
         return format::redirect("/settings/members");
     };
+    super::audit::target(user.email.clone());
     if !users::Model::remove(&ctx.db, user.id).await? {
         let n = Notice {
             error: Some("You cannot remove the last admin."),
@@ -301,6 +306,10 @@ async fn accept(
         Ok(None) => return accept_page(&v, StatusCode::GONE, "", None, Some(NO_LONGER_VALID)),
         Err(e) => return Err(e.into()),
     };
+    // The path holds the invite's token: name the member instead.
+    super::audit::actor(user.email.clone());
+    super::audit::action(format!("joined as {}", user.role().as_str()));
+    super::audit::target(user.email.clone());
     Ok((
         sign_in(session, user.pid.to_string(), two_factors_model::now_ms())?,
         format::redirect("/projects")?,

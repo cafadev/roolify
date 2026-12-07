@@ -243,14 +243,19 @@ pub async fn read(base: Url, token: &str) -> Result<Inventory, String> {
     };
     let mut projects = Vec::new();
     for p in c.get::<Vec<Project>>("projects").await? {
-        let envs = c.get(&format!("projects/{}/environments", p.uuid)).await?;
+        let envs = c
+            .get(&format!("projects/{}/environments", segment(&p.uuid)?))
+            .await?;
         projects.push((p, envs));
     }
     let mut applications = Vec::new();
     for a in c.get::<Vec<Application>>("applications").await? {
         // Only for what comes over: a skipped one's variables stay.
         let envs = match a.source() {
-            Ok(_) => c.get(&format!("applications/{}/envs", a.uuid)).await?,
+            Ok(_) => {
+                c.get(&format!("applications/{}/envs", segment(&a.uuid)?))
+                    .await?
+            }
             Err(_) => Vec::new(),
         };
         applications.push((a, envs));
@@ -262,6 +267,25 @@ pub async fn read(base: Url, token: &str) -> Result<Inventory, String> {
         databases,
         host,
     })
+}
+
+/// A uuid from Coolify as one path segment: anything but letters,
+/// digits, `-` and `_` is percent-encoded. URLs read `%2E%2E` as `..`,
+/// so an id of dots alone is refused.
+fn segment(uuid: &str) -> Result<String, String> {
+    if uuid.chars().all(|c| c == '.') {
+        return Err("Coolify answered with an id that is not a uuid.".into());
+    }
+    Ok(uuid
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect())
 }
 
 /// A Roolify name from a Coolify one: lowercase letters, digits and
@@ -520,12 +544,19 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
             });
             continue;
         };
-        let (project_name, project, environment) = place(d.environment_id);
-        let slug = free_slug(db, &slugify(&d.name, 29), &mut taken).await?;
         let image = match d.image.trim() {
             "" => kind.image.to_string(),
             i => i.to_string(),
         };
+        if let Err(e) = apps::validate_image(&image) {
+            skipped.push(Skipped {
+                name: d.name.clone(),
+                reason: format!("Its image: {e}"),
+            });
+            continue;
+        }
+        let (project_name, project, environment) = place(d.environment_id);
+        let slug = free_slug(db, &slugify(&d.name, 29), &mut taken).await?;
         let mut notes =
             vec!["Starts empty with a new password: load the data with a dump import, then point Apps at it.".to_string()];
         if d.is_public {

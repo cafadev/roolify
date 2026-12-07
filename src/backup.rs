@@ -6,8 +6,11 @@
 //! `roolify.db` for the panel itself. Files are written to disk first and
 //! streamed to the bucket in parts, so a dump never sits in memory.
 //!
-//! The bucket can be S3 or an SFTP server, both through opendal. Every object is encrypted in the panel before it leaves: the
-//! storage only ever holds ciphertext (see [`BackupKey`]).
+//! The bucket can be S3, an SFTP server or a WebDAV server, all through
+//! opendal. WebDAV takes one write per object, so there an object is
+//! stored as numbered parts (`dump.000`, `dump.001`, ...). Every object is
+//! encrypted in the panel before it leaves: the storage only ever holds
+//! ciphertext (see [`BackupKey`]).
 
 use std::{
     path::{Path, PathBuf},
@@ -234,8 +237,8 @@ pub async fn store(ctx: &AppContext) -> Result<Option<Store>> {
     }))
 }
 
-/// `secret` is the S3 secret key; for SFTP, the path of the private key
-/// file.
+/// `secret` is the S3 secret key or the WebDAV password; for SFTP, the
+/// path of the private key file.
 ///
 /// # Errors
 /// When opendal refuses the settings.
@@ -249,6 +252,13 @@ pub fn operator(t: &backup_targets::Model, secret: &str) -> Result<Operator> {
                 .root(&t.bucket)
                 // Trusted on first use and remembered, as for servers.
                 .known_hosts_strategy("add"),
+        ),
+        "webdav" => Operator::new(
+            opendal::services::Webdav::default()
+                .endpoint(&t.endpoint)
+                .username(&t.access_key)
+                .password(secret)
+                .root(&t.bucket),
         ),
         _ => Operator::new(
             opendal::services::S3::default()
@@ -285,8 +295,14 @@ async fn put_in(
     getrandom::fill(&mut salt).map_err(|e| Error::string(&format!("random bytes: {e}")))?;
     let header = [MAGIC.as_slice(), &[VERSION, KEY_ID], &salt].concat();
     let key = seal.object(&header, name);
-    let mut w = op.writer_with(name).chunk(CHUNK).await.map_err(failed)?;
-    w.write(header).await.map_err(failed)?;
+    // A store that takes one write per object (WebDAV) gets numbered parts
+    // of one write each: sending the object whole would hold it in memory.
+    let mut w = if op.info().capability().write_can_multi {
+        Some(op.writer_with(name).chunk(CHUNK).await.map_err(failed)?)
+    } else {
+        None
+    };
+    let mut out = header;
     let mut buf = vec![0u8; seg];
     let mut left = size;
     let mut i = 0u32;
@@ -295,9 +311,13 @@ async fn put_in(
         file.read_exact(&mut buf[..n]).await?;
         left -= n as u64;
         let last = left == 0;
-        w.write(key.seal(i, last, &buf[..n]))
-            .await
-            .map_err(failed)?;
+        out.extend(key.seal(i, last, &buf[..n]));
+        let bytes = std::mem::take(&mut out);
+        match &mut w {
+            Some(w) => w.write(bytes).await,
+            None => op.write(&part(name, i), bytes).await.map(|_| ()),
+        }
+        .map_err(failed)?;
         if last {
             break;
         }
@@ -305,23 +325,90 @@ async fn put_in(
             .checked_add(1)
             .ok_or_else(|| Error::string("the file is too large to back up"))?;
     }
-    w.close().await.map_err(failed)?;
+    if let Some(mut w) = w {
+        w.close().await.map_err(failed)?;
+    }
     Ok(size)
+}
+
+/// Part `i` of the object `name` on a store that takes one write per
+/// object. Part 0 holds the header and the first segment, each other part
+/// one segment.
+fn part(name: &str, i: u32) -> String {
+    format!("{name}.{i:03}")
+}
+
+/// A stored object read as one run of bytes: the object itself, or its
+/// numbered parts. A part missing from the end or the middle shifts or
+/// cuts the segments, so an encrypted object then fails to open.
+struct Stored<'a> {
+    op: &'a Operator,
+    name: &'a str,
+    /// Each part's name and length; the object alone when it is whole.
+    parts: Vec<(String, u64)>,
+}
+
+impl<'a> Stored<'a> {
+    async fn open(op: &'a Operator, name: &'a str) -> Result<Self> {
+        let failed = |e: opendal::Error| Error::string(&format!("download {name}: {e}"));
+        let whole = match op.stat(name).await {
+            Ok(m) => {
+                return Ok(Self {
+                    op,
+                    name,
+                    parts: vec![(name.to_string(), m.content_length())],
+                })
+            }
+            Err(e) if e.kind() == opendal::ErrorKind::NotFound => e,
+            Err(e) => return Err(failed(e)),
+        };
+        let mut parts = Vec::new();
+        for i in 0u32.. {
+            match op.stat(&part(name, i)).await {
+                Ok(m) => parts.push((part(name, i), m.content_length())),
+                Err(e) if e.kind() == opendal::ErrorKind::NotFound => break,
+                Err(e) => return Err(failed(e)),
+            }
+        }
+        if parts.is_empty() {
+            return Err(failed(whole));
+        }
+        Ok(Self { op, name, parts })
+    }
+
+    fn size(&self) -> u64 {
+        self.parts.iter().map(|p| p.1).sum()
+    }
+
+    /// The bytes in `range`, across parts.
+    async fn read(&self, range: std::ops::Range<u64>) -> Result<Vec<u8>> {
+        let failed = |e: opendal::Error| Error::string(&format!("download {}: {e}", self.name));
+        let mut out = Vec::new();
+        let mut start = 0u64;
+        for (name, len) in &self.parts {
+            let (from, to) = (range.start.max(start), range.end.min(start + len));
+            if from < to {
+                let bytes = self
+                    .op
+                    .read_with(name)
+                    .range(from - start..to - start)
+                    .await
+                    .map_err(failed)?;
+                bytes.for_each(|b| out.extend_from_slice(&b));
+            }
+            start += len;
+        }
+        Ok(out)
+    }
 }
 
 /// Whether the object `name` is an encrypted backup.
 async fn sealed(op: &Operator, name: &str) -> Result<bool> {
-    let failed = |e: opendal::Error| Error::string(&format!("download {name}: {e}"));
-    let size = op.stat(name).await.map_err(failed)?.content_length();
-    if size < MAGIC.len() as u64 {
+    let obj = Stored::open(op, name).await?;
+    if obj.size() < MAGIC.len() as u64 {
         return Ok(false);
     }
-    let head = op
-        .read_with(name)
-        .range(0..MAGIC.len() as u64)
-        .await
-        .map_err(failed)?;
-    Ok(head.to_bytes().as_ref() == MAGIC)
+    Ok(obj.read(0..MAGIC.len() as u64).await? == MAGIC)
 }
 
 /// Stream the object `name` into a local file: opened with `seal`, or
@@ -333,42 +420,54 @@ pub(crate) async fn download(
     seal: Option<&BackupKey>,
 ) -> Result<()> {
     match seal {
-        Some(seal) => download_in(op, name, path, seal, CHUNK).await,
+        Some(seal) => download_in(op, name, name, private(path, false)?, seal, CHUNK).await,
         None => copy_down(op, name, path).await,
     }
 }
 
+/// A file for decrypted data, readable by the panel's user only. `new`
+/// refuses one that exists, a symlink included.
+fn private(path: &Path, new: bool) -> std::io::Result<tokio::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).mode(0o600);
+    if new {
+        o.create_new(true);
+    } else {
+        o.create(true).truncate(true);
+    }
+    o.open(path).map(tokio::fs::File::from_std)
+}
+
 async fn copy_down(op: &Operator, name: &str, path: &Path) -> Result<()> {
-    let failed = |e: opendal::Error| Error::string(&format!("download {name}: {e}"));
-    let size = op.stat(name).await.map_err(failed)?.content_length();
-    let mut file = tokio::fs::File::create(path).await?;
+    let obj = Stored::open(op, name).await?;
+    let size = obj.size();
+    let mut file = private(path, false)?;
     let mut at = 0u64;
     while at < size {
         let end = (at + CHUNK as u64).min(size);
-        let part = op.read_with(name).range(at..end).await.map_err(failed)?;
-        file.write_all(&part.to_bytes()).await?;
+        file.write_all(&obj.read(at..end).await?).await?;
         at = end;
     }
     file.flush().await?;
     Ok(())
 }
 
+/// Open the object stored as `name`, sealed under the name `sealed_as`
+/// (the same, except for a copy outside the storage), into `file`.
 async fn download_in(
     op: &Operator,
     name: &str,
-    path: &Path,
+    sealed_as: &str,
+    mut file: tokio::fs::File,
     seal: &BackupKey,
     seg: usize,
 ) -> Result<()> {
-    let failed = |e: opendal::Error| Error::string(&format!("download {name}: {e}"));
-    let size = op.stat(name).await.map_err(failed)?.content_length();
+    let obj = Stored::open(op, name).await?;
+    let size = obj.size();
     let header = HEADER as u64;
     let head = if size >= header + TAG as u64 {
-        op.read_with(name)
-            .range(0..header)
-            .await
-            .map_err(failed)?
-            .to_vec()
+        obj.read(0..header).await?
     } else {
         Vec::new()
     };
@@ -388,16 +487,14 @@ async fn download_in(
             "{name} was sealed with key {key_id}, which this panel does not hold"
         )));
     }
-    let key = seal.object(&head, name);
-    let mut file = tokio::fs::File::create(path).await?;
+    let key = seal.object(&head, sealed_as);
     let mut at = header;
     let mut i = 0u32;
     loop {
         let end = (at + (seg + TAG) as u64).min(size);
-        let part = op.read_with(name).range(at..end).await.map_err(failed)?;
+        let part = obj.read(at..end).await?;
         let last = end == size;
-        file.write_all(&key.open(i, last, name, &part.to_bytes())?)
-            .await?;
+        file.write_all(&key.open(i, last, name, &part)?).await?;
         if last {
             break;
         }
@@ -1177,13 +1274,8 @@ pub struct PanelRestore {
 /// # Errors
 /// A bad key, no such backup, a panel with data and no `force`, or I/O.
 pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
-    use base64::Engine as _;
     use std::os::unix::fs::OpenOptionsExt;
-    let key = base64::engine::general_purpose::STANDARD
-        .decode(p.recovery_key.trim())
-        .ok()
-        .filter(|k| k.len() == 32)
-        .ok_or_else(|| Error::string("the recovery key must be base64 of 32 bytes"))?;
+    let key = recovery_key(&p.recovery_key)?;
     if p.has_data && !p.force {
         return Err(Error::string(
             "this panel already has apps; add force:true to replace its database",
@@ -1260,13 +1352,99 @@ pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
     Ok(id)
 }
 
+/// The 32 bytes of a recovery key as install.sh prints it (base64).
+fn recovery_key(b64: &str) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()
+        .filter(|k| k.len() == 32)
+        .ok_or_else(|| Error::string("the recovery key must be base64 of 32 bytes"))
+}
+
+/// `roolify backup decrypt`: open a backup object copied out of the
+/// storage, with the recovery key alone and no panel. `file` is the object,
+/// or the name its numbered parts share (`dump` for `dump.000`, ...).
+/// `name` is its path in the storage, which was sealed with it; by default
+/// the end of `file`'s path when that reads `roolify/<folder>/<id>/<file>`.
+/// Returns the name it opened.
+///
+/// # Errors
+/// A bad key, an unknown name, an `out` that exists, a changed or
+/// truncated object, or I/O. Nothing is left at `out` on failure.
+pub async fn decrypt(file: &Path, name: Option<&str>, out: &Path, key: &str) -> Result<String> {
+    let seal = BackupKey::new(
+        &SecretKey::from_bytes(&recovery_key(key)?).map_err(|e| Error::string(&e.to_string()))?,
+    );
+    let file = std::path::absolute(file)?;
+    let (Some(dir), Some(local)) = (file.parent(), file.file_name().and_then(|f| f.to_str()))
+    else {
+        return Err(Error::string("name a backup file"));
+    };
+    let name =
+        match name {
+            Some(n) => n.trim_matches('/').to_string(),
+            None => {
+                let tail: Vec<&str> = file
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .filter_map(|c| c.to_str())
+                    .collect();
+                match tail.as_slice() {
+                    [f, id, folder, "roolify"] => format!("roolify/{folder}/{id}/{f}"),
+                    _ => return Err(Error::string(
+                        "pass --name roolify/<folder>/<backup id>/<file>, the object's path in \
+                         the storage: it is sealed into the object",
+                    )),
+                }
+            }
+        };
+    // A part of a WebDAV object is not an object on its own.
+    if let Some((base, n)) = local.rsplit_once('.') {
+        if n.len() >= 3 && n.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::string(&format!(
+                "{local} is one part of {base}: name {base}, with all its parts beside it"
+            )));
+        }
+    }
+    let file = private(out, true).map_err(|e| {
+        Error::string(&if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} exists; choose another --out", out.display())
+        } else {
+            format!("{}: {e}", out.display())
+        })
+    })?;
+    let op = Operator::new(opendal::services::Fs::default().root(&dir.display().to_string()))
+        .map_err(|e| Error::string(&e.to_string()))?;
+    if let Err(e) = download_in(&op, local, &name, file, &seal, CHUNK).await {
+        // What was opened before the failure is not trustworthy.
+        let _ = tokio::fs::remove_file(out).await;
+        return Err(e);
+    }
+    Ok(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// An in-memory store that takes several writes into one object (as
+    /// S3 and SFTP do), or only one (as WebDAV does).
+    fn memory(multi: bool) -> Operator {
+        Operator::new(opendal::services::Memory::default())
+            .unwrap()
+            .layer(opendal::layers::CapabilityOverrideLayer::new(
+                move |mut c| {
+                    c.write_can_multi = multi;
+                    c
+                },
+            ))
+    }
+
     /// A 10-byte file sealed in 4-byte segments: three segments.
     async fn sealed_three(dir: &Path) -> (Operator, BackupKey) {
-        let op = Operator::new(opendal::services::Memory::default()).unwrap();
+        let op = memory(true);
         let seal = BackupKey::new(&SecretKey::from_bytes(&[1u8; 32]).unwrap());
         std::fs::write(dir.join("in"), b"0123456789").unwrap();
         put_in(&op, "a", &dir.join("in"), &seal, 4).await.unwrap();
@@ -1274,7 +1452,7 @@ mod tests {
     }
 
     async fn open(op: &Operator, name: &str, seal: &BackupKey, dir: &Path) -> Result<Vec<u8>> {
-        download_in(op, name, &dir.join("out"), seal, 4).await?;
+        download_in(op, name, name, private(&dir.join("out"), false)?, seal, 4).await?;
         Ok(std::fs::read(dir.join("out")).unwrap())
     }
 
@@ -1314,7 +1492,7 @@ mod tests {
     #[tokio::test]
     async fn an_empty_file_and_a_whole_segment_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-        let op = Operator::new(opendal::services::Memory::default()).unwrap();
+        let op = memory(true);
         let seal = BackupKey::new(&SecretKey::from_bytes(&[1u8; 32]).unwrap());
         for body in [&b""[..], b"0123", b"01234567"] {
             std::fs::write(dir.path().join("in"), body).unwrap();
@@ -1367,6 +1545,48 @@ mod tests {
             open(&op, "b", &seal, dir.path()).await.unwrap(),
             b"0123456789"
         );
+    }
+
+    #[tokio::test]
+    async fn a_store_that_takes_one_write_gets_numbered_parts_that_open_only_all_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let op = memory(false);
+        let seal = BackupKey::new(&SecretKey::from_bytes(&[1u8; 32]).unwrap());
+        std::fs::write(dir.path().join("in"), b"0123456789").unwrap();
+        put_in(&op, "a", &dir.path().join("in"), &seal, 4)
+            .await
+            .unwrap();
+        // One write per part: the header rides with the first segment.
+        assert!(!op.exists("a").await.unwrap());
+        let mut parts = Vec::new();
+        for i in 0..3 {
+            parts.push(op.read(&part("a", i)).await.unwrap().to_vec());
+        }
+        assert_eq!(
+            parts.iter().map(Vec::len).collect::<Vec<_>>(),
+            [HEADER + 4 + TAG, 4 + TAG, 2 + TAG]
+        );
+        assert!(!op.exists(&part("a", 3)).await.unwrap());
+        assert_eq!(
+            open(&op, "a", &seal, dir.path()).await.unwrap(),
+            b"0123456789"
+        );
+
+        // The last part gone: the middle one was not sealed as the last.
+        op.delete(&part("a", 2)).await.unwrap();
+        assert!(open(&op, "a", &seal, dir.path()).await.is_err(), "tail");
+        // A middle part gone.
+        op.write(&part("a", 2), parts[2].clone()).await.unwrap();
+        op.delete(&part("a", 1)).await.unwrap();
+        assert!(open(&op, "a", &seal, dir.path()).await.is_err(), "middle");
+        // Two parts swapped.
+        op.write(&part("a", 1), parts[2].clone()).await.unwrap();
+        op.write(&part("a", 2), parts[1].clone()).await.unwrap();
+        assert!(open(&op, "a", &seal, dir.path()).await.is_err(), "order");
+        // Put back in order, it opens again.
+        op.write(&part("a", 1), parts[1].clone()).await.unwrap();
+        op.write(&part("a", 2), parts[2].clone()).await.unwrap();
+        assert!(open(&op, "a", &seal, dir.path()).await.is_ok());
     }
 
     #[test]

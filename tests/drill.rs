@@ -30,7 +30,14 @@ struct World {
 async fn world() -> World {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = boot.app_context;
-    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    // Several writes into one object, as S3 and SFTP take: the tests read
+    // and change the stored objects whole.
+    let op = opendal::Operator::new(opendal::services::Memory::default())
+        .unwrap()
+        .layer(opendal::layers::CapabilityOverrideLayer::new(|mut c| {
+            c.write_can_multi = true;
+            c
+        }));
     ctx.shared_store.insert(TestStore(op.clone()));
     let dumper = FakeDumper::default();
     ctx.shared_store
