@@ -63,7 +63,7 @@ pub fn label(metric: &str) -> &'static str {
         crate::health::RESTARTS => "Restarts",
         crate::health::UNREACHABLE => "Server",
         crate::health::BACKUP => "Backup",
-        crate::health::DRILL => "Restore drill",
+        crate::health::DRILL | crate::health::DRILL_SKIPPED => "Restore drill",
         _ => "Disk",
     }
 }
@@ -539,7 +539,7 @@ fn age(hours: f64) -> String {
 
 /// The words for a health alert; `None` for a threshold or certificate one.
 fn health_words(a: &alerts::Model, slug: Option<&str>, server: Option<&str>) -> Option<Words> {
-    use crate::health::{BACKUP, CRASH, DRILL, QUIET_SECS, RESTARTS, UNREACHABLE};
+    use crate::health::{BACKUP, CRASH, DRILL, DRILL_SKIPPED, QUIET_SECS, RESTARTS, UNREACHABLE};
     let app = slug.unwrap_or("A component");
     let page = slug.map_or_else(|| "/projects".to_string(), |s| format!("/apps/{s}"));
     let quiet = format!("No restart for {} minutes.", QUIET_SECS / 60);
@@ -628,6 +628,28 @@ fn health_words(a: &alerts::Model, slug: Option<&str>, server: Option<&str>) -> 
                 action: "Backup settings",
                 value: String::new(),
                 threshold: String::new(),
+            }
+        }
+        DRILL_SKIPPED => {
+            let who = slug.map_or_else(|| "Panel".to_string(), str::to_string);
+            Words {
+                title: format!(
+                    "{who} backup: no restore drill for {:.0} tries, not enough room on the server",
+                    a.value
+                ),
+                text: "Each drill was skipped: the server had less free disk than twice the \
+                       backup, or under 256 MiB of free memory. Free some room, or turn drills \
+                       off for this job."
+                    .into(),
+                resolved_title: format!("{who} backup: a restore drill ran again"),
+                resolved_text: "The server had room for it.".into(),
+                href: slug.map_or_else(
+                    || "/settings".to_string(),
+                    |s| format!("/apps/{s}/settings"),
+                ),
+                action: "Backup settings",
+                value: format!("{:.0} skipped", a.value),
+                threshold: format!("{:.0} in a row", a.threshold),
             }
         }
         _ => return None,

@@ -494,3 +494,39 @@ async fn a_failed_restore_drill_alerts_until_one_passes_or_drills_are_off() {
     health::round(&deps, &mut watch, T + 240).await.unwrap();
     assert!(open(&w.ctx).await.is_empty());
 }
+
+#[tokio::test]
+#[serial]
+async fn three_skipped_drills_in_a_row_open_a_warning() {
+    let w = world().await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let mut watch = Watch::default();
+    let job = backup_job(&w.ctx, T - 3600).await;
+    let skips = |n: i32| {
+        let ctx = w.ctx.clone();
+        let job = job.clone();
+        async move {
+            let mut row: backup_jobs::ActiveModel = job.into();
+            row.drilled_at = Set(Some(at(T)));
+            row.drill_status = Set(Some("skipped".into()));
+            row.drill_skips = Set(n);
+            row.update(&ctx.db).await.unwrap();
+        }
+    };
+    skips(2).await;
+    health::round(&deps, &mut watch, T).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty(), "two are not a pattern yet");
+    skips(3).await;
+    health::round(&deps, &mut watch, T + 60).await.unwrap();
+    let now = open(&w.ctx).await;
+    assert_eq!(metrics(&now), vec![health::DRILL_SKIPPED]);
+    assert_eq!(now[0].subject_id, Some(job.id));
+    let page = roolify::alerts::open(&w.ctx.db).await.unwrap();
+    assert!(page.iter().any(|a| a.title
+        == "Panel backup: no restore drill for 3 tries, not enough room on the server"
+        && a.href == "/settings"));
+    // A drill that runs resolves it.
+    skips(0).await;
+    health::round(&deps, &mut watch, T + 120).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty());
+}

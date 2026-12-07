@@ -39,6 +39,10 @@ pub const QUIET_SECS: i64 = 600;
 pub const LOOP_RESTARTS: i64 = 3;
 /// The newest restore drill of a backup job failed.
 pub const DRILL: &str = "drill";
+/// A backup job's drills were skipped [`DRILL_SKIPS`] times in a row: the
+/// server never has room for one.
+pub const DRILL_SKIPPED: &str = "drill_skipped";
+pub const DRILL_SKIPS: i32 = 3;
 /// Backups run daily: an hour of slack over a day.
 pub const BACKUP_LATE_HOURS: i64 = 25;
 /// Misses in a row before a stopped container or a server counts: a
@@ -292,13 +296,18 @@ async fn late_backups(db: &DatabaseConnection, now: i64) -> Result<Vec<Finding>>
 }
 
 /// Each backup job's last restore drill: open when it failed, resolved
-/// when it passed or drills were turned off, unknown while one runs.
+/// when it passed or drills were turned off, unknown while one runs. And
+/// a warning once [`DRILL_SKIPS`] drills in a row found no room.
 async fn failed_drills(db: &DatabaseConnection) -> Result<Vec<Finding>> {
     Ok(backup_jobs::Entity::find()
         .all(db)
         .await?
         .into_iter()
-        .map(|job| {
+        .flat_map(|job| {
+            let mut skipped = finding(DRILL_SKIPPED, job.app_id, Some(job.id));
+            skipped.open = Some(job.drill_days > 0 && job.drill_skips >= DRILL_SKIPS);
+            skipped.value = float(job.drill_skips.into());
+            skipped.threshold = float(DRILL_SKIPS.into());
             let mut f = finding(DRILL, job.app_id, Some(job.id));
             f.open = if job.drill_days == 0 {
                 Some(false)
@@ -310,7 +319,7 @@ async fn failed_drills(db: &DatabaseConnection) -> Result<Vec<Finding>> {
                     _ => None,
                 }
             };
-            f
+            [f, skipped]
         })
         .collect())
 }
@@ -324,7 +333,14 @@ async fn apply(db: &DatabaseConnection, now: i64, found: &[Finding]) -> Result<V
         .into();
     let open = alerts::Entity::find()
         .filter(alerts::Column::ResolvedAt.is_null())
-        .filter(alerts::Column::Metric.is_in([CRASH, RESTARTS, UNREACHABLE, BACKUP, DRILL]))
+        .filter(alerts::Column::Metric.is_in([
+            CRASH,
+            RESTARTS,
+            UNREACHABLE,
+            BACKUP,
+            DRILL,
+            DRILL_SKIPPED,
+        ]))
         .all(db)
         .await?;
     let mut out = Vec::new();

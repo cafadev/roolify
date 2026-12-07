@@ -913,8 +913,11 @@ opens an alert (sent to the notification channels like any alert) until a
 drill passes or drills are turned off; it is tried again after the next
 backup. When the server has less free disk than twice the backup, the
 drill is skipped and says so, with no alert, and is tried again after the
-next backup. Drills run one at a time, in the background, so a long one
-holds up no backup. A
+next backup. A drill's database gets at least 128 MiB: when the server
+cannot spare twice that, the drill is skipped the same way. After three
+skipped drills in a row, a warning alert says the server never has room
+for one; it resolves when a drill runs. Drills run one at a time, in the
+background, so a long one holds up no backup. A
 throwaway container a panel restart left behind on the panel host is
 removed when the panel starts.
 
