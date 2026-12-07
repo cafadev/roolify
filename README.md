@@ -630,11 +630,14 @@ image, on the panel host and on a build server alike:
   so nothing lands in the image or its history. A Dockerfile reads one as a
   file during one step:
   `RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci`. Their values
-  are masked in the deploy log. Saving the field replaces them all; empty
-  keeps them.
+  (4 characters or more) are masked in the deploy log and in a failed
+  build's error. Saving the field replaces them all; empty keeps them.
 
-Railpack treats every variable as a secret: without a Dockerfile, build args
-and secrets both reach it as `railpack prepare --env` and BuildKit secrets.
+Without a Dockerfile, Railpack plans with the build args' values and only
+the secrets' names (a placeholder stands in for each value), then gets both
+as BuildKit secrets. `RAILPACK_*` settings change the plan, so they go in
+build args, not secrets. Stopping a build kills its whole process group, the
+buildx plugin and git's ssh included.
 
 ### Build on a build server
 

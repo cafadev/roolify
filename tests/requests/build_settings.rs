@@ -70,6 +70,14 @@ async fn build_settings_are_saved_and_secrets_are_never_shown_back() {
             ("", "docker/../../x", "", "", "without .."),
             ("", "", "NODE VERSION=22", "", "is not a name"),
             ("", "", "", TOKEN, "on its own line"),
+            ("", "", "", "DEBUG=1", "shorter than 4 characters"),
+            (
+                "",
+                "",
+                "",
+                "RAILPACK_NODE_VERSION=22222",
+                "put them in build args",
+            ),
         ] {
             let res = post(dir, file, args, secrets, false).await;
             assert_eq!(res.status_code(), 422, "{dir} {file} {args}");

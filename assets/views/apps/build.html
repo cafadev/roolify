@@ -21,7 +21,7 @@
   </label>
   <label class="field span-2"><span>Build secrets</span>
     <textarea class="input mono" name="build_secrets" rows="3" spellcheck="false" autocomplete="off" placeholder="{% if build_settings.secret_names | length > 0 %}Sealed: {{ build_settings.secret_names | join(sep=", ") }}. Type KEY=VALUE lines to replace them all.{% else %}NPM_TOKEN=…{% endif %}"{% if e.build_secrets %} aria-invalid="true"{% endif %}></textarea>
-    {% if e.build_secrets %}<span class="err">{{ e.build_secrets }}</span>{% else %}<span class="help">KEY=VALUE, one per line. Stored sealed and never shown again; masked in the deploy log. A Dockerfile reads one with <code>RUN --mount=type=secret,id=KEY</code>; nothing reaches the image or its history. Empty keeps the saved ones.</span>{% endif %}
+    {% if e.build_secrets %}<span class="err">{{ e.build_secrets }}</span>{% else %}<span class="help">KEY=VALUE, one per line. At least 4 characters each. Stored sealed and never shown again; masked in the deploy log. Without a Dockerfile, Railpack sees only their names while it plans. A Dockerfile reads one with <code>RUN --mount=type=secret,id=KEY</code>; nothing reaches the image or its history. Empty keeps the saved ones.</span>{% endif %}
   </label>
   {% if build_settings.secret_names | length > 0 %}<label class="check span-2"><input type="checkbox" name="clear_secrets" value="on"> Remove every saved build secret</label>{% endif %}
   </div>

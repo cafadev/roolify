@@ -3272,3 +3272,46 @@ async fn a_deploy_past_its_build_cannot_be_cancelled() {
     assert!(!deploy::cancel(&w.ctx.db, &hub, one).await.unwrap());
     assert_eq!(deployment(&w.ctx, one).await.status, "running");
 }
+
+#[tokio::test]
+#[serial]
+async fn a_failed_builds_error_masks_its_secrets_too() {
+    let (w, builder) = git_world(healthy_port().await).await;
+    let fake = channel(&w).await;
+    with_build_settings(&w).await;
+    builder.fail_build("curl: 401 for token npm-very-secret");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(
+        d.error.as_deref(),
+        Some("curl: 401 for token ********"),
+        "the row and the alert"
+    );
+    let lines = log_lines(&w.ctx, id).await;
+    assert!(
+        !lines.iter().any(|l| l.contains("npm-very-secret")),
+        "{lines:?}"
+    );
+    assert_eq!(fake.sent().len(), 1, "the failure is announced, masked");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_cancel_that_comes_too_late_leaves_no_error_on_a_success() {
+    let w = world(healthy_port().await).await;
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    // As if a cancel landed after the last check before the swap.
+    let mut d: deployments::ActiveModel = deployment(&w.ctx, id).await.into();
+    d.error = Set(Some(deploy::CANCELLED.into()));
+    d.update(&w.ctx.db).await.unwrap();
+    deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)
+        .await
+        .unwrap();
+    let d = deployment(&w.ctx, id).await;
+    assert_eq!(d.status, "succeeded");
+    assert_eq!(d.error, None);
+}

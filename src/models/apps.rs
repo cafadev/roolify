@@ -1309,8 +1309,29 @@ impl Model {
             }
         }
         let secrets = form.build_secrets.replace("\r\n", "\n");
+        let min = crate::builder::MIN_MASKED;
         match var_lines(&secrets) {
-            // Never echoed back: the error names the line's key at most.
+            // Never echoed back: an error names the line's key at most.
+            Ok(s) if s.iter().any(|(k, _)| k.starts_with("RAILPACK_")) => {
+                errors.insert(
+                    "build_secrets",
+                    "RAILPACK_ settings configure Railpack: put them in build args.".into(),
+                );
+            }
+            Ok(s) if s.iter().any(|(_, v)| v.len() < min) => {
+                let short: Vec<&str> = s
+                    .iter()
+                    .filter(|(_, v)| v.len() < min)
+                    .map(|(k, _)| k.as_str())
+                    .collect();
+                errors.insert(
+                    "build_secrets",
+                    format!(
+                        "{} is shorter than {min} characters: the log could not mask it. Use a build arg.",
+                        short.join(", ")
+                    ),
+                );
+            }
             Ok(s) if !s.is_empty() => row.build_secrets = Set(Some(key.seal(secrets.trim()))),
             Ok(_) if form.clear_secrets.is_some() => row.build_secrets = Set(None),
             Ok(_) => {}

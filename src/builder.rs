@@ -77,6 +77,14 @@ pub const KEEP_IMAGES: usize = 3;
 
 pub type OnLine<'a> = &'a (dyn Fn(String) + Send + Sync);
 
+/// The shortest build secret value the deploy log masks; the Build form
+/// refuses shorter ones.
+pub const MIN_MASKED: usize = 4;
+
+/// What `railpack prepare` sees in place of a secret's value: the plan
+/// keeps only names, and the value reaches the build as a `BuildKit` secret.
+pub const RAILPACK_PLACEHOLDER: &str = "roolify-build-secret";
+
 /// How a Git component builds, from its Build settings. No `Debug`: it
 /// holds the secrets' values.
 #[derive(Clone, Default)]
@@ -94,12 +102,14 @@ pub struct BuildOptions {
 }
 
 impl BuildOptions {
-    /// `line` with every secret value masked, for the deploy log.
+    /// `line` with every secret value masked, for the deploy log. Values
+    /// shorter than [`MIN_MASKED`] are left alone: masking every `1` would
+    /// garble the log and spell the secret out.
     #[must_use]
     pub fn redact(&self, line: &str) -> String {
         self.secrets
             .iter()
-            .filter(|(_, v)| !v.is_empty())
+            .filter(|(_, v)| v.len() >= MIN_MASKED)
             .fold(line.to_string(), |l, (_, v)| {
                 l.replace(v.as_str(), "********")
             })
@@ -208,8 +218,12 @@ async fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
+        // Its own process group, so a cancel also stops what it started
+        // (docker's buildx plugin, git's ssh).
+        .process_group(0)
         .spawn()
         .map_err(|e| Error::string(&format!("could not run {shown}: {e}")))?;
+    let group = Group(child.id());
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         tokio::io::AsyncWriteExt::write_all(&mut stdin, input.as_bytes()).await?;
     }
@@ -226,11 +240,34 @@ async fn run_with(
         .wait()
         .await
         .map_err(|e| Error::string(&format!("{shown}: {e}")))?;
+    group.disarm();
     if status.success() {
         Ok(all)
     } else {
         let last = all.last().cloned().unwrap_or_else(|| status.to_string());
         Err(Error::string(&last))
+    }
+}
+
+/// A running command's process group, killed when dropped before the
+/// command ended: a cancelled build takes its children down with it.
+struct Group(Option<u32>);
+
+impl Group {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        let pid = self
+            .0
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw);
+        if let Some(pid) = pid {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
 }
 
@@ -453,9 +490,15 @@ impl Builder for CliBuilder {
             .arg("--plan-out")
             .arg(&plan);
         // Railpack records the names in the plan and mounts the values as
-        // BuildKit secrets; it takes them only as arguments.
-        for (k, v) in opts.args.iter().chain(&opts.secrets) {
+        // BuildKit secrets. Build args are not secret and may configure
+        // Railpack; a secret's value never reaches an argument list.
+        for (k, v) in &opts.args {
             prepare.arg("--env").arg(format!("{k}={v}"));
+        }
+        for (k, _) in &opts.secrets {
+            prepare
+                .arg("--env")
+                .arg(format!("{k}={RAILPACK_PLACEHOLDER}"));
         }
         run(&mut prepare, on_line).await?;
         // Railpack's plans need BuildKit's merge op. Docker's built-in

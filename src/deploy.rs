@@ -1327,6 +1327,8 @@ async fn finish(
             set(deps, id, |r| {
                 r.status = Set(Status::Succeeded.as_str().into());
                 r.finished_at = Set(Some(chrono::Utc::now().into()));
+                // A cancel that came too late leaves no "Cancelled." behind.
+                r.error = Set(None);
             })
             .await?;
             Status::Succeeded
@@ -1886,7 +1888,11 @@ async fn build(
             let (image, slug) = (d.image.clone(), app.slug.clone());
             async move {
                 let on = |l: String| on(opts.redact(&l));
-                builder.build(&work, &image, &slug, &opts, &on).await
+                // The error is the build's last line: masked like the log.
+                builder
+                    .build(&work, &image, &slug, &opts, &on)
+                    .await
+                    .map_err(|e| Error::string(&opts.redact(&e.to_string())))
             }
         })
         .await;
@@ -1923,7 +1929,10 @@ async fn build(
         let (image, slug) = (d.image.clone(), app.slug.clone());
         async move {
             let on = |l: String| on(opts.redact(&l));
-            remote.build(&work, &image, &slug, &opts, &on).await
+            remote
+                .build(&work, &image, &slug, &opts, &on)
+                .await
+                .map_err(|e| Error::string(&opts.redact(&e.to_string())))
         }
     })
     .await?;
