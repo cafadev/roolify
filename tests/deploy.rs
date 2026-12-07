@@ -3522,3 +3522,27 @@ async fn a_deploy_waits_for_a_slow_docker_start_to_return() {
     );
     assert_eq!(roolify::runtime::last_failure(w.app_id), None);
 }
+
+#[tokio::test]
+#[serial]
+async fn a_stop_that_fails_is_not_a_deliberate_stop() {
+    let w = world(healthy_port().await).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    w.engine.fail_stop("cannot kill container");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Stop,
+    )
+    .await
+    .unwrap();
+    until("the stop ends", || {
+        roolify::runtime::in_progress(w.app_id).is_none()
+    })
+    .await;
+    // The row is written before the lock goes: holding it means it is done.
+    drop(roolify::runtime::hold(&[w.app_id]).await);
+    assert_eq!(app(&w.ctx, w.app_id).await.stopped_at, None);
+    let why = roolify::runtime::last_failure(w.app_id).unwrap_or_default();
+    assert!(why.contains("cannot kill container"), "{why}");
+}

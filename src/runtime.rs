@@ -384,7 +384,12 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
         s.failed = None;
     }
     let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
-    let (engine, id, slug) = (deps.engine.clone(), app.id, app.slug.clone());
+    let (engine, db, id, slug) = (
+        deps.engine.clone(),
+        deps.db.clone(),
+        app.id,
+        app.slug.clone(),
+    );
     tokio::spawn(async move {
         let each = found.iter().map(|t| {
             let engine = engine.clone();
@@ -408,6 +413,19 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
             .find_map(std::result::Result::err);
         if let Some(e) = &failed {
             tracing::warn!(component = slug, action = action.as_str(), error = %e, "runtime action failed");
+            // A Stop that failed stopped nothing on purpose: health checks resume.
+            if action == Action::Stop {
+                let cleared = apps::ActiveModel {
+                    id: sea_orm::ActiveValue::Unchanged(id),
+                    stopped_at: sea_orm::ActiveValue::Set(None),
+                    ..Default::default()
+                }
+                .update(&db)
+                .await;
+                if let Err(e) = cleared {
+                    tracing::warn!(component = slug, error = %e, "could not clear stopped_at");
+                }
+            }
         }
         if let Some(s) = slots().get_mut(&id) {
             s.action = None;

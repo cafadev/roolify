@@ -65,6 +65,8 @@ struct State {
     start_gate: Option<(String, Arc<tokio::sync::Notify>)>,
     /// Starting a container fails with this message.
     fail_start: Option<String>,
+    /// Stopping a container fails with this message.
+    fail_stop: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -82,6 +84,9 @@ impl FakeEngine {
         let gate = Arc::new(tokio::sync::Notify::new());
         self.0.lock().unwrap().start_gate = Some((name.into(), gate.clone()));
         gate
+    }
+    pub fn fail_stop(&self, msg: &str) {
+        self.0.lock().unwrap().fail_stop = Some(msg.into());
     }
     pub fn fail_start(&self, msg: &str) {
         self.0.lock().unwrap().fail_start = Some(msg.into());
@@ -427,6 +432,9 @@ impl Engine for FakeEngine {
         };
         if let Some(g) = gate {
             g.notified().await;
+        }
+        if let Some(m) = self.0.lock().unwrap().fail_stop.clone() {
+            return Err(Error::string(&m));
         }
         Ok(())
     }
