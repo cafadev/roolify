@@ -341,7 +341,7 @@ async fn mcp_tools_read_logs_and_restart() {
             &server,
             &dev,
             "tools/call",
-            json!({"name": "stop", "arguments": {"app": "blog"}}),
+            json!({"name": "stop", "arguments": {"app": "blog", "confirm": true}}),
         )
         .await;
         assert_eq!(stopped["result"]["isError"], false, "{stopped}");

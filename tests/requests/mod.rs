@@ -1,3 +1,4 @@
+mod agent_api;
 mod api;
 mod apps;
 mod backup_targets;
