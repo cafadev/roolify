@@ -55,6 +55,10 @@
   {% set f = fields.port %}{% include "apps/_field.html" %}
   {% set f = fields.domain %}{% include "apps/_field.html" %}
   {% set f = fields.health_path %}{% include "apps/_field.html" %}
+  {% set f = fields.domains %}<label class="field"><span>{{ f.label }}</span>
+    <textarea class="input mono" name="domains" rows="2" spellcheck="false" placeholder="example.com/api"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+    {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
+  </label>
   </div>
   {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">{% if group %}Add component{% else %}Create app{% endif %}</button></div>{% endif %}
 </form>

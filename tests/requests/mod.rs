@@ -4,6 +4,7 @@ mod build_server;
 mod build_settings;
 mod cli;
 mod deployments;
+mod domains;
 mod environments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]

@@ -99,6 +99,9 @@ pub struct Model {
     /// Build secrets, `KEY=VALUE` lines, sealed.
     #[serde(skip)]
     pub build_secrets: Option<Vec<u8>>,
+    /// More routes, one `host` or `host/path` per line; see `crate::routing`.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub domains: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

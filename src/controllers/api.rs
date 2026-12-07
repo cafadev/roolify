@@ -362,6 +362,7 @@ pub(crate) async fn set_domain(
         .shared_store
         .get::<Settings>()
         .ok_or_else(|| Error::string("settings missing"))?;
+    let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
     let domain = Some(domain.trim()).filter(|d| !d.is_empty());
     if domain.is_some() && before.role() != crate::models::apps::Role::Public {
         return Ok(fail(
@@ -370,13 +371,11 @@ pub(crate) async fn set_domain(
         ));
     }
     if let Some(d) = domain {
-        let refused = crate::models::apps::domain_refused(
-            &ctx.db,
-            d,
-            settings.panel_domain.as_deref(),
-            Some(before.id),
-        )
-        .await?;
+        let me = crate::routing::Asker {
+            id: Some(before.id),
+            group: before.group_id,
+        };
+        let refused = crate::models::apps::domain_refused(&ctx.db, d, &reserved, me).await?;
         if let Some(e) = refused {
             return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e));
         }
@@ -384,15 +383,8 @@ pub(crate) async fn set_domain(
     let mut row: apps::ActiveModel = before.clone().into();
     // The redirect and the uploaded certificate follow, as from the form.
     let mut errors = crate::models::apps::FormErrors::new();
-    crate::models::apps::follow_domain(
-        &ctx.db,
-        settings.panel_domain.as_deref(),
-        &before,
-        domain,
-        &mut row,
-        &mut errors,
-    )
-    .await?;
+    crate::models::apps::follow_domain(&ctx.db, &reserved, &before, domain, &mut row, &mut errors)
+        .await?;
     if let Some(e) = errors.remove("domain") {
         return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e));
     }
@@ -412,7 +404,11 @@ pub(crate) async fn set_domain(
         json!({
             "component": {
                 "slug": after.slug, "domain": after.domain,
-                "url": crate::proxy::app_url(&after, &settings),
+                "url": crate::proxy::app_url(
+                    &after,
+                    &settings,
+                    crate::deploy::Deps::server_of(&ctx.db, &after).await?.as_ref(),
+                ),
             },
             // What the domain change did to the redirect and the uploaded
             // certificate, as the form says it.

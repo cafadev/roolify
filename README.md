@@ -57,6 +57,7 @@ Set these variables to skip the questions or change the source:
 | `ROOLIFY_ADMIN_PASSWORD` | Admin password |
 | `ROOLIFY_PANEL_DOMAIN` | Panel domain; set it empty to use the IP |
 | `ROOLIFY_ACME_EMAIL` | Email for Let's Encrypt |
+| `ROOLIFY_BASE_DOMAIN` | Base domain of this server (see Base domain per server); empty for none |
 | `ROOLIFY_VERSION` | A release tag (default: the latest) |
 | `ROOLIFY_REPO` | `owner/name` to download from (default `cafadev/roolify`) |
 | `ROOLIFY_TARBALL` | A local release tarball, with its `.minisig` beside it |
@@ -79,7 +80,8 @@ Set these variables to skip the questions or change the source:
   a status that cannot be posted is logged and never fails the deploy.
 - **Pull request previews.** Off by default; turned on from the App page,
   each pull request into the branch a Git component deploys runs as a copy
-  of the App at `<app>-pr-<number>` on the sslip.io host, built from the
+  of the App at `<app>-pr-<number>` on the sslip.io host (or under the
+  server's base domain, with HTTPS), built from the
   pull request's branch. It gets a copy of the App's variables and empty
   volumes of its own, deploys again on new commits, and is removed with its
   containers, volumes and route when the pull request closes or merges. At
@@ -155,6 +157,33 @@ Set these variables to skip the questions or change the source:
   Docker socket) and show why.
 - **Domains and HTTPS.** Caddy routes each app and gets certificates from
   Let's Encrypt. Apps without a domain get an `sslip.io` hostname.
+- **More domains and path routing.** Besides its main domain, a public
+  component takes up to 20 more under More domains in its Settings, one per
+  line: a domain (`shop.example.org`) or a domain and a path
+  (`example.com/api`, which takes `/api` and everything under it; the path
+  reaches the container unchanged). On one domain the longest path wins and
+  the domain without a path takes the rest, so `example.com` on the web
+  component and `example.com/api` on the API split one site. Only
+  components of the same App share a domain, each on its own path; a name
+  another App, the panel, or a redirect uses is refused. Basic auth and the
+  Cloudflare Tunnel cover every route of the component (a path on a
+  tunnelled domain is served through the tunnel only); the redirect and an
+  uploaded certificate apply to the main domain.
+- **Base domain per server.** Point a wildcard DNS record such as
+  `*.apps.example.com` at a server and set `apps.example.com` as its base
+  domain (Settings > Servers > Base domain, Admin only; for this server,
+  `ROOLIFY_BASE_DOMAIN` in the panel's environment). Every public component
+  there, previews included, then answers on `<slug>.apps.example.com` over
+  HTTPS without a domain of its own, and that is its address on the panel.
+  Names one label under a base domain are kept for this: no component takes
+  one as a domain, and a server cannot take a base domain a component's
+  name already sits under. Off by default; a tunnelled component gets none.
+- **Deploy context variables.** Every container gets `ROOLIFY_URL` (a
+  public component's address: its domain, its base-domain name or its
+  sslip.io host), `ROOLIFY_COMMIT_SHA` (the commit a Git build resolved),
+  `ROOLIFY_ENVIRONMENT` (its environment's name) and `ROOLIFY_PREVIEW`
+  (`true` in a pull request preview, else `false`). Variables can use them,
+  as in `NEXTAUTH_URL=${ROOLIFY_URL}`, and a variable of the same name wins.
 - **Routing options.** A public component's Settings page has a Routing
   card, applied when you save. Redirect www to the apex domain or the
   reverse with a permanent redirect that keeps the path and query; both names

@@ -2,6 +2,7 @@
 //! so the running proxy always matches what the panel shows.
 
 use std::{
+    collections::HashSet,
     net::Ipv4Addr,
     path::{Path, PathBuf},
     time::Duration,
@@ -55,6 +56,8 @@ impl std::fmt::Debug for Cert {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
     pub host: String,
+    /// Path routing: only requests for this path and what is under it.
+    pub path: Option<String>,
     pub upstream: Upstream,
     pub tls: bool,
     /// Asked before anything is proxied; a redirect never asks.
@@ -79,17 +82,36 @@ pub fn sslip_host(slug: Option<&str>, ip: Ipv4Addr) -> String {
     )
 }
 
-/// Where people reach an app: its domain over HTTPS, else its sslip.io
-/// address over HTTP, else nowhere yet.
+/// The base domain of `server` (`None`: the panel host): its public
+/// components answer on `<slug>.<base>`.
 #[must_use]
-pub fn app_url(app: &crate::models::_entities::apps::Model, s: &Settings) -> Option<String> {
-    app.domain.as_ref().map_or_else(
-        || {
-            s.public_ip
-                .map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)))
-        },
-        |d| Some(format!("https://{d}")),
-    )
+pub fn base_domain<'a>(s: &'a Settings, server: Option<&'a servers::Model>) -> Option<&'a str> {
+    match server {
+        Some(server) => server.base_domain.as_deref(),
+        // Typed into the environment, so checked here.
+        None => s
+            .base_domain
+            .as_deref()
+            .filter(|b| crate::models::apps::validate_domain(b).is_ok()),
+    }
+}
+
+/// Where people reach an app on `server` (`None`: the panel host): its
+/// domain over HTTPS, else its name under the server's base domain over
+/// HTTPS, else its sslip.io address over HTTP, else nowhere yet.
+#[must_use]
+pub fn app_url(
+    app: &crate::models::_entities::apps::Model,
+    s: &Settings,
+    server: Option<&servers::Model>,
+) -> Option<String> {
+    if let Some(d) = &app.domain {
+        return Some(format!("https://{d}"));
+    }
+    if let Some(base) = base_domain(s, server).filter(|_| app.tunnel_token.is_none()) {
+        return Some(format!("https://{}.{base}", app.slug));
+    }
+    public_ip(s, server).map(|ip| format!("http://{}", sslip_host(Some(&app.slug), ip)))
 }
 
 fn handlers(s: &Site) -> Vec<Value> {
@@ -121,14 +143,21 @@ fn handlers(s: &Site) -> Vec<Value> {
 #[must_use]
 pub fn build_config(sites: &[Site], acme_email: Option<&str>, admin_socket: &Path) -> Value {
     let mut sites = sites.to_vec();
-    sites.sort_by(|a, b| a.host.cmp(&b.host));
+    // Caddy takes the first route that matches: on one host, the longest
+    // path first and the host without a path last.
+    let depth = |s: &Site| std::cmp::Reverse(s.path.as_ref().map_or(0, String::len));
+    sites.sort_by(|a, b| (&a.host, depth(a), &a.path).cmp(&(&b.host, depth(b), &b.path)));
     let routes = |tls: bool, tunnel: bool| -> Vec<Value> {
         sites
             .iter()
             .filter(|s| s.tls == tls && s.tunnel == tunnel)
             .map(|s| {
+                let mut m = json!({"host": [s.host]});
+                if let Some(p) = &s.path {
+                    m["path"] = json!([p, format!("{p}/*")]);
+                }
                 json!({
-                    "match": [{"host": [s.host]}],
+                    "match": [m],
                     "handle": handlers(s),
                     "terminal": true,
                 })
@@ -255,12 +284,16 @@ pub async fn sites<C: ConnectionTrait>(
         .filter_map(|g| Some((g.id, g.server_id?)))
         .collect();
     let ip = public_ip(settings, server);
+    let base = base_domain(settings, server);
+    // Names under the base domain, added last: a typed one wins.
+    let mut generated = Vec::new();
     if let Some(d) = settings.panel_domain.as_ref().filter(|_| here.is_none()) {
         sites.push(Site {
             host: d.clone(),
             upstream: panel.clone(),
             tls: true,
             tunnel: false,
+            path: None,
             auth: None,
             cert: None,
         });
@@ -271,6 +304,7 @@ pub async fn sites<C: ConnectionTrait>(
             upstream: panel,
             tls: false,
             tunnel: false,
+            path: None,
             auth: None,
             cert: None,
         });
@@ -322,6 +356,29 @@ pub async fn sites<C: ConnectionTrait>(
                 upstream: upstream.clone(),
                 tls: false,
                 tunnel: false,
+                path: None,
+                auth: auth.clone(),
+                cert: None,
+            });
+        }
+        if let (Some(base), false) = (base, tunnel) {
+            generated.push(Site {
+                host: format!("{}.{base}", app.slug),
+                upstream: upstream.clone(),
+                tls: true,
+                tunnel: false,
+                path: None,
+                auth: auth.clone(),
+                cert: None,
+            });
+        }
+        for r in crate::routing::extra_routes(&app) {
+            sites.push(Site {
+                host: r.host,
+                path: r.path,
+                upstream: upstream.clone(),
+                tls: !tunnel,
+                tunnel,
                 auth: auth.clone(),
                 cert: None,
             });
@@ -335,6 +392,7 @@ pub async fn sites<C: ConnectionTrait>(
                 upstream: Upstream::Redirect(format!("https://{d}")),
                 tls: !tunnel,
                 tunnel,
+                path: None,
                 auth: None,
                 cert: None,
             });
@@ -362,9 +420,24 @@ pub async fn sites<C: ConnectionTrait>(
             upstream,
             tls: !tunnel,
             tunnel,
+            path: None,
             auth,
             cert,
         });
+    }
+    let typed: HashSet<String> = sites.iter().map(|s| s.host.clone()).collect();
+    sites.extend(generated.into_iter().filter(|s| !typed.contains(&s.host)));
+    // Cloudflare sends every request for a tunnelled host down the tunnel:
+    // a sibling's path on it is served there too, never on 80 or 443.
+    let tunnelled: HashSet<String> = sites
+        .iter()
+        .filter(|s| s.tunnel)
+        .map(|s| s.host.clone())
+        .collect();
+    for s in sites.iter_mut().filter(|s| tunnelled.contains(&s.host)) {
+        s.tunnel = true;
+        s.tls = false;
+        s.cert = None;
     }
     Ok(sites)
 }
