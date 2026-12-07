@@ -177,7 +177,14 @@ async fn api_and_mcp_changes_name_the_token() {
         };
         rpc("list_variables", json!({"app": "blog"})).await;
         assert_eq!(events(&ctx).await.len(), n);
+        // Unconfirmed, a destructive tool only says what it would do.
         rpc("delete_variable", json!({"app": "blog", "key": "A"})).await;
+        assert_eq!(events(&ctx).await.len(), n);
+        rpc(
+            "delete_variable",
+            json!({"app": "blog", "key": "A", "confirm": true}),
+        )
+        .await;
         let e = events(&ctx).await.pop().unwrap();
         assert_eq!(e.actor, "token ci (ops@example.com)");
         assert_eq!(

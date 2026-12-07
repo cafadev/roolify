@@ -496,11 +496,13 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     let (status, body) = api::answer(run(ctx, role, tool, &args).await);
     if tool.write && status.is_success() {
         super::audit::action(format!("mcp {}", tool.name));
-        let on = ["app", "id"].iter().find_map(|k| match args.get(*k) {
-            Some(Value::String(s)) => Some(s.clone()),
-            Some(Value::Number(n)) => Some(n.to_string()),
-            _ => None,
-        });
+        let on = ["app", "slug", "id", "deployment", "project", "name"]
+            .iter()
+            .find_map(|k| match args.get(*k) {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            });
         super::audit::target(on.unwrap_or_default());
     }
     Ok(if status.is_success() {
