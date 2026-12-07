@@ -419,12 +419,13 @@ async fn compose_lines_carry_their_service_and_a_swarm_service_is_refused() {
 
 #[tokio::test]
 #[serial]
-async fn nothing_starts_or_stops_while_a_deploy_runs() {
+async fn the_header_says_deploying_while_a_deploy_runs() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = signed_in(&mut server, &ctx).await;
+        signed_in(&mut server, &ctx).await;
         let engine = blog(&ctx).await;
         // A stop-first deploy has stopped the live container and waits on
-        // the new one's health check.
+        // the new one's health check. The deploy's lock is what refuses an
+        // action then (tests/deploy.rs); the header just does not offer it.
         engine.exit(CONTAINER);
         deployments::ActiveModel {
             app_id: Set(1),
@@ -447,28 +448,27 @@ async fn nothing_starts_or_stops_while_a_deploy_runs() {
                 );
             }
         }
-        for a in ["start", "restart"] {
-            let res = server
-                .post(&format!("/apps/blog/{a}"))
-                .form(&[("authenticity_token", t.as_str())])
-                .await;
-            assert_eq!(res.status_code(), 422);
-            assert!(res.text().contains("A deploy is in progress"));
-        }
-        let dev = token(&ctx, "developer").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_restart_says_why_on_the_overview() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let engine = blog(&ctx).await;
+        engine.fail_start("port 5432 is already allocated");
         let res = server
-            .post("/api/apps/blog/start")
-            .authorization_bearer(&dev)
+            .post("/apps/blog/restart")
+            .form(&[("authenticity_token", t.as_str())])
             .await;
-        assert_eq!(res.status_code(), 400);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        res.assert_status_see_other();
+        idle(1).await;
+        let overview = server.get("/apps/blog").await.text();
         assert!(
-            !engine
-                .calls()
-                .iter()
-                .any(|c| c.starts_with("start") || c.starts_with("stop")),
-            "{:?}",
-            engine.calls()
+            overview.contains("The restart failed: port 5432 is already allocated"),
+            "{overview}"
         );
     })
     .await;

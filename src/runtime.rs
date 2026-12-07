@@ -4,8 +4,8 @@
 
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
-    time::Duration,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, Utc};
@@ -34,8 +34,10 @@ pub const JOB: &str = "A job runs once: each run keeps its log under Deployments
 pub const NOT_DEPLOYED: &str = "Nothing runs yet: deploy it first.";
 pub const SWARM: &str =
     "It runs as a Swarm service: logs and start/stop cover containers only. Redeploy to restart it.";
-pub const DEPLOYING: &str = "A deploy is in progress: wait for it to finish.";
-pub const BUSY: &str = "It is already starting or stopping: wait for that to finish.";
+pub const BUSY: &str =
+    "A deploy, or another start, stop or restart, is under way: wait for it to finish.";
+/// How long the Overview shows a failed start, stop or restart.
+pub const FAILURE_SHOWN: Duration = Duration::from_secs(600);
 
 /// One container of a component, and the Compose service that leads its
 /// lines.
@@ -83,20 +85,59 @@ impl Action {
     }
 }
 
-/// The start, stop or restart under way, per component id.
-// ponytail: one process-wide map; per-server locks if actions ever queue.
-static IN_PROGRESS: LazyLock<Mutex<HashMap<i64, Action>>> = LazyLock::new(Mutex::default);
+/// One component's lock, which a deploy and a start, stop or restart take
+/// for their whole run so they never overlap, the action holding it, and
+/// the last action that failed.
+#[derive(Default)]
+struct Slot {
+    lock: Arc<tokio::sync::Mutex<()>>,
+    action: Option<Action>,
+    failed: Option<(Instant, String)>,
+}
 
-fn in_progress_map() -> std::sync::MutexGuard<'static, HashMap<i64, Action>> {
-    IN_PROGRESS
+// ponytail: one process-wide map, entries never removed (a few bytes per
+// component ever acted on); prune on delete if that ever matters.
+static SLOTS: LazyLock<Mutex<HashMap<i64, Slot>>> = LazyLock::new(Mutex::default);
+
+fn slots() -> std::sync::MutexGuard<'static, HashMap<i64, Slot>> {
+    SLOTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The action under way on component `id`, if any.
+fn lock_of(id: i64) -> Arc<tokio::sync::Mutex<()>> {
+    slots().entry(id).or_default().lock.clone()
+}
+
+/// Take the locks of components `ids` for a deploy, waiting for any start,
+/// stop or restart of theirs to end. In id order, so two deploys never
+/// wait on each other crosswise. The deploy holds them until it drops them.
+pub async fn hold(ids: &[i64]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut held = Vec::with_capacity(ids.len());
+    for id in ids {
+        held.push(lock_of(id).lock_owned().await);
+    }
+    held
+}
+
+/// The start, stop or restart under way on component `id`, if any.
 #[must_use]
 pub fn in_progress(id: i64) -> Option<Action> {
-    in_progress_map().get(&id).copied()
+    slots().get(&id).and_then(|s| s.action)
+}
+
+/// Why the last start, stop or restart of component `id` failed, for
+/// [`FAILURE_SHOWN`] after it did.
+#[must_use]
+pub fn last_failure(id: i64) -> Option<String> {
+    slots()
+        .get(&id)
+        .and_then(|s| s.failed.clone())
+        .filter(|(at, _)| at.elapsed() < FAILURE_SHOWN)
+        .map(|(_, why)| why)
 }
 
 /// Whether component `app_id` has a deploy queued or running.
@@ -270,26 +311,24 @@ pub async fn running(deps: &Deps, targets: &[Target]) -> Result<bool> {
 
 /// Start, stop or restart every container of `app`, all at once, in the
 /// background: a stop waits the component's grace period, as a deploy
-/// does, and must not hold a request that long. [`in_progress`] says it
-/// runs until it ends. Docker's restart policy leaves a stopped container
-/// stopped until started again or redeployed.
+/// does, and must not hold a request that long. It holds the component's
+/// lock to the end, so a deploy waits for it and it never runs during a
+/// deploy (which may have stopped the old container on purpose: starting
+/// it again would run two copies on one volume). [`in_progress`] names it
+/// meanwhile, and [`last_failure`] says why it failed. Docker's restart
+/// policy leaves a stopped container stopped until started or redeployed.
 ///
 /// # Errors
-/// `BadRequest` while a deploy or another action runs, else see
-/// [`targets`].
+/// `BadRequest` with [`BUSY`] while a deploy or another action holds the
+/// lock, else see [`targets`].
 pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
-    // A stop-first deploy has stopped the live container on purpose:
-    // starting it again would run two copies on one volume.
-    if deploying(&deps.db, app.id).await? {
-        return Err(refuse(DEPLOYING));
-    }
+    let Ok(held) = lock_of(app.id).try_lock_owned() else {
+        return Err(refuse(BUSY));
+    };
     let found = targets(deps, app).await?;
-    {
-        let mut busy = in_progress_map();
-        if busy.contains_key(&app.id) {
-            return Err(refuse(BUSY));
-        }
-        busy.insert(app.id, action);
+    if let Some(s) = slots().get_mut(&app.id) {
+        s.action = Some(action);
+        s.failed = None;
     }
     let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
     let (engine, id, slug) = (deps.engine.clone(), app.id, app.slug.clone());
@@ -306,12 +345,23 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
                 Ok::<_, Error>(())
             }
         });
-        for r in futures_util::future::join_all(each).await {
-            if let Err(e) = r {
-                tracing::warn!(component = slug, action = action.as_str(), error = %e, "runtime action failed");
-            }
+        let failed = futures_util::future::join_all(each)
+            .await
+            .into_iter()
+            .find_map(std::result::Result::err);
+        if let Some(e) = &failed {
+            tracing::warn!(component = slug, action = action.as_str(), error = %e, "runtime action failed");
         }
-        in_progress_map().remove(&id);
+        if let Some(s) = slots().get_mut(&id) {
+            s.action = None;
+            s.failed = failed.map(|e| {
+                (
+                    Instant::now(),
+                    format!("The {} failed: {e}", action.as_str()),
+                )
+            });
+        }
+        drop(held);
     });
     Ok(())
 }

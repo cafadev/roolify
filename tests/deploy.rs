@@ -3144,3 +3144,105 @@ async fn config_files_do_not_reach_a_server() {
         .calls()
         .contains(&"run roolify-blog-2".to_string()));
 }
+
+/// Wait until `f` holds, or fail after a few seconds.
+async fn until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_waits_for_a_restart_under_way() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| a.one_at_a_time = Set(true)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    let gate = w.engine.hold_stop("roolify-blog-1");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Restart,
+    )
+    .await
+    .unwrap();
+    until("the restart stops the container", || {
+        w.engine
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("stop_graceful roolify-blog-1"))
+    })
+    .await;
+
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let deploy = tokio::spawn({
+        let deps = deps.clone();
+        async move { deploy::run(&deps, id).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !w.engine.calls().iter().any(|c| c == "run roolify-blog-2"),
+        "the deploy started while the restart held the component: {:?}",
+        w.engine.calls()
+    );
+    gate.notify_one();
+    deploy.await.unwrap().unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+
+    // The restart's start came first; the deploy then stopped that
+    // container before starting its own, so the two never ran together.
+    let calls = w.engine.calls();
+    let restarted = position(&calls, "start roolify-blog-1");
+    let new = position(&calls, "run roolify-blog-2");
+    assert!(restarted < new, "{calls:?}");
+    let stopped_again = calls
+        .iter()
+        .enumerate()
+        .skip(restarted)
+        .position(|(_, c)| c.starts_with("stop_graceful roolify-blog-1"))
+        .map(|p| p + restarted);
+    assert!(stopped_again.is_some_and(|s| s < new), "{calls:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_restart_during_a_deploy_is_refused() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| a.one_at_a_time = Set(true)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // The stop-first deploy stops the old container and holds there.
+    let gate = w.engine.hold_stop("roolify-blog-1");
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let deploy = tokio::spawn({
+        let deps = deps.clone();
+        async move { deploy::run(&deps, id).await }
+    });
+    until("the deploy stops the old container", || {
+        w.engine
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("stop_graceful roolify-blog-1"))
+    })
+    .await;
+    for action in [
+        roolify::runtime::Action::Start,
+        roolify::runtime::Action::Restart,
+    ] {
+        let err = roolify::runtime::act(&deps, &app(&w.ctx, w.app_id).await, action)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("under way"), "{err}");
+    }
+    gate.notify_one();
+    deploy.await.unwrap().unwrap();
+    assert_eq!(deployment(&w.ctx, id).await.status, "succeeded");
+    assert!(
+        !w.engine.calls().iter().any(|c| c == "start roolify-blog-1"),
+        "{:?}",
+        w.engine.calls()
+    );
+}

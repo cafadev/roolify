@@ -5,6 +5,7 @@
 {% block body %}
 {% set heading = "Overview" %}{% include "apps/_head.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if runtime_failure %}<p class="notice" role="alert">{{ runtime_failure }}</p>{% endif %}
 <div class="grid">
   {% include "projects/_alerts.html" %}
   <div class="mtile mtile--wide">

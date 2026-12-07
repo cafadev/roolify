@@ -943,7 +943,12 @@ async fn execute(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<St
         .filter(|l| l.d.source == "git")
         .map(|l| (l.app.clone(), l.d.id))
         .collect();
+    // No start, stop or restart of these components while the deploy
+    // stops, starts and switches their containers; it waits for one under way.
+    let ids: Vec<i64> = run.legs.iter().map(|l| l.app.id).collect();
+    let held = crate::runtime::hold(&ids).await;
     let out = walk(deps, run, announce_each).await;
+    drop(held);
     if out.is_err() {
         for (app, id) in &git {
             report_end(deps, app, *id, Some(Status::Failed)).await;

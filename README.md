@@ -251,9 +251,12 @@ Set these variables to skip the questions or change the source:
   without a rebuild, all of an App's containers at once, in the
   background: the header says "Restarting…" until it is done. Stop waits
   the component's grace period, and a stopped container stays stopped
-  until started or deployed again. While a deploy is queued or running
-  the buttons give way to "Deploying…" and every way in refuses them:
-  a deploy may have stopped the old container on purpose. The
+  until started or deployed again. A deploy and a start, stop or
+  restart of the same component never overlap: a deploy waits for one
+  under way, and one asked for during a deploy is refused, since the
+  deploy may have stopped the old container on purpose. The header says
+  "Deploying…" meanwhile, and the Overview says why an action failed for
+  10 minutes after. The
   same works from the API, the CLI and MCP, on the server the App runs
   on. Logs can hold whatever an App prints, secrets included, so reading
   them takes the Developer role, as the terminal does. A job's runs keep
@@ -725,7 +728,7 @@ is not Admin, as in the panel.
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
 | `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
-| `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action runs |
+| `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action holds the component |
 | `POST` | `/api/mcp` | The MCP server, below |
 
 The variable calls take `?app=true` to reach the App's variables, which

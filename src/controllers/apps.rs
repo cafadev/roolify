@@ -536,6 +536,7 @@ pub async fn overview_typed(
     // Start, Stop and Restart in the header, once a container was
     // deployed; "Deploying…" or "Restarting…" instead while one runs.
     data["busy"] = serde_json::json!(crate::runtime::busy(&ctx.db, &app).await?);
+    data["runtime_failure"] = serde_json::json!(crate::runtime::last_failure(app.id));
     let containers = app.role() != crate::models::apps::Role::Job
         && !crate::runtime::is_service(&ctx.db, &app).await?;
     if let Some(s) = status.as_ref().filter(|_| containers) {

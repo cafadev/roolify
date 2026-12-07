@@ -59,12 +59,25 @@ struct State {
     /// States `service_state` reports, in order; the last one sticks.
     /// Unset: every replica runs at once.
     service_states: Vec<ServiceState>,
+    /// The next stop of this container waits for the `Notify`.
+    stop_gate: Option<(String, Arc<tokio::sync::Notify>)>,
+    /// Starting a container fails with this message.
+    fail_start: Option<String>,
 }
 
 #[derive(Clone, Default)]
 pub struct FakeEngine(Arc<Mutex<State>>);
 
 impl FakeEngine {
+    /// The next stop of `name` waits until the returned `Notify` fires.
+    pub fn hold_stop(&self, name: &str) -> Arc<tokio::sync::Notify> {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        self.0.lock().unwrap().stop_gate = Some((name.into(), gate.clone()));
+        gate
+    }
+    pub fn fail_start(&self, msg: &str) {
+        self.0.lock().unwrap().fail_start = Some(msg.into());
+    }
     /// Every job exits with `code`.
     pub fn job_exit(&self, code: i64) {
         self.0.lock().unwrap().job_exit = code;
@@ -364,7 +377,11 @@ impl Engine for FakeEngine {
     }
     async fn start(&self, name: &str) -> Result<()> {
         self.record(format!("start {name}"));
-        self.0.lock().unwrap().exited.retain(|e| e != name);
+        let mut s = self.0.lock().unwrap();
+        if let Some(m) = s.fail_start.clone() {
+            return Err(Error::string(&m));
+        }
+        s.exited.retain(|e| e != name);
         Ok(())
     }
     /// Every running container with a `roolify.app` label, its name
@@ -383,6 +400,16 @@ impl Engine for FakeEngine {
     }
     async fn stop_graceful(&self, name: &str, grace: std::time::Duration) -> Result<()> {
         self.record(format!("stop_graceful {name} {}", grace.as_secs()));
+        let gate = {
+            let mut s = self.0.lock().unwrap();
+            match &s.stop_gate {
+                Some((n, _)) if n == name => s.stop_gate.take().map(|(_, g)| g),
+                _ => None,
+            }
+        };
+        if let Some(g) = gate {
+            g.notified().await;
+        }
         Ok(())
     }
     async fn restarts(&self, name: &str) -> Result<i64> {
