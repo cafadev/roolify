@@ -175,7 +175,12 @@ pub async fn check(api: &str, channel: Channel, current: &str) -> Result<Option<
                 .unwrap_or_else(|| r.tag_name.clone()),
             tag: r.tag_name,
             body: r.body.unwrap_or_default().trim().to_string(),
-            url: r.html_url,
+            // A link the page shows: web addresses only, never `javascript:`.
+            url: if r.html_url.starts_with("https://") || r.html_url.starts_with("http://") {
+                r.html_url
+            } else {
+                String::new()
+            },
             date: r
                 .published_at
                 .unwrap_or_default()

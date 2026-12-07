@@ -339,7 +339,7 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
         );
         // What changed, escaped.
         assert!(
-            text.contains("* feat: &lt;b&gt;channels&lt;&#x2F;b&gt;"),
+            text.contains("* feat: &lt;b&gt;channels&lt;/b&gt;"),
             "{text}"
         );
         assert!(text.contains("https://example.test/v9.9.9"));

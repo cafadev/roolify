@@ -130,6 +130,7 @@ async fn the_channel_picks_the_release_and_lists_what_changed() {
     assert_eq!(stable.tag, "v0.4.1");
     assert_eq!(tags(&stable), ["v0.4.1", "v0.4.0"]);
     assert_eq!(stable.notes[0].body, "* changes in v0.4.1");
+    assert!(stable.notes[0].url.ends_with("/r/v0.4.1"));
 
     let edge = update::check(&api, update::Channel::Edge, "0.4.0")
         .await
