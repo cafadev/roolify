@@ -453,18 +453,22 @@ async fn a_failed_restore_drill_alerts_until_one_passes_or_drills_are_off() {
     let deps = Deps::from_ctx(&w.ctx).unwrap();
     let mut watch = Watch::default();
     let job = backup_job(&w.ctx, T - 3600).await;
-    let set = |ok: Option<bool>, days: i32| {
+    let set = |status: Option<&'static str>, days: i32| {
         let ctx = w.ctx.clone();
         let job = job.clone();
         async move {
             let mut row: backup_jobs::ActiveModel = job.into();
             row.drilled_at = Set(Some(at(T)));
-            row.drill_ok = Set(ok);
+            row.drill_status = Set(status.map(Into::into));
             row.drill_days = Set(days);
             row.update(&ctx.db).await.unwrap();
         }
     };
-    set(Some(false), 30).await;
+    // A drill skipped for want of disk space is no failure.
+    set(Some("skipped"), 30).await;
+    health::round(&deps, &mut watch, T - 60).await.unwrap();
+    assert!(open(&w.ctx).await.is_empty());
+    set(Some("failed"), 30).await;
     health::round(&deps, &mut watch, T).await.unwrap();
     let now = open(&w.ctx).await;
     assert_eq!(metrics(&now), vec![health::DRILL]);
@@ -475,18 +479,18 @@ async fn a_failed_restore_drill_alerts_until_one_passes_or_drills_are_off() {
         .any(|a| a.title == "Panel backup: restore drill failed" && a.href == "/settings"));
 
     // While the next drill runs nothing changes; a pass resolves it.
-    set(None, 30).await;
+    set(Some("running"), 30).await;
     health::round(&deps, &mut watch, T + 60).await.unwrap();
     assert_eq!(metrics(&open(&w.ctx).await), vec![health::DRILL]);
-    set(Some(true), 30).await;
+    set(Some("passed"), 30).await;
     health::round(&deps, &mut watch, T + 120).await.unwrap();
     assert!(open(&w.ctx).await.is_empty());
 
     // Turning drills off resolves a failed one too.
-    set(Some(false), 30).await;
+    set(Some("failed"), 30).await;
     health::round(&deps, &mut watch, T + 180).await.unwrap();
     assert_eq!(metrics(&open(&w.ctx).await), vec![health::DRILL]);
-    set(Some(false), 0).await;
+    set(Some("failed"), 0).await;
     health::round(&deps, &mut watch, T + 240).await.unwrap();
     assert!(open(&w.ctx).await.is_empty());
 }

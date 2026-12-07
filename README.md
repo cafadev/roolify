@@ -878,8 +878,9 @@ off), the panel restores the newest backup into a throwaway container and
 checks it:
 
 - Postgres, MySQL, MariaDB and MongoDB: a container of the component's own
-  image, on the component's own server, with a password of its own and no
-  network. The dump loads (Postgres without owners and grants, whose roles
+  image, on the component's own server, with a password of its own, no
+  network, one CPU and at most 512 MiB of memory (half the server's free
+  memory when that is less). The dump loads (Postgres without owners and grants, whose roles
   live outside the dump), the drill counts the tables (databases for
   MongoDB), and the container goes with its volumes. The running component
   is not touched, and no component lock is taken.
@@ -892,7 +893,10 @@ The backup section shows the last drill: passed or failed, when, and what
 it found or why it failed. **Drill now** runs one at once. A failed drill
 opens an alert (sent to the notification channels like any alert) until a
 drill passes or drills are turned off; it is tried again after the next
-backup. Drills run one at a time, after the backups of that minute. A
+backup. When the server has less free disk than twice the backup, the
+drill is skipped and says so, with no alert, and is tried again after the
+next backup. Drills run one at a time, in the background, so a long one
+holds up no backup. A
 throwaway container a panel restart left behind on the panel host is
 removed when the panel starts.
 

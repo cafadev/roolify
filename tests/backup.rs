@@ -112,7 +112,7 @@ fn a_job_is_due_once_a_day_after_its_time() {
         last_run_at: None,
         drill_days: 30,
         drilled_at: None,
-        drill_ok: None,
+        drill_status: None,
         drill_note: None,
     };
     assert!(!backup::due(&j, at(3, 29)));

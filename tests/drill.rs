@@ -94,6 +94,21 @@ async fn reload(ctx: &AppContext, j: &backup_jobs::Model) -> backup_jobs::Model 
         .unwrap()
 }
 
+/// The job once its drill is no longer running.
+async fn settled(ctx: &AppContext, j: &backup_jobs::Model) -> backup_jobs::Model {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let now = reload(ctx, j).await;
+            if now.drill_status.as_deref().is_some_and(|s| s != "running") {
+                return now;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the drill ends")
+}
+
 #[test]
 fn a_drill_is_due_monthly_by_default_and_again_after_a_failure() {
     let at = |d| Utc.with_ymd_and_hms(2026, 12, d, 3, 0, 0).unwrap();
@@ -109,15 +124,15 @@ fn a_drill_is_due_monthly_by_default_and_again_after_a_failure() {
         last_run_at: None,
         drill_days: 30,
         drilled_at: None,
-        drill_ok: None,
+        drill_status: None,
         drill_note: None,
     };
     assert!(drill::due(&j, at(1)), "never drilled");
     j.drilled_at = Some(at(1).into());
-    j.drill_ok = Some(true);
+    j.drill_status = Some("passed".into());
     assert!(!drill::due(&j, at(30)), "29 days");
     assert!(drill::due(&j, at(31)), "30 days");
-    j.drill_ok = Some(false);
+    j.drill_status = Some("failed".into());
     assert!(
         drill::due(&j, at(2)),
         "a failed drill is tried after the next backup"
@@ -136,7 +151,7 @@ async fn a_drill_restores_the_newest_backup_into_a_throwaway_container_and_recor
     let newest = backup::run(&w.ctx, &j).await.unwrap();
 
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(true));
+    assert_eq!(after.drill_status.as_deref(), Some("passed"));
     assert_eq!(
         after.drill_note.as_deref(),
         Some(format!("Backup #{}: 3 tables", newest.id).as_str())
@@ -146,7 +161,7 @@ async fn a_drill_restores_the_newest_backup_into_a_throwaway_container_and_recor
     // component's own container is not touched.
     assert_eq!(
         w.dumper.calls().last().unwrap(),
-        "drill_db pg:16 postgres PGDMP fake dump"
+        "drill_db pg:16 postgres PGDMP fake dump memory=536870912"
     );
     assert!(!w
         .dumper
@@ -168,7 +183,7 @@ async fn a_drill_that_fails_is_recorded_with_why() {
     let b = backup::run(&w.ctx, &j).await.unwrap();
     *w.dumper.drill_fail.lock().unwrap() = true;
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(false));
+    assert_eq!(after.drill_status.as_deref(), Some("failed"));
     assert_eq!(
         after.drill_note.as_deref(),
         Some(format!("Backup #{}: pg_restore: input file is too short", b.id).as_str())
@@ -183,7 +198,7 @@ async fn a_drill_that_fails_is_recorded_with_why() {
     w.op.write(&key, stored).await.unwrap();
     let calls = w.dumper.calls().len();
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(false));
+    assert_eq!(after.drill_status.as_deref(), Some("failed"));
     assert!(
         after
             .drill_note
@@ -215,7 +230,12 @@ async fn a_volume_drill_reads_each_volume_tarball() {
     let j = job(&w.ctx, Some(app.id)).await;
     backup::run(&w.ctx, &j).await.unwrap();
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(true), "{:?}", after.drill_note);
+    assert_eq!(
+        after.drill_status.as_deref(),
+        Some("passed"),
+        "{:?}",
+        after.drill_note
+    );
     assert!(after
         .drill_note
         .unwrap()
@@ -248,7 +268,12 @@ async fn the_panel_drill_opens_its_backup_as_a_sound_sqlite_database() {
     let j = job(&w.ctx, None).await;
     backup::run(&w.ctx, &j).await.unwrap();
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(true), "{:?}", after.drill_note);
+    assert_eq!(
+        after.drill_status.as_deref(),
+        Some("passed"),
+        "{:?}",
+        after.drill_note
+    );
     assert!(after.drill_note.unwrap().contains("tables, integrity ok"));
 
     // Something that is not a panel database fails it.
@@ -266,7 +291,7 @@ async fn the_panel_drill_opens_its_backup_as_a_sound_sqlite_database() {
         .await
         .unwrap();
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(false));
+    assert_eq!(after.drill_status.as_deref(), Some("failed"));
     assert!(
         after
             .drill_note
@@ -304,8 +329,12 @@ async fn the_scheduler_drills_after_a_good_backup_once_a_month() {
     };
 
     backup::run_due(&w.ctx, day(1)).await;
+    settled(&w.ctx, &j).await;
     assert_eq!(drills(&w.dumper), 1, "{:?}", w.dumper.calls());
-    assert_eq!(reload(&w.ctx, &j).await.drill_ok, Some(true));
+    assert_eq!(
+        reload(&w.ctx, &j).await.drill_status.as_deref(),
+        Some("passed")
+    );
 
     // Passed on day 1: the next backups do not drill until 30 days on.
     let mut row: backup_jobs::ActiveModel = reload(&w.ctx, &j).await.into();
@@ -315,14 +344,17 @@ async fn the_scheduler_drills_after_a_good_backup_once_a_month() {
     assert_eq!(drills(&w.dumper), 1);
     let mut row: backup_jobs::ActiveModel = reload(&w.ctx, &j).await.into();
     row.drilled_at = Set(Some((day(3) - chrono::Duration::days(30)).into()));
+    // Cleared, so `settled` waits for this drill rather than the last one.
+    row.drill_status = Set(None);
     row.update(&w.ctx.db).await.unwrap();
     backup::run_due(&w.ctx, day(3)).await;
+    settled(&w.ctx, &j).await;
     assert_eq!(drills(&w.dumper), 2);
 
     // Drills off: backups go on, drills do not.
     let mut row: backup_jobs::ActiveModel = reload(&w.ctx, &j).await.into();
     row.drill_days = Set(0);
-    row.drill_ok = Set(Some(false));
+    row.drill_status = Set(Some("failed".into()));
     row.update(&w.ctx.db).await.unwrap();
     backup::run_due(&w.ctx, day(4)).await;
     assert_eq!(drills(&w.dumper), 2);
@@ -343,11 +375,11 @@ async fn a_drill_the_panel_stopped_in_the_middle_of_is_failed_at_boot() {
     let j = job(&w.ctx, None).await;
     let mut row: backup_jobs::ActiveModel = j.clone().into();
     row.drilled_at = Set(Some(Utc::now().into()));
-    row.drill_note = Set(Some("running".into()));
+    row.drill_status = Set(Some("running".into()));
     row.update(&w.ctx.db).await.unwrap();
     drill::recover(&w.ctx).await;
     let after = reload(&w.ctx, &j).await;
-    assert_eq!(after.drill_ok, Some(false));
+    assert_eq!(after.drill_status.as_deref(), Some("failed"));
     assert_eq!(
         after.drill_note.as_deref(),
         Some("The panel stopped during the drill.")
@@ -395,20 +427,87 @@ async fn a_drill_of_an_app_on_a_server_runs_on_that_server() {
     let j = job(&w.ctx, Some(db.id)).await;
     backup::run(&w.ctx, &j).await.unwrap();
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(true), "{:?}", after.drill_note);
+    assert_eq!(
+        after.drill_status.as_deref(),
+        Some("passed"),
+        "{:?}",
+        after.drill_note
+    );
     assert_eq!(
         w.dumper.calls().last().unwrap(),
-        &format!("drill_db pg:16 postgres PGDMP fake dump on fake://{}", s.id)
+        &format!(
+            "drill_db pg:16 postgres PGDMP fake dump memory=536870912 on fake://{}",
+            s.id
+        )
     );
 
     // A server out of reach fails the drill; the panel host never stands in.
     connector.unreachable(s.id, "connection refused");
     let calls = w.dumper.calls().len();
     let after = drill::run(&w.ctx, &j).await.unwrap();
-    assert_eq!(after.drill_ok, Some(false));
+    assert_eq!(after.drill_status.as_deref(), Some("failed"));
     assert!(after
         .drill_note
         .unwrap()
         .contains("could not reach server edge"));
     assert_eq!(w.dumper.calls().len(), calls);
+}
+
+#[tokio::test]
+#[serial]
+async fn the_scheduler_does_not_wait_for_a_drill() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id)).await;
+    let day = Utc.with_ymd_and_hms(2027, 1, 1, 4, 0, 0).unwrap();
+    // Another drill holds the one-at-a-time lock for now.
+    let held = drill::hold().await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        backup::run_due(&w.ctx, day),
+    )
+    .await
+    .expect("run_due returns while the drill waits");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while reload(&w.ctx, &j).await.drill_status.as_deref() != Some("running") {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the drill shows as running while it waits");
+    drop(held);
+    assert_eq!(
+        settled(&w.ctx, &j).await.drill_status.as_deref(),
+        Some("passed")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_drill_is_skipped_without_room_and_capped_to_the_free_memory() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let j = job(&w.ctx, Some(db.id)).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    // The dump is 15 bytes: the drill needs 30 free on the server.
+    *w.dumper.room.lock().unwrap() = Some((29, 8 << 30));
+    let after = drill::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(after.drill_status.as_deref(), Some("skipped"));
+    let note = after.drill_note.unwrap();
+    assert!(
+        note.starts_with(&format!("Backup #{}: not enough free disk", b.id)),
+        "{note}"
+    );
+    assert!(!w.dumper.calls().iter().any(|c| c.starts_with("drill_db")));
+
+    // Half the free memory when that is under 512 MiB.
+    *w.dumper.room.lock().unwrap() = Some((30, 600 << 20));
+    let after = drill::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(after.drill_status.as_deref(), Some("passed"));
+    assert!(w
+        .dumper
+        .calls()
+        .last()
+        .unwrap()
+        .ends_with(&format!("memory={}", 300u64 << 20)));
 }

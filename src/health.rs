@@ -303,7 +303,12 @@ async fn failed_drills(db: &DatabaseConnection) -> Result<Vec<Finding>> {
             f.open = if job.drill_days == 0 {
                 Some(false)
             } else {
-                job.drill_ok.map(|ok| !ok)
+                match job.drill_status.as_deref() {
+                    Some(crate::drill::FAILED) => Some(true),
+                    Some(crate::drill::PASSED) => Some(false),
+                    // Running or skipped: nothing new is known.
+                    _ => None,
+                }
             };
             f
         })

@@ -25,6 +25,22 @@ use crate::{
 /// One drill at a time on the panel: each one starts a database.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+pub const RUNNING: &str = "running";
+pub const PASSED: &str = "passed";
+pub const FAILED: &str = "failed";
+/// Not enough free disk on the server: tried again after the next backup,
+/// and no alert.
+pub const SKIPPED: &str = "skipped";
+/// The most memory a drill's database gets, or half the server's free
+/// memory when that is less.
+const MEMORY: u64 = 512 << 20;
+
+/// Wait for any running drill, then keep others from starting until the
+/// guard is dropped.
+pub async fn hold() -> tokio::sync::MutexGuard<'static, ()> {
+    ONE.lock().await
+}
+
 /// After a panel restart: a drill that was running did not finish, and its
 /// throwaway container may still be there.
 pub async fn recover(ctx: &AppContext) {
@@ -38,15 +54,14 @@ pub async fn recover(ctx: &AppContext) {
     }
     let _ = backup_jobs::Entity::update_many()
         .col_expr(
-            backup_jobs::Column::DrillOk,
-            sea_orm::sea_query::Expr::value(Some(false)),
+            backup_jobs::Column::DrillStatus,
+            sea_orm::sea_query::Expr::value(Some(FAILED.to_string())),
         )
         .col_expr(
             backup_jobs::Column::DrillNote,
             sea_orm::sea_query::Expr::value(Some(STOPPED.to_string())),
         )
-        .filter(backup_jobs::Column::DrilledAt.is_not_null())
-        .filter(backup_jobs::Column::DrillOk.is_null())
+        .filter(backup_jobs::Column::DrillStatus.eq(RUNNING))
         .exec(&ctx.db)
         .await;
 }
@@ -54,12 +69,12 @@ pub async fn recover(ctx: &AppContext) {
 const STOPPED: &str = "The panel stopped during the drill.";
 
 /// Due after a good backup when drills are on and the last one failed,
-/// never ran, or is `drill_days` old.
+/// was skipped, never ran, or is `drill_days` old.
 #[must_use]
 pub fn due(job: &backup_jobs::Model, now: DateTime<Utc>) -> bool {
     job.drill_days > 0
-        && match (job.drilled_at, job.drill_ok) {
-            (None, _) | (Some(_), Some(false)) => true,
+        && match (job.drilled_at, job.drill_status.as_deref()) {
+            (None, _) | (Some(_), Some(FAILED | SKIPPED)) => true,
             (Some(at), _) => {
                 now - at.with_timezone(&Utc) >= chrono::Duration::days(job.drill_days.into())
             }
@@ -72,7 +87,7 @@ pub fn due(job: &backup_jobs::Model, now: DateTime<Utc>) -> bool {
 /// No backup to drill yet, or a database failure.
 pub async fn start(ctx: &AppContext, job: backup_jobs::Model) -> Result<()> {
     newest(ctx, job.id).await?;
-    record(ctx, job.id, None, "running").await?;
+    record(ctx, job.id, RUNNING, "").await?;
     let ctx = ctx.clone();
     tokio::spawn(async move {
         if let Err(e) = run(&ctx, &job).await {
@@ -102,7 +117,7 @@ async fn newest(ctx: &AppContext, job: i64) -> Result<backups::Model> {
 pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backup_jobs::Model> {
     let b = newest(ctx, job.id).await?;
     // Shown as running while it waits for another drill to end.
-    record(ctx, job.id, None, "running").await?;
+    record(ctx, job.id, RUNNING, "").await?;
     let _one = ONE.lock().await;
     let dir = backup::data_dir(ctx)?
         .join("drills")
@@ -113,41 +128,41 @@ pub async fn run(ctx: &AppContext, job: &backup_jobs::Model) -> Result<backup_jo
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
-    let (ok, note) = match outcome {
-        Ok(found) => (true, format!("Backup #{}: {found}", b.id)),
+    let (status, note) = match outcome {
+        Ok((status, found)) => (status, format!("Backup #{}: {found}", b.id)),
         Err(e) => {
             tracing::warn!(job = job.id, backup = b.id, error = %e, "restore drill failed");
-            (false, format!("Backup #{}: {e}", b.id))
+            (FAILED, format!("Backup #{}: {e}", b.id))
         }
     };
-    record(ctx, job.id, Some(ok), &note).await
+    record(ctx, job.id, status, &note).await
 }
 
 async fn record(
     ctx: &AppContext,
     job: i64,
-    ok: Option<bool>,
+    status: &str,
     note: &str,
 ) -> Result<backup_jobs::Model> {
     Ok(backup_jobs::ActiveModel {
         id: Unchanged(job),
         drilled_at: Set(Some(Utc::now().into())),
-        drill_ok: Set(ok),
-        drill_note: Set(Some(note.chars().take(500).collect())),
+        drill_status: Set(Some(status.to_string())),
+        drill_note: Set((!note.is_empty()).then(|| note.chars().take(500).collect())),
         ..Default::default()
     }
     .update(&ctx.db)
     .await?)
 }
 
-/// What the restored backup holds, e.g. "12 tables"; an error when it
-/// does not restore.
+/// How the drill went and what the restored backup holds, e.g. (passed,
+/// "12 tables"), or (skipped, why); an error when it does not restore.
 async fn check(
     ctx: &AppContext,
     job: &backup_jobs::Model,
     b: &backups::Model,
     dir: &Path,
-) -> Result<String> {
+) -> Result<(&'static str, String)> {
     let op = backup::store(ctx)
         .await?
         .ok_or_else(|| Error::string("set up a bucket on the Settings page first"))?;
@@ -156,7 +171,7 @@ async fn check(
     let Some(app_id) = job.app_id else {
         let file = dir.join("roolify.db");
         backup::download(&op, &format!("{}roolify.db", b.prefix), &file, seal).await?;
-        return sqlite(&file).await;
+        return Ok((PASSED, sqlite(&file).await?));
     };
     let app = apps::Entity::find_by_id(app_id)
         .one(&ctx.db)
@@ -165,9 +180,30 @@ async fn check(
     // The App's own server: its image is there, and so is the restore.
     let dumper = backup::dumper_for(ctx, &app).await?;
     if backup::DUMPED.contains(&app.kind.as_str()) {
+        // The restored database takes about the dump's size again on the
+        // server, next to the live one: a small server is not filled up.
+        let room = dumper.room().await?;
+        let need = u64::try_from(b.size.unwrap_or(0))
+            .unwrap_or(0)
+            .saturating_mul(2);
+        if room.disk < need {
+            return Ok((
+                SKIPPED,
+                format!(
+                    "not enough free disk on the server to drill it: {} free, {} needed \
+                     (twice the backup)",
+                    human(room.disk),
+                    human(need)
+                ),
+            ));
+        }
         let file = dir.join("dump");
         backup::download(&op, &format!("{}dump", b.prefix), &file, seal).await?;
-        return dumper.drill_db(&app.image, &app.kind, &file).await;
+        let memory = MEMORY.min(room.memory / 2);
+        let found = dumper
+            .drill_db(&app.image, &app.kind, &file, memory)
+            .await?;
+        return Ok((PASSED, found));
     }
     let mut found = Vec::new();
     for v in app_volumes::for_app(&ctx.db, app.id).await? {
@@ -180,7 +216,11 @@ async fn check(
     if found.is_empty() {
         return Err(Error::string("the app has no volumes to restore"));
     }
-    Ok(found.join(", "))
+    Ok((PASSED, found.join(", ")))
+}
+
+fn human(bytes: u64) -> String {
+    crate::controllers::backups::human_size(i64::try_from(bytes).unwrap_or(i64::MAX))
 }
 
 /// Open the panel's database read-only: it must pass SQLite's integrity

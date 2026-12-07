@@ -64,14 +64,25 @@ pub trait Dumper: Send + Sync {
     async fn stop(&self, container: &str) -> Result<()>;
     async fn start(&self, container: &str) -> Result<()>;
     /// Load the dump `input` of `kind` into a throwaway container of
-    /// `image` with no network, check it, and remove the container. Returns
-    /// what the check found, like "12 tables".
-    async fn drill_db(&self, image: &str, kind: &str, input: &Path) -> Result<String>;
+    /// `image` with no network, one CPU and `memory` bytes, check it, and
+    /// remove the container. Returns what the check found, like "12 tables".
+    async fn drill_db(&self, image: &str, kind: &str, input: &Path, memory: u64) -> Result<String>;
     /// Read the volume tarball `input` whole in a throwaway container with
     /// no network. Returns what it holds, like "1204 files".
     async fn drill_volume(&self, input: &Path) -> Result<String>;
     /// Remove the throwaway containers a stopped panel left behind.
     async fn sweep_drills(&self) -> Result<()>;
+    /// Free disk under Docker's data and free memory on the server.
+    async fn room(&self) -> Result<Room>;
+}
+
+/// What a server has free, in bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    /// On the filesystem that holds Docker's containers and volumes.
+    pub disk: u64,
+    /// `MemAvailable`.
+    pub memory: u64,
 }
 
 /// A store handed in by tests (an in-memory bucket).
@@ -920,11 +931,15 @@ pub async fn run_due(ctx: &AppContext, now: DateTime<Utc>) {
         };
         failed(ctx, app.as_ref(), &e.to_string()).await;
     }
-    // After every backup of this minute, so a long restore delays none.
+    // Each on a task of its own, so no restore delays a backup; the drill
+    // lock still runs them one at a time.
     for job in drills {
-        if let Err(e) = crate::drill::run(ctx, job).await {
-            tracing::warn!(job = job.id, error = %e, "restore drill did not run");
-        }
+        let (ctx, job) = (ctx.clone(), job.clone());
+        tokio::spawn(async move {
+            if let Err(e) = crate::drill::run(&ctx, &job).await {
+                tracing::warn!(job = job.id, error = %e, "restore drill did not run");
+            }
+        });
     }
 }
 
@@ -1101,12 +1116,12 @@ impl Dumper for CliDumper {
         self.docker(&["start", container], None, None).await
     }
 
-    async fn drill_db(&self, image: &str, kind: &str, input: &Path) -> Result<String> {
+    async fn drill_db(&self, image: &str, kind: &str, input: &Path, memory: u64) -> Result<String> {
         let mut pw = [0u8; 16];
         getrandom::fill(&mut pw).map_err(|e| Error::string(&format!("random bytes: {e}")))?;
         let pw: String = pw.iter().map(|b| format!("{b:02x}")).collect();
         let name = format!("roolify-drill-{}", &pw[..12]);
-        let args = drill_run_args(&name, image, kind, &pw);
+        let args = drill_run_args(&name, image, kind, &pw, memory);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         self.docker(&args, None, None).await?;
         let outcome = async {
@@ -1173,6 +1188,35 @@ impl Dumper for CliDumper {
         counted(&tokio::fs::read_to_string(&out).await?, "files")
     }
 
+    async fn room(&self) -> Result<Room> {
+        // A container's root is on Docker's data filesystem, and its
+        // /proc/meminfo is the host's.
+        let mut cmd = tokio::process::Command::new("docker");
+        if let Some(h) = &self.docker_host {
+            cmd.env("DOCKER_HOST", h);
+        }
+        let out = cmd
+            .args(["run", "--rm", "--network", "none"])
+            .args(crate::engine::log_flags())
+            .args([
+                HELPER_IMAGE,
+                "sh",
+                "-c",
+                "df -Pk / | tail -n 1; grep MemAvailable /proc/meminfo",
+            ])
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| Error::string(&format!("could not run docker: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(Error::string(
+                err.lines().last().unwrap_or("docker failed").trim(),
+            ));
+        }
+        room_of(&String::from_utf8_lossy(&out.stdout))
+    }
+
     async fn sweep_drills(&self) -> Result<()> {
         let mut cmd = tokio::process::Command::new("docker");
         if let Some(h) = &self.docker_host {
@@ -1201,12 +1245,13 @@ const DRILL_READY: std::time::Duration = std::time::Duration::from_secs(180);
 /// password of its own and no network, so nothing reaches it and it
 /// reaches nothing. MongoDB starts without its first-start setup (no
 /// users, no auth), which would otherwise restart it under the restore.
-fn drill_run_args(name: &str, image: &str, kind: &str, password: &str) -> Vec<String> {
+fn drill_run_args(name: &str, image: &str, kind: &str, password: &str, memory: u64) -> Vec<String> {
     let mut args: Vec<String> = ["run", "-d", "--name", name, "--label", DRILL_LABEL]
         .iter()
-        .chain(&["--network", "none"])
+        .chain(&["--network", "none", "--cpus", "1"])
         .map(ToString::to_string)
         .collect();
+    args.extend(["--memory".to_string(), memory.to_string()]);
     if let Some(var) = crate::models::databases::find(kind)
         .filter(|k| k.kind != "mongodb")
         .map(|k| k.password_var)
@@ -1237,6 +1282,26 @@ fn drill_script(kind: &str) -> &'static str {
         "mariadb" => "{ cat; echo \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys');\"; } | mariadb -N -uroot -p\"$MARIADB_ROOT_PASSWORD\"",
         _ => "mongorestore --quiet --archive --drop && mongosh --quiet --eval 'db.adminCommand({listDatabases: 1}).databases.filter(d => ![\"admin\", \"local\", \"config\"].includes(d.name)).length'",
     }
+}
+
+/// The free disk (`df -Pk`, KiB) and `MemAvailable` (kB) a helper printed.
+fn room_of(out: &str) -> Result<Room> {
+    let bad = || Error::string(&format!("could not read the free disk and memory: {out:?}"));
+    let mut lines = out.lines();
+    let disk = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(3))
+        .and_then(|k| k.parse::<u64>().ok())
+        .ok_or_else(bad)?;
+    let memory = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|k| k.parse::<u64>().ok())
+        .ok_or_else(bad)?;
+    Ok(Room {
+        disk: disk * 1024,
+        memory: memory * 1024,
+    })
 }
 
 /// "12 tables" from a check that printed 12 as its last line.
@@ -1591,19 +1656,36 @@ mod tests {
 
     #[test]
     fn a_drill_container_has_no_network_a_password_of_its_own_and_a_label() {
-        let args = drill_run_args("roolify-drill-x", "postgres:17-alpine", "postgres", "pw");
+        let args = drill_run_args(
+            "roolify-drill-x",
+            "postgres:17-alpine",
+            "postgres",
+            "pw",
+            512 << 20,
+        );
         let s = args.join(" ");
         assert!(s.contains("--network none"), "{s}");
+        assert!(
+            s.contains("--cpus 1") && s.contains("--memory 536870912"),
+            "{s}"
+        );
         assert!(s.contains("--label roolify.drill=1"), "{s}");
         assert!(s.contains("-e POSTGRES_PASSWORD=pw"), "{s}");
         assert!(s.ends_with("postgres:17-alpine"), "{s}");
         // MongoDB starts with no first-start setup, so no restart mid-load.
-        let mongo = drill_run_args("x", "mongo:7", "mongodb", "pw").join(" ");
+        let mongo = drill_run_args("x", "mongo:7", "mongodb", "pw", 1).join(" ");
         assert!(!mongo.contains("-e "), "{mongo}");
         assert!(drill_script("postgres").contains("--no-owner"));
         assert!(drill_ready_script("mysql").contains("-h 127.0.0.1"));
         assert_eq!(counted("note\n 12\n", "tables").unwrap(), "12 tables");
         assert!(counted("ERROR 1045", "tables").is_err());
+        let room = room_of("overlay 61202244 4120332 54240660 8% /\nMemAvailable:    1536000 kB\n")
+            .unwrap();
+        assert_eq!(
+            (room.disk, room.memory),
+            (54_240_660 * 1024, 1_536_000 * 1024)
+        );
+        assert!(room_of("df: not found").is_err());
     }
 
     #[test]

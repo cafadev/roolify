@@ -20,7 +20,7 @@
   <p class="drill">Restore drill:
     {% if backups.drill.state == "never" %}<span class="muted">not run yet. {% if backups.drill.every > 0 %}It runs after a scheduled backup, then every {{ backups.drill.every }} days.{% else %}Off.{% endif %}</span>
     {% elif backups.drill.state == "running" %}<span class="status status-running">running</span> <span class="live" role="status" data-live>restoring the newest backup into a throwaway container… this page updates by itself.</span>
-    {% else %}<span class="status status-{% if backups.drill.state == "passed" %}succeeded{% else %}failed{% endif %}">{{ backups.drill.state }}</span> <span class="muted">{{ backups.drill.at }} UTC</span>{% if backups.drill.note %} · {{ backups.drill.note }}{% endif %}{% endif %}
+    {% else %}<span class="status status-{% if backups.drill.state == "passed" %}succeeded{% elif backups.drill.state == "skipped" %}running{% else %}failed{% endif %}">{{ backups.drill.state }}</span> <span class="muted">{{ backups.drill.at }} UTC</span>{% if backups.drill.note %} · {{ backups.drill.note }}{% endif %}{% endif %}
   </p>
   {% if backups.has_backup and backups.drill.state != "running" and can(role="developer") %}<form method="post" action="/backups/drill">{{ csrf_field() | safe }}<input type="hidden" name="app" value="{{ owner }}"><button class="btn btn-sm" type="submit" title="Restore the newest backup into a throwaway container with no network, check it, and remove it">Drill now</button></form>{% endif %}
   {% set_global backing_up = false %}{% for b in backups.list %}{% if b.status != "done" and b.status != "failed" %}{% set_global backing_up = true %}{% endif %}{% endfor %}

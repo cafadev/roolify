@@ -69,12 +69,7 @@ pub async fn section(ctx: &AppContext, app_id: Option<i64>) -> Result<serde_json
         .collect();
     let drill = serde_json::json!({
         "every": job.drill_days,
-        "state": match (job.drilled_at, job.drill_ok) {
-            (None, _) => "never",
-            (Some(_), None) => "running",
-            (Some(_), Some(true)) => "passed",
-            (Some(_), Some(false)) => "failed",
-        },
+        "state": job.drill_status.as_deref().unwrap_or("never"),
         "at": job.drilled_at.map(|t| t.format("%Y-%m-%d %H:%M").to_string()),
         "note": job.drill_note,
     });
@@ -126,7 +121,7 @@ pub fn in_clear(endpoint: &str) -> bool {
 
 /// 1536 bytes reads "1.5 KB".
 #[allow(clippy::cast_precision_loss)]
-fn human_size(bytes: i64) -> String {
+pub(crate) fn human_size(bytes: i64) -> String {
     let units = ["B", "KB", "MB", "GB"];
     let mut n = bytes as f64;
     let mut u = 0;

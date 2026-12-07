@@ -1049,7 +1049,7 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
                 let j = roolify::controllers::backups::job_for(&ctx.db, Some(1))
                     .await
                     .unwrap();
-                if j.drill_ok.is_some() {
+                if j.drill_status.as_deref().is_some_and(|s| s != "running") {
                     return j;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1057,7 +1057,12 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
         })
         .await
         .unwrap();
-        assert_eq!(drilled.drill_ok, Some(true), "{:?}", drilled.drill_note);
+        assert_eq!(
+            drilled.drill_status.as_deref(),
+            Some("passed"),
+            "{:?}",
+            drilled.drill_note
+        );
         let page = server.get("/apps/db/settings").await.text();
         assert!(
             page.contains("passed") && page.contains("3 tables"),

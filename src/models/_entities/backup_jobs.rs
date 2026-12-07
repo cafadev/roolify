@@ -20,8 +20,8 @@ pub struct Model {
     pub drill_days: i32,
     /// When the last drill started.
     pub drilled_at: Option<DateTimeWithTimeZone>,
-    /// Whether it passed; `None` while it runs.
-    pub drill_ok: Option<bool>,
+    /// `running`, `passed`, `failed`, or `skipped` (no room on the server).
+    pub drill_status: Option<String>,
     /// What it found, or why it failed.
     #[sea_orm(column_type = "Text", nullable)]
     pub drill_note: Option<String>,

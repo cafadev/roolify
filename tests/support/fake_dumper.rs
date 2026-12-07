@@ -24,6 +24,8 @@ pub struct FakeDumper {
     pub host: Option<String>,
     /// Restore drills fail, like a dump that does not load.
     pub drill_fail: Arc<Mutex<bool>>,
+    /// Free disk and free memory on the server, in bytes; plenty when unset.
+    pub room: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
 impl FakeDumper {
@@ -87,9 +89,9 @@ impl Dumper for FakeDumper {
     async fn start(&self, c: &str) -> Result<()> {
         self.note(format!("start {c}"))
     }
-    async fn drill_db(&self, image: &str, kind: &str, input: &Path) -> Result<String> {
+    async fn drill_db(&self, image: &str, kind: &str, input: &Path, memory: u64) -> Result<String> {
         let body = std::fs::read_to_string(input).unwrap();
-        self.note(format!("drill_db {image} {kind} {body}"))?;
+        self.note(format!("drill_db {image} {kind} {body} memory={memory}"))?;
         if *self.drill_fail.lock().unwrap() {
             return Err(Error::string("pg_restore: input file is too short"));
         }
@@ -105,5 +107,9 @@ impl Dumper for FakeDumper {
     }
     async fn sweep_drills(&self) -> Result<()> {
         self.note("sweep_drills".into())
+    }
+    async fn room(&self) -> Result<roolify::backup::Room> {
+        let (disk, memory) = self.room.lock().unwrap().unwrap_or((1 << 40, 8 << 30));
+        Ok(roolify::backup::Room { disk, memory })
     }
 }
