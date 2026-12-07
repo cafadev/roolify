@@ -135,6 +135,7 @@ impl Hooks for App {
                     tracing::warn!(error = %e, "could not confirm the update");
                 }
             });
+            crate::update::spawn_auto(ctx.clone(), env!("CARGO_PKG_VERSION"));
             crate::backup::spawn_scheduler(ctx.clone());
             crate::schedule::spawn_scheduler(ctx.clone());
             crate::metrics::spawn_sampler(ctx.clone());
