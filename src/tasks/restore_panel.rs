@@ -1,7 +1,8 @@
-//! `roolify task restore_panel [kind:s3|sftp] endpoint:<url or host>
+//! `roolify task restore_panel [kind:s3|sftp|webdav] endpoint:<url or host>
 //! region:<r> bucket:<bucket or folder> access_key:<key or user>
 //! [key_file:<path>] [from:<backup id>] [force:true] [unencrypted:true]`
 //! puts the panel back from its backup on a new server. The S3 secret key
+//! (or the WebDAV password, ROOLIFY_WEBDAV_PASSWORD)
 //! and the recovery key come from ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY,
 //! never the command line, so they stay out of the process list and shell
 //! history. SFTP logs in with a private key of your own at `key_file`: the
@@ -36,7 +37,7 @@ impl Task for RestorePanel {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "restore_panel".to_string(),
-            detail: "Restore the panel from its backup. Usage: roolify task restore_panel [kind:s3|sftp] endpoint:<url or host> region:<r> bucket:<bucket or folder> access_key:<key or user> [key_file:<path>] [from:<id>] [force:true] [unencrypted:true]; secrets in ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY".to_string(),
+            detail: "Restore the panel from its backup. Usage: roolify task restore_panel [kind:s3|sftp|webdav] endpoint:<url or host> region:<r> bucket:<bucket or folder> access_key:<key or user> [key_file:<path>] [from:<id>] [force:true] [unencrypted:true]; secrets in ROOLIFY_S3_SECRET (or ROOLIFY_WEBDAV_PASSWORD) and ROOLIFY_RECOVERY_KEY".to_string(),
         }
     }
 
@@ -76,11 +77,12 @@ impl Task for RestorePanel {
             kind: kind.clone(),
             public_key: None,
         };
-        // SFTP takes the private key's path; the others their secret.
+        // SFTP takes the private key's path; S3 and WebDAV their secret.
         let secret = match kind.as_str() {
             "sftp" => arg("key_file")?,
             "s3" => env("ROOLIFY_S3_SECRET")?,
-            _ => return Err(Error::string("kind: is s3 or sftp")),
+            "webdav" => env("ROOLIFY_WEBDAV_PASSWORD")?,
+            _ => return Err(Error::string("kind: is s3, sftp or webdav")),
         };
         let op = backup::operator(&target, &secret)?;
         migration::Migrator::up(&ctx.db, None).await?;

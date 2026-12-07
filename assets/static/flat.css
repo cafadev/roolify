@@ -532,6 +532,8 @@ td .bar { min-width: 110px; }
 
 /* Settings > Security */
 .qr svg { display: block; width: 200px; height: auto; border-radius: var(--r-ctl); }
-/* Backup storage form: the fields and labels of the chosen kind. */
-.target:not(:has(option[value="s3"]:checked)) .k-s3,
-.target:not(:has(option[value="sftp"]:checked)) .k-sftp { display: none; }
+/* Backup storage form: the fields and labels of the chosen kind.
+   An element can belong to several kinds (k-s3 k-webdav). */
+.target:has(option[value="s3"]:checked) :is(.k-sftp, .k-webdav):not(.k-s3),
+.target:has(option[value="sftp"]:checked) :is(.k-s3, .k-webdav):not(.k-sftp),
+.target:has(option[value="webdav"]:checked) :is(.k-s3, .k-sftp):not(.k-webdav) { display: none; }

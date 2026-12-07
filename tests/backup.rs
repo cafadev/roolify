@@ -24,7 +24,13 @@ struct World {
 async fn world() -> World {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = boot.app_context;
-    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    // Several writes into one object, as S3 and SFTP take.
+    let op = opendal::Operator::new(opendal::services::Memory::default())
+        .unwrap()
+        .layer(opendal::layers::CapabilityOverrideLayer::new(|mut c| {
+            c.write_can_multi = true;
+            c
+        }));
     ctx.shared_store.insert(TestStore(op.clone()));
     let dumper = FakeDumper::default();
     ctx.shared_store
@@ -459,4 +465,25 @@ async fn a_restore_whose_stop_fails_says_the_app_may_stop_with_nothing_to_start_
     let err = backup::restore(&w.ctx, b.id).await.unwrap_err().to_string();
     assert!(err.contains("roolify-web-1"), "{err}");
     assert!(err.contains("nothing will start it again"), "{err}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_store_that_takes_one_write_per_object_gets_parts_that_restore() {
+    let w = world().await;
+    // Memory as it is takes one write per object, as WebDAV does.
+    let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+    assert!(!op.info().capability().write_can_multi);
+    w.ctx.shared_store.insert(TestStore(op.clone()));
+    let db = live(&w.ctx, "db", "postgres").await;
+    let b = backup::run(&w.ctx, &job(&w.ctx, Some(db.id), 7).await)
+        .await
+        .unwrap();
+    assert_eq!(b.status, "done", "{:?}", b.error);
+    assert_eq!(keys(&op).await, [format!("roolify/db/{}/dump.000", b.id)]);
+    backup::restore(&w.ctx, b.id).await.unwrap();
+    assert_eq!(
+        w.dumper.calls().last().unwrap(),
+        "restore_db roolify-db-1 postgres PGDMP fake dump"
+    );
 }

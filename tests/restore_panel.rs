@@ -189,3 +189,4 @@ async fn a_plaintext_backup_newer_than_an_encrypted_one_is_refused() {
         b"old"
     );
 }
+
