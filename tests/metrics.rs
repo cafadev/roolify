@@ -383,10 +383,6 @@ async fn apps_on_a_server_are_sampled_through_its_docker() {
     use roolify::{
         deploy::Deps,
         engine::{Engine, Stats},
-        models::{
-            _entities::app_groups,
-            servers::{self, NewServer},
-        },
         servers::Connector,
     };
     use std::sync::Arc;
@@ -408,32 +404,7 @@ async fn apps_on_a_server_are_sampled_through_its_docker() {
         ..Default::default()
     };
     let api = mk("api").insert(db).await.unwrap();
-    let key = ctx
-        .shared_store
-        .get::<roolify::secrets::SecretKey>()
-        .unwrap();
-    let s = servers::create(
-        db,
-        &key,
-        &NewServer {
-            name: "edge".into(),
-            host: "203.0.113.7".into(),
-            port: 22,
-            user: "root".into(),
-        },
-        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
-        "ssh-ed25519 AAAA roolify",
-    )
-    .await
-    .unwrap();
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(api.group_id.unwrap())
-        .one(db)
-        .await
-        .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(s.id));
-    g.update(db).await.unwrap();
+    let s = place(&ctx, &api).await;
 
     let remote = connector.engine(s.id);
     let labels = BTreeMap::from([("roolify.app".into(), "api".into())]);
@@ -489,9 +460,111 @@ async fn apps_on_a_server_are_sampled_through_its_docker() {
     let names: Vec<&str> = g[0].bars.iter().map(|b| b.label.as_str()).collect();
     assert_eq!(names, ["web"]);
 
-    // A server the panel cannot reach costs only its own rows.
+    assert!(sampler.unread().is_empty());
+
+    // A server the panel cannot reach costs only its own rows, and its
+    // Apps are unknown rather than quiet.
     connector.unreachable(s.id, "down");
     assert!(sampler.tick_servers(&deps, 1030).await.unwrap().is_empty());
+    assert_eq!(sampler.unread(), &std::collections::HashSet::from([api.id]));
+    connector.reachable(s.id);
+    sampler.tick_servers(&deps, 1045).await.unwrap();
+    assert!(sampler.unread().is_empty());
+}
+
+/// Put `app` on a new server, edge.
+async fn place(
+    ctx: &loco_rs::app::AppContext,
+    app: &apps::Model,
+) -> roolify::models::servers::Model {
+    use roolify::models::{
+        _entities::app_groups,
+        servers::{self, NewServer},
+    };
+    let key = ctx
+        .shared_store
+        .get::<roolify::secrets::SecretKey>()
+        .unwrap();
+    let s = servers::create(
+        &ctx.db,
+        &key,
+        &NewServer {
+            name: "edge".into(),
+            host: "203.0.113.7".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+        "ssh-ed25519 AAAA roolify",
+    )
+    .await
+    .unwrap();
+    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    g.server_id = Set(Some(s.id));
+    g.update(&ctx.db).await.unwrap();
+    s
+}
+
+#[tokio::test]
+#[serial]
+async fn the_panel_hosts_tick_skips_apps_placed_on_a_server() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let app = apps::ActiveModel {
+        slug: Set("api".into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    place(&ctx, &app).await;
+    let root = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: root.path().into(),
+        cgroup_root: root.path().join("cg"),
+        proc_root: root.path().join("proc"),
+        ..Settings::default()
+    };
+    // A container left on the panel host from before the App moved.
+    let engine = FakeEngine::default();
+    engine.add(ContainerSpec {
+        name: "roolify-api-1".into(),
+        labels: BTreeMap::from([("roolify.app".into(), "api".into())]),
+        ..ContainerSpec::default()
+    });
+    let cg = settings.cgroup_root.join("docker/roolify-api-1");
+    container(&cg, 1_000_000);
+    write(&settings.proc_root.join("stat"), PROC_STAT);
+    write(
+        &settings.proc_root.join("meminfo"),
+        "MemTotal: 10000 kB\nMemAvailable: 7500 kB\n",
+    );
+    let mut s = Sampler::default();
+    let t0 = Instant::now();
+    s.tick(&ctx.db, &engine, &settings, t0, 1000).await.unwrap();
+    container(&cg, 2_000_000);
+    write(
+        &settings.proc_root.join("stat"),
+        "cpu  200 0 50 1050 100 0 0 0 0 0\ncpu0 0\ncpu1 0\n",
+    );
+    let out = s
+        .tick(
+            &ctx.db,
+            &engine,
+            &settings,
+            t0 + Duration::from_secs(2),
+            1002,
+        )
+        .await
+        .unwrap();
+    assert!(out.iter().all(|r| r.app_id.is_none()), "{out:?}");
 }
 
 #[test]

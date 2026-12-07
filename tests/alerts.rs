@@ -1,5 +1,7 @@
 //! Alerts open once a threshold holds for 5 minutes and resolve once it does not.
 mod support;
+use std::collections::HashSet;
+
 use loco_rs::testing::prelude::*;
 use roolify::{
     alerts::{self, Transition},
@@ -49,7 +51,7 @@ async fn evaluate_opens_once_then_resolves() {
     let now = 10_000;
     cpu(&db, now, 97.0, 20).await;
 
-    let first = alerts::evaluate(&db, now).await.unwrap();
+    let first = alerts::evaluate(&db, now, &HashSet::new()).await.unwrap();
     assert_eq!(
         first,
         vec![Transition {
@@ -62,12 +64,17 @@ async fn evaluate_opens_once_then_resolves() {
     );
     // Still over: no second notification.
     cpu(&db, now + 15, 97.0, 1).await;
-    assert!(alerts::evaluate(&db, now + 15).await.unwrap().is_empty());
+    assert!(alerts::evaluate(&db, now + 15, &HashSet::new())
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(rows::Entity::find().all(&db).await.unwrap().len(), 1);
 
     // The latest sample is under the threshold: resolved.
     cpu(&db, now + 30, 20.0, 1).await;
-    let done = alerts::evaluate(&db, now + 30).await.unwrap();
+    let done = alerts::evaluate(&db, now + 30, &HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(done.len(), 1);
     assert!(!done[0].opened);
     let row = rows::Entity::find().one(&db).await.unwrap().unwrap();
@@ -81,7 +88,10 @@ async fn a_disabled_rule_never_opens() {
     let db = boot.app_context.db.clone();
     alerts::save_rule(&db, "cpu", 90.0, false).await.unwrap();
     cpu(&db, 10_000, 99.0, 20).await;
-    assert!(alerts::evaluate(&db, 10_000).await.unwrap().is_empty());
+    assert!(alerts::evaluate(&db, 10_000, &HashSet::new())
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 async fn series(db: &DatabaseConnection, app_id: Option<i64>, now: i64, value: f64, ticks: i64) {
@@ -107,9 +117,18 @@ async fn a_panel_outage_does_not_resolve_alerts() {
     let boot = boot_test::<App>().await.unwrap();
     let db = boot.app_context.db.clone();
     cpu(&db, 10_000, 97.0, 20).await;
-    assert_eq!(alerts::evaluate(&db, 10_000).await.unwrap().len(), 1);
+    assert_eq!(
+        alerts::evaluate(&db, 10_000, &HashSet::new())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     // The panel was down an hour: no series has samples, so nothing is known.
-    assert!(alerts::evaluate(&db, 13_600).await.unwrap().is_empty());
+    assert!(alerts::evaluate(&db, 13_600, &HashSet::new())
+        .await
+        .unwrap()
+        .is_empty());
     let row = rows::Entity::find().one(&db).await.unwrap().unwrap();
     assert!(row.resolved_at.is_none());
 }
@@ -121,14 +140,47 @@ async fn a_series_that_stops_while_the_host_reports_resolves_without_a_value() {
     let db = boot.app_context.db.clone();
     series(&db, Some(7), 10_000, 97.0, 20).await;
     series(&db, None, 10_000, 5.0, 20).await;
-    assert_eq!(alerts::evaluate(&db, 10_000).await.unwrap().len(), 1);
+    assert_eq!(
+        alerts::evaluate(&db, 10_000, &HashSet::new())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     // Five minutes later the app reports nothing; the host still does.
     series(&db, None, 10_400, 5.0, 20).await;
-    let done = alerts::evaluate(&db, 10_400).await.unwrap();
+    let done = alerts::evaluate(&db, 10_400, &HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(done.len(), 1);
     assert!(!done[0].opened);
     let row = rows::Entity::find().one(&db).await.unwrap().unwrap();
     assert_eq!(row.resolved_value, None);
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_whose_server_could_not_be_read_keeps_its_alert() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = boot.app_context.db.clone();
+    series(&db, Some(7), 10_000, 97.0, 20).await;
+    series(&db, None, 10_000, 5.0, 20).await;
+    assert_eq!(
+        alerts::evaluate(&db, 10_000, &HashSet::new())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    // The app's server went dark: its silence is unknown, not quiet.
+    series(&db, None, 10_400, 5.0, 20).await;
+    let unread = HashSet::from([7]);
+    assert!(alerts::evaluate(&db, 10_400, &unread)
+        .await
+        .unwrap()
+        .is_empty());
+    let row = rows::Entity::find().one(&db).await.unwrap().unwrap();
+    assert!(row.resolved_at.is_none());
 }
 
 #[tokio::test]
@@ -158,10 +210,14 @@ async fn each_transition_is_sent_once_even_after_a_failed_send() {
     let n: Arc<dyn Notifier> = Arc::new(fake.clone());
 
     cpu(&ctx.db, 10_000, 97.0, 20).await;
-    alerts::evaluate(&ctx.db, 10_000).await.unwrap();
+    alerts::evaluate(&ctx.db, 10_000, &HashSet::new())
+        .await
+        .unwrap();
     // Opened and resolved before anything was sent, as after a crash.
     cpu(&ctx.db, 10_015, 20.0, 1).await;
-    alerts::evaluate(&ctx.db, 10_015).await.unwrap();
+    alerts::evaluate(&ctx.db, 10_015, &HashSet::new())
+        .await
+        .unwrap();
 
     alerts::deliver(&ctx.db, &settings, &key, n.as_ref())
         .await
@@ -201,7 +257,7 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
     let shop = app("shop", now + 10 * day).insert(&db).await.unwrap();
     let blog = app("blog", now + 15 * day).insert(&db).await.unwrap();
 
-    let opened = alerts::evaluate(&db, now).await.unwrap();
+    let opened = alerts::evaluate(&db, now, &HashSet::new()).await.unwrap();
     assert_eq!(
         opened,
         vec![Transition {
@@ -212,7 +268,10 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
             threshold: 14.0,
         }]
     );
-    assert!(alerts::evaluate(&db, now + 15).await.unwrap().is_empty());
+    assert!(alerts::evaluate(&db, now + 15, &HashSet::new())
+        .await
+        .unwrap()
+        .is_empty());
     // Out of the way of the clock moving below.
     apps::Entity::delete_by_id(blog.id).exec(&db).await.unwrap();
     // Out of the way of the clock moving below.
@@ -244,7 +303,7 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
     assert_eq!(fake.sent(), vec![("webhook".into(), "alert.opened".into())]);
 
     // The days left follow the clock.
-    assert!(alerts::evaluate(&db, now + 3 * day)
+    assert!(alerts::evaluate(&db, now + 3 * day, &HashSet::new())
         .await
         .unwrap()
         .is_empty());
@@ -253,7 +312,9 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
         "shop: TLS certificate expires in 7 days"
     );
     // Expiring is news: the channels hear it once more.
-    let expired = alerts::evaluate(&db, now + 11 * day).await.unwrap();
+    let expired = alerts::evaluate(&db, now + 11 * day, &HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(expired.len(), 1);
     assert!(expired[0].opened && expired[0].value < 0.0);
     let open = alerts::open(&db).await.unwrap();
@@ -263,7 +324,7 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
         .await
         .unwrap();
     assert_eq!(fake.sent().len(), 2, "{:?}", fake.sent());
-    assert!(alerts::evaluate(&db, now + 12 * day)
+    assert!(alerts::evaluate(&db, now + 12 * day, &HashSet::new())
         .await
         .unwrap()
         .is_empty());
@@ -272,7 +333,9 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
     let mut row: apps::ActiveModel = shop.into();
     row.tls_not_after = Set(Some(now + 90 * day));
     row.update(&db).await.unwrap();
-    let done = alerts::evaluate(&db, now + 12 * day + 30).await.unwrap();
+    let done = alerts::evaluate(&db, now + 12 * day + 30, &HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(done.len(), 1);
     assert!(!done[0].opened);
     assert!(alerts::open(&db).await.unwrap().is_empty());
