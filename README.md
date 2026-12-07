@@ -254,8 +254,10 @@ Set these variables to skip the questions or change the source:
 - **Health alerts.** Checked every minute: a component whose container
   stays stopped for two checks, or that Docker restarted (crash); 3 or more
   restarts within 10 minutes (restart loop); a server the panel cannot reach
-  over SSH, or whose Docker does not answer, for two checks in a row; and a
-  backup job with no good backup for 25 hours. Each alert is sent once when
+  over SSH, or whose Docker does not answer (this server's own Docker too),
+  for two checks in a row; and a backup job with no good backup for 25
+  hours. A component a user stopped stays quiet until Start or a deploy,
+  and none alerts while a deploy, start, stop or restart of it runs. Each alert is sent once when
   it opens and once when it resolves, and shows on the dashboard. A backup
   that cannot even start (no bucket, a component on another server) is
   reported as a failed backup.

@@ -10,7 +10,9 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use loco_rs::{Error, Result};
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+};
 
 use crate::{
     deploy::Deps,
@@ -336,9 +338,7 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
     // a Start, a Restart or a deploy.
     apps::ActiveModel {
         id: sea_orm::ActiveValue::Unchanged(app.id),
-        stopped_at: sea_orm::ActiveValue::Set(
-            (action == Action::Stop).then(|| Utc::now().into()),
-        ),
+        stopped_at: sea_orm::ActiveValue::Set((action == Action::Stop).then(|| Utc::now().into())),
         ..Default::default()
     }
     .update(&deps.db)

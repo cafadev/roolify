@@ -145,7 +145,10 @@ impl Watch {
 /// started over.
 fn quiet(watch: &mut Watch, id: i64) -> (Finding, Finding) {
     watch.stopped.remove(&id);
-    (finding(CRASH, Some(id), None), finding(RESTARTS, Some(id), None))
+    (
+        finding(CRASH, Some(id), None),
+        finding(RESTARTS, Some(id), None),
+    )
 }
 
 /// Open after [`MISSES`] misses in a row, close on none, wait in between.
