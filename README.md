@@ -293,9 +293,14 @@ Set these variables to skip the questions or change the source:
   until started or deployed again. A deploy and a start, stop or
   restart of the same component never overlap: a deploy waits for one
   under way, and one asked for during a deploy is refused, since the
-  deploy may have stopped the old container on purpose. The header says
-  "Deploying…" meanwhile, and the Overview says why an action failed for
-  10 minutes after. The
+  deploy may have stopped the old container on purpose. A volume restore
+  and closing a database's public port hold the component the same way.
+  A stop or remove that Docker has not finished 10 s past the grace
+  period is given up, so a hung stop never keeps deploys out. A start is
+  always awaited to the end (Docker's client gives up after 120 s): one
+  that landed after a deploy took over would run two copies. The
+  header says "Deploying…" meanwhile, and the Overview says why an action
+  failed for 10 minutes after. The
   same works from the API, the CLI and MCP, on the server the App runs
   on. Logs can hold whatever an App prints, secrets included, so reading
   them takes the Developer role, as the terminal does. A job's runs keep

@@ -29,9 +29,9 @@ pub const MAX_TAIL: usize = 1000;
 pub const POLL: Duration = Duration::from_secs(2);
 /// How long one Docker call may take before the read gives up.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
-/// What a start, or a stop past its grace period, may take while it holds
+/// What a stop past its grace period, or a remove, may take while it holds
 /// a component's lock before it is given up, so a hung Docker cannot keep
-/// deploys out for good.
+/// deploys out for good. A start is never given up: see [`patient`].
 pub const ENGINE_SLACK: Duration = Duration::from_secs(10);
 
 pub const JOB: &str = "A job runs once: each run keeps its log under Deployments.";
@@ -199,6 +199,27 @@ async fn timed<T>(f: impl std::future::Future<Output = Result<T>>) -> Result<T> 
     within(TIMEOUT, f).await
 }
 
+/// `f` to its end, however long, with a warning in the log once it has
+/// taken [`ENGINE_SLACK`]. For a container start under a component's lock:
+/// a start given up on may still land after a deploy took over, and run a
+/// second container on the same volume. Docker's client gives up after
+/// 120 s anyway.
+///
+/// # Errors
+/// `f` failed.
+pub async fn patient<T>(what: &str, f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    tokio::pin!(f);
+    tokio::select! {
+        r = &mut f => return r,
+        () = tokio::time::sleep(ENGINE_SLACK) => {}
+    }
+    tracing::warn!(
+        container = what,
+        "Docker has not answered a start for 10 s; still waiting"
+    );
+    f.await
+}
+
 /// `f`, or an error once `limit` passed.
 ///
 /// # Errors
@@ -359,7 +380,7 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
                     .await?;
                 }
                 if matches!(action, Action::Start | Action::Restart) {
-                    within(ENGINE_SLACK, engine.start(&t.container)).await?;
+                    patient(&t.container, engine.start(&t.container)).await?;
                 }
                 Ok::<_, Error>(())
             }

@@ -402,3 +402,25 @@ async fn a_deploy_waits_for_a_volume_restore_to_start_the_app_again() {
         "the restore let go of the component"
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_restore_whose_stop_fails_says_the_app_may_stop_with_nothing_to_start_it() {
+    let w = world().await;
+    let app = live(&w.ctx, "web", "app").await;
+    app_volumes::ActiveModel {
+        app_id: Set(app.id),
+        name: Set("data".into()),
+        mount_path: Set("/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let j = job(&w.ctx, Some(app.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    *w.dumper.fail.lock().unwrap() = true;
+    let err = backup::restore(&w.ctx, b.id).await.unwrap_err().to_string();
+    assert!(err.contains("roolify-web-1"), "{err}");
+    assert!(err.contains("nothing will start it again"), "{err}");
+}

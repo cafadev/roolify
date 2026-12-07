@@ -61,6 +61,8 @@ struct State {
     service_states: Vec<ServiceState>,
     /// The next stop of this container waits for the `Notify`.
     stop_gate: Option<(String, Arc<tokio::sync::Notify>)>,
+    /// The next start of this container waits for the `Notify`.
+    start_gate: Option<(String, Arc<tokio::sync::Notify>)>,
     /// Starting a container fails with this message.
     fail_start: Option<String>,
 }
@@ -73,6 +75,12 @@ impl FakeEngine {
     pub fn hold_stop(&self, name: &str) -> Arc<tokio::sync::Notify> {
         let gate = Arc::new(tokio::sync::Notify::new());
         self.0.lock().unwrap().stop_gate = Some((name.into(), gate.clone()));
+        gate
+    }
+    /// The next start of `name` waits until the returned `Notify` fires.
+    pub fn hold_start(&self, name: &str) -> Arc<tokio::sync::Notify> {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        self.0.lock().unwrap().start_gate = Some((name.into(), gate.clone()));
         gate
     }
     pub fn fail_start(&self, msg: &str) {
@@ -377,6 +385,16 @@ impl Engine for FakeEngine {
     }
     async fn start(&self, name: &str) -> Result<()> {
         self.record(format!("start {name}"));
+        let gate = {
+            let mut s = self.0.lock().unwrap();
+            match &s.start_gate {
+                Some((n, _)) if n == name => s.start_gate.take().map(|(_, g)| g),
+                _ => None,
+            }
+        };
+        if let Some(g) = gate {
+            g.notified().await;
+        }
         let mut s = self.0.lock().unwrap();
         if let Some(m) = s.fail_start.clone() {
             return Err(Error::string(&m));
