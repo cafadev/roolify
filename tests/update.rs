@@ -13,9 +13,22 @@ fn keypair() -> (minisign::KeyPair, String) {
 }
 
 fn sign(kp: &minisign::KeyPair, data: &[u8]) -> String {
-    minisign::sign(Some(&kp.pk), &kp.sk, std::io::Cursor::new(data), None, None)
-        .unwrap()
-        .into_string()
+    sign_as(kp, data, "v9.9.9")
+}
+
+/// Sign as the release workflow does, with `roolify <tag> <file>` as the
+/// trusted comment.
+fn sign_as(kp: &minisign::KeyPair, data: &[u8], tag: &str) -> String {
+    let comment = format!("roolify {tag} roolify-{}-linux.tar.gz", update::arch());
+    minisign::sign(
+        Some(&kp.pk),
+        &kp.sk,
+        std::io::Cursor::new(data),
+        Some(&comment),
+        None,
+    )
+    .unwrap()
+    .into_string()
 }
 
 #[test]
@@ -195,6 +208,7 @@ async fn apply_swaps_the_files_and_leaves_a_snapshot_and_marker() {
     assert_eq!(mode & 0o777, 0o755);
 
     // The new version booted: the marker goes.
+    assert_eq!(update::tried(&paths.data_dir).as_deref(), Some("v9.9.9"));
     update::confirm(&paths.data_dir).unwrap();
     assert!(!marker.exists());
 }
@@ -228,6 +242,8 @@ async fn a_tampered_release_changes_nothing() {
     assert!(err.contains("signature"), "{err}");
     assert_eq!(std::fs::read_to_string(&paths.exe).unwrap(), "old-binary");
     assert!(!paths.data_dir.join("updates/pending").exists());
+    // Nothing was swapped: no rollback to report later.
+    assert!(update::tried(&paths.data_dir).is_none());
 }
 
 async fn app(db: &sea_orm::DatabaseConnection) -> i64 {
@@ -333,24 +349,112 @@ async fn automatic_updates_are_off_by_default_and_skip_a_rolled_back_release() {
     assert_eq!(std::fs::read_to_string(&paths.exe).unwrap(), "old-binary");
 
     // A release that was installed and rolled back is not tried again.
-    let skipped = update::Policy {
+    let on = update::Policy {
         auto: true,
-        tried: Some("v9.9.9".into()),
         ..policy
     };
-    update::save_policy(&db, &key, &skipped).await.unwrap();
+    update::save_policy(&db, &key, &on).await.unwrap();
+    std::fs::create_dir_all(paths.data_dir.join("updates")).unwrap();
+    std::fs::write(paths.data_dir.join("updates/tried"), "v9.9.9\n").unwrap();
     assert_eq!(auto().await.unwrap(), None);
     assert_eq!(std::fs::read_to_string(&paths.exe).unwrap(), "old-binary");
 
-    // A new one is, and the attempt is on record before the swap, so it
-    // survives the rollback's database restore.
-    let on = update::Policy {
-        tried: None,
-        ..skipped
-    };
-    update::save_policy(&db, &key, &on).await.unwrap();
+    // A new one is, and the attempt is on disk, outside the database the
+    // rollback restores.
+    std::fs::write(paths.data_dir.join("updates/tried"), "v9.9.8").unwrap();
     assert_eq!(auto().await.unwrap().as_deref(), Some("v9.9.9"));
     assert_eq!(std::fs::read_to_string(&paths.exe).unwrap(), "new-binary");
-    let after = update::policy(&db, &key).await.unwrap();
-    assert_eq!(after.tried.as_deref(), Some("v9.9.9"));
+    assert_eq!(update::tried(&paths.data_dir).as_deref(), Some("v9.9.9"));
+}
+
+#[tokio::test]
+#[serial]
+async fn an_older_signed_release_under_a_newer_tag_changes_nothing() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = boot.app_context.db.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let (kp, pk) = keypair();
+    let body = tarball(dir.path());
+    // Signed for real, but as v0.0.1: served as v9.9.9 it is refused.
+    let api = release(body.clone(), sign_as(&kp, &body, "v0.0.1")).await;
+    let paths = update::Paths {
+        exe: dir.path().join("roolify"),
+        config: None,
+        data_dir: dir.path().join("data"),
+    };
+    std::fs::write(&paths.exe, "old-binary").unwrap();
+    let available = update::check(&api, update::Channel::Stable, "0.1.0")
+        .await
+        .unwrap()
+        .unwrap();
+    let err = update::apply(&db, &pk, &available, &paths, "0.1.0")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not v9.9.9"), "{err}");
+    assert_eq!(std::fs::read_to_string(&paths.exe).unwrap(), "old-binary");
+    assert!(update::tried(&paths.data_dir).is_none());
+}
+
+#[tokio::test]
+async fn the_check_reads_every_page_and_skips_a_release_without_a_build() {
+    use axum::{http::header::LINK, routing::get, Router};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let arch = update::arch();
+    let rel = |tag: &str, built: bool| {
+        let assets = if built {
+            serde_json::json!([
+                {"name": format!("roolify-{arch}-linux.tar.gz"), "browser_download_url": format!("{base}/{tag}.tar.gz")},
+                {"name": format!("roolify-{arch}-linux.tar.gz.minisig"), "browser_download_url": format!("{base}/{tag}.minisig")},
+            ])
+        } else {
+            serde_json::json!([])
+        };
+        serde_json::json!({"tag_name": tag, "assets": assets})
+    };
+    // The newest has no build yet; the one it falls back to is on page 2.
+    let one = serde_json::json!([rel("v0.6.0", false), rel("v0.5.1", false)]);
+    let two = serde_json::json!([rel("v0.5.0", true), rel("v0.4.0", true)]);
+    let next = format!("<{base}/p2>; rel=\"next\", <{base}/p2>; rel=\"last\"");
+    let router = Router::new()
+        .route(
+            "/releases",
+            get(move || async move { ([(LINK, next)], axum::Json(one)) }),
+        )
+        .route("/p2", get(move || async move { axum::Json(two) }));
+    tokio::spawn(async move { axum::serve(l, router).await });
+
+    let a = update::check(
+        &format!("{base}/releases"),
+        update::Channel::Stable,
+        "0.4.0",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(a.tag, "v0.5.0");
+    assert!(a.tarball.ends_with("/v0.5.0.tar.gz"), "{}", a.tarball);
+    let tags: Vec<_> = a.notes.iter().map(|n| n.tag.as_str()).collect();
+    assert_eq!(tags, ["v0.5.0"]);
+    // No newer release with a build at all: say which one lacks it.
+    let err = update::check(
+        &format!("{base}/releases"),
+        update::Channel::Stable,
+        "0.5.0",
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("v0.6.0 has no signed build"), "{err}");
+
+    assert_eq!(
+        update::next_page(r#"<https://x/r?page=2>; rel="next", <https://x/r?page=9>; rel="last""#)
+            .as_deref(),
+        Some("https://x/r?page=2")
+    );
+    assert_eq!(
+        update::next_page(r#"<https://x/r?page=1>; rel="prev""#),
+        None
+    );
 }

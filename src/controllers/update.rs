@@ -51,7 +51,7 @@ async fn page(
     }
     let ready = checks.iter().all(|c| c.ok);
     // Running an older version than the last one installed: it rolled back.
-    let rolled_back = policy.tried.filter(|t| update::newer(t, CURRENT));
+    let rolled_back = update::tried(&s.data_dir).filter(|t| update::newer(t, CURRENT));
     let html = format::render().view(
         v,
         "settings/update.html",
@@ -78,8 +78,7 @@ async fn apply(
         async move { page(&ctx, &v, Some(&msg), None, StatusCode::UNPROCESSABLE_ENTITY).await }
     };
     let s = settings(&ctx)?;
-    let key = key(&ctx)?;
-    let channel = update::policy(&ctx.db, &key).await?.channel;
+    let channel = update::policy(&ctx.db, &key(&ctx)?).await?.channel;
     let available = match update::check(&s.releases_api, channel, CURRENT).await {
         Ok(Some(a)) => a,
         Ok(None) => return refuse("This is already the latest version.".into()).await,
@@ -91,16 +90,7 @@ async fn apply(
     if let Some(why) = update::blocker(&checks) {
         return refuse(why).await;
     }
-    if let Err(e) = update::install(
-        &ctx.db,
-        &key,
-        update::PUBLIC_KEY,
-        &available,
-        &paths,
-        CURRENT,
-    )
-    .await
-    {
+    if let Err(e) = update::apply(&ctx.db, update::PUBLIC_KEY, &available, &paths, CURRENT).await {
         return refuse(format!(
             "The update stopped before changing anything it could not undo: {e}"
         ))

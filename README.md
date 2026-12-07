@@ -654,7 +654,9 @@ until every check passes:
 - the folder of the `roolify` binary is writable.
 
 Then Roolify downloads the release, verifies its minisign signature against
-the key embedded in the binary, snapshots `roolify.db`, keeps the current
+the key embedded in the binary, checks that the signature's trusted comment
+names the same tag (so an older signed release cannot pass as a newer one),
+snapshots `roolify.db`, keeps the current
 binary and config as `.prev`, swaps in the new ones and restarts. If the new
 version fails to start, the `roolify-rollback.service` unit puts the
 previous binary, config and database back.
@@ -672,8 +674,15 @@ is logged. A release that was installed and then rolled back is not tried
 again automatically; the page says so, and the Update button still installs
 it by hand.
 
+The panel reads up to 300 releases, following the list's pages. When the
+newest release has no signed build for the server's CPU yet, it offers the
+newest one that has.
+
 `ROOLIFY_RELEASES_API` points the panel at another releases list (the
-GitHub API's `/repos/<owner>/<name>/releases` format).
+GitHub API's `/repos/<owner>/<name>/releases` format). It replaces
+`ROOLIFY_RELEASE_API` from v0.3.0 and earlier, which pointed at
+`/releases/latest` and is no longer read: a panel that still has it set logs
+a warning at start. Remove it, or set `ROOLIFY_RELEASES_API` to the list.
 
 ## Backups and restoring the panel
 
