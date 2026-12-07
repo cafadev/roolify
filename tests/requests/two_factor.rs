@@ -83,11 +83,16 @@ async fn code(ctx: &AppContext, user_id: i64, steps: u64) -> String {
 
 /// Turn 2FA on for `user` without the UI; returns the recovery codes.
 async fn enroll(ctx: &AppContext, user: &Model) -> Vec<String> {
+    enroll_with_code(ctx, user).await.0
+}
+
+/// [`enroll`], also returning the TOTP code the enrollment spent.
+async fn enroll_with_code(ctx: &AppContext, user: &Model) -> (Vec<String>, String) {
     two_factors::pending_secret(&ctx.db, &key(ctx), user.id)
         .await
         .unwrap();
     let c = code(ctx, user.id, 0).await;
-    two_factors::confirm(
+    let codes = two_factors::confirm(
         &ctx.db,
         &key(ctx),
         user.id,
@@ -97,7 +102,8 @@ async fn enroll(ctx: &AppContext, user: &Model) -> Vec<String> {
     )
     .await
     .unwrap()
-    .expect("code accepted")
+    .expect("code accepted");
+    (codes, c)
 }
 
 #[tokio::test]
@@ -181,9 +187,9 @@ async fn login_asks_for_the_code_after_the_password() {
 async fn a_used_code_is_refused_the_second_time() {
     request_with_config::<App, _, _>(config(), |server, ctx| async move {
         let user = member(&ctx).await;
-        enroll(&ctx, &user).await;
-        // Already spent by the enrollment.
-        let c = code(&ctx, user.id, 0).await;
+        // The very code the enrollment spent. Computing it again could land
+        // on the next 30 s step, a fresh code the server rightly accepts.
+        let (_, c) = enroll_with_code(&ctx, &user).await;
         password_login(&server).await.assert_status_see_other();
         send_code(&server, &c).await.assert_status_unauthorized();
     })
@@ -492,6 +498,145 @@ async fn a_reset_revokes_the_members_api_tokens() {
         };
         assert_eq!(status(mine).await, 401);
         assert_eq!(status(theirs).await, 200);
+    })
+    .await;
+}
+
+const DEV: &str = "dev@example.com";
+
+/// A Developer without 2FA.
+async fn developer(ctx: &AppContext) -> Model {
+    Model::create_member(
+        &ctx.db,
+        &RegisterParams {
+            email: DEV.into(),
+            password: PASSWORD.into(),
+            name: "dev".into(),
+        },
+        roolify::models::users::Role::Developer,
+    )
+    .await
+    .unwrap()
+}
+
+async fn login_as(server: &TestServer, email: &str) -> TestResponse {
+    let t = token(server).await;
+    server
+        .post("/login")
+        .form(&[
+            ("email", email),
+            ("password", PASSWORD),
+            ("authenticity_token", &t),
+        ])
+        .await
+}
+
+async fn switch(server: &TestServer, on: &str) -> TestResponse {
+    let t = csrf(&server.get("/settings/members").await.text());
+    server
+        .post("/settings/members/require-two-factor")
+        .form(&[("on", on), ("authenticity_token", t.as_str())])
+        .await
+}
+
+async fn required(ctx: &AppContext) -> bool {
+    two_factors::required(&ctx.db, &key(ctx)).await.unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn requiring_2fa_needs_your_own_first() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        let user = member(&ctx).await;
+        password_login(&server).await.assert_status_see_other();
+        assert!(!required(&ctx).await, "off by default");
+        let res = switch(&server, "true").await;
+        res.assert_status_unprocessable_entity();
+        assert!(res.text().contains("Turn on 2FA for yourself first"));
+        assert!(!required(&ctx).await);
+
+        enroll(&ctx, &user).await;
+        full_login(&server, &ctx, &user).await;
+        switch(&server, "true").await.assert_status_see_other();
+        assert!(required(&ctx).await);
+        assert!(server
+            .get("/settings/members")
+            .await
+            .text()
+            .contains("name=\"on\" value=\"false\""));
+        switch(&server, "false").await.assert_status_see_other();
+        assert!(!required(&ctx).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn with_2fa_required_a_member_sets_it_up_before_anything_else() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        let dev = developer(&ctx).await;
+        let (_, tok) = roolify::models::api_tokens::issue(&ctx.db, "ci", "developer", dev.id)
+            .await
+            .unwrap();
+        two_factors::set_required(&ctx.db, &key(&ctx), true)
+            .await
+            .unwrap();
+
+        let res = login_as(&server, DEV).await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/settings/security");
+        let res = server.get("/apps").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/settings/security");
+        server.get("/settings/security").await.assert_status_ok();
+
+        // Their token waits for 2FA too.
+        let api = || server.get("/api/apps").authorization_bearer(&tok);
+        let res = api().await;
+        assert_eq!(res.status_code(), 403);
+        assert!(res.text().contains("2FA"), "{}", res.text());
+
+        two_factors::pending_secret(&ctx.db, &key(&ctx), dev.id)
+            .await
+            .unwrap();
+        let row = two_factors::for_user(&ctx.db, dev.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let secret = key(&ctx).open(&row.secret_sealed.unwrap()).unwrap();
+        let c = two_factors::totp(&secret, DEV)
+            .unwrap()
+            .generate_current()
+            .to_string();
+        two_factors::confirm(&ctx.db, &key(&ctx), dev.id, DEV, &c, two_factors::now_ms())
+            .await
+            .unwrap()
+            .expect("code accepted");
+        assert_eq!(api().await.status_code(), 200);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_session_open_before_the_switch_is_held_too() {
+    request_with_config::<App, _, _>(config(), |server, ctx| async move {
+        developer(&ctx).await;
+        login_as(&server, DEV).await.assert_status_see_other();
+        server.get("/apps").await.assert_status_ok();
+        two_factors::set_required(&ctx.db, &key(&ctx), true)
+            .await
+            .unwrap();
+        let res = server.get("/apps").await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), "/settings/security");
+        // Signing out still works.
+        let t = csrf(&server.get("/settings/security").await.text());
+        let res = server
+            .post("/logout")
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(res.header("location"), "/login");
     })
     .await;
 }

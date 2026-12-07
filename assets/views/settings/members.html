@@ -9,6 +9,14 @@
   <div class="page-actions"><a class="btn btn-primary" href="/settings/members/invites/new" data-drawer>Invite a member</a></div>
 </header>
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+<div class="panel">
+  <form method="post" action="/settings/members/require-two-factor" hx-post="/settings/members/require-two-factor" hx-target="main" hx-select="main" hx-swap="outerHTML"{% if not require_2fa %} hx-confirm="Require 2FA for everyone? {{ without_2fa }} member(s) without it must set it up before anything else, and their API tokens stop working until they do."{% endif %}>
+    {{ csrf_field() | safe }}
+    <input type="hidden" name="on" value="{% if require_2fa %}false{% else %}true{% endif %}">
+    <p><strong>Require 2FA for everyone:</strong> {% if require_2fa %}on. A member without 2FA can only set it up, and their API tokens wait until they do.{% else %}off.{% endif %}</p>
+    <button class="btn btn-sm{% if not require_2fa %} btn-primary{% endif %}" type="submit">{% if require_2fa %}Stop requiring 2FA{% else %}Require 2FA{% endif %}</button>
+  </form>
+</div>
 <div class="grid">
   {% for m in members %}
   <div class="mtile mtile--wide">
