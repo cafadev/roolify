@@ -1,0 +1,4 @@
+[
+  {"id": 201, "uuid": "e201", "key": "LOG_LEVEL", "is_preview": false, "is_runtime": true, "is_buildtime": false, "is_shown_once": false},
+  {"id": 202, "uuid": "e202", "key": "JWT_SECRET", "is_preview": false, "is_runtime": true, "is_buildtime": false, "is_shown_once": true}
+]

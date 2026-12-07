@@ -177,6 +177,7 @@ impl Hooks for App {
             .add_route(controllers::deployments::routes())
             .add_route(controllers::hooks::routes())
             .add_route(controllers::settings::routes())
+            .add_route(controllers::import::routes())
             .add_route(controllers::alerts::routes())
             .add_route(controllers::disk::routes())
             .add_route(controllers::log_drains::routes())

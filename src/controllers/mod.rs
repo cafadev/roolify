@@ -8,6 +8,7 @@ pub mod deployments;
 pub mod disk;
 pub mod groups;
 pub mod hooks;
+pub mod import;
 pub mod log_drains;
 pub mod mcp;
 pub mod members;

@@ -356,6 +356,35 @@ async fn delete_app(
     if let Some(r) = super::session::locked(member.0.role(), &app) {
         return Ok(r);
     }
+    match delete_component(&ctx, &app).await? {
+        Ok(()) => super::navigate(&headers, "/apps"),
+        Err(why) => Ok((StatusCode::UNPROCESSABLE_ENTITY, why).into_response()),
+    }
+}
+
+/// Remove component `app`: its route, rows and containers, and its App
+/// with its last component. Caddy loads the config without it before the
+/// rows are committed. `Err` says why not: another component runs its
+/// image. For the panel and the API alike.
+///
+/// # Errors
+/// Database, Docker or Caddy failure.
+pub(crate) async fn delete_component(
+    ctx: &AppContext,
+    app: &apps::Model,
+) -> Result<std::result::Result<(), String>> {
+    // In a task of its own: a caller that hangs up after the rows are
+    // committed must not leave the containers running.
+    let (ctx, app) = (ctx.clone(), app.clone());
+    tokio::spawn(async move { delete_now(&ctx, &app).await })
+        .await
+        .map_err(|e| Error::string(&format!("the delete stopped: {e}")))?
+}
+
+async fn delete_now(
+    ctx: &AppContext,
+    app: &apps::Model,
+) -> Result<std::result::Result<(), String>> {
     let users: Vec<String> = apps::Entity::find()
         .filter(apps::Column::ImageFrom.eq(app.id))
         .all(&ctx.db)
@@ -364,15 +393,16 @@ async fn delete_app(
         .map(|u| u.name.unwrap_or(u.slug))
         .collect();
     if !users.is_empty() {
-        let msg = format!(
+        return Ok(Err(format!(
             "{} cannot be deleted: used by {}. Delete or change those first.",
             app.slug,
             users.join(", ")
-        );
-        return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
+        )));
     }
-    let panel = Deps::from_ctx(&ctx)?;
-    let deps = panel.for_app(&app).await?;
+    // No deploy, start or stop of it runs while its containers go.
+    let _held = crate::runtime::hold(&[app.id]).await;
+    let panel = Deps::from_ctx(ctx)?;
+    let deps = panel.for_app(app).await?;
     if app.kind == "compose" {
         // Containers go; named volumes stay, like every app's volumes.
         let dir = deploy::compose_dir(&deps.settings, &app.slug);
@@ -421,7 +451,7 @@ async fn delete_app(
             }
         }
     }
-    super::navigate(&headers, "/apps")
+    Ok(Ok(()))
 }
 
 /// "14 s", or "1 min 15 s" from a minute up.
@@ -525,28 +555,43 @@ async fn rollback(
     if let Some(r) = super::session::locked(member.0.role(), &app) {
         return Ok(r);
     }
+    match roll_back(&ctx, &app, d).await? {
+        Ok(id) => super::navigate(&headers, &format!("/deployments/{id}")),
+        Err(why) => deployments_view(&ctx, &v, &app.slug, Some(&why)).await,
+    }
+}
+
+/// Queue earlier deploy `d` of `app` again, without a rebuild: the new
+/// deployment's id, or why it cannot go back to `d`. For the panel and
+/// the API alike.
+///
+/// # Errors
+/// Database or Docker failure.
+pub(crate) async fn roll_back(
+    ctx: &AppContext,
+    app: &apps::Model,
+    d: deployments::Model,
+) -> Result<std::result::Result<i64, String>> {
     // An open port faces the internet with the official image only.
     if let (Some(_), Some(kind)) = (app.public_port, crate::models::databases::find(&app.kind)) {
         if !kind.is_official(&d.image) {
-            let why = format!(
+            return Ok(Err(format!(
                 "The public port is open: only the official {} image may run. Close the port first.",
                 kind.label
-            );
-            return deployments_view(&ctx, &v, &app.slug, Some(&why)).await;
+            )));
         }
     }
     // A job run leaves nothing behind to go back to.
-    if d.status != Status::Succeeded.as_str()
+    if d.app_id != app.id
+        || d.status != Status::Succeeded.as_str()
         || app.current_deployment_id == Some(d.id)
         || app.role() == crate::models::apps::Role::Job
     {
-        let why = "Only an earlier successful deploy can be rolled back to.";
-        return deployments_view(&ctx, &v, &app.slug, Some(why)).await;
+        return Ok(Err(NOT_ROLLBACKABLE.into()));
     }
-    let deps = Deps::from_ctx(&ctx)?.for_app(&app).await?;
+    let deps = Deps::from_ctx(ctx)?.for_app(app).await?;
     if !deps.engine.image_exists(&d.image).await? {
-        let why = "That image was pruned; redeploy instead.";
-        return deployments_view(&ctx, &v, &app.slug, Some(why)).await;
+        return Ok(Err("That image was pruned; redeploy instead.".into()));
     }
     let back = deployments::ActiveModel {
         app_id: sea_orm::ActiveValue::Set(app.id),
@@ -558,9 +603,13 @@ async fn rollback(
     }
     .insert(&ctx.db)
     .await?;
-    deploy::queue(&ctx, back.id).await?;
-    super::navigate(&headers, &format!("/deployments/{}", back.id))
+    deploy::queue(ctx, back.id).await?;
+    Ok(Ok(back.id))
 }
+
+/// Why a deploy cannot be rolled back to.
+pub(crate) const NOT_ROLLBACKABLE: &str =
+    "Only an earlier successful deploy can be rolled back to.";
 
 /// Start a job now, the way its schedule does, and go back to the job's
 /// page. When it cannot start, that page says why once: a run still going

@@ -1,0 +1,18 @@
+[
+  {
+    "uuid": "d0shopdb0000000000000001", "name": "shop-db", "description": null,
+    "database_type": "standalone-postgresql", "image": "postgres:16-alpine", "status": "running:healthy",
+    "server_status": true, "environment_id": 1, "destination_id": 1, "is_public": true, "public_port": 5433,
+    "postgres_user": "postgres", "postgres_db": "postgres", "limits_memory": "0"
+  },
+  {
+    "uuid": "d0cache00000000000000002", "name": "Cache", "description": null,
+    "database_type": "standalone-redis", "image": "redis:7.2", "status": "running:healthy",
+    "environment_id": 1, "is_public": false
+  },
+  {
+    "uuid": "d0local00000000000000003", "name": "local-sqlite", "description": null,
+    "database_type": "standalone-sqlite", "image": "keinos/sqlite3:latest", "status": "running:healthy",
+    "environment_id": 2, "sqlite_databases": "app.db"
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {"id": 101, "uuid": "e101", "key": "DATABASE_URL", "value": "postgres://postgres:s3cret-store@p0shopdb:5432/postgres", "real_value": "postgres://postgres:s3cret-store@p0shopdb:5432/postgres", "is_preview": false, "is_runtime": true, "is_buildtime": true, "is_literal": false, "is_multiline": false, "is_shown_once": false, "is_shared": false, "resourceable_type": "App\\Models\\Application", "resourceable_id": 11},
+  {"id": 102, "uuid": "e102", "key": "STRIPE_KEY", "value": "{{project.STRIPE_KEY}}", "real_value": "sk_live_from_project", "is_preview": false, "is_runtime": true, "is_buildtime": false, "is_literal": false, "is_multiline": false, "is_shown_once": false, "is_shared": true},
+  {"id": 103, "uuid": "e103", "key": "STRIPE_KEY", "value": "sk_test_preview", "real_value": "sk_test_preview", "is_preview": true, "is_runtime": true, "is_buildtime": false},
+  {"id": 104, "uuid": "e104", "key": "api_key", "value": "lower-case-key", "real_value": "lower-case-key", "is_preview": false, "is_runtime": true, "is_buildtime": false},
+  {"id": 105, "uuid": "e105", "key": "NPM_TOKEN", "value": "npm_build_only", "real_value": "npm_build_only", "is_preview": false, "is_runtime": false, "is_buildtime": true}
+]

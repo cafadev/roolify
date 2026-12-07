@@ -18,12 +18,17 @@ use super::{
 };
 
 /// Create a token through the Settings page and return it.
-async fn token(server: &axum_test::TestServer, t: &str, name: &str) -> String {
+pub(super) async fn token(server: &axum_test::TestServer, t: &str, name: &str) -> String {
     token_as(server, t, name, "admin").await
 }
 
 /// Create a token with `role` through the Settings page and return it.
-async fn token_as(server: &axum_test::TestServer, t: &str, name: &str, role: &str) -> String {
+pub(super) async fn token_as(
+    server: &axum_test::TestServer,
+    t: &str,
+    name: &str,
+    role: &str,
+) -> String {
     let res = server
         .post("/settings/api/tokens")
         .form(&[("authenticity_token", t), ("name", name), ("role", role)])
@@ -558,7 +563,12 @@ async fn a_viewer_token_only_reads() {
 }
 
 /// One JSON-RPC call to the MCP endpoint.
-async fn rpc(server: &axum_test::TestServer, tok: &str, method: &str, params: Value) -> Value {
+pub(super) async fn rpc(
+    server: &axum_test::TestServer,
+    tok: &str,
+    method: &str,
+    params: Value,
+) -> Value {
     let res = server
         .post("/api/mcp")
         .authorization_bearer(tok)
@@ -568,7 +578,7 @@ async fn rpc(server: &axum_test::TestServer, tok: &str, method: &str, params: Va
     res.json()
 }
 
-fn tool_names(list: &Value) -> Vec<String> {
+pub(super) fn tool_names(list: &Value) -> Vec<String> {
     list["result"]["tools"]
         .as_array()
         .unwrap()

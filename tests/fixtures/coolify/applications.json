@@ -1,0 +1,36 @@
+[
+  {
+    "id": 11, "uuid": "a0store00000000000000001", "name": "acme/storefront:main-a0store", "description": null,
+    "build_pack": "nixpacks", "git_repository": "acme/storefront", "git_branch": "main", "git_commit_sha": "HEAD",
+    "source_id": 1, "private_key_id": null, "docker_registry_image_name": null, "docker_registry_image_tag": null,
+    "fqdn": "https://shop.example.com,https://www.shop.example.com", "ports_exposes": "3000", "ports_mappings": null,
+    "base_directory": "/", "dockerfile_location": "/Dockerfile", "publish_directory": null,
+    "install_command": null, "build_command": "npm run build", "start_command": null,
+    "health_check_enabled": true, "health_check_path": "/health", "health_check_port": null,
+    "environment_id": 1, "destination_id": 1, "destination_type": "App\\Models\\StandaloneDocker",
+    "status": "running:healthy", "limits_memory": "0", "limits_cpus": "0", "created_at": "2026-03-02T10:05:00.000000Z"
+  },
+  {
+    "id": 12, "uuid": "a0api000000000000000002", "name": "API", "description": "Public API",
+    "build_pack": "dockerfile", "git_repository": "https://github.com/acme/api.git", "git_branch": "release",
+    "source_id": 0, "private_key_id": null, "docker_registry_image_name": null, "docker_registry_image_tag": null,
+    "fqdn": "https://api.example.com/v1", "ports_exposes": "8080,9090", "ports_mappings": null,
+    "base_directory": "/backend", "dockerfile_location": "/docker/Dockerfile.prod",
+    "health_check_enabled": false, "health_check_path": "/", "environment_id": 3,
+    "status": "exited:unhealthy"
+  },
+  {
+    "id": 13, "uuid": "a0whoami0000000000000003", "name": "whoami", "description": null,
+    "build_pack": "dockerimage", "git_repository": null, "git_branch": null,
+    "docker_registry_image_name": "traefik/whoami", "docker_registry_image_tag": "v1.11.0",
+    "fqdn": "http://a0whoami0000000000000003.203.0.113.50.sslip.io", "ports_exposes": "80",
+    "base_directory": "/", "dockerfile_location": null, "health_check_enabled": false, "health_check_path": null,
+    "environment_id": 2, "status": "running:unknown"
+  },
+  {
+    "id": 14, "uuid": "a0stack0000000000000004", "name": "metabase-stack", "description": null,
+    "build_pack": "dockercompose", "git_repository": "acme/stack", "git_branch": "main",
+    "docker_compose_raw": "services:\n  metabase:\n    image: metabase/metabase\n",
+    "fqdn": null, "ports_exposes": "3000", "environment_id": 2, "status": "running:healthy"
+  }
+]

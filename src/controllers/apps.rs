@@ -307,50 +307,9 @@ async fn create(
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
-    let settings = settings(&ctx)?;
-    if let Some(why) = remote_refusal(&ctx, &form).await? {
-        let errors = FormErrors::from([("server", why)]);
-        return new_view(
-            &ctx,
-            &v,
-            &form,
-            &errors,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            None,
-        )
-        .await;
-    }
-    match form
-        .validate(
-            &ctx.db,
-            &crate::routing::Reserved::load(&ctx.db, &settings).await?,
-            me.role() < users::Role::Admin,
-        )
-        .await
-    {
-        Ok(row) => {
-            let app = row.insert(&ctx.db).await?;
-            if form.group.trim().is_empty() {
-                crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
-                if let (Some(g), Ok(server)) = (app.group_id, form.server.trim().parse::<i64>()) {
-                    let g = crate::models::groups::Entity::find_by_id(g)
-                        .one(&ctx.db)
-                        .await?
-                        .ok_or(Error::NotFound)?;
-                    // Checked above: a new App with no deploy may move.
-                    if let Err(why) =
-                        crate::models::servers::place_app(&ctx.db, &g, Some(server)).await?
-                    {
-                        tracing::warn!(app = app.slug, why, "new App stays on the panel host");
-                    }
-                }
-            }
-            if app.is_git() {
-                git_credentials(&ctx, &app, true).await?;
-            }
-            super::navigate(&headers, &format!("/apps/{}", app.slug))
-        }
-        Err(Ok(errors)) => {
+    match create_component(&ctx, &form, me.role() < users::Role::Admin).await? {
+        Ok(app) => super::navigate(&headers, &format!("/apps/{}", app.slug)),
+        Err(errors) => {
             new_view(
                 &ctx,
                 &v,
@@ -361,8 +320,49 @@ async fn create(
             )
             .await
         }
-        Err(Err(db)) => Err(db.into()),
     }
+}
+
+/// Make the component `form` describes, in a new App or in the one it
+/// names, for the panel and the API alike; `Err` holds why not, by field.
+/// `screen` as in [`AppForm::validate`].
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn create_component(
+    ctx: &AppContext,
+    form: &AppForm,
+    screen: bool,
+) -> Result<std::result::Result<apps::Model, FormErrors>> {
+    let settings = settings(ctx)?;
+    if let Some(why) = remote_refusal(ctx, form).await? {
+        return Ok(Err(FormErrors::from([("server", why)])));
+    }
+    let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
+    let row = match form.validate(&ctx.db, &reserved, screen).await {
+        Ok(row) => row,
+        Err(Ok(errors)) => return Ok(Err(errors)),
+        Err(Err(db)) => return Err(db.into()),
+    };
+    let app = row.insert(&ctx.db).await?;
+    if form.group.trim().is_empty() {
+        crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
+        if let (Some(g), Ok(server)) = (app.group_id, form.server.trim().parse::<i64>()) {
+            let g = crate::models::groups::Entity::find_by_id(g)
+                .one(&ctx.db)
+                .await?
+                .ok_or(Error::NotFound)?;
+            // Checked above: a new App with no deploy may move.
+            if let Err(why) = crate::models::servers::place_app(&ctx.db, &g, Some(server)).await? {
+                tracing::warn!(app = app.slug, why, "new App stays on the panel host");
+            }
+        }
+    }
+    if app.is_git() {
+        git_credentials(ctx, &app, true).await?;
+    }
+    // Placing it set its App, and Git its deploy key.
+    Ok(Ok(app_or_404(ctx, &app.slug).await?))
 }
 
 /// Why the form's App cannot go where it asks: an unknown server, or a
@@ -659,7 +659,7 @@ pub(super) fn new_secret() -> String {
 /// Give a git app what it needs to clone and to be pushed to: a deploy key
 /// when its URL is SSH and it has none, and a webhook secret when it has
 /// none (or always, with `rotate`). Returns the new secret, if any.
-async fn git_credentials(
+pub(crate) async fn git_credentials(
     ctx: &AppContext,
     app: &apps::Model,
     rotate: bool,

@@ -11,10 +11,10 @@ use super::session::Member;
 use crate::{
     deploy,
     models::{
-        _entities::{app_volumes, apps as app_rows},
+        _entities::apps as app_rows,
         apps::{self, validate_slug, FormErrors},
         databases::{self, KINDS},
-        env_vars, projects,
+        projects,
         projects::DEFAULT_ID,
         users::Role,
     },
@@ -113,6 +113,22 @@ async fn create(
     headers: HeaderMap,
     Form(form): Form<DatabaseForm>,
 ) -> Result<Response> {
+    match create_database(&ctx, &form).await? {
+        Ok((app, _)) => super::navigate(&headers, &format!("/apps/{}", app.slug)),
+        Err(errors) => form_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await,
+    }
+}
+
+/// Make the database `form` describes, with its volume and generated
+/// credentials, and queue its first deploy: the component and that
+/// deploy's id, or why not, by field. For the panel and the API alike.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn create_database(
+    ctx: &AppContext,
+    form: &DatabaseForm,
+) -> Result<std::result::Result<(app_rows::Model, i64), FormErrors>> {
     let name = form.slug.trim();
     let mut errors = FormErrors::new();
     let group = match form.group.trim() {
@@ -168,50 +184,35 @@ async fn create(
         errors.insert("project_id", "Pick a project.".into());
     }
     let (Some(kind), Some(project), true) = (kind, project, errors.is_empty()) else {
-        return form_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await;
+        return Ok(Err(errors));
     };
     let key = ctx
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
-    let password = databases::new_password();
-    let txn = ctx.db.begin().await?;
-    let app = app_rows::ActiveModel {
-        slug: Set(slug.to_string()),
-        name: Set(Some(name.to_string())),
-        group_id: Set(group.as_ref().map(|g| g.id)),
-        kind: Set(kind.kind.to_string()),
-        image: Set(image.to_string()),
-        port: Set(i64::from(kind.port)),
-        project_id: Set(project.id),
-        ..Default::default()
-    }
-    .insert(&txn)
+    let app = databases::insert(
+        &ctx.db,
+        &key,
+        databases::New {
+            slug,
+            name,
+            group_id: group.as_ref().map(|g| g.id),
+            kind,
+            image,
+            project_id: project.id,
+        },
+    )
     .await?;
-    app_volumes::ActiveModel {
-        app_id: Set(app.id),
-        name: Set("data".into()),
-        mount_path: Set(kind.data_path.into()),
-        ..Default::default()
-    }
-    .insert(&txn)
-    .await?;
-    for (k, value) in kind.env(&password) {
-        env_vars::ActiveModel {
-            app_id: Set(app.id),
-            key: Set(k),
-            value_sealed: Set(key.seal(&value)),
-            ..Default::default()
-        }
-        .insert(&txn)
-        .await?;
-    }
-    txn.commit().await?;
     if group.is_none() {
         crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
     }
-    deploy::enqueue(&ctx, app.id, None).await?;
-    super::navigate(&headers, &format!("/apps/{}", app.slug))
+    // Placing it set its App.
+    let app = app_rows::Entity::find_by_id(app.id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let deployment = deploy::enqueue(ctx, app.id, None).await?;
+    Ok(Ok((app, deployment)))
 }
 
 #[derive(Deserialize, Default)]

@@ -178,6 +178,21 @@ struct Tunnel {
 /// only that server.
 type Slot = Arc<tokio::sync::Mutex<Option<Tunnel>>>;
 
+/// How long to wait before logging in again after the server rejected
+/// the key `fails` times in a row: 15 s, doubling, at most 15 minutes. sshd
+/// with fail2ban bans an address after a few rejected logins, and every
+/// part of the panel (health checks, metrics, pages) logs in.
+#[must_use]
+pub fn backoff(fails: u32) -> Duration {
+    const MAX: Duration = Duration::from_secs(15 * 60);
+    let doublings = fails.saturating_sub(1).min(16);
+    (Duration::from_secs(15) * 2u32.pow(doublings)).min(MAX)
+}
+
+/// Rejected logins by server: how many in a row, until when no new login
+/// is tried, and why the last one failed.
+type Rejected = Arc<std::sync::Mutex<HashMap<i64, (u32, tokio::time::Instant, String)>>>;
+
 /// Reaches servers with the system `ssh`.
 pub struct SshConnector {
     /// One directory per server under it, mode 0700.
@@ -186,6 +201,7 @@ pub struct SshConnector {
     /// The `ssh` program; tests point it at a stand-in.
     pub ssh: PathBuf,
     tunnels: std::sync::Mutex<HashMap<i64, Slot>>,
+    rejected: Rejected,
 }
 
 impl SshConnector {
@@ -196,6 +212,7 @@ impl SshConnector {
             known_hosts,
             ssh: PathBuf::from("ssh"),
             tunnels: std::sync::Mutex::default(),
+            rejected: Rejected::default(),
         }
     }
 
@@ -366,6 +383,7 @@ impl Connector for SshConnector {
             self.known_hosts.clone(),
         );
         let (s, key) = (server.clone(), private_key.to_string());
+        let rejected = self.rejected.clone();
         // The login runs on its own task: a caller that stops waiting
         // (a page's 2 s status check) leaves it to finish and be kept.
         tokio::spawn(async move {
@@ -376,7 +394,31 @@ impl Connector for SshConnector {
             if !live {
                 // Dropping the old one kills its ssh.
                 *tunnel = None;
-                let child = open_tunnel(&ssh, &s, &dir, &known_hosts, &key).await?;
+                let now = tokio::time::Instant::now();
+                if let Some((_, until, why)) = lock(&rejected).get(&s.id).filter(|r| r.1 > now) {
+                    return Err(Error::string(&format!(
+                        "{why}; next try in {}s, or click Check on the server page",
+                        (*until - now).as_secs().max(1)
+                    )));
+                }
+                let opened = open_tunnel(&ssh, &s, &dir, &known_hosts, &key).await;
+                let child = match opened {
+                    Ok(c) => {
+                        lock(&rejected).remove(&s.id);
+                        c
+                    }
+                    Err(e) => {
+                        // Only a rejected key counts: a server that is down
+                        // never reaches sshd's log.
+                        let why = e.to_string();
+                        if why.contains("Permission denied") {
+                            let mut r = lock(&rejected);
+                            let fails = r.get(&s.id).map_or(0, |x| x.0).saturating_add(1);
+                            r.insert(s.id, (fails, now + backoff(fails), why));
+                        }
+                        return Err(e);
+                    }
+                };
                 *tunnel = Some(Tunnel { child, target });
             }
             Ok::<(), Error>(())
@@ -387,9 +429,15 @@ impl Connector for SshConnector {
     }
 
     async fn forget(&self, server_id: i64) {
-        // Waits for a login in progress, then closes it.
+        // Waits for a login in progress, then closes it. A changed server,
+        // a new key or a Check tries again at once.
         self.slot(server_id).lock().await.take();
+        lock(&self.rejected).remove(&server_id);
     }
+}
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// How long a probe's `ssh -W` gets to report that the port refused.

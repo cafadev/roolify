@@ -1,9 +1,11 @@
-//! The JSON API, for CI, scripts and the MCP endpoint: list apps and
-//! components, trigger or cancel a deploy, read its status and logs, read
-//! what a component prints and start, stop or restart it, set variables and
-//! domains. Every call needs `Authorization: Bearer <token>`; tokens are made
-//! and revoked on Settings > API. A token acts with its own role capped by
-//! its owner's: a viewer token, or any token of a Viewer, only reads.
+//! The JSON API, for CI, scripts, agents and the MCP endpoint: create
+//! components and databases, list them and the servers, deploy, roll back
+//! or cancel, read a deploy and what a component prints, start, stop or
+//! restart it, set variables and domains, back up and restore, delete.
+//! Every call but the OpenAPI spec needs `Authorization: Bearer <token>`;
+//! tokens are made and revoked on Settings > API. A token acts with its own
+//! role capped by its owner's: a viewer token, or any token of a Viewer,
+//! only reads. Every handler checks the token with [`authorized`].
 
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -483,6 +485,418 @@ pub(crate) async fn control(
     ))
 }
 
+/// A `422` naming each refused field, as the panel's form shows them:
+/// `error` joins them in one line, `errors` keeps them by field.
+fn refused(errors: &crate::models::apps::FormErrors) -> Reply {
+    let line: Vec<String> = errors.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error": line.join("; "), "errors": errors}),
+    )
+}
+
+fn settings(ctx: &AppContext) -> Result<Settings> {
+    ctx.shared_store
+        .get::<Settings>()
+        .ok_or_else(|| Error::string("settings missing"))
+}
+
+/// What a create call answers about component `c`. The deploy key is the
+/// public half; nothing secret is in it.
+async fn described(ctx: &AppContext, c: &crate::models::apps::Model) -> Result<Value> {
+    let server = deploy::Deps::server_of(&ctx.db, c).await?;
+    let app = match c.group_id {
+        Some(g) => app_groups::Entity::find_by_id(g)
+            .one(&ctx.db)
+            .await?
+            .map(|g| g.slug),
+        None => None,
+    };
+    Ok(json!({
+        "slug": c.slug, "name": c.name, "app": app, "kind": c.kind, "role": c.role().as_str(),
+        "image": c.image, "git_url": c.git_url, "git_branch": c.git_branch, "port": c.port,
+        "domain": c.domain, "domains": routes_of(c),
+        "url": crate::proxy::app_url(c, &settings(ctx)?, server.as_ref()),
+        "server": server.map(|s| s.name), "deploy_key": c.deploy_key_pub,
+    }))
+}
+
+/// More domains, one per entry.
+fn routes_of(c: &crate::models::apps::Model) -> Vec<&str> {
+    c.domains
+        .as_deref()
+        .map_or_else(Vec::new, |d| d.lines().collect())
+}
+
+async fn component_or_404(
+    ctx: &AppContext,
+    slug: &str,
+) -> Result<std::result::Result<crate::models::apps::Model, Reply>> {
+    Ok(crate::models::apps::Model::find_by_slug(&ctx.db, slug)
+        .await?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "no such component")))
+}
+
+/// A new component, from an image or a Git repository: a new App named
+/// `slug`, or component `name` of App `app`. Unknown fields are refused,
+/// so a typo never drops a setting silently.
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewApp {
+    #[serde(default)]
+    slug: String,
+    #[serde(default)]
+    app: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    image: String,
+    #[serde(default)]
+    git_url: String,
+    #[serde(default)]
+    git_branch: String,
+    port: Option<u16>,
+    #[serde(default)]
+    domain: String,
+    #[serde(default)]
+    domains: Vec<String>,
+    #[serde(default)]
+    health_path: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    command: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    environment: String,
+    server: Option<i64>,
+}
+
+/// The id of project `slug` as the forms take it: empty for the default.
+async fn project_id(ctx: &AppContext, slug: &str) -> Result<Option<String>> {
+    Ok(match slug.trim() {
+        "" => Some(String::new()),
+        p => crate::models::projects::Model::find_by_slug(&ctx.db, p)
+            .await?
+            .map(|p| p.id.to_string()),
+    })
+}
+
+/// Create a component as the panel's New app form does, Compose aside:
+/// an admin's Compose file skips the screening, so it stays in the panel.
+pub(crate) async fn new_app(ctx: &AppContext, role: Role, a: NewApp) -> Result<Reply> {
+    let unprocessable = |m: &str| Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, m));
+    let source = match (a.image.trim().is_empty(), a.git_url.trim().is_empty()) {
+        (false, true) => "image",
+        (true, false) => "git",
+        _ => return unprocessable("give either image or git_url"),
+    };
+    if !a.app.trim().is_empty() {
+        if !a.slug.trim().is_empty() || a.server.is_some() {
+            return unprocessable(
+                "a component of an App takes a name, not a slug, and runs on its App's server",
+            );
+        }
+        if crate::models::groups::find_by_slug(&ctx.db, a.app.trim())
+            .await?
+            .is_none()
+        {
+            return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
+        }
+    }
+    let Some(project_id) = project_id(ctx, &a.project).await? else {
+        return unprocessable("no such project");
+    };
+    let form = crate::models::apps::AppForm {
+        slug: a.slug,
+        source: source.into(),
+        image: a.image,
+        git_url: a.git_url,
+        git_branch: a.git_branch,
+        port: a.port.map(|p| p.to_string()).unwrap_or_default(),
+        domain: a.domain,
+        domains: a.domains.join("\n"),
+        health_path: a.health_path,
+        project_id,
+        group: a.app,
+        server: a.server.map(|s| s.to_string()).unwrap_or_default(),
+        environment: a.environment,
+        name: a.name,
+        role: a.role,
+        command: a.command,
+        ..Default::default()
+    };
+    match super::apps::create_component(ctx, &form, role < Role::Admin).await? {
+        Ok(c) => Ok((
+            StatusCode::CREATED,
+            json!({"component": described(ctx, &c).await?}),
+        )),
+        Err(errors) => Ok(refused(&errors)),
+    }
+}
+
+/// A new database component: a new App named `name`, or component `name`
+/// of App `app`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewDatabase {
+    name: String,
+    kind: String,
+    #[serde(default)]
+    image: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    app: String,
+    #[serde(default)]
+    environment: String,
+}
+
+/// Create a database and queue its first deploy. Its password stays
+/// sealed: the answer names the variable that holds it, never its value.
+pub(crate) async fn new_database(ctx: &AppContext, d: NewDatabase) -> Result<Reply> {
+    let group = match d.app.trim() {
+        "" => None,
+        g => match crate::models::groups::find_by_slug(&ctx.db, g).await? {
+            Some(g) => Some(g),
+            None => return Ok(fail(StatusCode::NOT_FOUND, "no such app")),
+        },
+    };
+    let project_id = match (d.project.trim(), &group) {
+        ("", Some(g)) => g.project_id.to_string(),
+        (p, _) => match project_id(ctx, p).await? {
+            Some(id) => id,
+            None => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "no such project")),
+        },
+    };
+    let form = super::databases::DatabaseForm {
+        slug: d.name,
+        kind: d.kind,
+        project_id,
+        group: d.app,
+        image: d.image,
+        environment: d.environment,
+    };
+    let (c, id) = match super::databases::create_database(ctx, &form).await? {
+        Ok(made) => made,
+        Err(errors) => return Ok(refused(&errors)),
+    };
+    let kind = crate::models::databases::find(&c.kind).ok_or_else(|| Error::string("kind"))?;
+    Ok((
+        StatusCode::CREATED,
+        json!({
+            "component": described(ctx, &c).await?,
+            "deployment": {"id": id, "url": format!("/api/deployments/{id}")},
+            "connection_url": kind.url(&c.slug, "<password>"),
+            "password_variable": kind.password_var,
+        }),
+    ))
+}
+
+/// Delete component `slug`, as its Settings page does.
+pub(crate) async fn delete_component(ctx: &AppContext, role: Role, slug: &str) -> Result<Reply> {
+    let c = match component_or_404(ctx, slug).await? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(r);
+    }
+    Ok(match super::deployments::delete_component(ctx, &c).await? {
+        Ok(()) => (StatusCode::OK, json!({"deleted": {"slug": c.slug}})),
+        Err(why) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
+    })
+}
+
+/// Serve deploy `to` of component `slug` again, or without one, the last
+/// successful deploy before the live one.
+pub(crate) async fn rollback(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    to: Option<i64>,
+) -> Result<Reply> {
+    let c = match component_or_404(ctx, slug).await? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(r);
+    }
+    let d = match (to, c.current_deployment_id) {
+        (Some(id), _) => match deployments::Entity::find_by_id(id).one(&ctx.db).await? {
+            Some(d) if d.app_id == c.id => d,
+            _ => return Ok(fail(StatusCode::NOT_FOUND, "no such deployment")),
+        },
+        (None, Some(live)) => match deployments::Entity::find()
+            .filter(deployments::Column::AppId.eq(c.id))
+            .filter(deployments::Column::Status.eq("succeeded"))
+            .filter(deployments::Column::Id.lt(live))
+            .order_by_desc(deployments::Column::Id)
+            .one(&ctx.db)
+            .await?
+        {
+            Some(d) => d,
+            None => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, NO_EARLIER)),
+        },
+        (None, None) => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, NO_EARLIER)),
+    };
+    let from = d.id;
+    Ok(match super::deployments::roll_back(ctx, &c, d).await? {
+        Ok(id) => (
+            StatusCode::ACCEPTED,
+            json!({"deployment": {"id": id, "url": format!("/api/deployments/{id}"), "from": from}}),
+        ),
+        Err(why) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
+    })
+}
+
+const NO_EARLIER: &str = "there is no earlier successful deploy to go back to";
+
+/// Replace component `slug`'s More domains, checked and served as when
+/// saved in its Settings. An empty list removes them.
+pub(crate) async fn set_domains(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    domains: &[String],
+) -> Result<Reply> {
+    let before = match component_or_404(ctx, slug).await? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    if let Some(r) = locked(role, &before) {
+        return Ok(r);
+    }
+    let reserved = crate::routing::Reserved::load(&ctx.db, &settings(ctx)?).await?;
+    let form = crate::models::apps::AppForm {
+        domains: domains.join("\n"),
+        ..before.form()
+    };
+    let row = match form
+        .validate_edit(&ctx.db, &reserved, &before, role < Role::Admin)
+        .await
+    {
+        Ok(row) => row,
+        Err(Ok(errors)) => return Ok(refused(&errors)),
+        Err(Err(db)) => return Err(db.into()),
+    };
+    let after = row.update(&ctx.db).await?;
+    if after.domains != before.domains {
+        deploy::Deps::from_ctx(ctx)?
+            .for_app(&after)
+            .await?
+            .sync_proxy(&ctx.db)
+            .await?;
+    }
+    Ok((
+        StatusCode::OK,
+        json!({"component": {"slug": after.slug, "domains": routes_of(&after)}}),
+    ))
+}
+
+/// Component `slug`'s backup schedule and its last ten backups.
+pub(crate) async fn backups(ctx: &AppContext, slug: &str) -> Result<Reply> {
+    let c = match component_or_404(ctx, slug).await? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    let s = super::backups::section(ctx, Some(c.id)).await?;
+    Ok((
+        StatusCode::OK,
+        json!({
+            "component": c.slug,
+            "schedule": {"enabled": s["job"]["enabled"], "time": s["time"], "keep": s["job"]["keep"]},
+            "has_target": s["has_target"],
+            "backups": s["list"],
+        }),
+    ))
+}
+
+/// Start a backup of component `slug` now; it runs in the background.
+pub(crate) async fn backup_now(ctx: &AppContext, role: Role, slug: &str) -> Result<Reply> {
+    let c = match component_or_404(ctx, slug).await? {
+        Ok(c) => c,
+        Err(r) => return Ok(r),
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(r);
+    }
+    if super::backups::section(ctx, Some(c.id)).await?["has_target"] != true {
+        return Ok(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "set up a bucket on the Settings page first",
+        ));
+    }
+    let job = super::backups::job_for(&ctx.db, Some(c.id)).await?;
+    let ctx2 = ctx.clone();
+    tokio::spawn(async move {
+        if let Err(e) = crate::backup::run(&ctx2, &job).await {
+            tracing::warn!(job = job.id, error = %e, "backup did not run");
+        }
+    });
+    Ok((
+        StatusCode::ACCEPTED,
+        json!({"backup": {"component": c.slug, "status": "started", "url": format!("/api/apps/{}/backups", c.slug)}}),
+    ))
+}
+
+/// Put backup `id` back into its component, as its Settings page does:
+/// it answers once the restore ended.
+pub(crate) async fn restore(ctx: &AppContext, role: Role, id: i64) -> Result<Reply> {
+    use crate::models::_entities::{backup_jobs, backups};
+    let no_backup = || Ok(fail(StatusCode::NOT_FOUND, "no such backup"));
+    let Some(b) = backups::Entity::find_by_id(id).one(&ctx.db).await? else {
+        return no_backup();
+    };
+    let Some(job) = backup_jobs::Entity::find_by_id(b.job_id)
+        .one(&ctx.db)
+        .await?
+    else {
+        return no_backup();
+    };
+    let Some(app_id) = job.app_id else {
+        return Ok(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the panel's own backups restore with the restore_panel task on the server",
+        ));
+    };
+    let Some(c) = apps::Entity::find_by_id(app_id).one(&ctx.db).await? else {
+        return no_backup();
+    };
+    if let Some(r) = locked(role, &c) {
+        return Ok(r);
+    }
+    let Some(claim) = crate::backup::Restoring::begin(c.id) else {
+        return Ok(fail(
+            StatusCode::CONFLICT,
+            format!("a restore is already running for {}", c.slug),
+        ));
+    };
+    crate::backup::restore_detached(ctx, id, claim).await?;
+    Ok((
+        StatusCode::OK,
+        json!({"backup": {"id": id, "component": c.slug, "status": "restored"}}),
+    ))
+}
+
+/// The servers Apps can run on; an App on none runs on the panel's host.
+/// Their SSH keys and users stay in the panel.
+pub(crate) async fn servers_list(ctx: &AppContext) -> Result<Reply> {
+    let rows: Vec<Value> = crate::models::servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| {
+            json!({
+                "id": s.id, "name": s.name, "host": s.host, "status": s.status,
+                "swarm": s.swarm, "base_domain": s.base_domain,
+            })
+        })
+        .collect();
+    Ok((StatusCode::OK, json!({"servers": rows})))
+}
+
 /// A JSON body whose rejection answers `{"error": ...}` like every other
 /// API error, not axum's plain text.
 struct Body<T>(T);
@@ -701,6 +1115,555 @@ async fn restart(
     act(&ctx, &headers, &slug, crate::runtime::Action::Restart).await
 }
 
+async fn create_app(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(a): Body<NewApp>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(new_app(&ctx, role, a).await)))
+}
+
+async fn create_database(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(d): Body<NewDatabase>,
+) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, true).await {
+        return Ok(r);
+    }
+    Ok(send(answer(new_database(&ctx, d).await)))
+}
+
+async fn delete_app(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(delete_component(&ctx, role, &slug).await)))
+}
+
+#[derive(serde::Deserialize)]
+struct RollbackQuery {
+    deployment: Option<i64>,
+}
+
+async fn rollback_app(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Query(q): Query<RollbackQuery>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(
+        rollback(&ctx, role, &slug, q.deployment).await,
+    )))
+}
+
+/// `domains` is required, like `domain`: a typo must not clear them.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewDomains {
+    domains: Vec<String>,
+}
+
+async fn put_domains(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Body(d): Body<NewDomains>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(
+        set_domains(&ctx, role, &slug, &d.domains).await,
+    )))
+}
+
+async fn list_backups(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(answer(backups(&ctx, &slug).await)))
+}
+
+async fn back_up(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(backup_now(&ctx, role, &slug).await)))
+}
+
+async fn restore_backup(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(restore(&ctx, role, id).await)))
+}
+
+async fn list_servers(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, false).await {
+        return Ok(r);
+    }
+    Ok(send(answer(servers_list(&ctx).await)))
+}
+
+/// The spec is public: it describes calls, never data.
+async fn spec() -> Response {
+    Json(openapi()).into_response()
+}
+
+/// A request field: name, JSON type (`array` is a list of strings),
+/// whether it is required, and what it means.
+type Field = (&'static str, &'static str, bool, &'static str);
+
+/// One API call: its route and what the OpenAPI spec says of it. The
+/// router and `/api/openapi.json` are both built from [`ENDPOINTS`], so
+/// neither can have a call the other lacks.
+struct Endpoint {
+    method: &'static str,
+    path: &'static str,
+    id: &'static str,
+    summary: &'static str,
+    /// The least token role it needs; `None`: no token at all.
+    role: Option<Role>,
+    query: &'static [Field],
+    body: &'static [Field],
+    /// The status of a success.
+    ok: u16,
+    route: fn() -> axum::routing::MethodRouter<AppContext>,
+}
+
+const DEV: Option<Role> = Some(Role::Developer);
+const ANY: Option<Role> = Some(Role::Viewer);
+const VARIABLES_OF_APP: Field = (
+    "app",
+    "boolean",
+    false,
+    "true for the App's variables, which every component of the App gets",
+);
+
+const ENDPOINTS: &[Endpoint] = &[
+    Endpoint {
+        method: "get",
+        path: "/api/apps",
+        id: "list_apps",
+        summary: "List components: slug, kind, domain, current deployment",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(list_apps),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps",
+        id: "create_app",
+        summary: "Create a component from an image or a Git repository: a new App named `slug`, or component `name` of App `app`. Deploy it next",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("slug", "string", false, "A new App's name: lowercase letters, digits and dashes"),
+            ("app", "string", false, "An existing App to add the component to, with `name`"),
+            ("name", "string", false, "The component's name in `app`"),
+            ("image", "string", false, "A Docker image such as ghcr.io/acme/web:1.2; or give git_url"),
+            ("git_url", "string", false, "A repository to build; SSH URLs get a deploy key, returned as deploy_key"),
+            ("git_branch", "string", false, "The branch that deploys; main by default"),
+            ("port", "integer", false, "The port the component listens on; needed for a public one"),
+            ("domain", "string", false, "Its main domain"),
+            ("domains", "array", false, "More domains, each a domain or a domain and path such as example.com/api"),
+            ("health_path", "string", false, "An HTTP path the health check calls"),
+            ("role", "string", false, "public (default), internal, worker or job"),
+            ("command", "string", false, "Replaces the image's command"),
+            ("project", "string", false, "A project slug; the default project without it"),
+            ("environment", "string", false, "The environment of a new App, by name"),
+            ("server", "integer", false, "A new App's server id, from list_servers; the panel's host without it"),
+        ],
+        ok: 201,
+        route: || post(create_app),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/apps/{slug}",
+        id: "delete_component",
+        summary: "Delete a component: its containers, route, variables and history; volumes stay on the server",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || delete(delete_app),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/deploy",
+        id: "deploy",
+        summary: "Queue a deploy of a component, or with all=true (or an App slug) of every component of its App",
+        role: DEV,
+        query: &[("all", "boolean", false, "Deploy every component of the App")],
+        body: &[],
+        ok: 202,
+        route: || post(deploy_app),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/rollback",
+        id: "rollback",
+        summary: "Serve an earlier successful deploy's image again, without a rebuild",
+        role: DEV,
+        query: &[(
+            "deployment",
+            "integer",
+            false,
+            "The deploy to go back to; the last successful one before the live one without it",
+        )],
+        body: &[],
+        ok: 202,
+        route: || post(rollback_app),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/deployments/{id}",
+        id: "get_deployment",
+        summary: "A deployment's status, source, commit, image, error, times and logs",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(read_deployment),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/deployments/{id}/cancel",
+        id: "cancel_deployment",
+        summary: "Cancel a queued deploy, or stop one still cloning or building",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || post(cancel_deployment_call),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/components",
+        id: "list_components",
+        summary: "List components with their App, role, image, domain and port",
+        role: ANY,
+        query: &[("app", "string", false, "Only the components of this App slug")],
+        body: &[],
+        ok: 200,
+        route: || get(list_components),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/apps/{slug}/variables",
+        id: "list_variables",
+        summary: "Variable names of a component or an App; values are never returned",
+        role: ANY,
+        query: &[VARIABLES_OF_APP],
+        body: &[],
+        ok: 200,
+        route: || get(list_variables),
+    },
+    Endpoint {
+        method: "put",
+        path: "/api/apps/{slug}/variables",
+        id: "set_variable",
+        summary: "Set a variable; it applies on the next deploy",
+        role: DEV,
+        query: &[VARIABLES_OF_APP],
+        body: &[
+            ("key", "string", true, "Upper-case name, like DATABASE_URL"),
+            ("value", "string", false, "The value, sealed at rest"),
+        ],
+        ok: 200,
+        route: || put(put_variable),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/apps/{slug}/variables/{key}",
+        id: "delete_variable",
+        summary: "Remove a variable; it applies on the next deploy",
+        role: DEV,
+        query: &[VARIABLES_OF_APP],
+        body: &[],
+        ok: 200,
+        route: || delete(remove_variable),
+    },
+    Endpoint {
+        method: "put",
+        path: "/api/apps/{slug}/domain",
+        id: "set_domain",
+        summary: "Serve a public component on its main domain now; an empty domain removes it",
+        role: DEV,
+        query: &[],
+        body: &[("domain", "string", true, "Like app.example.com, or empty")],
+        ok: 200,
+        route: || put(put_domain),
+    },
+    Endpoint {
+        method: "put",
+        path: "/api/apps/{slug}/domains",
+        id: "set_domains",
+        summary: "Replace a public component's More domains and serve them now; an empty list removes them",
+        role: DEV,
+        query: &[],
+        body: &[(
+            "domains",
+            "array",
+            true,
+            "Up to 20, each a domain or a domain and path such as example.com/api",
+        )],
+        ok: 200,
+        route: || put(put_domains),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/apps/{slug}/logs",
+        id: "get_logs",
+        summary: "The last lines a component's running containers printed, oldest first",
+        role: DEV,
+        query: &[("lines", "integer", false, "How many lines, 1 to 1000 (default 200)")],
+        body: &[],
+        ok: 200,
+        route: || get(read_logs),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/start",
+        id: "start",
+        summary: "Start a stopped component's containers, without a deploy",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 202,
+        route: || post(start),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/stop",
+        id: "stop",
+        summary: "Stop a component's containers; they stay stopped until started or deployed",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 202,
+        route: || post(stop),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/restart",
+        id: "restart",
+        summary: "Restart a component's containers, without a rebuild or deploy",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 202,
+        route: || post(restart),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/apps/{slug}/backups",
+        id: "list_backups",
+        summary: "A component's backup schedule and its last ten backups, newest first",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(list_backups),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/apps/{slug}/backups",
+        id: "backup_now",
+        summary: "Back up a component now, to the bucket set in Settings; follow it with list_backups",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 202,
+        route: || post(back_up),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/backups/{id}/restore",
+        id: "restore_backup",
+        summary: "Put a backup back into its component, replacing its data; answers once done",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || post(restore_backup),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/databases",
+        id: "create_database",
+        summary: "Create a database component with a volume and a generated password, and queue its first deploy",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("name", "string", true, "A new App's name, or the component's name in `app`"),
+            ("kind", "string", true, "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
+            ("image", "string", false, "The image to run; the engine's default without it"),
+            ("app", "string", false, "An existing App to add the database to"),
+            ("project", "string", false, "A project slug; the App's, or the default project, without it"),
+            ("environment", "string", false, "The environment of a new App, by name"),
+        ],
+        ok: 201,
+        route: || post(create_database),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/servers",
+        id: "list_servers",
+        summary: "The servers an App can run on; an App on none runs on the panel's host",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(list_servers),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/mcp",
+        id: "mcp",
+        summary: "The MCP server: one JSON-RPC 2.0 message per request, answered with JSON",
+        role: ANY,
+        query: &[],
+        body: &[
+            ("jsonrpc", "string", true, "2.0"),
+            ("id", "integer", false, "The request id, a number or a string; none for a notification"),
+            ("method", "string", true, "initialize, ping, tools/list or tools/call"),
+            ("params", "object", false, "The method's parameters"),
+        ],
+        ok: 200,
+        route: || post(super::mcp::rpc),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/openapi.json",
+        id: "openapi",
+        summary: "This OpenAPI 3.1 description of the API; no token needed",
+        role: None,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(spec),
+    },
+];
+
+fn schema(ty: &str) -> Value {
+    match ty {
+        "array" => json!({"type": "array", "items": {"type": "string"}}),
+        t => json!({"type": t}),
+    }
+}
+
+/// The OpenAPI 3.1 description of every call in [`ENDPOINTS`].
+#[must_use]
+pub fn openapi() -> Value {
+    let mut paths = serde_json::Map::new();
+    for e in ENDPOINTS {
+        let mut params: Vec<Value> = e
+            .path
+            .split('{')
+            .skip(1)
+            .filter_map(|p| p.split_once('}'))
+            .map(|(name, _)| {
+                let ty = if name == "id" { "integer" } else { "string" };
+                json!({"name": name, "in": "path", "required": true, "schema": schema(ty)})
+            })
+            .collect();
+        params.extend(e.query.iter().map(|(name, ty, required, about)| {
+            json!({"name": name, "in": "query", "required": required, "description": about, "schema": schema(ty)})
+        }));
+        let mut op = json!({
+            "operationId": e.id,
+            "summary": e.summary,
+            "x-roolify-role": e.role.map(Role::as_str),
+            "parameters": params,
+            "responses": {
+                e.ok.to_string(): {
+                    "description": "Done",
+                    "content": {"application/json": {"schema": {"type": "object"}}},
+                },
+                "default": {
+                    "description": "Refused or failed; `error` says why",
+                    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+                },
+            },
+        });
+        if e.role.is_none() {
+            op["security"] = json!([]);
+        }
+        if !e.body.is_empty() {
+            let props: serde_json::Map<String, Value> = e
+                .body
+                .iter()
+                .map(|(name, ty, _, about)| {
+                    let mut s = schema(ty);
+                    s["description"] = json!(about);
+                    ((*name).to_string(), s)
+                })
+                .collect();
+            let required: Vec<&str> = e.body.iter().filter(|f| f.2).map(|f| f.0).collect();
+            op["requestBody"] = json!({
+                "required": true,
+                "content": {"application/json": {"schema": {
+                    "type": "object", "properties": props, "required": required,
+                }}},
+            });
+        }
+        paths.entry(e.path.to_string()).or_insert_with(|| json!({}))[e.method] = op;
+    }
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Roolify API",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Every call but this spec sends `Authorization: Bearer <token>`, made in Settings > API. A token acts with the lower of its role and its owner's; `x-roolify-role` names the least role a call needs.",
+        },
+        "security": [{"token": []}],
+        "components": {
+            "securitySchemes": {"token": {"type": "http", "scheme": "bearer"}},
+            "schemas": {"Error": {
+                "type": "object",
+                "properties": {
+                    "error": {"type": "string"},
+                    "errors": {"type": "object", "description": "Why, by field, when a create or a save is refused"},
+                },
+                "required": ["error"],
+            }},
+        },
+        "paths": paths,
+    })
+}
+
 /// The new-token form, opened in the drawer from the API page. Once made,
 /// it shows the token once, with no-store so no cache keeps it.
 fn token_form(v: &Views, fresh: Option<(&str, &str)>) -> Result<Response> {
@@ -801,23 +1764,9 @@ async fn revoke(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Re
 }
 
 pub fn routes() -> Routes {
-    Routes::new()
-        .add("/api/apps", get(list_apps))
-        .add("/api/apps/{slug}/deploy", post(deploy_app))
-        .add("/api/deployments/{id}", get(read_deployment))
-        .add("/api/deployments/{id}/cancel", post(cancel_deployment_call))
-        .add("/api/components", get(list_components))
-        .add(
-            "/api/apps/{slug}/variables",
-            get(list_variables).put(put_variable),
-        )
-        .add("/api/apps/{slug}/variables/{key}", delete(remove_variable))
-        .add("/api/apps/{slug}/domain", put(put_domain))
-        .add("/api/apps/{slug}/logs", get(read_logs))
-        .add("/api/apps/{slug}/start", post(start))
-        .add("/api/apps/{slug}/stop", post(stop))
-        .add("/api/apps/{slug}/restart", post(restart))
-        .add("/api/mcp", post(super::mcp::rpc))
+    ENDPOINTS
+        .iter()
+        .fold(Routes::new(), |r, e| r.add(e.path, (e.route)()))
         .add("/settings/api", get(show))
         .add("/settings/api/tokens", post(create))
         .add("/settings/api/tokens/new", get(new_token))

@@ -10,6 +10,7 @@ pub mod clone;
 pub mod compose;
 pub mod controllers;
 pub mod convert;
+pub mod coolify;
 pub mod data;
 pub mod deploy;
 pub mod disk;
