@@ -234,8 +234,8 @@ Set these variables to skip the questions or change the source:
   falls behind drops its oldest lines and says how many, and after a panel
   restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
   containers on the panel host are drained for now, not remote servers.
-- **Backups.** Scheduled or on demand, to any S3-compatible bucket, an SFTP
-  server or a WebDAV share, encrypted in the panel before upload: logical
+- **Backups.** Scheduled or on demand, to any S3-compatible bucket or an
+  SFTP server, encrypted in the panel before upload: logical
   dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
   rest, taken while the database runs. A ClickHouse tarball can catch a
   merge in progress: for a consistent copy, stop it first or use ClickHouse
@@ -657,16 +657,20 @@ storage, `roolify/<app>/<id>/`. The storage can be:
   endpoint URL, region, bucket, access key and secret key;
 - an SFTP server: host (with `:port` when not 22), user and an optional
   folder. The panel makes an SSH key for it; add the public key Settings
-  shows to the user's `~/.ssh/authorized_keys`. The server's host key is
-  trusted on first use and pinned after that;
-- a WebDAV share (Nextcloud, ownCloud, a NAS): URL, user, password and an
-  optional folder.
+  shows to the user's `~/.ssh/authorized_keys`. That key is sealed in the
+  panel's database and is lost with the panel, so also authorize a key you
+  keep yourself (or use S3): a disaster restore needs it. The server's host
+  key is trusted on first use and pinned in root's `~/.ssh/known_hosts`. If
+  the SFTP server is rebuilt, remove the old one with
+  `sudo ssh-keygen -R '[host]:port'` (or `sudo ssh-keygen -R host` on port 22).
 
 Every file is encrypted in the panel before it leaves, with AES-256-GCM
 under a key derived from the recovery key. The storage only ever holds
 ciphertext, and a backup that was changed, cut short or swapped is refused
-on restore. Keep the recovery key: without it no backup can be opened.
-Backups made before encryption (Roolify 0.3 and earlier) still restore.
+on restore. Each file has a key of its own, derived with HKDF-SHA256 from
+the recovery key and a random salt. Keep the recovery key: without it no
+backup can be opened, and changing it is not supported yet. Backups made
+before encryption (Roolify 0.3 and earlier) still restore.
 
 To move the panel to a new server:
 
@@ -693,12 +697,14 @@ To move the panel to a new server:
 
    `region` defaults to `us-east-1`. For SFTP add `kind:sftp`, give the host
    as `endpoint`, the user as `access_key`, the folder as `bucket` and
-   `key_file:<path>` for a private key the server accepts (no
-   `ROOLIFY_S3_SECRET`). For WebDAV add `kind:webdav` and put the password in
-   `ROOLIFY_S3_SECRET`. Without `from`, the newest panel backup is used. A
-   panel backup made before encryption needs `unencrypted:true`, so a
-   plaintext file put in the storage is never loaded by accident. `force:true` is needed only if the new panel already has apps,
-   tokens or a bucket. The replaced `roolify.db` and `secret.key` are kept
+   `key_file:<path>` for your own private key that the server accepts (no
+   `ROOLIFY_S3_SECRET`); the panel's own key went with the old panel.
+   Without `from`, the newest panel backup is used. A panel backup made
+   before encryption needs `unencrypted:true`. Use it only for a backup you
+   made with 0.3 or earlier: anyone with write access to the storage could
+   plant a plaintext one, and one numbered after an encrypted backup is
+   always refused. `force:true` is needed only if the new panel already has
+   apps, tokens or a bucket. The replaced `roolify.db` and `secret.key` are kept
    beside the new ones with an `.old` suffix.
 
 4. Start it again: `systemctl start roolify`.
