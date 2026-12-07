@@ -156,7 +156,11 @@ async fn make(
         },
     };
     match &item.make {
-        Make::App { form, build, env: vars } => {
+        Make::App {
+            form,
+            build,
+            env: vars,
+        } => {
             let form = apps::AppForm {
                 project_id: project.id.to_string(),
                 environment: env.name.clone(),

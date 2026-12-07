@@ -67,22 +67,23 @@ async fn fake_coolify() -> String {
         }
     }
     let list = |name: &'static str| get(move |h: HeaderMap| async move { answer(&h, name) });
-    let router = Router::new()
-        .route("/api/v1/projects", list("projects"))
-        .route("/api/v1/applications", list("applications"))
-        .route("/api/v1/databases", list("databases"))
-        .route(
-            "/api/v1/projects/{uuid}/environments",
-            get(|h: HeaderMap, Path(u): Path<String>| async move {
-                answer(&h, &format!("environments-{u}"))
-            }),
-        )
-        .route(
-            "/api/v1/applications/{uuid}/envs",
-            get(|h: HeaderMap, Path(u): Path<String>| async move {
-                answer(&h, &format!("envs-{u}"))
-            }),
-        );
+    let router =
+        Router::new()
+            .route("/api/v1/projects", list("projects"))
+            .route("/api/v1/applications", list("applications"))
+            .route("/api/v1/databases", list("databases"))
+            .route(
+                "/api/v1/projects/{uuid}/environments",
+                get(|h: HeaderMap, Path(u): Path<String>| async move {
+                    answer(&h, &format!("environments-{u}"))
+                }),
+            )
+            .route(
+                "/api/v1/applications/{uuid}/envs",
+                get(|h: HeaderMap, Path(u): Path<String>| async move {
+                    answer(&h, &format!("envs-{u}"))
+                }),
+            );
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, router).await });
@@ -221,7 +222,10 @@ async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
             .await;
         done.assert_status_ok();
         let result = done.text();
-        assert!(result.contains("/apps/acme-storefront-main-a0store"), "{result}");
+        assert!(
+            result.contains("/apps/acme-storefront-main-a0store"),
+            "{result}"
+        );
         assert!(result.contains("/apps/cache-2"));
         assert!(!result.contains("s3cret-store"));
 
@@ -369,19 +373,14 @@ async fn only_admins_import() {
             )
             .await
             .unwrap();
-            sign_in(&mut server, &ctx, m.pid.to_string())
-                .await
-                .unwrap();
+            sign_in(&mut server, &ctx, m.pid.to_string()).await.unwrap();
             assert_eq!(server.get("/settings/import").await.status_code(), 403);
             assert_eq!(
                 server.get("/settings/import/coolify").await.status_code(),
                 403
             );
             assert_eq!(
-                server
-                    .post("/settings/import/coolify")
-                    .await
-                    .status_code(),
+                server.post("/settings/import/coolify").await.status_code(),
                 403
             );
         })

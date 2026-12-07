@@ -160,7 +160,10 @@ impl Coolify {
     /// One GET under `/api/v1`. Errors say what failed in words, without
     /// the token or the body.
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
-        let url = self.base.join(path).map_err(|_| format!("bad path {path}"))?;
+        let url = self
+            .base
+            .join(path)
+            .map_err(|_| format!("bad path {path}"))?;
         let mut res = self
             .http
             .get(url)
@@ -175,7 +178,8 @@ impl Coolify {
                     format!(
                         "Could not reach {}: {}.",
                         self.base.host_str().unwrap_or_default(),
-                        std::error::Error::source(&e).map_or_else(|| e.to_string(), ToString::to_string)
+                        std::error::Error::source(&e)
+                            .map_or_else(|| e.to_string(), ToString::to_string)
                     )
                 }
             })?;
@@ -397,13 +401,14 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
         }
     }
     let place = |env: Option<i64>| {
-        env.and_then(|e| places.get(&e).cloned()).unwrap_or_else(|| {
-            (
-                "Default".into(),
-                "default".into(),
-                crate::models::environments::DEFAULT_NAME.into(),
-            )
-        })
+        env.and_then(|e| places.get(&e).cloned())
+            .unwrap_or_else(|| {
+                (
+                    "Default".into(),
+                    "default".into(),
+                    crate::models::environments::DEFAULT_NAME.into(),
+                )
+            })
     };
     let mut items = Vec::new();
     let mut skipped = Vec::new();
@@ -448,7 +453,9 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
             .trim()
             .to_string();
         let health_path = if a.health_check_enabled {
-            some(a.health_check_path.as_ref()).unwrap_or_default().to_string()
+            some(a.health_check_path.as_ref())
+                .unwrap_or_default()
+                .to_string()
         } else {
             String::new()
         };
@@ -469,7 +476,11 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
         let form = apps::AppForm {
             slug: slug.clone(),
             source: kind.clone(),
-            image: if kind == "image" { from.clone() } else { String::new() },
+            image: if kind == "image" {
+                from.clone()
+            } else {
+                String::new()
+            },
             git_url: if kind == "git" { from } else { String::new() },
             git_branch: branch,
             port,
@@ -518,9 +529,7 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
         let mut notes =
             vec!["Starts empty with a new password: load the data with a dump import, then point Apps at it.".to_string()];
         if d.is_public {
-            notes.push(
-                "Its public port stays closed; an Admin opens it from the Overview.".into(),
-            );
+            notes.push("Its public port stays closed; an Admin opens it from the Overview.".into());
         }
         items.push(Item {
             key: d.uuid.clone(),
@@ -621,7 +630,9 @@ struct Stored {
 static PLANS: LazyLock<Mutex<HashMap<String, Stored>>> = LazyLock::new(Default::default);
 
 fn plans() -> std::sync::MutexGuard<'static, HashMap<String, Stored>> {
-    PLANS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    PLANS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Keep `plan` for user `owner`; returns its id.
