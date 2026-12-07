@@ -61,6 +61,14 @@ fn https(proxy: &FakeProxy) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The page text with the entities the templates escape turned back.
+fn plain(html: &str) -> String {
+    html.replace("&#x2F;", "/")
+        .replace("&#47;", "/")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+}
+
 fn form<'a>(token: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     let mut f = vec![("authenticity_token", token)];
     f.extend_from_slice(fields);
@@ -145,7 +153,8 @@ async fn more_domains_route_paths_and_stay_within_one_app() {
                 continue;
             }
             assert_eq!(res.status_code(), 422, "{value}");
-            assert!(res.text().contains(why), "{value}: {why}");
+            let text = plain(&res.text());
+            assert!(text.contains(why), "{value}: {why}\n{text}");
         }
         // A component of shop's App takes another path of the same host,
         // never one shop has.
@@ -258,10 +267,10 @@ async fn a_servers_base_domain_names_its_apps_and_is_kept_for_them() {
         };
         let res = base(other.id, "apps.example.com").await;
         assert_eq!(res.status_code(), 422);
+        let text = plain(&res.text());
         assert!(
-            res.text()
-                .contains("already another server&#x27;s base domain")
-                || res.text().contains("already another server's base domain")
+            text.contains("apps.example.com is already another server's base domain."),
+            "{text}"
         );
         let res = base(other.id, "example.com").await;
         assert_eq!(res.status_code(), 422);
