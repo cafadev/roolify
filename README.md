@@ -938,10 +938,13 @@ is not Admin, as in the panel.
 | `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. `422` while another component runs its image |
 | `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
 | `POST` | `/api/databases` | Create a database from `{"name", "kind"}` (and `image`, `app`, `project`, `environment`) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
+| `GET` | `/api/projects` | The projects, by slug and name, to pass as `project` when creating |
+| `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project on the same server; a variable already set answers `409` unless `overwrite` is `true` |
 | `GET` | `/api/servers` | The servers an App can run on: id, name, host, status, Swarm, base domain. An App on none runs on the panel's host |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
 | `POST` | `/api/apps/{slug}/deploy?all=true` | Deploy all for the App of that component (or of an App slug); answers `202` with `app_deployment.id` and the component deployment ids |
 | `POST` | `/api/apps/{slug}/rollback` | Serve the last successful deploy before the live one again, without a rebuild, or `?deployment=<id>`; answers `202` with the new deployment and `from`. `422` when there is none or its image was pruned |
+| `GET` | `/api/apps/{slug}/deployments` | A component's deploys, newest first, `?per_page=` (1 to 100, default 20) at a time from `?page=1`, with `has_more` and which one is `live` |
 | `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
 | `POST` | `/api/deployments/{id}/cancel` | Cancel a queued deploy, or stop one still cloning or building |
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
@@ -1036,8 +1039,9 @@ not `get_logs`. Send one JSON-RPC message per request: batches answer
 refuses a browser request whose `Origin` is another site.
 
 The tools that destroy or interrupt (`delete_component`, `delete_variable`,
-`rollback`, `restore_backup` and `stop`) carry MCP's `destructiveHint` and
-do nothing until called with `confirm: true`: without it they answer, as an
+`rollback`, `restore_backup` and `stop`, and `link_database` with
+`overwrite: true`) carry MCP's `destructiveHint` and do nothing until
+called with `confirm: true`: without it they answer, as an
 error, what they would do, so the agent can ask you first. The REST calls
 take no `confirm`.
 
@@ -1048,6 +1052,9 @@ take no `confirm`.
 | `list_servers` | `GET /api/servers` |
 | `create_app` | `POST /api/apps` |
 | `create_database` | `POST /api/databases` |
+| `list_projects` | `GET /api/projects` |
+| `link_database` (confirm to overwrite) | `POST /api/apps/{slug}/link` |
+| `list_deployments` | `GET /api/apps/{slug}/deployments` |
 | `delete_component` (confirm) | `DELETE /api/apps/{slug}` |
 | `deploy` | `POST /api/apps/{slug}/deploy` |
 | `rollback` (confirm) | `POST /api/apps/{slug}/rollback` |
