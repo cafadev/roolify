@@ -72,3 +72,14 @@ fn load_never_creates_a_key() {
     let loaded = SecretKey::load(&path).unwrap();
     assert_eq!(loaded.open(&made.seal("x")).unwrap(), "x");
 }
+
+#[test]
+fn derived_keys_follow_the_key_and_the_purpose() {
+    let a = SecretKey::from_bytes(&[7u8; 32]).unwrap();
+    let b = SecretKey::from_bytes(&[8u8; 32]).unwrap();
+    assert_eq!(a.derive("backups"), a.derive("backups"));
+    assert_ne!(a.derive("backups"), a.derive("other"));
+    assert_ne!(a.derive("backups"), b.derive("backups"));
+    assert_ne!(a.derive("backups"), [7u8; 32]);
+    assert!(SecretKey::from_bytes(&[7u8; 31]).is_err());
+}

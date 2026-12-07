@@ -14,8 +14,10 @@ use aes_gcm::{
 
 const NONCE_LEN: usize = 12;
 
+/// The panel's key: seals values, and derives keys for other uses (the
+/// backups' one) so the recovery key alone opens everything.
 #[derive(Clone)]
-pub struct SecretKey(Aes256Gcm);
+pub struct SecretKey(Aes256Gcm, [u8; 32]);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
@@ -65,9 +67,31 @@ impl SecretKey {
             return Err(SecretError::Permissions(shown, mode));
         }
         let bytes = std::fs::read(path).map_err(io)?;
-        Aes256Gcm::new_from_slice(&bytes)
-            .map(Self)
-            .map_err(|_| SecretError::Length(shown))
+        Self::from_bytes(&bytes).map_err(|_| SecretError::Length(shown))
+    }
+
+    /// The key from its 32 bytes, as the recovery key holds them.
+    ///
+    /// # Errors
+    /// Anything but 32 bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SecretError> {
+        let raw: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| SecretError::Length("key".into()))?;
+        let cipher =
+            Aes256Gcm::new_from_slice(&raw).map_err(|_| SecretError::Length("key".into()))?;
+        Ok(Self(cipher, raw))
+    }
+
+    /// A key of its own for `purpose`: HMAC-SHA256 of the purpose under
+    /// this key. Different purposes never share a key.
+    #[must_use]
+    pub fn derive(&self, purpose: &str) -> [u8; 32] {
+        use hmac::Mac;
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&self.1)
+            .expect("HMAC takes a key of any length");
+        mac.update(purpose.as_bytes());
+        mac.finalize().into_bytes().into()
     }
 
     /// A fresh 12-byte nonce followed by the ciphertext and tag.
