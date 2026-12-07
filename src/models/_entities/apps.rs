@@ -87,6 +87,18 @@ pub struct Model {
     pub build_image: Option<String>,
     /// Copies of the component when it runs as a Swarm service.
     pub replicas: i32,
+    /// The folder of the repository a Git component builds in; `None` is
+    /// its root.
+    pub build_dir: Option<String>,
+    /// The Dockerfile, relative to `build_dir`; `None` uses `Dockerfile`
+    /// when there is one, else Railpack.
+    pub dockerfile: Option<String>,
+    /// Build args, `KEY=VALUE` lines.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub build_args: Option<String>,
+    /// Build secrets, `KEY=VALUE` lines, sealed.
+    #[serde(skip)]
+    pub build_secrets: Option<Vec<u8>>,
     /// More routes, one `host` or `host/path` per line; see `crate::routing`.
     #[sea_orm(column_type = "Text", nullable)]
     pub domains: Option<String>,

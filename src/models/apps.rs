@@ -1218,3 +1218,191 @@ pub fn validate_health_path(path: &str) -> Result<(), FieldError> {
         Err(FieldError("Use a path that starts with /."))
     }
 }
+
+/// The Build drawer as typed. No `Debug`: it holds secret values.
+#[derive(Clone, Default, serde::Deserialize)]
+pub struct BuildForm {
+    #[serde(default)]
+    pub build_dir: String,
+    #[serde(default)]
+    pub dockerfile: String,
+    /// `KEY=VALUE` lines.
+    #[serde(default)]
+    pub build_args: String,
+    /// `KEY=VALUE` lines; empty keeps the saved secrets.
+    #[serde(default)]
+    pub build_secrets: String,
+    /// A checkbox: present removes every saved secret.
+    #[serde(default)]
+    pub clear_secrets: Option<String>,
+}
+
+static VAR: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
+
+/// A folder or file of the repository as typed: `None` for its root.
+/// Refused when absolute or climbing out with `..`.
+///
+/// # Errors
+/// The path leaves the repository or holds odd characters.
+pub fn repo_path(typed: &str) -> Result<Option<String>, String> {
+    let parts: Vec<&str> = typed
+        .trim()
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if typed.trim().starts_with('/') {
+        return Err("Use a path inside the repository, without a leading /.".into());
+    }
+    if parts.contains(&"..") {
+        return Err("Use a path inside the repository, without ..".into());
+    }
+    let odd = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@' | '+'));
+    if parts.iter().any(|p| p.chars().any(odd)) {
+        return Err("Letters, digits, dots, dashes, underscores, @ and + only.".into());
+    }
+    Ok((!parts.is_empty()).then(|| parts.join("/")))
+}
+
+/// `KEY=VALUE` lines, blank lines and `#` comments skipped.
+///
+/// # Errors
+/// A line without `=`, a bad name, or a name twice.
+pub fn var_lines(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines().map(|l| l.trim_end_matches('\r')) {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(format!("Write {} as KEY=VALUE.", line.trim()));
+        };
+        let k = k.trim();
+        if !VAR.is_match(k) {
+            return Err(format!(
+                "{k} is not a name: letters, digits and _, not starting with a digit."
+            ));
+        }
+        if out.iter().any(|(o, _)| o == k) {
+            return Err(format!("{k} is there twice."));
+        }
+        out.push((k.to_string(), v.to_string()));
+    }
+    Ok(out)
+}
+
+impl Model {
+    /// The names of the saved build secrets; their values never leave
+    /// the panel except into a build.
+    #[must_use]
+    pub fn build_secret_names(&self, key: &crate::secrets::SecretKey) -> Vec<String> {
+        self.build_secret_pairs(key)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    fn build_secret_pairs(
+        &self,
+        key: &crate::secrets::SecretKey,
+    ) -> Result<Vec<(String, String)>, String> {
+        let Some(sealed) = &self.build_secrets else {
+            return Ok(Vec::new());
+        };
+        let text = key
+            .open(sealed)
+            .map_err(|_| "the build secrets could not be decrypted".to_string())?;
+        var_lines(&text)
+    }
+
+    /// How this component builds, secrets opened with `key`.
+    ///
+    /// # Errors
+    /// The secrets cannot be opened, or a saved line no longer parses.
+    pub fn build_options(
+        &self,
+        key: &crate::secrets::SecretKey,
+    ) -> Result<crate::builder::BuildOptions, String> {
+        Ok(crate::builder::BuildOptions {
+            dir: self.build_dir.clone().unwrap_or_default(),
+            dockerfile: self.dockerfile.clone().unwrap_or_default(),
+            args: var_lines(self.build_args.as_deref().unwrap_or_default())?,
+            secrets: self.build_secret_pairs(key)?,
+        })
+    }
+
+    /// Save the Build settings. Secrets are sealed with `key`; empty
+    /// secrets keep the saved ones unless `clear_secrets` is on.
+    ///
+    /// # Errors
+    /// `Err(Ok(errors))` for invalid input, `Err(Err(db))` for database failure.
+    pub async fn set_build(
+        &self,
+        db: &DatabaseConnection,
+        key: &crate::secrets::SecretKey,
+        form: &BuildForm,
+    ) -> Checked<Self> {
+        use sea_orm::ActiveValue::Set;
+        let mut errors = FormErrors::new();
+        let mut row: ActiveModel = self.clone().into();
+        match repo_path(&form.build_dir) {
+            Ok(p) => row.build_dir = Set(p),
+            Err(e) => {
+                errors.insert("build_dir", e);
+            }
+        }
+        match repo_path(&form.dockerfile) {
+            Ok(p) => row.dockerfile = Set(p),
+            Err(e) => {
+                errors.insert("dockerfile", e);
+            }
+        }
+        let args = form.build_args.replace("\r\n", "\n");
+        match var_lines(&args) {
+            Ok(a) => row.build_args = Set((!a.is_empty()).then(|| args.trim().to_string())),
+            Err(e) => {
+                errors.insert("build_args", e);
+            }
+        }
+        let secrets = form.build_secrets.replace("\r\n", "\n");
+        let min = crate::builder::MIN_MASKED;
+        match var_lines(&secrets) {
+            // Never echoed back: an error names the line's key at most.
+            Ok(s) if s.iter().any(|(k, _)| k.starts_with("RAILPACK_")) => {
+                errors.insert(
+                    "build_secrets",
+                    "RAILPACK_ settings configure Railpack: put them in build args.".into(),
+                );
+            }
+            Ok(s) if s.iter().any(|(_, v)| v.len() < min) => {
+                let short: Vec<&str> = s
+                    .iter()
+                    .filter(|(_, v)| v.len() < min)
+                    .map(|(k, _)| k.as_str())
+                    .collect();
+                errors.insert(
+                    "build_secrets",
+                    format!(
+                        "{} is shorter than {min} characters: the log could not mask it. Use a build arg.",
+                        short.join(", ")
+                    ),
+                );
+            }
+            Ok(s) if !s.is_empty() => row.build_secrets = Set(Some(key.seal(secrets.trim()))),
+            Ok(_) if form.clear_secrets.is_some() => row.build_secrets = Set(None),
+            Ok(_) => {}
+            Err(_) => {
+                errors.insert(
+                    "build_secrets",
+                    "Write each secret as KEY=VALUE on its own line, KEY in letters, digits and _."
+                        .into(),
+                );
+            }
+        }
+        if !errors.is_empty() {
+            return Err(Ok(errors));
+        }
+        row.update(db).await.map_err(Err)
+    }
+}
