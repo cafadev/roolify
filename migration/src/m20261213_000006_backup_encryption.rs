@@ -4,7 +4,7 @@ use sea_orm_migration::prelude::*;
 pub struct Migration;
 
 const UP: [&str; 3] = [
-    // Where backups go: s3, sftp or webdav. Saved targets are S3 buckets.
+    // Where backups go: s3 or sftp. Saved targets are S3 buckets.
     "ALTER TABLE backup_targets ADD COLUMN kind TEXT NOT NULL DEFAULT 's3'",
     // The public half of the key the panel made for an SFTP target.
     "ALTER TABLE backup_targets ADD COLUMN public_key TEXT NULL",

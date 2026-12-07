@@ -97,18 +97,18 @@ fn human_size(bytes: i64) -> String {
 
 #[derive(Deserialize)]
 pub struct TargetForm {
-    /// `s3` (the default), `sftp` or `webdav`.
+    /// `s3` (the default) or `sftp`.
     #[serde(default)]
     pub kind: String,
     pub endpoint: String,
     #[serde(default)]
     pub region: String,
-    /// The bucket for S3; the folder for SFTP and WebDAV.
+    /// The bucket for S3; the folder for SFTP.
     #[serde(default)]
     pub bucket: String,
-    /// The access key for S3; the user for SFTP and WebDAV.
+    /// The access key for S3; the user for SFTP.
     pub access_key: String,
-    /// The S3 secret or the WebDAV password. Empty keeps the stored one.
+    /// The S3 secret key. Empty keeps the stored one.
     #[serde(default)]
     pub secret: String,
 }
@@ -154,18 +154,18 @@ async fn save_target(
     let user = form.access_key.trim();
     let mut errors = FormErrors::new();
     match kind {
-        "s3" | "webdav" => {
+        "s3" => {
             if !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
                 errors.insert(
                     "endpoint",
-                    "Use the service's URL, like https://s3.amazonaws.com.".into(),
+                    "Use the bucket service's URL, like https://s3.amazonaws.com.".into(),
                 );
             }
             if user.is_empty() {
-                errors.insert("access_key", "The access key or user is required.".into());
+                errors.insert("access_key", "Access key is required.".into());
             }
             if form.secret.is_empty() && !same_kind {
-                errors.insert("secret", "The secret key or password is required.".into());
+                errors.insert("secret", "Secret key is required.".into());
             }
         }
         "sftp" => {
@@ -183,7 +183,7 @@ async fn save_target(
             }
         }
         _ => {
-            errors.insert("kind", "Choose S3, SFTP or WebDAV.".into());
+            errors.insert("kind", "Choose S3 or SFTP.".into());
         }
     }
     if kind == "s3" && form.bucket.trim().is_empty() {

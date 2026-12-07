@@ -1,4 +1,4 @@
-//! Settings > Backup storage: an S3 bucket, an SFTP server or a WebDAV share.
+//! Settings > Backup storage: an S3 bucket or an SFTP server.
 use std::sync::Arc;
 
 use loco_rs::testing::prelude::*;
@@ -102,64 +102,70 @@ async fn an_sftp_target_gets_a_key_of_its_own_and_shows_only_its_public_half() {
 
 #[tokio::test]
 #[serial]
-async fn a_webdav_target_needs_its_own_password_and_never_shows_it() {
+async fn switching_kinds_asks_for_that_kinds_secret() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        ctx.shared_store
+            .insert::<Arc<dyn Builder>>(Arc::new(FakeBuilder::default()));
         server
             .post("/settings/backups/target")
             .form(&form(
                 &t,
                 &[
-                    ("endpoint", "https://s3.example.com"),
-                    ("bucket", "b"),
-                    ("access_key", "AK"),
-                    ("secret", "SK-s3cr3t"),
+                    ("kind", "sftp"),
+                    ("endpoint", "box.example.com"),
+                    ("access_key", "backup"),
                 ],
             ))
             .await
             .assert_status_see_other();
-        assert_eq!(target(&ctx).await.kind, "s3");
+        let page = server.get("/settings").await.text();
+        // The panel's key dies with the panel; the page says so, and how to re-pin.
+        assert!(page.contains("lost with the panel"));
+        assert!(page.contains("ssh-keygen -R"));
 
-        // The S3 secret is not a WebDAV password: switching asks for one.
+        // The SFTP key is not an S3 secret: switching asks for one.
+        let s3 = [
+            ("kind", "s3"),
+            ("endpoint", "https://s3.example.com"),
+            ("bucket", "b"),
+            ("access_key", "AK"),
+        ];
+        let res = server
+            .post("/settings/backups/target")
+            .form(&form(&t, &s3))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert_eq!(target(&ctx).await.kind, "sftp");
+        let mut with_secret = s3.to_vec();
+        with_secret.push(("secret", "SK-s3cr3t"));
+        server
+            .post("/settings/backups/target")
+            .form(&form(&t, &with_secret))
+            .await
+            .assert_status_see_other();
+        let saved = target(&ctx).await;
+        assert_eq!(
+            (saved.kind.as_str(), saved.public_key.as_deref()),
+            ("s3", None)
+        );
+        assert!(!server.get("/settings").await.text().contains("SK-s3cr3t"));
+
+        // WebDAV is not offered (yet).
         let res = server
             .post("/settings/backups/target")
             .form(&form(
                 &t,
                 &[
                     ("kind", "webdav"),
-                    ("endpoint", "https://dav.example.com/remote.php/dav"),
+                    ("endpoint", "https://dav.example.com"),
                     ("access_key", "me"),
+                    ("secret", "pw"),
                 ],
             ))
             .await;
         assert_eq!(res.status_code(), 422);
         assert_eq!(target(&ctx).await.kind, "s3");
-
-        server
-            .post("/settings/backups/target")
-            .form(&form(
-                &t,
-                &[
-                    ("kind", "webdav"),
-                    ("endpoint", "https://dav.example.com/remote.php/dav"),
-                    ("bucket", "/roolify"),
-                    ("access_key", "me"),
-                    ("secret", "dav-pa55word"),
-                ],
-            ))
-            .await
-            .assert_status_see_other();
-        let saved = target(&ctx).await;
-        assert_eq!(
-            (saved.kind.as_str(), saved.public_key.as_deref()),
-            ("webdav", None)
-        );
-        let page = server.get("/settings").await.text();
-        assert!(page.contains("dav.example.com") && !page.contains("dav-pa55word"));
-        let form_page = server.get("/settings/bucket").await.text();
-        assert!(!form_page.contains("dav-pa55word"));
-        let op = roolify::backup::operator(&saved, "dav-pa55word").unwrap();
-        assert_eq!(op.info().scheme().to_string(), "webdav");
     })
     .await;
 }

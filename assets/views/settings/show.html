@@ -16,12 +16,13 @@
   <div class="mtile mtile--wide{% if backups.target %} mtile--ok{% endif %}" id="bucket">
     <span class="k">Backup storage</span>
     {% if backups.target %}{% set t = backups.target %}
-    <span class="v">{% if t.kind == "sftp" %}SFTP{% elif t.kind == "webdav" %}WebDAV{% else %}S3{% endif %}{% if t.bucket %} · {{ t.bucket }}{% endif %}</span>
+    <span class="v">{% if t.kind == "sftp" %}SFTP{% else %}S3{% endif %}{% if t.bucket %} · {{ t.bucket }}{% endif %}</span>
     <span class="foot"><span class="mono">{{ t.endpoint }}</span>{% if t.kind == "s3" %} · {{ t.region }}{% endif %} · encrypted in the panel before upload</span>
-    {% if t.public_key %}<label class="field"><span>Add this public key to the SFTP user's <code>~/.ssh/authorized_keys</code></span><input class="input mono" readonly value="{{ t.public_key }}" onclick="this.select()"></label>{% endif %}
+    {% if t.public_key %}<label class="field"><span>Add this public key to the SFTP user's <code>~/.ssh/authorized_keys</code></span><input class="input mono" readonly value="{{ t.public_key }}" onclick="this.select()"></label>
+    <p class="help">This key is lost with the panel: authorize a second key you keep yourself for that user, or a disaster restore cannot reach these backups. If the SFTP server is rebuilt, its new host key is refused; remove the old one on this host with <code>sudo ssh-keygen -R '[host]:port'</code> (just the host on port 22).</p>{% endif %}
     {% else %}
     <span class="v">None yet</span>
-    <span class="foot">An S3-compatible bucket, an SFTP server or a WebDAV share. Backups are encrypted before upload.</span>
+    <span class="foot">An S3-compatible bucket or an SFTP server. Backups are encrypted before upload.</span>
     {% endif %}
     <div class="acts">
       <a class="btn btn-sm" href="/settings/bucket" data-drawer>{% if backups.target %}Edit storage{% else %}Set up storage{% endif %}</a>

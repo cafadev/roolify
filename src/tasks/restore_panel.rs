@@ -1,11 +1,11 @@
-//! `roolify task restore_panel [kind:s3|sftp|webdav] endpoint:<url or host>
+//! `roolify task restore_panel [kind:s3|sftp] endpoint:<url or host>
 //! region:<r> bucket:<bucket or folder> access_key:<key or user>
 //! [key_file:<path>] [from:<backup id>] [force:true] [unencrypted:true]`
-//! puts the panel back from its backup on a new server. The S3 secret or
-//! WebDAV password and the recovery key come from ROOLIFY_S3_SECRET and
-//! ROOLIFY_RECOVERY_KEY, never the command line, so they stay out of the
-//! process list and shell history; SFTP logs in with the private key at
-//! `key_file`. Stop the
+//! puts the panel back from its backup on a new server. The S3 secret key
+//! and the recovery key come from ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY,
+//! never the command line, so they stay out of the process list and shell
+//! history. SFTP logs in with a private key of your own at `key_file`: the
+//! key the panel made is sealed in the database being restored. Stop the
 //! panel first: `systemctl stop roolify`, then run it with the panel's
 //! environment: `set -a; . /etc/roolify/roolify.env; set +a`.
 
@@ -36,7 +36,7 @@ impl Task for RestorePanel {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "restore_panel".to_string(),
-            detail: "Restore the panel from its backup. Usage: roolify task restore_panel [kind:s3|sftp|webdav] endpoint:<url or host> region:<r> bucket:<bucket or folder> access_key:<key or user> [key_file:<path>] [from:<id>] [force:true] [unencrypted:true]; secrets in ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY".to_string(),
+            detail: "Restore the panel from its backup. Usage: roolify task restore_panel [kind:s3|sftp] endpoint:<url or host> region:<r> bucket:<bucket or folder> access_key:<key or user> [key_file:<path>] [from:<id>] [force:true] [unencrypted:true]; secrets in ROOLIFY_S3_SECRET and ROOLIFY_RECOVERY_KEY".to_string(),
         }
     }
 
@@ -79,8 +79,8 @@ impl Task for RestorePanel {
         // SFTP takes the private key's path; the others their secret.
         let secret = match kind.as_str() {
             "sftp" => arg("key_file")?,
-            "s3" | "webdav" => env("ROOLIFY_S3_SECRET")?,
-            _ => return Err(Error::string("kind: is s3, sftp or webdav")),
+            "s3" => env("ROOLIFY_S3_SECRET")?,
+            _ => return Err(Error::string("kind: is s3 or sftp")),
         };
         let op = backup::operator(&target, &secret)?;
         migration::Migrator::up(&ctx.db, None).await?;
