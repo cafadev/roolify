@@ -6,8 +6,7 @@
 //! `roolify.db` for the panel itself. Files are written to disk first and
 //! streamed to the bucket in parts, so a dump never sits in memory.
 //!
-//! The bucket can be S3, an SFTP server or a WebDAV share, all through
-//! opendal. Every object is encrypted in the panel before it leaves: the
+//! The bucket can be S3 or an SFTP server, both through opendal. Every object is encrypted in the panel before it leaves: the
 //! storage only ever holds ciphertext (see [`BackupKey`]).
 
 use std::{
@@ -84,42 +83,63 @@ pub fn due(job: &backup_jobs::Model, now: DateTime<Utc>) -> bool {
             .is_none_or(|last| last.with_timezone(&Utc) < at)
 }
 
-/// The key backups are sealed with, derived from the panel's secret key:
+/// The master key backups are sealed with: the panel's secret key, so
 /// whoever holds the recovery key can open them, and nobody else.
 ///
-/// An object is `MAGIC`, a random 7-byte nonce prefix, then the file in
-/// segments of [`CHUNK`] bytes, each sealed with AES-256-GCM under the nonce
-/// prefix, its number and a last-segment flag (the STREAM construction), and
-/// the object's name as associated data. A changed byte, a reordered,
-/// dropped or added segment, or an object moved to another name is refused.
+/// An object is a header, then the file in segments of [`CHUNK`] bytes. The
+/// header is `MAGIC`, the format version, the id of the master key and a
+/// random 32-byte salt. Each object has a key of its own, HKDF-SHA256 of the
+/// master and the salt, so no two objects share a key and a nonce never
+/// repeats. Each segment is sealed with AES-256-GCM under its number and a
+/// last-segment flag (the STREAM construction), with the object's name as
+/// associated data. A changed byte, a reordered, dropped or added segment,
+/// a changed salt, or an object moved to another name is refused.
 #[derive(Clone)]
-pub struct BackupKey(Aes256Gcm);
+pub struct BackupKey(SecretKey);
 
 /// What an encrypted backup object starts with.
-const MAGIC: &[u8; 16] = b"roolify-backup-1";
-const PREFIX: usize = 7;
-const HEADER: usize = MAGIC.len() + PREFIX;
+const MAGIC: &[u8; 14] = b"roolify-backup";
+/// The object format: the layout above.
+const VERSION: u8 = 1;
+/// Which master key sealed an object: 1 is the recovery key. A future key
+/// rotation adds ids, so objects sealed under an older key still open.
+const KEY_ID: u8 = 1;
+const SALT: usize = 32;
+const HEADER: usize = MAGIC.len() + 2 + SALT;
 const TAG: usize = 16;
+/// What HKDF expands an object's AES-256-GCM key for. Any other primitive
+/// gets a label of its own: no key serves two.
+const AES_LABEL: &str = "roolify backup v1 aes-256-gcm";
 
 impl BackupKey {
     #[must_use]
     pub fn new(secret: &SecretKey) -> Self {
-        let key = secret.derive("roolify backups v1");
-        Self(Aes256Gcm::new_from_slice(&key).expect("a derived key is 32 bytes"))
+        Self(secret.clone())
     }
 
-    fn nonce(prefix: &[u8], i: u32, last: bool) -> aes_gcm::aead::Nonce<Aes256Gcm> {
+    /// The key of the object whose header holds `salt`.
+    fn object(&self, salt: &[u8]) -> ObjectKey {
+        let key = self.0.hkdf(salt, AES_LABEL);
+        ObjectKey(Aes256Gcm::new_from_slice(&key).expect("a derived key is 32 bytes"))
+    }
+}
+
+/// One object's key: its nonces are only the segment number and the last
+/// flag, unique within the object, and no other object uses this key.
+struct ObjectKey(Aes256Gcm);
+
+impl ObjectKey {
+    fn nonce(i: u32, last: bool) -> aes_gcm::aead::Nonce<Aes256Gcm> {
         let mut n = [0u8; 12];
-        n[..PREFIX].copy_from_slice(prefix);
-        n[PREFIX..11].copy_from_slice(&i.to_be_bytes());
+        n[7..11].copy_from_slice(&i.to_be_bytes());
         n[11] = u8::from(last);
         n.into()
     }
 
-    fn seal(&self, prefix: &[u8], i: u32, last: bool, name: &str, msg: &[u8]) -> Vec<u8> {
+    fn seal(&self, i: u32, last: bool, name: &str, msg: &[u8]) -> Vec<u8> {
         self.0
             .encrypt(
-                &Self::nonce(prefix, i, last),
+                &Self::nonce(i, last),
                 Payload {
                     msg,
                     aad: name.as_bytes(),
@@ -128,10 +148,10 @@ impl BackupKey {
             .expect("AES-GCM encryption of an in-memory buffer cannot fail")
     }
 
-    fn open(&self, prefix: &[u8], i: u32, last: bool, name: &str, msg: &[u8]) -> Result<Vec<u8>> {
+    fn open(&self, i: u32, last: bool, name: &str, msg: &[u8]) -> Result<Vec<u8>> {
         self.0
             .decrypt(
-                &Self::nonce(prefix, i, last),
+                &Self::nonce(i, last),
                 Payload {
                     msg,
                     aad: name.as_bytes(),
@@ -153,6 +173,10 @@ fn backup_key(ctx: &AppContext) -> Result<BackupKey> {
         .ok_or_else(|| Error::string("secret key missing"))?;
     Ok(BackupKey::new(&key))
 }
+
+/// Where an SFTP private key sits while a run uses it, under the data dir.
+/// Emptied at boot: a crash cannot leave a key behind for long.
+pub const KEY_DIR: &str = "backup-keys";
 
 /// A target opened for one backup or restore. For SFTP, the private key
 /// sits on disk (mode 0600) only while this lives: ssh reads it from there.
@@ -192,7 +216,7 @@ pub async fn store(ctx: &AppContext) -> Result<Option<Store>> {
             _key: None,
         }));
     }
-    let dir = data_dir(ctx)?.join("backup-keys");
+    let dir = data_dir(ctx)?.join(KEY_DIR);
     let file = crate::servers::KeyFile::write(&dir, &secret).await?;
     let op = operator(&t, &file.path().display().to_string())?;
     Ok(Some(Store {
@@ -201,8 +225,8 @@ pub async fn store(ctx: &AppContext) -> Result<Option<Store>> {
     }))
 }
 
-/// `secret` is the S3 secret key or the WebDAV password; for SFTP, the
-/// path of the private key file.
+/// `secret` is the S3 secret key; for SFTP, the path of the private key
+/// file.
 ///
 /// # Errors
 /// When opendal refuses the settings.
@@ -216,13 +240,6 @@ pub fn operator(t: &backup_targets::Model, secret: &str) -> Result<Operator> {
                 .root(&t.bucket)
                 // Trusted on first use and remembered, as for servers.
                 .known_hosts_strategy("add"),
-        ),
-        "webdav" => Operator::new(
-            opendal::services::Webdav::default()
-                .endpoint(&t.endpoint)
-                .username(&t.access_key)
-                .password(secret)
-                .root(&t.bucket),
         ),
         _ => Operator::new(
             opendal::services::S3::default()
@@ -255,10 +272,11 @@ async fn put_in(
     let failed = |e: opendal::Error| Error::string(&format!("upload {name}: {e}"));
     let mut file = tokio::fs::File::open(path).await?;
     let size = file.metadata().await?.len();
-    let mut prefix = [0u8; PREFIX];
-    getrandom::fill(&mut prefix).map_err(|e| Error::string(&format!("random bytes: {e}")))?;
+    let mut salt = [0u8; SALT];
+    getrandom::fill(&mut salt).map_err(|e| Error::string(&format!("random bytes: {e}")))?;
+    let key = seal.object(&salt);
     let mut w = op.writer_with(name).chunk(CHUNK).await.map_err(failed)?;
-    w.write([MAGIC.as_slice(), &prefix].concat())
+    w.write([MAGIC.as_slice(), &[VERSION, KEY_ID], &salt].concat())
         .await
         .map_err(failed)?;
     let mut buf = vec![0u8; seg];
@@ -269,7 +287,7 @@ async fn put_in(
         file.read_exact(&mut buf[..n]).await?;
         left -= n as u64;
         let last = left == 0;
-        w.write(seal.seal(&prefix, i, last, name, &buf[..n]))
+        w.write(key.seal(i, last, name, &buf[..n]))
             .await
             .map_err(failed)?;
         if last {
@@ -346,7 +364,18 @@ async fn download_in(
             "{name} is not an encrypted backup; it was replaced or changed"
         )));
     }
-    let prefix = &head[MAGIC.len()..];
+    let (version, key_id) = (head[MAGIC.len()], head[MAGIC.len() + 1]);
+    if version != VERSION {
+        return Err(Error::string(&format!(
+            "{name} is in backup format {version}, which this version of Roolify cannot read"
+        )));
+    }
+    if key_id != KEY_ID {
+        return Err(Error::string(&format!(
+            "{name} was sealed with key {key_id}, which this panel does not hold"
+        )));
+    }
+    let key = seal.object(&head[MAGIC.len() + 2..]);
     let mut file = tokio::fs::File::create(path).await?;
     let mut at = header;
     let mut i = 0u32;
@@ -354,7 +383,7 @@ async fn download_in(
         let end = (at + (seg + TAG) as u64).min(size);
         let part = op.read_with(name).range(at..end).await.map_err(failed)?;
         let last = end == size;
-        file.write_all(&seal.open(prefix, i, last, name, &part.to_bytes())?)
+        file.write_all(&key.open(i, last, name, &part.to_bytes())?)
             .await?;
         if last {
             break;
@@ -915,14 +944,17 @@ pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
             "this panel already has apps; add force:true to replace its database",
         ));
     }
+    let ids: Vec<u64> = op
+        .list("roolify/panel/")
+        .await
+        .map_err(|e| Error::string(&format!("list the bucket: {e}")))?
+        .into_iter()
+        .filter_map(|e| e.name().trim_end_matches('/').parse::<u64>().ok())
+        .collect();
     let id = match &p.from {
         Some(id) => id.clone(),
-        None => op
-            .list("roolify/panel/")
-            .await
-            .map_err(|e| Error::string(&format!("list the bucket: {e}")))?
-            .into_iter()
-            .filter_map(|e| e.name().trim_end_matches('/').parse::<u64>().ok())
+        None => ids
+            .iter()
             .max()
             .ok_or_else(|| Error::string("no panel backup in this bucket"))?
             .to_string(),
@@ -932,12 +964,30 @@ pub async fn restore_panel(op: &Operator, p: &PanelRestore) -> Result<String> {
         BackupKey::new(&SecretKey::from_bytes(&key).map_err(|e| Error::string(&e.to_string()))?);
     let seal = if sealed(op, &name).await? {
         Some(&opener)
-    } else if p.allow_unencrypted {
-        None
-    } else {
+    } else if !p.allow_unencrypted {
         return Err(Error::string(&format!(
-            "panel backup {id} is not encrypted (made before backups were); add unencrypted:true to restore it anyway"
+            "panel backup {id} is not encrypted. Roolify encrypts every backup since 0.4, so \
+             a newer one that is not was put there by someone else. Only use \
+             unencrypted:true for a backup you made before encryption existed: anyone with \
+             write access to the storage could plant one"
         )));
+    } else {
+        // Backups are numbered in the order they were made: a plaintext one
+        // after an encrypted one was not made by Roolify.
+        let at = id.parse::<u64>().ok();
+        for older in ids.iter().filter(|o| at.is_some_and(|at| **o < at)) {
+            if sealed(op, &format!("roolify/panel/{older}/roolify.db"))
+                .await
+                .unwrap_or(false)
+            {
+                return Err(Error::string(&format!(
+                    "panel backup {id} is not encrypted, but backup {older} before it is: \
+                     Roolify did not make {id}, someone with write access to the storage put \
+                     it there. Restore an encrypted backup instead"
+                )));
+            }
+        }
+        None
     };
     let staged = p.db_path.with_extension("restore");
     if let Err(e) = download(op, &name, &staged, seal).await {
@@ -1028,6 +1078,50 @@ mod tests {
                 .unwrap();
             assert_eq!(open(&op, "a", &seal, dir.path()).await.unwrap(), body);
         }
+    }
+
+    #[tokio::test]
+    async fn the_header_pins_the_format_the_key_and_the_salt() {
+        let dir = tempfile::tempdir().unwrap();
+        let (op, seal) = sealed_three(dir.path()).await;
+        let obj = op.read("a").await.unwrap().to_vec();
+        let bad = |at: usize| {
+            let mut b = obj.clone();
+            b[at] ^= 1;
+            b
+        };
+        for (what, at, says) in [
+            ("version", MAGIC.len(), "backup format"),
+            ("key id", MAGIC.len() + 1, "sealed with key"),
+            ("salt", MAGIC.len() + 2, "could not be decrypted"),
+        ] {
+            op.write("a", bad(at)).await.unwrap();
+            let err = open(&op, "a", &seal, dir.path())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(says), "{what}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_same_file_never_seals_to_the_same_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (op, seal) = sealed_three(dir.path()).await;
+        put_in(&op, "b", &dir.path().join("in"), &seal, 4)
+            .await
+            .unwrap();
+        let (a, b) = (
+            op.read("a").await.unwrap().to_vec(),
+            op.read("b").await.unwrap().to_vec(),
+        );
+        // A salt of its own, so a key of its own: no segment repeats.
+        assert_ne!(a[MAGIC.len() + 2..HEADER], b[MAGIC.len() + 2..HEADER]);
+        assert_ne!(a[HEADER..HEADER + 4 + TAG], b[HEADER..HEADER + 4 + TAG]);
+        assert_eq!(
+            open(&op, "b", &seal, dir.path()).await.unwrap(),
+            b"0123456789"
+        );
     }
 
     #[test]

@@ -327,3 +327,13 @@ async fn a_changed_or_swapped_backup_is_refused() {
         w.dumper.calls()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn sftp_keys_a_crash_left_behind_go_at_boot() {
+    let dir = std::path::Path::new("target/test-data").join(backup::KEY_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("stale"), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
+    let _w = world().await;
+    assert!(!dir.join("stale").exists());
+}

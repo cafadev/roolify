@@ -158,3 +158,34 @@ async fn a_wrong_recovery_key_or_a_plaintext_backup_changes_nothing() {
         b"fresh"
     );
 }
+
+#[tokio::test]
+async fn a_plaintext_backup_newer_than_an_encrypted_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    // Sealed 20; plaintext 3 from before encryption and 25 planted after.
+    let op = sealed_bucket([7u8; 32], dir.path()).await;
+    for (id, body) in [(3, "old"), (25, "planted")] {
+        op.write(
+            &format!("roolify/panel/{id}/roolify.db"),
+            body.as_bytes().to_vec(),
+        )
+        .await
+        .unwrap();
+    }
+    let mut p = plan(dir.path());
+    p.from = Some("25".into());
+    let err = backup::restore_panel(&op, &p)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("before it is"), "{err}");
+    assert!(!dir.path().join("roolify.db").exists());
+
+    // One from before encryption still restores when asked for.
+    p.from = Some("3".into());
+    assert_eq!(backup::restore_panel(&op, &p).await.unwrap(), "3");
+    assert_eq!(
+        std::fs::read(dir.path().join("roolify.db")).unwrap(),
+        b"old"
+    );
+}

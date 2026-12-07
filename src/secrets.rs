@@ -14,8 +14,8 @@ use aes_gcm::{
 
 const NONCE_LEN: usize = 12;
 
-/// The panel's key: seals values, and derives keys for other uses (the
-/// backups' one) so the recovery key alone opens everything.
+/// The panel's key: seals values, and derives keys for other uses (each
+/// backup object's) so the recovery key alone opens everything.
 #[derive(Clone)]
 pub struct SecretKey(Aes256Gcm, [u8; 32]);
 
@@ -83,15 +83,16 @@ impl SecretKey {
         Ok(Self(cipher, raw))
     }
 
-    /// A key of its own for `purpose`: HMAC-SHA256 of the purpose under
-    /// this key. Different purposes never share a key.
+    /// HKDF-SHA256 (RFC 5869): a 32-byte key for `info` from this key and
+    /// `salt`. Here this key is only the HKDF input, never an HMAC key, so it
+    /// keys one primitive only: AES-GCM in [`Self::seal`].
     #[must_use]
-    pub fn derive(&self, purpose: &str) -> [u8; 32] {
-        use hmac::Mac;
-        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&self.1)
-            .expect("HMAC takes a key of any length");
-        mac.update(purpose.as_bytes());
-        mac.finalize().into_bytes().into()
+    pub fn hkdf(&self, salt: &[u8], info: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        hkdf::Hkdf::<sha2_11::Sha256>::new(Some(salt), &self.1)
+            .expand(info.as_bytes(), &mut out)
+            .expect("32 bytes is a valid HKDF-SHA256 length");
+        out
     }
 
     /// A fresh 12-byte nonce followed by the ciphertext and tag.

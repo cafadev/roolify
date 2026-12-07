@@ -74,12 +74,14 @@ fn load_never_creates_a_key() {
 }
 
 #[test]
-fn derived_keys_follow_the_key_and_the_purpose() {
+fn derived_keys_follow_the_key_the_salt_and_the_purpose() {
     let a = SecretKey::from_bytes(&[7u8; 32]).unwrap();
     let b = SecretKey::from_bytes(&[8u8; 32]).unwrap();
-    assert_eq!(a.derive("backups"), a.derive("backups"));
-    assert_ne!(a.derive("backups"), a.derive("other"));
-    assert_ne!(a.derive("backups"), b.derive("backups"));
-    assert_ne!(a.derive("backups"), [7u8; 32]);
+    let k = a.hkdf(b"salt", "backups");
+    assert_eq!(k, a.hkdf(b"salt", "backups"));
+    assert_ne!(k, a.hkdf(b"salt", "other"));
+    assert_ne!(k, a.hkdf(b"pepper", "backups"));
+    assert_ne!(k, b.hkdf(b"salt", "backups"));
+    assert_ne!(k, [7u8; 32]);
     assert!(SecretKey::from_bytes(&[7u8; 31]).is_err());
 }

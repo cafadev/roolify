@@ -76,6 +76,8 @@ impl Hooks for App {
         ctx.shared_store.insert(key);
         // Logins a push cut short left behind.
         let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::builder::PUSH_DIR));
+        // SFTP backup keys a crash left on disk.
+        let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
         let builder: Arc<dyn crate::builder::Builder> = Arc::new(
             crate::builder::CliBuilder::local(settings.data_dir.join("known_hosts")),
         );
