@@ -269,7 +269,7 @@ async fn the_bucket_only_ever_holds_encrypted_backups() {
             .await
             .unwrap()
             .to_vec();
-    assert!(stored.starts_with(b"roolify-backup-1"));
+    assert!(stored.starts_with(b"roolify-backup\x01\x01"));
     assert!(!String::from_utf8_lossy(&stored).contains("PGDMP"));
     // The size is what was backed up, not what the bucket holds.
     assert_eq!(b.size, Some(15));
