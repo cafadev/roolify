@@ -330,10 +330,24 @@ async fn a_changed_or_swapped_backup_is_refused() {
 
 #[tokio::test]
 #[serial]
-async fn sftp_keys_a_crash_left_behind_go_at_boot() {
+async fn sftp_keys_a_crash_left_behind_go_when_the_server_starts() {
     let dir = std::path::Path::new("target/test-data").join(backup::KEY_DIR);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("stale"), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
     let _w = world().await;
     assert!(!dir.join("stale").exists());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_task_never_removes_the_key_of_a_backup_the_server_runs() {
+    use loco_rs::app::Hooks;
+    let w = world().await;
+    // `roolify task ...` builds its context through after_context alone.
+    let dir = std::path::Path::new("target/test-data").join(backup::KEY_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("in-use"), "-----BEGIN OPENSSH PRIVATE KEY-----").unwrap();
+    App::after_context(w.ctx.clone()).await.unwrap();
+    assert!(dir.join("in-use").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

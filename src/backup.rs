@@ -91,9 +91,10 @@ pub fn due(job: &backup_jobs::Model, now: DateTime<Utc>) -> bool {
 /// random 32-byte salt. Each object has a key of its own, HKDF-SHA256 of the
 /// master and the salt, so no two objects share a key and a nonce never
 /// repeats. Each segment is sealed with AES-256-GCM under its number and a
-/// last-segment flag (the STREAM construction), with the object's name as
-/// associated data. A changed byte, a reordered, dropped or added segment,
-/// a changed salt, or an object moved to another name is refused.
+/// last-segment flag (the STREAM construction), with the whole header and
+/// the object's name as associated data. A changed byte (header included),
+/// a reordered, dropped or added segment, or an object moved to another
+/// name is refused.
 #[derive(Clone)]
 pub struct BackupKey(SecretKey);
 
@@ -117,16 +118,22 @@ impl BackupKey {
         Self(secret.clone())
     }
 
-    /// The key of the object whose header holds `salt`.
-    fn object(&self, salt: &[u8]) -> ObjectKey {
-        let key = self.0.hkdf(salt, AES_LABEL);
-        ObjectKey(Aes256Gcm::new_from_slice(&key).expect("a derived key is 32 bytes"))
+    /// The key of the object `name` that starts with `header`: derived from
+    /// the header's salt, with the whole header and the name as associated
+    /// data, so every header byte is authenticated.
+    fn object(&self, header: &[u8], name: &str) -> ObjectKey {
+        let key = self.0.hkdf(&header[MAGIC.len() + 2..], AES_LABEL);
+        ObjectKey(
+            Aes256Gcm::new_from_slice(&key).expect("a derived key is 32 bytes"),
+            [header, name.as_bytes()].concat(),
+        )
     }
 }
 
 /// One object's key: its nonces are only the segment number and the last
-/// flag, unique within the object, and no other object uses this key.
-struct ObjectKey(Aes256Gcm);
+/// flag, unique within the object, and no other object uses this key. The
+/// second field is the associated data: the header, then the name.
+struct ObjectKey(Aes256Gcm, Vec<u8>);
 
 impl ObjectKey {
     fn nonce(i: u32, last: bool) -> aes_gcm::aead::Nonce<Aes256Gcm> {
@@ -136,27 +143,15 @@ impl ObjectKey {
         n.into()
     }
 
-    fn seal(&self, i: u32, last: bool, name: &str, msg: &[u8]) -> Vec<u8> {
+    fn seal(&self, i: u32, last: bool, msg: &[u8]) -> Vec<u8> {
         self.0
-            .encrypt(
-                &Self::nonce(i, last),
-                Payload {
-                    msg,
-                    aad: name.as_bytes(),
-                },
-            )
+            .encrypt(&Self::nonce(i, last), Payload { msg, aad: &self.1 })
             .expect("AES-GCM encryption of an in-memory buffer cannot fail")
     }
 
     fn open(&self, i: u32, last: bool, name: &str, msg: &[u8]) -> Result<Vec<u8>> {
         self.0
-            .decrypt(
-                &Self::nonce(i, last),
-                Payload {
-                    msg,
-                    aad: name.as_bytes(),
-                },
-            )
+            .decrypt(&Self::nonce(i, last), Payload { msg, aad: &self.1 })
             .map_err(|_| {
                 Error::string(&format!(
                     "{name} could not be decrypted: a different recovery key, or the object was changed"
@@ -274,11 +269,10 @@ async fn put_in(
     let size = file.metadata().await?.len();
     let mut salt = [0u8; SALT];
     getrandom::fill(&mut salt).map_err(|e| Error::string(&format!("random bytes: {e}")))?;
-    let key = seal.object(&salt);
+    let header = [MAGIC.as_slice(), &[VERSION, KEY_ID], &salt].concat();
+    let key = seal.object(&header, name);
     let mut w = op.writer_with(name).chunk(CHUNK).await.map_err(failed)?;
-    w.write([MAGIC.as_slice(), &[VERSION, KEY_ID], &salt].concat())
-        .await
-        .map_err(failed)?;
+    w.write(header).await.map_err(failed)?;
     let mut buf = vec![0u8; seg];
     let mut left = size;
     let mut i = 0u32;
@@ -287,7 +281,7 @@ async fn put_in(
         file.read_exact(&mut buf[..n]).await?;
         left -= n as u64;
         let last = left == 0;
-        w.write(key.seal(i, last, name, &buf[..n]))
+        w.write(key.seal(i, last, &buf[..n]))
             .await
             .map_err(failed)?;
         if last {
@@ -375,7 +369,7 @@ async fn download_in(
             "{name} was sealed with key {key_id}, which this panel does not hold"
         )));
     }
-    let key = seal.object(&head[MAGIC.len() + 2..]);
+    let key = seal.object(&head, name);
     let mut file = tokio::fs::File::create(path).await?;
     let mut at = header;
     let mut i = 0u32;
