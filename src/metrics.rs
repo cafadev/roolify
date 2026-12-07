@@ -644,6 +644,8 @@ async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows
     let placed = crate::status::placements(db).await?;
     let names: HashMap<i64, String> = apps::Entity::find()
         .filter(apps::Column::Id.is_in(latest.keys().copied()))
+        // Only Apps the member's projects hold: the card must not name others.
+        .filter(crate::scope::filter(apps::Column::ProjectId))
         .all(db)
         .await?
         .into_iter()

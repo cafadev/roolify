@@ -4,13 +4,13 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{apps, invites as invite_rows, projects},
+        _entities::{apps, invites as invite_rows, metrics, projects},
         api_tokens, invites,
         users::{Model, RegisterParams, Role},
     },
     scope::Access,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
@@ -84,10 +84,37 @@ async fn a_scoped_member_sees_and_changes_only_their_projects() {
         sign_in(&mut server, &ctx, dev.pid.to_string())
             .await
             .unwrap();
+        // Fresh host and App samples, so the dashboard's usage card names
+        // the busiest Apps.
+        let now = chrono::Utc::now().timestamp();
+        let blog_web = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("blog-web"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        for app_id in [None, Some(blog_web.id)] {
+            metrics::ActiveModel {
+                at: Set(now),
+                app_id: Set(app_id),
+                cpu: Set(50.0),
+                mem: Set(1 << 20),
+                mem_pct: Set(10.0),
+                disk_pct: Set(app_id.is_none().then_some(10.0)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
 
         let list = server.get("/projects").await.text();
         assert!(list.contains("href=\"/projects/shop\""), "{list}");
         assert!(!list.contains("/projects/blog"));
+        assert!(
+            !list.contains("blog-web"),
+            "the usage card names no App out of reach"
+        );
         let apps = server.get("/apps").await.text();
         assert!(apps.contains("shop-web") && !apps.contains("blog-web"));
 
@@ -273,6 +300,25 @@ async fn a_scoped_token_reaches_only_its_projects() {
             .json(&json!({"slug": "sneaky", "image": "nginx:1", "port": 80, "project": "blog"}))
             .await;
         assert_eq!(res.status_code(), 404, "{}", res.text());
+
+        // A domain clash never names a component out of reach.
+        let blog_web = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("blog-web"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut a: apps::ActiveModel = blog_web.into();
+        a.domain = Set(Some("blog.example.com".into()));
+        a.update(&ctx.db).await.unwrap();
+        let res = server
+            .put("/api/apps/shop-web/domain")
+            .authorization_bearer(&tok)
+            .json(&json!({"domain": "blog.example.com"}))
+            .await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        assert!(!res.text().contains("blog-web"), "{}", res.text());
+        assert!(res.text().contains("already used by another component"));
 
         // MCP names targets in arguments: the same answer.
         let r = mcp(&server, &tok, "list_variables", json!({"app": "blog-web"})).await;

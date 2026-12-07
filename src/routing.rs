@@ -109,6 +109,9 @@ pub struct Asker {
     pub group: Option<i64>,
 }
 
+/// What a domain clash names instead of a component the caller cannot see.
+pub const HIDDEN_OWNER: &str = "another component";
+
 /// The slug of the component, other than `me`, that answers on `route`,
 /// and whether it only redirects there. Components of one App share a
 /// host on different paths; a redirect's name is never shared.
@@ -134,7 +137,14 @@ pub async fn route_owner(
                 && a.group_id == me.group
                 && r.path != route.path;
             if r.host == route.host && !shared {
-                return Ok(Some((a.slug, alias)));
+                // A clash with a component out of the caller's projects
+                // says the domain is taken, never by what.
+                let name = if crate::scope::current().allows(a.project_id) {
+                    a.slug
+                } else {
+                    HIDDEN_OWNER.to_string()
+                };
+                return Ok(Some((name, alias)));
             }
         }
     }

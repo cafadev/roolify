@@ -116,17 +116,32 @@ pub async fn serve<F: std::future::Future>(
     SLOT.scope(Arc::new(Mutex::new(slot)), fut).await
 }
 
-fn with<T>(f: impl FnOnce(&mut Slot) -> T) -> Option<T> {
-    SLOT.try_with(|s| s.lock().ok().map(|mut s| f(&mut s)))
-        .ok()
-        .flatten()
+/// What reading the request's slot found.
+enum Got<T> {
+    /// Not in a request: a worker or a schedule, which reaches everything.
+    NoRequest,
+    /// A panic left the slot poisoned: the request reaches nothing.
+    Poisoned,
+    Read(T),
+}
+
+fn with<T>(f: impl FnOnce(&mut Slot) -> T) -> Got<T> {
+    match SLOT.try_with(|s| s.lock().ok().map(|mut s| f(&mut s))) {
+        Err(_) => Got::NoRequest,
+        Ok(None) => Got::Poisoned,
+        Ok(Some(t)) => Got::Read(t),
+    }
 }
 
 /// What the current request reaches. Every project outside a request
 /// (deploy workers, schedules).
 #[must_use]
 pub fn current() -> Access {
-    with(|s| s.access.clone()).unwrap_or_default()
+    match with(|s| s.access.clone()) {
+        Got::NoRequest => Access::All,
+        Got::Poisoned => Access::Only(Vec::new()),
+        Got::Read(a) => a,
+    }
 }
 
 /// The project of a request's target, by kind.
@@ -265,8 +280,12 @@ pub async fn enter<C: ConnectionTrait>(db: &C, access: Access) -> Result<bool, D
                     .find(|(k, _)| k == key)
                     .map(|(_, v)| (kind, v.clone()))
             })
-    })
-    .flatten();
+    });
+    let target = match target {
+        Got::NoRequest => None,
+        Got::Poisoned => return Ok(false),
+        Got::Read(t) => t,
+    };
     let Some((kind, value)) = target else {
         return Ok(true);
     };
@@ -344,6 +363,22 @@ mod tests {
             "an Admin reaches every project"
         );
         assert_eq!(Access::Only(vec![3]).to_column().as_deref(), Some("[3]"));
+    }
+
+    #[tokio::test]
+    async fn a_poisoned_slot_reaches_nothing() {
+        assert_eq!(current(), Access::All, "a worker reaches everything");
+        serve(None, Vec::new(), async {
+            let _ = std::panic::catch_unwind(|| {
+                SLOT.with(|s| {
+                    let _held = s.lock().unwrap();
+                    panic!("poison the slot");
+                });
+            });
+            assert_eq!(current(), Access::Only(Vec::new()));
+            assert!(!allows_save(1));
+        })
+        .await;
     }
 
     #[test]
