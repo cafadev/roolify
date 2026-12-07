@@ -145,6 +145,10 @@ impl Hooks for App {
             crate::metrics::spawn_sampler(ctx.clone());
             crate::drains::spawn(ctx.clone());
         }
+        // The environment is not checked when typed, so say it here.
+        if let Some(why) = crate::routing::panel_base_refused(&ctx.db, &settings).await? {
+            tracing::warn!(%why, "ROOLIFY_BASE_DOMAIN clashes with a name in use");
+        }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {
             tracing::info!(?ids, "requeued interrupted deployments");

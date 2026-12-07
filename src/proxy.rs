@@ -97,8 +97,9 @@ pub fn base_domain<'a>(s: &'a Settings, server: Option<&'a servers::Model>) -> O
 }
 
 /// Where people reach an app on `server` (`None`: the panel host): its
-/// domain over HTTPS, else its name under the server's base domain over
-/// HTTPS, else its sslip.io address over HTTP, else nowhere yet.
+/// domain over HTTPS, else its first other route with its path, else its
+/// name under the server's base domain over HTTPS, else its sslip.io
+/// address over HTTP, else nowhere yet.
 #[must_use]
 pub fn app_url(
     app: &crate::models::_entities::apps::Model,
@@ -107,6 +108,9 @@ pub fn app_url(
 ) -> Option<String> {
     if let Some(d) = &app.domain {
         return Some(format!("https://{d}"));
+    }
+    if let Some(r) = crate::routing::extra_routes(app).into_iter().next() {
+        return Some(format!("https://{}{}", r.host, r.path.unwrap_or_default()));
     }
     if let Some(base) = base_domain(s, server).filter(|_| app.tunnel_token.is_none()) {
         return Some(format!("https://{}.{base}", app.slug));

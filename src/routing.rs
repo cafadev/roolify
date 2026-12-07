@@ -268,9 +268,9 @@ pub async fn check_routes(
     Ok((!lines.is_empty()).then(|| lines.join("\n")))
 }
 
-/// Why server `except` cannot take `base` as its base domain: not a
-/// domain, another server's, or a name a component or the panel already
-/// uses sits one label under it.
+/// Why server `except` (`None`: the panel host) cannot take `base` as its
+/// base domain: not a domain, another server's, or a name a component or
+/// the panel already uses sits one label under it.
 ///
 /// # Errors
 /// Database failure.
@@ -278,18 +278,17 @@ pub async fn base_refused(
     db: &DatabaseConnection,
     settings: &Settings,
     base: &str,
-    except: i64,
+    except: Option<i64>,
 ) -> Result<Option<String>, DbErr> {
     if apps::validate_domain(base).is_err() {
         return Ok(Some("Use a lowercase domain like apps.example.com.".into()));
     }
-    let taken = crate::proxy::base_domain(settings, None) == Some(base)
-        || servers::Entity::find()
-            .filter(servers::Column::BaseDomain.eq(base))
-            .filter(servers::Column::Id.ne(except))
-            .one(db)
-            .await?
-            .is_some();
+    let mut others = servers::Entity::find().filter(servers::Column::BaseDomain.eq(base));
+    if let Some(id) = except {
+        others = others.filter(servers::Column::Id.ne(id));
+    }
+    let taken = (except.is_some() && crate::proxy::base_domain(settings, None) == Some(base))
+        || others.one(db).await?.is_some();
     if taken {
         return Ok(Some(format!(
             "{base} is already another server's base domain."
@@ -314,6 +313,21 @@ pub async fn base_refused(
         }
     }
     Ok(None)
+}
+
+/// Why the panel host's base domain, typed into `ROOLIFY_BASE_DOMAIN`,
+/// clashes with what is in use; the form checks the others when saved.
+///
+/// # Errors
+/// Database failure.
+pub async fn panel_base_refused(
+    db: &DatabaseConnection,
+    settings: &Settings,
+) -> Result<Option<String>, DbErr> {
+    match settings.base_domain.as_deref() {
+        Some(base) => base_refused(db, settings, base, None).await,
+        None => Ok(None),
+    }
 }
 
 /// Check an uploaded certificate chain and private key, both PEM: the key
