@@ -14,6 +14,7 @@ use crate::{
         users::{self, Role},
     },
     notify::{self, Event, Message},
+    secrets::SecretKey,
     settings::Settings,
     tasks::create_admin::MIN_PASSWORD,
     views::Views,
@@ -70,11 +71,15 @@ async fn page(
         })
         .collect();
     let roles: Vec<_> = Role::ALL.iter().map(|r| r.as_str()).collect();
+    let required = two_factors_model::required(&ctx.db, &key(ctx)?).await?;
+    let without_2fa = members.iter().filter(|m| m["two_factor"] != true).count();
     let mut res = format::render().view(
         v,
         "settings/members.html",
         data!({
             "section": "members", "members": members, "invites": invites, "roles": roles,
+            "require_2fa": required,
+            "without_2fa": without_2fa,
             "error": n.error, "sent": n.sent, "replaced": n.replaced,
             "link": n.link.map(|l| l.0), "link_reason": n.link.map(|l| l.1),
         }),
@@ -209,6 +214,41 @@ async fn invite(
     invite_page(&v, &f, &n, StatusCode::OK)
 }
 
+fn key(ctx: &AppContext) -> Result<SecretKey> {
+    ctx.shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))
+}
+
+#[derive(Deserialize)]
+struct RequireForm {
+    #[serde(default)]
+    on: String,
+}
+
+/// "Require 2FA for everyone". Only an Admin who has 2FA on may turn it on,
+/// so the switch never holds the person who flips it.
+async fn require_two_factor(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
+    Form(f): Form<RequireForm>,
+) -> Result<Response> {
+    let on = f.on == "true";
+    let mine = two_factors_model::for_user(&ctx.db, me.id)
+        .await?
+        .is_some_and(|t| t.enabled);
+    if on && !mine {
+        let n = Notice {
+            error: Some("Turn on 2FA for yourself first, in Settings > Security."),
+            ..Default::default()
+        };
+        return page(&ctx, &v, &me, n, StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
+    two_factors_model::set_required(&ctx.db, &key(&ctx)?, on).await?;
+    format::redirect("/settings/members")
+}
+
 async fn revoke_invite(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Response> {
     if let Some(i) = invites::Entity::find_by_id(id).one(&ctx.db).await? {
         super::audit::target(i.email);
@@ -322,6 +362,10 @@ pub fn routes() -> Routes {
         .add("/settings/members", get(show))
         .add("/settings/members/invites", post(invite))
         .add("/settings/members/invites/new", get(new_invite))
+        .add(
+            "/settings/members/require-two-factor",
+            post(require_two_factor),
+        )
         .add("/settings/members/invites/{id}/delete", post(revoke_invite))
         .add("/settings/members/{pid}/delete", post(remove))
         .add("/invite/{token}", get(open))

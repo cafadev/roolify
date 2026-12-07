@@ -274,3 +274,44 @@ pub async fn session_valid(
     let after = for_user(db, user_id).await?.and_then(|r| r.sessions_after);
     Ok(after.is_none_or(|t| signed_in_at.is_some_and(|s| s >= t)))
 }
+
+/// The `panel_secrets` name of Settings > Members' "Require 2FA for
+/// everyone". Sealed like the other panel settings.
+const REQUIRED: &str = "require_two_factor";
+
+/// Whether every member must have 2FA on. Off by default; a saved value the
+/// panel key cannot open reads as on, so a broken row never loosens it.
+///
+/// # Errors
+/// Database failure.
+pub async fn required(db: &DatabaseConnection, key: &SecretKey) -> Result<bool, DbErr> {
+    Ok(super::panel_secrets::sealed(db, REQUIRED)
+        .await?
+        .is_some_and(|s| key.open(&s).map_or(true, |v| v == "true")))
+}
+
+/// # Errors
+/// Database failure.
+pub async fn set_required(db: &DatabaseConnection, key: &SecretKey, on: bool) -> Result<(), DbErr> {
+    if on {
+        super::panel_secrets::save(db, key, REQUIRED, "true").await
+    } else {
+        super::panel_secrets::delete(db, REQUIRED).await
+    }
+}
+
+/// Whether the panel requires 2FA and member `user_id` has not turned it
+/// on: they may only set it up, and their API tokens wait.
+///
+/// # Errors
+/// Database failure.
+pub async fn missing(
+    db: &DatabaseConnection,
+    key: &SecretKey,
+    user_id: i64,
+) -> Result<bool, DbErr> {
+    if for_user(db, user_id).await?.is_some_and(|r| r.enabled) {
+        return Ok(false);
+    }
+    required(db, key).await
+}

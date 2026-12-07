@@ -31,6 +31,10 @@ use crate::{
 /// into tool text.
 pub type Reply = (StatusCode, Value);
 
+/// What a token hears while the panel requires 2FA its owner has not set up.
+const NEEDS_2FA: &str =
+    "this panel requires 2FA: the token's owner must turn it on in Settings > Security";
+
 /// What a viewer token hears when it tries to change something.
 pub(crate) const READ_ONLY: &str = "this token can only read";
 
@@ -93,6 +97,14 @@ pub(crate) async fn authorized(
     else {
         return Err(unknown());
     };
+    // While the panel requires 2FA, a token waits for its owner's.
+    let missing = match ctx.shared_store.get::<SecretKey>() {
+        Some(key) => crate::models::two_factors::missing(&ctx.db, &key, owner.id).await,
+        None => Ok(true),
+    };
+    if missing.unwrap_or(true) {
+        return Err(send(fail(StatusCode::FORBIDDEN, NEEDS_2FA)));
+    }
     let role = t.effective_role(owner.role());
     if write && role < Role::Developer {
         return Err(send(fail(StatusCode::FORBIDDEN, READ_ONLY)));
