@@ -290,8 +290,8 @@ Set these variables to skip the questions or change the source:
   falls behind drops its oldest lines and says how many, and after a panel
   restart sending starts from then, without replaying. Without a drain, no log line leaves the server. Only
   containers on the panel host are drained for now, not remote servers.
-- **Backups.** Scheduled or on demand, to any S3-compatible bucket or an
-  SFTP server, encrypted in the panel before upload: logical
+- **Backups.** Scheduled or on demand, to any S3-compatible bucket, an
+  SFTP server or a WebDAV server, encrypted in the panel before upload: logical
   dumps for Postgres, MySQL, MariaDB and MongoDB, volume tarballs for the
   rest, taken while the database runs. A ClickHouse tarball can catch a
   merge in progress: for a consistent copy, stop it first or use ClickHouse
@@ -845,7 +845,13 @@ storage, `roolify/<app>/<id>/`. The storage can be:
   keep yourself (or use S3): a disaster restore needs it. The server's host
   key is trusted on first use and pinned in root's `~/.ssh/known_hosts`. If
   the SFTP server is rebuilt, remove the old one with
-  `sudo ssh-keygen -R '[host]:port'` (or `sudo ssh-keygen -R host` on port 22).
+  `sudo ssh-keygen -R '[host]:port'` (or `sudo ssh-keygen -R host` on port 22);
+- a WebDAV server (Nextcloud, ownCloud, a NAS): URL, user, password and an
+  optional folder. Use `https://`: Settings warns when the URL is `http://`
+  outside a private network, since whoever reads the password can replace or
+  delete your backups. WebDAV takes each file in one upload, so a file is
+  stored as numbered parts of at most 8 MiB (`dump.000`, `dump.001`, ...); a
+  missing or reordered part is refused on restore.
 
 Every file is encrypted in the panel before it leaves, with AES-256-GCM
 under a key derived from the recovery key. The storage only ever holds
@@ -881,7 +887,10 @@ To move the panel to a new server:
    `region` defaults to `us-east-1`. For SFTP add `kind:sftp`, give the host
    as `endpoint`, the user as `access_key`, the folder as `bucket` and
    `key_file:<path>` for your own private key that the server accepts (no
-   `ROOLIFY_S3_SECRET`); the panel's own key went with the old panel.
+   `ROOLIFY_S3_SECRET`); the panel's own key went with the old panel. For
+   WebDAV add `kind:webdav`, give the URL as `endpoint`, the user as
+   `access_key`, the folder as `bucket`, and the password in
+   `ROOLIFY_WEBDAV_PASSWORD` instead of `ROOLIFY_S3_SECRET`.
    Without `from`, the newest panel backup is used. A panel backup made
    before encryption needs `unencrypted:true`. Use it only for a backup you
    made with 0.3 or earlier: anyone with write access to the storage could
@@ -891,6 +900,26 @@ To move the panel to a new server:
    beside the new ones with an `.old` suffix.
 
 4. Start it again: `systemctl start roolify`.
+
+### Opening a backup without a panel
+
+`roolify backup decrypt` opens one backup file with the recovery key alone,
+on any machine with the `roolify` binary. Copy the file out of the storage
+keeping its path, so the command can read the name it was sealed under:
+
+```sh
+read -rsp 'Recovery key: ' ROOLIFY_RECOVERY_KEY; echo; export ROOLIFY_RECOVERY_KEY
+roolify backup decrypt roolify/blog/12/dump --out blog.dump
+```
+
+Saved somewhere else, give that name with
+`--name roolify/blog/12/dump`. For WebDAV parts, put `dump.000`,
+`dump.001`, ... side by side and name `dump`. Without `--out`, the plaintext
+goes to `<file>.decrypted`; an existing file is never written over, and
+nothing is left behind when the file was changed or the key is wrong. A
+Postgres dump then loads with `pg_restore`, a MySQL or MariaDB one with
+`mysql`, a MongoDB one with `mongorestore --archive`, and a volume backup
+is a `.tar.gz`.
 
 ## API
 
@@ -911,28 +940,51 @@ is not Admin, as in the panel.
 | Method | Path | Does |
 | --- | --- | --- |
 | `GET` | `/api/apps` | List components: slug, kind, domain, current deployment |
+| `POST` | `/api/apps` | Create a component from `{"image"}` or `{"git_url", "git_branch"}`: a new App named `slug`, or component `name` of App `app`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role`, `command`, `project` (a slug), `environment` and `server` (an id from `/api/servers`). Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
+| `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. `422` while another component runs its image |
 | `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
+| `POST` | `/api/databases` | Create a database from `{"name", "kind"}` (and `image`, `app`, `project`, `environment`) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
+| `GET` | `/api/projects` | The projects, by slug and name, to pass as `project` when creating |
+| `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project on the same server; a variable already set answers `409` unless `overwrite` is `true` |
+| `GET` | `/api/servers` | The servers an App can run on: id, name, host, status, Swarm, base domain. An App on none runs on the panel's host |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
 | `POST` | `/api/apps/{slug}/deploy?all=true` | Deploy all for the App of that component (or of an App slug); answers `202` with `app_deployment.id` and the component deployment ids |
+| `POST` | `/api/apps/{slug}/rollback` | Serve the last successful deploy before the live one again, without a rebuild, or `?deployment=<id>`; answers `202` with the new deployment and `from`. `422` when there is none or its image was pruned |
+| `GET` | `/api/apps/{slug}/deployments` | A component's deploys, newest first, `?per_page=` (1 to 100, default 20) at a time from `?page=1`, with `has_more` and which one is `live` |
 | `GET` | `/api/deployments/{id}` | Status, source, commit, image, error, times and logs |
+| `POST` | `/api/deployments/{id}/cancel` | Cancel a queued deploy, or stop one still cloning or building |
 | `GET` | `/api/apps/{slug}/variables` | A component's variable names. Values are never returned |
 | `PUT` | `/api/apps/{slug}/variables` | Set one variable from `{"key", "value"}`; it applies on the next deploy |
 | `DELETE` | `/api/apps/{slug}/variables/{key}` | Remove one variable; a key that does not exist also answers `200` with the current list |
 | `PUT` | `/api/apps/{slug}/domain` | Serve a public component on `{"domain"}` now; the field is required and `""` removes it. As in the panel, the www/apex redirect moves with the domain (or turns off) and an uploaded certificate that does not name the new domain is removed; `notices` in the reply says which |
+| `PUT` | `/api/apps/{slug}/domains` | Replace a public component's More domains with `{"domains": [...]}` and serve them now, checked as in its Settings; the field is required and `[]` removes them |
 | `GET` | `/api/apps/{slug}/logs` | The last lines a component's running containers printed (`?lines=`, 1 to 1000, default 200), with `running`. Needs a Developer token; a job or a Swarm service answers `400` with why |
 | `POST` | `/api/apps/{slug}/start`, `/stop`, `/restart` | Start, stop or restart a component's containers without a deploy. It runs in the background: `202` once started; `400` with why while a deploy or another action holds the component |
+| `GET` | `/api/apps/{slug}/backups` | A component's backup schedule and its last ten backups, newest first |
+| `POST` | `/api/apps/{slug}/backups` | Back up a component now; `202` once started, `422` without a bucket |
+| `POST` | `/api/backups/{id}/restore` | Put a backup back into its component, replacing its data; answers once done. `409` while another restore of it runs |
 | `POST` | `/api/mcp` | The MCP server, below |
+| `GET` | `/api/openapi.json` | This API as an OpenAPI 3.1 document, built from the same table that routes the calls. Needs no token |
 
 The variable calls take `?app=true` to reach the App's variables, which
 every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
-`415` or `422`, including a body that is not the JSON a call expects. A
+`409`, `415` or `422`, including a body that is not the JSON a call
+expects; the create calls and More domains also answer `errors`, the same
+reasons by field. Their bodies refuse fields they do not know, so a typo
+never drops a setting. A
 failure inside the panel (database, Docker, Caddy) answers `500` with
 `{"error": "internal error"}`, and over MCP the tool text `internal error`;
 the cause goes to the panel's log only.
 
 ```sh
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"slug":"blog","image":"ghcr.io/acme/blog:1","port":8080,"domain":"blog.example.com"}' \
+  https://panel.example.com/api/apps
+# {"component":{"slug":"blog","app":"blog","url":"https://blog.example.com",...}}
+
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   https://panel.example.com/api/apps/blog/deploy
 # {"deployment":{"id":42,"url":"/api/deployments/42"}}
@@ -981,28 +1033,49 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 
 ### MCP server
 
-`/api/mcp` lets an AI agent work the panel: list Apps and components,
-deploy or cancel a deploy, read a deploy's status and logs, read what a
-component prints, start, stop or restart it, and set variables and domains. It
-speaks MCP over Streamable HTTP and takes the same token. Each tool calls
-one endpoint above, and an API error comes back as the tool's text. A Viewer
-token only sees the read tools, and not `get_logs`. Send one JSON-RPC message per request:
-batches answer `-32600`. The server answers with JSON and opens no event
-stream, and it refuses a browser request whose `Origin` is another site.
+`/api/mcp` lets an AI agent work the panel: list Apps, components and
+servers, create components from an image or Git and databases, deploy, roll
+back or cancel a deploy, read a deploy's status and logs, read what a
+component prints, start, stop or restart it, set variables, domains and More
+domains, back up, restore and delete. It speaks MCP over Streamable HTTP and
+takes the same token. Each tool calls one endpoint above, and an API error
+comes back as the tool's text. A Viewer token only sees the read tools, and
+not `get_logs`. Send one JSON-RPC message per request: batches answer
+`-32600`. The server answers with JSON and opens no event stream, and it
+refuses a browser request whose `Origin` is another site.
+
+The tools that destroy or interrupt (`delete_component`, `delete_variable`,
+`rollback`, `restore_backup` and `stop`, and `link_database` with
+`overwrite: true`) carry MCP's `destructiveHint` and do nothing until
+called with `confirm: true`: without it they answer, as an
+error, what they would do, so the agent can ask you first. The REST calls
+take no `confirm`.
 
 | Tool | Endpoint |
 | --- | --- |
 | `list_apps` | `GET /api/apps` |
 | `list_components` | `GET /api/components` |
-| `deploy` | `POST /api/apps/{app}/deploy` |
+| `list_servers` | `GET /api/servers` |
+| `create_app` | `POST /api/apps` |
+| `create_database` | `POST /api/databases` |
+| `list_projects` | `GET /api/projects` |
+| `link_database` (confirm to overwrite) | `POST /api/apps/{slug}/link` |
+| `list_deployments` | `GET /api/apps/{slug}/deployments` |
+| `delete_component` (confirm) | `DELETE /api/apps/{slug}` |
+| `deploy` | `POST /api/apps/{slug}/deploy` |
+| `rollback` (confirm) | `POST /api/apps/{slug}/rollback` |
 | `get_deployment` | `GET /api/deployments/{id}` |
 | `cancel_deployment` | `POST /api/deployments/{id}/cancel` |
-| `list_variables` | `GET /api/apps/{app}/variables` |
-| `set_variable` | `PUT /api/apps/{app}/variables` |
-| `delete_variable` | `DELETE /api/apps/{app}/variables/{key}` |
-| `set_domain` | `PUT /api/apps/{app}/domain` |
-| `get_logs` | `GET /api/apps/{app}/logs` |
-| `start`, `stop`, `restart` | `POST /api/apps/{app}/start` (`/stop`, `/restart`) |
+| `list_variables` | `GET /api/apps/{slug}/variables` |
+| `set_variable` | `PUT /api/apps/{slug}/variables` |
+| `delete_variable` (confirm) | `DELETE /api/apps/{slug}/variables/{key}` |
+| `set_domain` | `PUT /api/apps/{slug}/domain` |
+| `set_domains` | `PUT /api/apps/{slug}/domains` |
+| `get_logs` | `GET /api/apps/{slug}/logs` |
+| `start`, `stop` (confirm), `restart` | `POST /api/apps/{slug}/start` (`/stop`, `/restart`) |
+| `list_backups` | `GET /api/apps/{slug}/backups` |
+| `backup_now` | `POST /api/apps/{slug}/backups` |
+| `restore_backup` (confirm) | `POST /api/backups/{id}/restore` |
 
 Register it in Claude Code:
 
@@ -1037,6 +1110,7 @@ roolify deploy blog --all                 # deploys every component of the App b
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
 roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
+roolify backup decrypt roolify/blog/12/dump  # no panel needed; see "Opening a backup without a panel"
 ```
 
 `login` checks the token, then writes the URL and token to

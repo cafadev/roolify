@@ -1,5 +1,5 @@
 //! `roolify login|apps|deploy|logs|start|stop|restart`: a client for a
-//! remote panel's JSON API.
+//! remote panel's JSON API. `roolify backup decrypt` needs no panel.
 //! The URL and token come from `ROOLIFY_URL` and `ROOLIFY_TOKEN` when both
 //! are set (CI), else from the file `roolify login` writes.
 
@@ -55,6 +55,27 @@ enum Cmd {
     Stop { component: String },
     /// Restart a component's containers, without a rebuild
     Restart { component: String },
+    /// Work with backup objects copied out of the storage, without a panel
+    Backup {
+        #[command(subcommand)]
+        cmd: BackupCmd,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum BackupCmd {
+    /// Decrypt a backup object with the recovery key in `ROOLIFY_RECOVERY_KEY`
+    Decrypt {
+        /// The object, e.g. roolify/blog/12/dump; for WebDAV parts
+        /// (dump.000, dump.001, ...) the name they share
+        file: PathBuf,
+        /// Where the plaintext goes; never written over [default: <file>.decrypted]
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// The object's path in the storage, when `file` is saved elsewhere
+        #[arg(long)]
+        name: Option<String>,
+    },
 }
 
 /// What `roolify login` stores.
@@ -78,7 +99,10 @@ pub async fn main() -> Option<i32> {
     // `roolify start` with flags only is the panel itself (Loco's start);
     // `roolify start <component>` is the client.
     let component = std::env::args().nth(2).is_some_and(|a| !a.starts_with('-'));
-    let client = ["login", "apps", "deploy", "logs", "stop", "restart"].contains(&first.as_str())
+    let client = [
+        "login", "apps", "deploy", "logs", "stop", "restart", "backup",
+    ]
+    .contains(&first.as_str())
         || (first == "start" && component);
     if !client {
         return None;
@@ -138,6 +162,22 @@ async fn run(cmd: Cmd) -> Result<()> {
                 .await?
                 .act(&component, "restart", &mut out)
                 .await
+        }
+        Cmd::Backup {
+            cmd: BackupCmd::Decrypt { file, out, name },
+        } => {
+            let key = std::env::var("ROOLIFY_RECOVERY_KEY")
+                .map_err(|_| "set ROOLIFY_RECOVERY_KEY to the recovery key".to_string())?;
+            let out = out.unwrap_or_else(|| {
+                let mut o = file.clone().into_os_string();
+                o.push(".decrypted");
+                o.into()
+            });
+            let name = crate::backup::decrypt(&file, name.as_deref(), &out, &key)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("decrypted {name} to {}", out.display());
+            Ok(())
         }
     }
 }
