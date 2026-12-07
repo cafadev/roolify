@@ -189,6 +189,8 @@ async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
             "Docker Compose",
             "local-sqlite",
             "SQLite",
+            "odd-image",
+            "Image must not contain spaces.",
             // Values the token could not read, and what else stays.
             "read:sensitive",
             "api_key",
