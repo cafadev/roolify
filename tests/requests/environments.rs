@@ -475,7 +475,8 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
         assert_eq!(
             roolify::controllers::projects::address(
                 &cweb,
-                ctx.shared_store.get::<Settings>().unwrap().public_ip
+                &ctx.shared_store.get::<Settings>().unwrap(),
+                None
             ),
             Some("http://shop-staging.203-0-113-7.sslip.io".into())
         );

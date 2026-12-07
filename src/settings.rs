@@ -18,6 +18,10 @@ pub struct Settings {
     pub panel_domain: Option<String>,
     #[serde(deserialize_with = "empty_none")]
     pub acme_email: Option<String>,
+    /// The panel host's base domain: its public components answer on
+    /// `<slug>.<base_domain>`. A wildcard DNS record points it here.
+    #[serde(deserialize_with = "empty_none")]
+    pub base_domain: Option<String>,
     pub health_timeout_secs: u64,
     /// How long a worker must stay up, with no restart, to pass its check.
     pub worker_settle_secs: u64,
@@ -54,6 +58,7 @@ impl Default for Settings {
             public_ip: None,
             panel_domain: None,
             acme_email: None,
+            base_domain: None,
             health_timeout_secs: 60,
             worker_settle_secs: 10,
             manage_runtime: false,

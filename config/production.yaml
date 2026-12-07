@@ -132,6 +132,7 @@ settings:
   public_ip: "<%= get_env(name="ROOLIFY_PUBLIC_IP", default="") %>"
   panel_domain: "<%= get_env(name="ROOLIFY_PANEL_DOMAIN", default="") %>"
   acme_email: "<%= get_env(name="ROOLIFY_ACME_EMAIL", default="") %>"
+  base_domain: "<%= get_env(name="ROOLIFY_BASE_DOMAIN", default="") %>"
   manage_runtime: true
   cgroup_root: <%= get_env(name="ROOLIFY_CGROUP_ROOT", default="/sys/fs/cgroup") %>
   release_api: <%= get_env(name="ROOLIFY_RELEASE_API", default="https://api.github.com/repos/cafadev/roolify/releases/latest") %>

@@ -33,6 +33,7 @@ mod m20261211_000008_cloudflare_tunnel;
 mod m20261211_000009_public_db_port;
 mod m20261211_000099_previews_admin;
 mod m20261212_000009_public_port_per_server;
+mod m20261213_000005_domains;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -70,6 +71,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261211_000009_public_db_port::Migration),
             Box::new(m20261211_000099_previews_admin::Migration),
             Box::new(m20261212_000009_public_port_per_server::Migration),
+            Box::new(m20261213_000005_domains::Migration),
             // inject-above (do not remove this comment)
         ]
     }

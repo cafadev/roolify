@@ -15,6 +15,7 @@
       {% if app.role in ["public", "internal"] %}<dt>Port</dt><dd>{{ app.port }}</dd>{% endif %}
       {% if address and app.role == "public" %}<dt>Address</dt><dd><a href="{{ address }}">{{ address }}</a></dd>{% endif %}
       {% if app.domain %}<dt>Domain</dt><dd><a href="https://{{ app.domain }}">https://{{ app.domain }}</a></dd>{% endif %}
+      {% if routes and app.role == "public" %}<dt>More domains</dt><dd>{% for r in routes %}<a href="https://{{ r }}">https://{{ r }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
       {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
     </dl>
   </div>

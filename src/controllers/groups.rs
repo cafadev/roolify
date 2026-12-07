@@ -193,12 +193,13 @@ async fn show_view_with(
     let settings: Settings = shared(ctx, "settings")?;
     let deps = deploy::Deps::from_ctx(ctx)?;
     let states = crate::status::states_everywhere(&deps, &members).await?;
-    let server_ip = match g.server_id {
-        Some(id) => crate::models::servers::Entity::find_by_id(id)
-            .one(&ctx.db)
-            .await?
-            .and_then(|s| s.ipv4()),
-        None => settings.public_ip,
+    let server = match g.server_id {
+        Some(id) => {
+            crate::models::servers::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
     };
     let usage = crate::metrics::latest_by_app(&ctx.db, chrono::Utc::now().timestamp()).await?;
     let components: Vec<_> = members
@@ -213,14 +214,14 @@ async fn show_view_with(
                 "app": c, "name": c.name.clone().unwrap_or_else(|| c.slug.clone()),
                 "source": source, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
                 "latest": s.and_then(|s| s.latest.clone()),
-                "address": super::projects::address(c, server_ip),
+                "address": super::projects::address(c, &settings, server.as_ref()),
                 "mem": usage.get(&c.id).map(|r| crate::metrics::memory(r.mem)),
                 "mem_pct": usage.get(&c.id).map(|r| r.mem_pct),
             })
         })
         .collect();
     let history = history(ctx, g.id, &members).await?;
-    let previews = previews(ctx, g, server_ip).await?;
+    let previews = previews(ctx, g, &settings, server.as_ref()).await?;
     let preview_parent = match g.preview_of {
         Some(id) => groups::Entity::find_by_id(id).one(&ctx.db).await?,
         None => None,
@@ -607,6 +608,7 @@ async fn clone_app(
         row.slug = Set(s.clone());
         row.group_id = Set(Some(copy.id));
         row.domain = Set(None);
+        row.domains = Set(None);
         // A copied job runs with its deploys only, like a preview's: a
         // nightly run in staging is the person's choice to make again.
         row.schedule = Set(None);
@@ -765,6 +767,9 @@ async fn outside(
         if let Some(d) = &a.domain {
             rw.outside_address(d);
         }
+        for r in crate::routing::extra_routes(a) {
+            rw.outside_address(&r.host);
+        }
         for ip in ips {
             rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), *ip));
         }
@@ -798,7 +803,8 @@ async fn outside(
 async fn previews(
     ctx: &AppContext,
     g: &groups::Model,
-    ip: Option<std::net::Ipv4Addr>,
+    settings: &crate::settings::Settings,
+    server: Option<&crate::models::servers::Model>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut out = Vec::new();
     for p in preview::of(&ctx.db, g.id).await? {
@@ -813,7 +819,7 @@ async fn previews(
         out.push(serde_json::json!({
             "slug": p.slug, "number": p.preview_number, "status": status,
             "branch": members.iter().find(|c| c.git_url.is_some()).and_then(|c| c.git_branch.clone()),
-            "link": members.iter().find_map(|c| super::projects::address(c, ip)),
+            "link": members.iter().find_map(|c| super::projects::address(c, settings, server)),
         }));
     }
     Ok(out)

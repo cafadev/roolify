@@ -87,6 +87,9 @@ pub struct Model {
     pub build_image: Option<String>,
     /// Copies of the component when it runs as a Swarm service.
     pub replicas: i32,
+    /// More routes, one `host` or `host/path` per line; see `crate::routing`.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub domains: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
