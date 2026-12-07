@@ -264,7 +264,7 @@ async fn open_public_port(
         Some(p) => databases::public_port_holder(&ctx.db, &app, p).await?,
         None => None,
     };
-    let vars = deploy::env(&deploy::Deps::from_ctx(&ctx)?, &app)
+    let vars = deploy::env(&deploy::Deps::from_ctx(&ctx)?, &app, None)
         .await?
         .into_iter()
         .collect();

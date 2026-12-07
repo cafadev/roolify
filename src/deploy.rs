@@ -24,8 +24,8 @@ use crate::{
     loghub::{LogEvent, LogHub},
     models::{
         _entities::{
-            app_groups, apps, deployments, env_vars, environment_env_vars, group_deployments,
-            group_env_vars,
+            app_groups, apps, deployments, env_vars, environment_env_vars, environments,
+            group_deployments, group_env_vars,
         },
         apps::Role,
         deployment_logs,
@@ -1121,7 +1121,7 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
     let app_net = groups::network(job.group_id.unwrap_or_default());
     deps.engine.ensure_network(NETWORK).await?;
     deps.engine.ensure_network(&app_net).await?;
-    let env = env(deps, job).await?;
+    let env = env(deps, job, Some(id)).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
     let spec = ContainerSpec {
         name: job_container(&job.slug, id),
@@ -1337,7 +1337,7 @@ async fn swap(
     let app_net = groups::network(app.group_id.unwrap_or_default());
     deps.engine.ensure_network(&app_net).await?;
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
-    let env = env(deps, app).await?;
+    let env = env(deps, app, Some(id)).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
     let mut advanced = resolved_advanced(app, &vars)?;
     // A database's public port is checked again on every deploy: a
@@ -1894,8 +1894,9 @@ async fn compose_steps(
     tokio::fs::write(dir.join(OVERRIDE), override_file(&text, &app.slug)?).await?;
     // The URL variables are set from the address at deploy time, so a new
     // domain reaches the next deploy.
-    let url = proxy::app_url(app, &deps.settings);
-    let vars = crate::catalog::project_env(&text, url.as_deref(), raw_env(deps, app).await?);
+    let url = proxy::app_url(app, &deps.settings, deps.server.as_ref());
+    let vars =
+        crate::catalog::project_env(&text, url.as_deref(), raw_env(deps, app, Some(id)).await?);
     write_private(&dir.join(ENV), &env_file(&vars)).await?;
     deps.engine.ensure_network(NETWORK).await?;
     let compose = deps.compose.clone();
@@ -1935,14 +1936,20 @@ async fn compose_steps(
     switch(deps, app, id).await
 }
 
-/// A component's environment: its environment's vars, its App's on top,
-/// then its own. As Compose resolves from `.env`, every reference reads
-/// the shared variables, so a component's `X=${X}` takes the App's X.
+/// A component's environment: the deploy context (see [`context_vars`]),
+/// its environment's vars, its App's on top, then its own. As Compose
+/// resolves from `.env`, every reference reads the shared variables, so a
+/// component's `X=${X}` takes the App's X. `deployment` is the one
+/// starting it, if any.
 ///
 /// # Errors
 /// Database failure, or a value that cannot be opened.
-pub async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
-    let (group, own) = sealed_vars(deps, app).await?;
+pub async fn env(
+    deps: &Deps,
+    app: &apps::Model,
+    deployment: Option<i64>,
+) -> Result<Vec<(String, String)>> {
+    let (group, own) = sealed_vars(deps, app, deployment).await?;
     let resolved: BTreeMap<String, String> = group
         .iter()
         .map(|(k, v)| (k.clone(), crate::vars::interpolate(v, &group)))
@@ -1955,24 +1962,71 @@ pub async fn env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>
 }
 
 /// The shared variables, then the component's own on top, as stored.
-async fn raw_env(deps: &Deps, app: &apps::Model) -> Result<Vec<(String, String)>> {
-    let (mut vars, own) = sealed_vars(deps, app).await?;
+async fn raw_env(
+    deps: &Deps,
+    app: &apps::Model,
+    deployment: Option<i64>,
+) -> Result<Vec<(String, String)>> {
+    let (mut vars, own) = sealed_vars(deps, app, deployment).await?;
     vars.extend(own);
     Ok(vars.into_iter().collect())
 }
 
-/// The shared variables (environment, then App) and the component's
-/// own, opened.
+/// What every container learns about its deploy: `ROOLIFY_URL` (a public
+/// component's address), `ROOLIFY_COMMIT_SHA` (a Git build's commit),
+/// `ROOLIFY_ENVIRONMENT` (its environment's name) and `ROOLIFY_PREVIEW`
+/// (`true` in a pull request's preview). A variable of the same name wins.
+///
+/// # Errors
+/// Database failure.
+pub async fn context_vars(
+    deps: &Deps,
+    app: &apps::Model,
+    deployment: Option<i64>,
+) -> Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    if app.role() == Role::Public {
+        if let Some(url) = proxy::app_url(app, &deps.settings, deps.server.as_ref()) {
+            out.insert("ROOLIFY_URL".into(), url);
+        }
+    }
+    // Read again: the build records the commit it resolved.
+    if let Some(id) = deployment {
+        if let Some(sha) = deployments::Entity::find_by_id(id)
+            .one(&deps.db)
+            .await?
+            .and_then(|d| d.commit_sha)
+        {
+            out.insert("ROOLIFY_COMMIT_SHA".into(), sha);
+        }
+    }
+    let group = match app.group_id {
+        Some(g) => app_groups::Entity::find_by_id(g).one(&deps.db).await?,
+        None => None,
+    };
+    if let Some(env) = group.as_ref().and_then(|g| g.environment_id) {
+        if let Some(e) = environments::Entity::find_by_id(env).one(&deps.db).await? {
+            out.insert("ROOLIFY_ENVIRONMENT".into(), e.name);
+        }
+    }
+    let preview = group.is_some_and(|g| g.preview_of.is_some());
+    out.insert("ROOLIFY_PREVIEW".into(), preview.to_string());
+    Ok(out)
+}
+
+/// The shared variables (the deploy context, the environment's, then the
+/// App's) and the component's own, opened.
 async fn sealed_vars(
     deps: &Deps,
     app: &apps::Model,
+    deployment: Option<i64>,
 ) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>)> {
     let open = |key: &str, sealed: &[u8]| {
         deps.key
             .open(sealed)
             .map_err(|_| Error::string(&format!("env var {key} could not be decrypted")))
     };
-    let mut group = BTreeMap::new();
+    let mut group = context_vars(deps, app, deployment).await?;
     if let Some(g) = app.group_id {
         // The environment's variables first; the App's own win.
         let env_id = app_groups::Entity::find_by_id(g)
