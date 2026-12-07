@@ -849,3 +849,54 @@ async fn rolling_back_per_server_ports_keeps_them_while_two_servers_share_one() 
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn closing_the_port_holds_the_component_so_a_deploy_waits() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let engine = FakeEngine::default();
+        let t = admin_with_database_on(&mut server, &ctx, "db", engine.clone()).await;
+        open(&server, &t, "db", "15432", true)
+            .await
+            .assert_status_see_other();
+        let id = db(&ctx, "db").await.id;
+        engine.add(roolify::engine::ContainerSpec {
+            name: "roolify-db-9".into(),
+            labels: [("roolify.app".to_string(), "db".to_string())].into(),
+            ..Default::default()
+        });
+        let gate = engine.hold_stop("roolify-db-9");
+        let wait = std::time::Duration::from_millis(200);
+        let close = async {
+            server
+                .post("/apps/db/public-port/close")
+                .form(&[("authenticity_token", t.as_str())])
+                .await
+        };
+        let check = async {
+            for _ in 0..500 {
+                if engine
+                    .calls()
+                    .iter()
+                    .any(|c| c.starts_with("stop_graceful roolify-db-9"))
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(
+                tokio::time::timeout(wait, roolify::runtime::hold(&[id]))
+                    .await
+                    .is_err(),
+                "a deploy could start while the port was being closed"
+            );
+            gate.notify_one();
+        };
+        let (res, ()) = tokio::join!(close, check);
+        res.assert_status_see_other();
+        assert!(tokio::time::timeout(wait, roolify::runtime::hold(&[id]))
+            .await
+            .is_ok());
+    })
+    .await;
+}

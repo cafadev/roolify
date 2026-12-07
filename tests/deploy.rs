@@ -3468,3 +3468,81 @@ async fn a_restart_during_a_deploy_is_refused() {
         w.engine.calls()
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn a_hung_docker_stop_lets_go_of_the_component() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| a.grace_secs = Set(0)).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // The stop never returns, like a wedged Docker daemon.
+    let _gate = w.engine.hold_stop("roolify-blog-1");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Stop,
+    )
+    .await
+    .unwrap();
+    let limit = roolify::runtime::ENGINE_SLACK + std::time::Duration::from_secs(5);
+    let held = tokio::time::timeout(limit, roolify::runtime::hold(&[w.app_id])).await;
+    assert!(held.is_ok(), "a hung stop kept deploys out");
+    drop(held);
+    let why = roolify::runtime::last_failure(w.app_id).unwrap_or_default();
+    assert!(why.contains("did not answer"), "{why}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_waits_for_a_slow_docker_start_to_return() {
+    let w = world(healthy_port().await).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    // The start takes longer than the stop slack, like a busy host.
+    let gate = w.engine.hold_start("roolify-blog-1");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Start,
+    )
+    .await
+    .unwrap();
+    let past = roolify::runtime::ENGINE_SLACK + std::time::Duration::from_secs(1);
+    assert!(
+        tokio::time::timeout(past, roolify::runtime::hold(&[w.app_id]))
+            .await
+            .is_err(),
+        "a deploy got in while the start could still land"
+    );
+    gate.notify_one();
+    let wait = std::time::Duration::from_secs(5);
+    assert!(
+        tokio::time::timeout(wait, roolify::runtime::hold(&[w.app_id]))
+            .await
+            .is_ok()
+    );
+    assert_eq!(roolify::runtime::last_failure(w.app_id), None);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_stop_that_fails_is_not_a_deliberate_stop() {
+    let w = world(healthy_port().await).await;
+    let deps = Deps::from_ctx(&w.ctx).unwrap();
+    w.engine.fail_stop("cannot kill container");
+    roolify::runtime::act(
+        &deps,
+        &app(&w.ctx, w.app_id).await,
+        roolify::runtime::Action::Stop,
+    )
+    .await
+    .unwrap();
+    until("the stop ends", || {
+        roolify::runtime::in_progress(w.app_id).is_none()
+    })
+    .await;
+    // The row is written before the lock goes: holding it means it is done.
+    drop(roolify::runtime::hold(&[w.app_id]).await);
+    assert_eq!(app(&w.ctx, w.app_id).await.stopped_at, None);
+    let why = roolify::runtime::last_failure(w.app_id).unwrap_or_default();
+    assert!(why.contains("cannot kill container"), "{why}");
+}

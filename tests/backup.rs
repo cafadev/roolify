@@ -387,3 +387,76 @@ async fn a_task_never_removes_the_key_of_a_backup_the_server_runs() {
     assert!(dir.join("in-use").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test]
+#[serial]
+async fn a_deploy_waits_for_a_volume_restore_to_start_the_app_again() {
+    let w = world().await;
+    let app = live(&w.ctx, "web", "app").await;
+    app_volumes::ActiveModel {
+        app_id: Set(app.id),
+        name: Set("data".into()),
+        mount_path: Set("/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let j = job(&w.ctx, Some(app.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *w.dumper.stop_hold.lock().unwrap() = Some(gate.clone());
+    let restore = tokio::spawn({
+        let ctx = w.ctx.clone();
+        async move { backup::restore(&ctx, b.id).await }
+    });
+    for _ in 0..500 {
+        if w.dumper.calls().iter().any(|c| c == "stop roolify-web-1") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // A deploy takes the component's lock before it touches containers:
+    // it cannot get it while the restore has the app stopped.
+    let wait = std::time::Duration::from_millis(200);
+    assert!(
+        tokio::time::timeout(wait, roolify::runtime::hold(&[app.id]))
+            .await
+            .is_err(),
+        "a deploy could start while the restore had the app stopped"
+    );
+    gate.notify_one();
+    restore.await.unwrap().unwrap();
+    assert!(w
+        .dumper
+        .calls()
+        .contains(&"start roolify-web-1".to_string()));
+    assert!(
+        tokio::time::timeout(wait, roolify::runtime::hold(&[app.id]))
+            .await
+            .is_ok(),
+        "the restore let go of the component"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_restore_whose_stop_fails_says_the_app_may_stop_with_nothing_to_start_it() {
+    let w = world().await;
+    let app = live(&w.ctx, "web", "app").await;
+    app_volumes::ActiveModel {
+        app_id: Set(app.id),
+        name: Set("data".into()),
+        mount_path: Set("/data".into()),
+        ..Default::default()
+    }
+    .insert(&w.ctx.db)
+    .await
+    .unwrap();
+    let j = job(&w.ctx, Some(app.id), 7).await;
+    let b = backup::run(&w.ctx, &j).await.unwrap();
+    *w.dumper.fail.lock().unwrap() = true;
+    let err = backup::restore(&w.ctx, b.id).await.unwrap_err().to_string();
+    assert!(err.contains("roolify-web-1"), "{err}");
+    assert!(err.contains("nothing will start it again"), "{err}");
+}

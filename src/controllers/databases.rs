@@ -337,10 +337,14 @@ async fn close_public_port(
         .get::<std::sync::Arc<dyn crate::engine::Engine>>()
         .ok_or_else(|| Error::string("engine missing"))?;
     let grace = std::time::Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
+    // No deploy, start or restart while the port's container goes.
+    let held = crate::runtime::hold(&[app.id]).await;
     for name in engine.containers_for_app(&app.slug).await? {
-        engine.stop_graceful(&name, grace).await?;
-        engine.remove(&name).await?;
+        let slack = crate::runtime::ENGINE_SLACK;
+        crate::runtime::within(grace + slack, engine.stop_graceful(&name, grace)).await?;
+        crate::runtime::within(slack, engine.remove(&name)).await?;
     }
+    drop(held);
     tracing::info!(
         user = %member.0.email,
         app = %app.slug,

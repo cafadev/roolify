@@ -31,6 +31,10 @@ pub const MAX_TAIL: usize = 1000;
 pub const POLL: Duration = Duration::from_secs(2);
 /// How long one Docker call may take before the read gives up.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// What a stop past its grace period, or a remove, may take while it holds
+/// a component's lock before it is given up, so a hung Docker cannot keep
+/// deploys out for good. A start is never given up: see [`patient`].
+pub const ENGINE_SLACK: Duration = Duration::from_secs(10);
 
 pub const JOB: &str = "A job runs once: each run keeps its log under Deployments.";
 pub const NOT_DEPLOYED: &str = "Nothing runs yet: deploy it first.";
@@ -200,7 +204,39 @@ fn refuse(why: &str) -> Error {
 }
 
 async fn timed<T>(f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::time::timeout(TIMEOUT, f)
+    within(TIMEOUT, f).await
+}
+
+/// `f` to its end, however long, with a warning in the log once it has
+/// taken [`ENGINE_SLACK`]. For a container start under a component's lock:
+/// a start given up on may still land after a deploy took over, and run a
+/// second container on the same volume. Docker's client gives up after
+/// 120 s anyway.
+///
+/// # Errors
+/// `f` failed.
+pub async fn patient<T>(what: &str, f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    tokio::pin!(f);
+    tokio::select! {
+        r = &mut f => return r,
+        () = tokio::time::sleep(ENGINE_SLACK) => {}
+    }
+    tracing::warn!(
+        container = what,
+        "Docker has not answered a start for 10 s; still waiting"
+    );
+    f.await
+}
+
+/// `f`, or an error once `limit` passed.
+///
+/// # Errors
+/// `f` failed, or Docker did not answer within `limit`.
+pub async fn within<T>(
+    limit: Duration,
+    f: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(limit, f)
         .await
         .map_err(|_| Error::string("Docker did not answer in time"))?
 }
@@ -348,16 +384,25 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
         s.failed = None;
     }
     let grace = Duration::from_secs(u64::try_from(app.grace_secs).unwrap_or(30));
-    let (engine, id, slug) = (deps.engine.clone(), app.id, app.slug.clone());
+    let (engine, db, id, slug) = (
+        deps.engine.clone(),
+        deps.db.clone(),
+        app.id,
+        app.slug.clone(),
+    );
     tokio::spawn(async move {
         let each = found.iter().map(|t| {
             let engine = engine.clone();
             async move {
                 if matches!(action, Action::Stop | Action::Restart) {
-                    engine.stop_graceful(&t.container, grace).await?;
+                    within(
+                        grace + ENGINE_SLACK,
+                        engine.stop_graceful(&t.container, grace),
+                    )
+                    .await?;
                 }
                 if matches!(action, Action::Start | Action::Restart) {
-                    engine.start(&t.container).await?;
+                    patient(&t.container, engine.start(&t.container)).await?;
                 }
                 Ok::<_, Error>(())
             }
@@ -368,6 +413,19 @@ pub async fn act(deps: &Deps, app: &apps::Model, action: Action) -> Result<()> {
             .find_map(std::result::Result::err);
         if let Some(e) = &failed {
             tracing::warn!(component = slug, action = action.as_str(), error = %e, "runtime action failed");
+            // A Stop that failed stopped nothing on purpose: health checks resume.
+            if action == Action::Stop {
+                let cleared = apps::ActiveModel {
+                    id: sea_orm::ActiveValue::Unchanged(id),
+                    stopped_at: sea_orm::ActiveValue::Set(None),
+                    ..Default::default()
+                }
+                .update(&db)
+                .await;
+                if let Err(e) = cleared {
+                    tracing::warn!(component = slug, error = %e, "could not clear stopped_at");
+                }
+            }
         }
         if let Some(s) = slots().get_mut(&id) {
             s.action = None;
