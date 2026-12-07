@@ -121,7 +121,7 @@ pub fn in_clear(endpoint: &str) -> bool {
 
 /// 1536 bytes reads "1.5 KB".
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn human_size(bytes: i64) -> String {
+pub fn human_size(bytes: i64) -> String {
     let units = ["B", "KB", "MB", "GB"];
     let mut n = bytes as f64;
     let mut u = 0;

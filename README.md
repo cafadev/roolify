@@ -242,6 +242,11 @@ Set these variables to skip the questions or change the source:
   passwords each allow 5 wrong tries per 15 minutes; the count is kept in
   memory, so a restart clears it. That leaves an attacker who already has
   the password about a 4% chance of guessing a code in 30 days.
+  An admin who has 2FA on can turn on **Require 2FA for everyone** in
+  Settings > Members (off by default). From then on a member without 2FA,
+  however they sign in (password or a sign-in provider), and any session
+  already open, reaches only Settings > Security until they set it up, and
+  their API tokens answer `403` until then.
 - **Zero-downtime deploys and rollback.** The previous version serves until
   the new one passes its health check. The last 3 images are kept for rollback.
   A queued deploy can be cancelled, and a Git deploy still cloning or
@@ -293,6 +298,9 @@ Set these variables to skip the questions or change the source:
   `BACKUP`. The panel database too. Apps restore from the panel; the panel
   itself restores with a CLI task (see below). Every 30 days a restore
   drill proves the newest backup restores (see below).
+- **Dump import.** Load a dump from another host into a Postgres, MySQL,
+  MariaDB or MongoDB component: upload it, give an https URL, or name a
+  file in the backup storage (see below).
 - **Self-update.** From Settings > Update, with signature check and automatic
   rollback if the new version does not start. Follow the stable or the edge
   channel, read what changed before installing, and turn on automatic
@@ -960,6 +968,52 @@ Postgres dump then loads with `pg_restore`, a MySQL or MariaDB one with
 `mysql`, a MongoDB one with `mongorestore --archive`, and a volume backup
 is a `.tar.gz`.
 
+## Importing a database dump
+
+A database component's Settings tab has **Import a dump**, for a Developer
+or an Admin. It loads a dump made elsewhere (Coolify, Heroku, Render, a
+VPS) into the running database, inside its own container, the way a
+restore does:
+
+| Engine | Takes | Loaded with |
+| --- | --- | --- |
+| Postgres | a pg_dump custom-format dump (`-Fc`) | `pg_restore --single-transaction --clean --if-exists --no-owner --no-privileges` into `postgres` |
+| Postgres | a plain SQL dump of one database | `psql --single-transaction -v ON_ERROR_STOP=1` into `postgres` |
+| MySQL, MariaDB | a plain SQL dump | the `mysql` or `mariadb` client as root |
+| MongoDB | a `mongodump --archive` | `mongorestore --archive --drop` |
+
+Any of them can be gzipped. A Postgres import is one transaction: it
+lands whole or not at all. A plain SQL dump runs as it is, so one that
+sets owners needs those roles; dump with `--no-owner`, or use the
+custom format, which skips owners and grants. A MySQL dump must name its
+database (`mysqldump --databases app` or `--all-databases`). zip, xz,
+bzip2, zstd, tar and other binary files are refused with what to use
+instead; a plain SQL dump must be text (UTF-8, not UTF-16).
+
+The dump comes from one of:
+
+- **an upload**, from the drawer or `POST /api/apps/{slug}/import/upload`;
+- **an https URL** on a public address. Every address the host resolves to
+  must be public (no private, loopback, link-local or shared ones), the
+  download connects only to the addresses checked, and a redirect is
+  refused: give the final URL. A download that takes over 30 minutes is
+  stopped. A presigned S3 link works; the panel shows and keeps only its
+  host and path, never its query;
+- **a file in the backup storage**, by its path: a dump you put there
+  yourself. Roolify's own backups (anything under `roolify/`) are refused,
+  and a sealed object is never decrypted by an import: use Restore for
+  those, which checks who may restore what.
+
+The file streams to the data dir, never whole in memory, and is refused
+past 10 GiB, before and after unpacking; set `ROOLIFY_IMPORT_MAX_MB` in
+`roolify.env` for another limit. The load holds the component as a
+restore does, so no deploy, start, stop or restart, restore or second
+import runs beside it. The Settings tab shows each import's steps while
+it runs, and what failed and why. The log can quote a database's rows in
+an error, so only a Developer or an Admin sees it. For a component on
+another server, the file is fetched by the panel and loaded through that
+server's Docker, as backups are.
+
 ## API
 
 Create a token in Settings > API. The token is shown once and can be
@@ -969,7 +1023,8 @@ API shows each token's owner.
 A token has a role, and acts with the lower of its role and its owner's.
 Admin and Developer tokens read and change; a Viewer token, or any token of
 a Viewer, only reads, and any change answers `403`. A token whose owner was
-removed answers `401`, and resetting a member's 2FA revokes their tokens
+removed answers `401`, while 2FA is required a token whose owner has not
+turned it on answers `403`, and resetting a member's 2FA revokes their tokens
 (tokens with no owner, made before roles existed, are not touched).
 Tokens made before roles existed are Admin tokens. The variables of an App
 that runs an admin's unscreened Compose file answer `403` to a token that
@@ -1001,6 +1056,9 @@ is not Admin, as in the panel.
 | `GET` | `/api/apps/{slug}/backups` | A component's backup schedule and its last ten backups, newest first |
 | `POST` | `/api/apps/{slug}/backups` | Back up a component now; `202` once started, `422` without a bucket |
 | `POST` | `/api/backups/{id}/restore` | Put a backup back into its component, replacing its data; answers once done. `409` while another restore of it runs |
+| `POST` | `/api/apps/{slug}/import` | Import a dump into a database component from `{"url"}` (https, public addresses only) or `{"key"}` (a file in the backup storage); answers `202` with the import's id and URL |
+| `POST` | `/api/apps/{slug}/import/upload` | The same, with the dump as the request body |
+| `GET` | `/api/imports/{id}` | An import's status, error and log. Needs a Developer token |
 | `POST` | `/api/mcp` | The MCP server, below |
 | `GET` | `/api/openapi.json` | This API as an OpenAPI 3.1 document, built from the same table that routes the calls. Needs no token |
 
@@ -1067,6 +1125,10 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" -d '{"domain":"shop.example.com"}' \
   https://panel.example.com/api/apps/shop-web/domain
 # {"component":{"slug":"shop-web","domain":"shop.example.com","url":"https://shop.example.com"}}
+
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" --data-binary @app.dump.gz \
+  https://panel.example.com/api/apps/shop-db/import/upload
+# {"import":{"id":7,"url":"/api/imports/7"}}
 ```
 
 ### MCP server
@@ -1075,15 +1137,15 @@ curl -X PUT -H "Authorization: Bearer $ROOLIFY_TOKEN" \
 servers, create components from an image or Git and databases, deploy, roll
 back or cancel a deploy, read a deploy's status and logs, read what a
 component prints, start, stop or restart it, set variables, domains and More
-domains, back up, restore and delete. It speaks MCP over Streamable HTTP and
+domains, back up, restore, import a database dump and delete. It speaks MCP over Streamable HTTP and
 takes the same token. Each tool calls one endpoint above, and an API error
 comes back as the tool's text. A Viewer token only sees the read tools, and
-not `get_logs`. Send one JSON-RPC message per request: batches answer
+not `get_logs` or `get_import`. Send one JSON-RPC message per request: batches answer
 `-32600`. The server answers with JSON and opens no event stream, and it
 refuses a browser request whose `Origin` is another site.
 
 The tools that destroy or interrupt (`delete_component`, `delete_variable`,
-`rollback`, `restore_backup` and `stop`, and `link_database` with
+`rollback`, `restore_backup`, `import_dump` and `stop`, and `link_database` with
 `overwrite: true`) carry MCP's `destructiveHint` and do nothing until
 called with `confirm: true`: without it they answer, as an
 error, what they would do, so the agent can ask you first. The REST calls
@@ -1114,6 +1176,8 @@ take no `confirm`.
 | `list_backups` | `GET /api/apps/{slug}/backups` |
 | `backup_now` | `POST /api/apps/{slug}/backups` |
 | `restore_backup` (confirm) | `POST /api/backups/{id}/restore` |
+| `import_dump` (confirm) | `POST /api/apps/{slug}/import` (a URL or a file in the backup storage) |
+| `get_import` | `GET /api/imports/{id}` |
 
 Register it in Claude Code:
 

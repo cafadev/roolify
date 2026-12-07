@@ -69,7 +69,13 @@
         if (!yes) return;
         window.roolifyBusy?.(f, e.submitter);
       }
-      await load(f.action, { method: 'POST', body: new URLSearchParams(new FormData(f, e.submitter)) });
+      // A file goes as multipart, streamed, with the token as a header so
+      // the forgery check need not read the body; the rest as a plain form.
+      const data = new FormData(f, e.submitter);
+      const init = f.enctype === 'multipart/form-data'
+        ? { method: 'POST', body: data, headers: { 'X-CSRF-Token': data.get('authenticity_token') } }
+        : { method: 'POST', body: new URLSearchParams(data) };
+      await load(f.action, init);
       body.querySelector('[aria-invalid="true"]')?.focus();
     } catch {
       f.submit(); // fall back to a plain post

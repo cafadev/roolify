@@ -6,6 +6,7 @@ pub mod backups;
 pub mod databases;
 pub mod deployments;
 pub mod disk;
+pub mod dump_import;
 pub mod groups;
 pub mod hooks;
 pub mod import;
