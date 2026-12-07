@@ -24,6 +24,7 @@
       {% for r in roles %}<option value="{{ r }}"{% if r == role %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}
     </select>
   </label>
+  {% set scope_help = "Ignored for an Admin, who reaches every project. Only these: the member sees and changes nothing else." %}{% include "settings/_scope.html" %}
   <div class="form-acts"><button class="btn btn-primary" type="submit">Send invite</button><a class="btn btn-ghost" href="/settings/members" data-close>Cancel</a></div>
 </form>
 {% endif %}

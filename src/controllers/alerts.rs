@@ -170,6 +170,8 @@ async fn test_channel(
     ViewEngine(v): ViewEngine<Views>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
     let c = channel(&ctx, id).await?;
     let notifier = ctx
         .shared_store

@@ -40,6 +40,21 @@ pub async fn issue(
     role: &str,
     owner: i64,
 ) -> Result<(Model, String), DbErr> {
+    issue_scoped(db, name, role, owner, None).await
+}
+
+/// [`issue`], for a token that reaches only `projects` (a stored
+/// `crate::scope::Access`; `None` is all its owner reaches).
+///
+/// # Errors
+/// Database failure.
+pub async fn issue_scoped(
+    db: &DatabaseConnection,
+    name: &str,
+    role: &str,
+    owner: i64,
+    projects: Option<String>,
+) -> Result<(Model, String), DbErr> {
     let token = format!(
         "rlf_{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -50,6 +65,7 @@ pub async fn issue(
         token_hash: Set(hash(&token)),
         role: Set(role.to_string()),
         user_id: Set(Some(owner)),
+        projects: Set(projects),
         ..Default::default()
     }
     .insert(db)

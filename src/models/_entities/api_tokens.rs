@@ -18,6 +18,9 @@ pub struct Model {
     pub last_used_at: Option<DateTimeWithTimeZone>,
     pub user_id: Option<i64>,
     pub role: String,
+    /// JSON array of project ids; `None` reaches every project.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub projects: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

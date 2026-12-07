@@ -1,0 +1,9 @@
+{#- Which projects a member or token reaches. Needs `project_choices`
+    ([{id, name, checked}]) and `scope_only`. -#}
+<fieldset class="field">
+  <legend>Projects</legend>
+  <label><input type="radio" name="scope" value="all"{% if not scope_only %} checked{% endif %}> All projects</label>
+  <label><input type="radio" name="scope" value="only"{% if scope_only %} checked{% endif %}> Only these projects:</label>
+  {% for p in project_choices %}<label><input type="checkbox" name="projects" value="{{ p.id }}"{% if p.checked %} checked{% endif %}> {{ p.name }}</label>{% endfor %}
+  <span class="help">{{ scope_help }}</span>
+</fieldset>

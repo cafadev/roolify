@@ -13,7 +13,7 @@
   <div class="mtile mtile--wide">
     <span class="k">Token</span>
     <span class="name">{{ t.name }}</span>
-    <span class="foot">{{ t.role | capitalize }} · {{ t.owner | default(value="no owner") }} · created {{ t.created }} · {% if t.used %}last used {{ t.used }} UTC{% else %}never used{% endif %}</span>
+    <span class="foot">{{ t.role | capitalize }} · {{ t.owner | default(value="no owner") }} · created {{ t.created }} · {% if t.used %}last used {{ t.used }} UTC{% else %}never used{% endif %} · {{ t.projects }}</span>
     <form method="post" action="/settings/api/tokens/{{ t.id }}/delete" hx-post="/settings/api/tokens/{{ t.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Revoke {{ t.name }}? Scripts using it stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Revoke</button></form>
   </div>
   {% else %}

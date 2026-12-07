@@ -26,6 +26,7 @@ mod public_port;
 mod registries;
 mod routing;
 mod runtime;
+mod scoped_access;
 mod servers;
 mod services;
 mod session;

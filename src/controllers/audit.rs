@@ -31,6 +31,7 @@ const MCP: &str = "/api/mcp";
 
 #[derive(Default)]
 struct Note {
+    skip: bool,
     actor: Option<String>,
     action: Option<String>,
     target: Option<String>,
@@ -53,6 +54,12 @@ fn note(f: impl FnOnce(&mut Note)) {
 pub fn actor(who: impl Into<String>) {
     let who = who.into();
     note(|n| n.actor = Some(who));
+}
+
+/// This POST changes nothing (a connection test, a preview): no row,
+/// unless the handler names an action.
+pub fn skip() {
+    note(|n| n.skip = true);
 }
 
 /// Name what this request does; it is then recorded whatever its status.
@@ -112,7 +119,8 @@ pub async fn layer(ctx: AppContext, req: Request, next: Next) -> Response {
     let Some(who) = n.actor else {
         return res;
     };
-    let change = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
+    let change = !n.skip
+        && !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
         && res.status().as_u16() < 400
         && route.as_deref() != Some(MCP);
     let Some(what) = n

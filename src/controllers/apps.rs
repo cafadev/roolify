@@ -38,6 +38,7 @@ async fn index(
 ) -> Result<Response> {
     use sea_orm::QueryOrder;
     let list = apps::Entity::find()
+        .filter(crate::scope::filter(apps::Column::ProjectId))
         .order_by_asc(apps::Column::Slug)
         .all(&ctx.db)
         .await?;

@@ -8,6 +8,7 @@ impl ActiveModelBehavior for ActiveModel {
     where
         C: ConnectionTrait,
     {
+        crate::scope::check_save(&self.project_id, insert)?;
         if insert {
             return in_a_group(self, db).await;
         }

@@ -135,6 +135,39 @@ impl Model {
         Ok(true)
     }
 
+    /// Give member `id` role `role`, reaching `projects` (a stored
+    /// `crate::scope::Access`). False, changing nothing, when that would
+    /// leave no admin.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn set_access(
+        db: &DatabaseConnection,
+        id: i64,
+        role: Role,
+        projects: Option<String>,
+    ) -> Result<bool, DbErr> {
+        let txn = db.begin().await?;
+        let Some(user) = users::Entity::find_by_id(id).one(&txn).await? else {
+            return Ok(true);
+        };
+        if user.role() == Role::Admin && role != Role::Admin {
+            let admins = users::Entity::find()
+                .filter(users::Column::Role.eq(Role::Admin.as_str()))
+                .count(&txn)
+                .await?;
+            if admins <= 1 {
+                return Ok(false);
+            }
+        }
+        let mut a: users::ActiveModel = user.into();
+        a.role = ActiveValue::Set(role.as_str().to_string());
+        a.projects = ActiveValue::Set(projects);
+        a.update(&txn).await?;
+        txn.commit().await?;
+        Ok(true)
+    }
+
     /// finds a user by the provided email
     ///
     /// # Errors

@@ -9,11 +9,12 @@ use serde_json::json;
 use super::session::{sign_in, Member};
 use crate::{
     models::{
-        _entities::{two_factors, users as users_entity},
+        _entities::{projects, two_factors, users as users_entity},
         invites, two_factors as two_factors_model,
         users::{self, Role},
     },
     notify::{self, Event, Message},
+    scope::Access,
     secrets::SecretKey,
     settings::Settings,
     tasks::create_admin::MIN_PASSWORD,
@@ -21,6 +22,46 @@ use crate::{
 };
 
 const NO_LONGER_VALID: &str = "This invite is no longer valid.";
+const PICK_A_PROJECT: &str = "Pick at least one project, or All projects.";
+
+/// Every project, `checked` when `access` names it, for `_scope.html`.
+pub(crate) async fn project_choices(
+    ctx: &AppContext,
+    access: &Access,
+) -> Result<Vec<serde_json::Value>> {
+    let only = matches!(access, Access::Only(_));
+    Ok(projects::Entity::find()
+        .order_by_asc(projects::Column::Name)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|p| json!({"id": p.id, "name": p.name, "checked": only && access.allows(p.id)}))
+        .collect())
+}
+
+/// The access a `_scope.html` form chose: every project, or the existing
+/// ones it ticked. `Err` says why it cannot be saved.
+pub(crate) async fn chosen(
+    ctx: &AppContext,
+    scope: &str,
+    ticked: &[i64],
+) -> Result<std::result::Result<Access, &'static str>> {
+    if scope != "only" {
+        return Ok(Ok(Access::All));
+    }
+    let ids: Vec<i64> = projects::Entity::find()
+        .filter(projects::Column::Id.is_in(ticked.to_vec()))
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    Ok(if ids.is_empty() {
+        Err(PICK_A_PROJECT)
+    } else {
+        Ok(Access::Only(ids))
+    })
+}
 
 /// What the members page says above the list.
 #[derive(Default)]
@@ -47,6 +88,27 @@ async fn page(
         .into_iter()
         .map(|t| t.user_id)
         .collect();
+    let names: std::collections::HashMap<i64, String> = projects::Entity::find()
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect();
+    let reach = |role: Role, raw: Option<&str>| match Access::of_member(role, raw) {
+        Access::All => "All projects".to_string(),
+        Access::Only(ids) => {
+            let mut n: Vec<&str> = ids
+                .iter()
+                .filter_map(|i| names.get(i).map(String::as_str))
+                .collect();
+            n.sort_unstable();
+            if n.is_empty() {
+                "No project".into()
+            } else {
+                n.join(", ")
+            }
+        }
+    };
     let members: Vec<_> = users_entity::Entity::find()
         .order_by_asc(users_entity::Column::Id)
         .all(&ctx.db)
@@ -57,6 +119,7 @@ async fn page(
                 "pid": m.pid.to_string(), "email": m.email, "name": m.name,
                 "role": m.role().as_str(), "you": m.id == me.id,
                 "two_factor": with_2fa.contains(&m.id),
+                "projects": reach(m.role(), m.projects.as_deref()),
             })
         })
         .collect();
@@ -102,7 +165,13 @@ async fn show(
 
 /// The invite form, opened in the drawer from the Members page. After an
 /// invite it says what happened: emailed, or the link to copy.
-fn invite_page(v: &Views, f: &InviteForm, n: &Notice<'_>, status: StatusCode) -> Result<Response> {
+fn invite_page(
+    v: &Views,
+    f: &InviteForm,
+    choices: &[serde_json::Value],
+    n: &Notice<'_>,
+    status: StatusCode,
+) -> Result<Response> {
     let roles: Vec<_> = Role::ALL.iter().map(|r| r.as_str()).collect();
     let done = n.error.is_none() && (n.sent.is_some() || n.link.is_some());
     let mut res = super::settings::form_page(
@@ -113,6 +182,7 @@ fn invite_page(v: &Views, f: &InviteForm, n: &Notice<'_>, status: StatusCode) ->
             "roles": roles, "email": f.email, "role": if f.role.is_empty() { "developer" } else { f.role.as_str() },
             "done": done, "sent": n.sent, "replaced": n.replaced,
             "link": n.link.map(|l| l.0), "link_reason": n.link.map(|l| l.1),
+            "project_choices": choices, "scope_only": f.scope == "only",
         }),
         n.error,
         status,
@@ -124,20 +194,26 @@ fn invite_page(v: &Views, f: &InviteForm, n: &Notice<'_>, status: StatusCode) ->
     Ok(res)
 }
 
-async fn new_invite(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    let f = InviteForm {
-        email: String::new(),
-        role: String::new(),
-    };
-    invite_page(&v, &f, &Notice::default(), StatusCode::OK)
+async fn new_invite(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    let f = InviteForm::default();
+    let choices = project_choices(&ctx, &Access::All).await?;
+    invite_page(&v, &f, &choices, &Notice::default(), StatusCode::OK)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct InviteForm {
     #[serde(default)]
     email: String,
     #[serde(default)]
     role: String,
+    /// `all` or `only`; see `_scope.html`.
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    projects: Vec<i64>,
 }
 
 /// The panel's address for links: the configured one, else the host and
@@ -160,15 +236,16 @@ async fn invite(
     ViewEngine(v): ViewEngine<Views>,
     Member(me): Member,
     headers: HeaderMap,
-    Form(f): Form<InviteForm>,
+    axum_extra::extract::Form(f): axum_extra::extract::Form<InviteForm>,
 ) -> Result<Response> {
     let email = f.email.trim().to_lowercase();
+    let choices = project_choices(&ctx, &Access::All).await?;
     let refuse = |msg| {
         let n = Notice {
             error: Some(msg),
             ..Default::default()
         };
-        invite_page(&v, &f, &n, StatusCode::UNPROCESSABLE_ENTITY)
+        invite_page(&v, &f, &choices, &n, StatusCode::UNPROCESSABLE_ENTITY)
     };
     if email.parse::<lettre::Address>().is_err() {
         return refuse("Enter a valid email address.");
@@ -179,7 +256,14 @@ async fn invite(
     if users::Model::find_by_email(&ctx.db, &email).await.is_ok() {
         return refuse("That person is already a member.");
     }
-    let (_, token, replaced) = invites::create(&ctx.db, &email, role).await?;
+    // An Admin reaches every project whatever the form says.
+    let access = match (role, chosen(&ctx, &f.scope, &f.projects).await?) {
+        (Role::Admin, _) => Access::All,
+        (_, Ok(a)) => a,
+        (_, Err(why)) => return refuse(why),
+    };
+    let (_, token, replaced) =
+        invites::create_scoped(&ctx.db, &email, role, access.to_column()).await?;
     super::audit::target(format!("{email} as {}", role.as_str()));
     let link = format!("{}/invite/{token}", base_url(&ctx, &headers));
     let m = Message {
@@ -211,7 +295,95 @@ async fn invite(
         }
     };
     n.replaced = replaced.then_some(email.as_str());
-    invite_page(&v, &f, &n, StatusCode::OK)
+    invite_page(&v, &f, &choices, &n, StatusCode::OK)
+}
+
+#[derive(Deserialize, Default)]
+struct AccessForm {
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    projects: Vec<i64>,
+}
+
+/// The access drawer: a member's role and the projects they reach.
+fn access_page(
+    v: &Views,
+    user: &users::Model,
+    f: &AccessForm,
+    choices: &[serde_json::Value],
+    error: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let roles: Vec<_> = Role::ALL.iter().map(|r| r.as_str()).collect();
+    super::settings::form_page(
+        v,
+        "settings/member_access.html",
+        "members",
+        json!({
+            "pid": user.pid.to_string(), "email": user.email, "roles": roles, "role": f.role,
+            "project_choices": choices, "scope_only": f.scope == "only",
+        }),
+        error,
+        status,
+    )
+}
+
+async fn edit_access(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(pid): Path<String>,
+) -> Result<Response> {
+    let user = users::Model::find_by_pid(&ctx.db, &pid)
+        .await
+        .map_err(|_| Error::NotFound)?;
+    let access = Access::parse(user.projects.as_deref());
+    let f = AccessForm {
+        role: user.role().as_str().into(),
+        scope: if access == Access::All { "all" } else { "only" }.into(),
+        projects: Vec::new(),
+    };
+    let choices = project_choices(&ctx, &access).await?;
+    access_page(&v, &user, &f, &choices, None, StatusCode::OK)
+}
+
+async fn save_access(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(pid): Path<String>,
+    axum_extra::extract::Form(f): axum_extra::extract::Form<AccessForm>,
+) -> Result<Response> {
+    let user = users::Model::find_by_pid(&ctx.db, &pid)
+        .await
+        .map_err(|_| Error::NotFound)?;
+    super::audit::target(user.email.clone());
+    let picked = chosen(&ctx, &f.scope, &f.projects).await?;
+    let shown = picked.clone().unwrap_or(Access::Only(f.projects.clone()));
+    let choices = project_choices(&ctx, &shown).await?;
+    let refuse = |why| {
+        access_page(
+            &v,
+            &user,
+            &f,
+            &choices,
+            Some(why),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+    };
+    let Some(role) = Role::parse(&f.role) else {
+        return refuse("Choose Admin, Developer or Viewer.");
+    };
+    let access = match (role, picked) {
+        (Role::Admin, _) => Access::All,
+        (_, Ok(a)) => a,
+        (_, Err(why)) => return refuse(why),
+    };
+    if !users::Model::set_access(&ctx.db, user.id, role, access.to_column()).await? {
+        return refuse("This is the last admin: make someone else an admin first.");
+    }
+    format::redirect("/settings/members")
 }
 
 fn key(ctx: &AppContext) -> Result<SecretKey> {
@@ -368,6 +540,8 @@ pub fn routes() -> Routes {
         )
         .add("/settings/members/invites/{id}/delete", post(revoke_invite))
         .add("/settings/members/{pid}/delete", post(remove))
+        .add("/settings/members/{pid}/access", get(edit_access))
+        .add("/settings/members/{pid}/access", post(save_access))
         .add("/invite/{token}", get(open))
         .add("/invite/{token}", post(accept))
 }

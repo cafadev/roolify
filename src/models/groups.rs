@@ -18,6 +18,7 @@ impl sea_orm::ActiveModelBehavior for ActiveModel {
         C: ConnectionTrait,
     {
         use sea_orm::ActiveValue::NotSet;
+        crate::scope::check_save(&self.project_id, insert)?;
         if insert && matches!(self.environment_id, NotSet | Set(None)) {
             let project_id = match &self.project_id {
                 Set(p) => *p,

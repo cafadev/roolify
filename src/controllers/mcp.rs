@@ -558,6 +558,41 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
     }
 }
 
+/// Whether every target `args` names is within the token's projects.
+async fn in_scope(ctx: &AppContext, tool: &Tool, args: &Value) -> Result<bool> {
+    use crate::scope::Kind;
+    let access = crate::scope::current();
+    if access == crate::scope::Access::All {
+        return Ok(true);
+    }
+    let by_id = if tool.name.contains("backup") {
+        Kind::Backup
+    } else if tool.name.contains("import") {
+        Kind::Import
+    } else {
+        Kind::Deployment
+    };
+    let targets = [
+        ("app", Kind::App),
+        ("database", Kind::App),
+        ("project", Kind::Project),
+        ("deployment", Kind::Deployment),
+        ("id", by_id),
+    ];
+    for (key, kind) in targets {
+        let value = match args.get(key) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => continue,
+        };
+        let project = crate::scope::project_of(&ctx.db, kind, &value).await?;
+        if project.is_some_and(|p| !access.allows(p)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// A tool result: the API's JSON as text, or its error message.
 fn text(text: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
@@ -595,6 +630,11 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
         .find(|(n, ty, _)| args.get(*n).is_some_and(|v| !typed(v, ty)))
     {
         return Err(json!({"code": -32602, "message": format!("{name}: expected {ty}")}));
+    }
+    // A tool names its targets in its arguments, not a path: each must be
+    // in the token's projects, as `api::authorized` checks a path.
+    if !in_scope(ctx, tool, &args).await.unwrap_or(false) {
+        return Ok(text("not found".into(), true));
     }
     let needed = tool
         .confirm_if

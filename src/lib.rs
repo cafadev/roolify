@@ -35,6 +35,7 @@ pub mod registry;
 pub mod routing;
 pub mod runtime;
 pub mod schedule;
+pub mod scope;
 pub mod secrets;
 pub mod servers;
 pub mod settings;

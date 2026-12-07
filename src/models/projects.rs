@@ -8,6 +8,9 @@ impl ActiveModelBehavior for ActiveModel {
     where
         C: ConnectionTrait,
     {
+        if insert && !crate::scope::may_create_project() {
+            return Err(DbErr::Custom(crate::scope::OUTSIDE.into()));
+        }
         if !insert && self.updated_at.is_unchanged() {
             let mut this = self;
             this.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
