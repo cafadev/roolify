@@ -1,24 +1,17 @@
 //! Import from Coolify: read its API v4 once, with a token the Admin
 //! pastes and nobody stores, and turn its applications and databases into
-//! what Roolify would make of them. The plan waits in memory, bound to
-//! that Admin, until they pick what to make. Data is not copied.
+//! a [`Plan`].
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex},
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
 
 use reqwest::Url;
-use sea_orm::DatabaseConnection;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize};
 
-use crate::models::{apps, databases, groups};
+use super::{slugify, variables, Item, Make, Plan, Skipped, Source, Var};
+use crate::models::{apps, databases};
 
 /// Largest answer read from Coolify, per request.
 const MAX_BODY: usize = 16 << 20;
-/// How long a preview waits for the Admin to pick.
-const PLAN_TTL: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Deserialize)]
 struct Project {
@@ -73,59 +66,6 @@ struct EnvVar {
     real_value: Option<String>,
     is_preview: bool,
     is_runtime: Option<bool>,
-}
-
-/// One thing the Admin may pick. Only `make` holds variable values, and
-/// it is never serialized: the page shows names and counts.
-#[derive(Clone, Serialize)]
-pub struct Item {
-    /// Coolify's uuid: what the form posts back.
-    pub key: String,
-    /// Coolify's name.
-    pub name: String,
-    /// Where it lands: project and environment slugs, and its own slug.
-    pub project: String,
-    pub environment: String,
-    pub slug: String,
-    /// "Image ...", "Git ...", "PostgreSQL ...".
-    pub what: String,
-    pub domains: Vec<String>,
-    pub vars: usize,
-    pub notes: Vec<String>,
-    #[serde(skip)]
-    pub make: Make,
-    /// Coolify's project name, for the new project's title.
-    #[serde(skip)]
-    pub project_name: String,
-}
-
-#[derive(Clone)]
-pub enum Make {
-    App {
-        form: Box<apps::AppForm>,
-        /// Base directory and Dockerfile, as the Build drawer takes them.
-        build: (String, String),
-        env: Vec<(String, String)>,
-    },
-    Database {
-        kind: &'static str,
-        image: String,
-    },
-}
-
-/// What stays in Coolify, and why.
-#[derive(Clone, Serialize)]
-pub struct Skipped {
-    pub name: String,
-    pub reason: String,
-}
-
-#[derive(Clone)]
-pub struct Plan {
-    pub items: Vec<Item>,
-    pub skipped: Vec<Skipped>,
-    /// The Coolify host, for the page title.
-    pub host: String,
 }
 
 /// The base URL as typed, with or without Coolify's `/api/v1`.
@@ -288,29 +228,6 @@ fn segment(uuid: &str) -> Result<String, String> {
         .collect())
 }
 
-/// A Roolify name from a Coolify one: lowercase letters, digits and
-/// dashes, starting with a letter, at most `max` long.
-fn slugify(name: &str, max: usize) -> String {
-    let mut s = String::new();
-    for c in name.to_ascii_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            s.push(c);
-        } else if !s.is_empty() && !s.ends_with('-') {
-            s.push('-');
-        }
-    }
-    if !s.starts_with(|c: char| c.is_ascii_lowercase()) {
-        s.insert_str(0, "app-");
-    }
-    s.truncate(max);
-    let s = s.trim_end_matches('-').to_string();
-    if s.len() < 2 {
-        "app".into()
-    } else {
-        s
-    }
-}
-
 /// Coolify's comma-separated URLs as Roolify routes: `host` or
 /// `host/path`. Its generated sslip.io and nip.io names point at the old
 /// server and are dropped; Roolify gives every App its own.
@@ -408,12 +325,9 @@ impl Application {
     }
 }
 
-/// Turn what was read into items and skips. Slugs are made free of what
-/// exists already and of each other.
-///
-/// # Errors
-/// Database failure.
-pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_orm::DbErr> {
+/// Turn what was read into items and skips.
+#[must_use]
+pub fn plan(inv: Inventory) -> Plan {
     // Coolify's environment id to (project name, project slug, env slug).
     let mut places: HashMap<i64, (String, String, String)> = HashMap::new();
     for (p, envs) in &inv.projects {
@@ -436,7 +350,6 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
     };
     let mut items = Vec::new();
     let mut skipped = Vec::new();
-    let mut taken = HashSet::new();
     for (a, envs) in inv.applications {
         let source = match a.source() {
             Ok(s) => s,
@@ -449,13 +362,13 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
             }
         };
         let (project_name, project, environment) = place(a.environment_id);
-        let slug = free_slug(db, &slugify(&a.name, 29), &mut taken).await?;
+        let slug = slugify(&a.name, 29);
         let mut notes = Vec::new();
         let (domains, dropped) = routes(a.fqdn.as_deref().unwrap_or_default());
         if dropped {
             notes.push("Its sslip.io address stays behind; Roolify gives it a new one.".into());
         }
-        let (env, env_notes) = variables(envs);
+        let (env, env_notes) = coolify_variables(envs);
         notes.extend(env_notes);
         let commands: Vec<&str> = [&a.install_command, &a.build_command, &a.start_command]
             .into_iter()
@@ -527,8 +440,11 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
                 build: a.build(),
                 form: Box::new(form),
                 env,
+                links: Vec::new(),
             },
             project_name,
+            joins: None,
+            imported: None,
         });
     }
     for d in inv.databases {
@@ -556,7 +472,7 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
             continue;
         }
         let (project_name, project, environment) = place(d.environment_id);
-        let slug = free_slug(db, &slugify(&d.name, 29), &mut taken).await?;
+        let slug = slugify(&d.name, 29);
         let mut notes =
             vec!["Starts empty with a new password: load the data with a dump import, then point Apps at it.".to_string()];
         if d.is_public {
@@ -577,127 +493,59 @@ pub async fn plan(db: &DatabaseConnection, inv: Inventory) -> Result<Plan, sea_o
                 image,
             },
             project_name,
+            joins: None,
+            imported: None,
         });
     }
-    Ok(Plan {
+    Plan {
+        source: Source::Coolify,
+        host: inv.host,
         items,
         skipped,
-        host: inv.host,
-    })
+    }
 }
 
-/// The variables Roolify takes, and notes on the ones it leaves.
-fn variables(envs: Vec<EnvVar>) -> (Vec<(String, String)>, Vec<String>) {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let (mut hidden, mut bad, mut build_only) = (Vec::new(), Vec::new(), Vec::new());
+/// Coolify's variables as [`variables`] takes them: preview ones left
+/// out, and the ones whose value the token could not read named apart.
+fn coolify_variables(envs: Vec<EnvVar>) -> (Vec<(String, String)>, Vec<String>) {
+    let mut hidden = Vec::new();
+    let mut vars = Vec::new();
     for v in envs.into_iter().filter(|v| !v.is_preview) {
         // real_value resolves Coolify's {{project.X}} references.
-        let Some(value) = v.real_value.or(v.value) else {
-            hidden.push(v.key);
-            continue;
-        };
-        if crate::models::env_vars::validate_key(&v.key).is_err() {
-            bad.push(v.key);
-        } else if v.is_runtime == Some(false) {
-            build_only.push(v.key);
-        } else if !out.iter().any(|(k, _)| *k == v.key) {
-            out.push((v.key, value));
+        match v.real_value.or(v.value) {
+            Some(value) => vars.push(Var {
+                key: v.key,
+                value: Some(value),
+                runtime: v.is_runtime != Some(false),
+            }),
+            None => hidden.push(v.key),
         }
     }
-    let mut notes = Vec::new();
+    let (env, mut notes) = variables(vars);
     if !hidden.is_empty() {
-        notes.push(format!(
-            "Coolify hid the value of {}: use a token with read:sensitive, or set them after.",
-            hidden.join(", ")
-        ));
+        notes.insert(
+            0,
+            format!(
+                "Coolify hid the value of {}: use a token with read:sensitive, or set them after.",
+                hidden.join(", ")
+            ),
+        );
     }
-    if !bad.is_empty() {
-        notes.push(format!(
-            "{} stay behind: Roolify names are upper-case.",
-            bad.join(", ")
-        ));
-    }
-    if !build_only.is_empty() {
-        notes.push(format!(
-            "{} only reached the build: add them as build args or secrets.",
-            build_only.join(", ")
-        ));
-    }
-    (out, notes)
+    (env, notes)
 }
 
-/// `base`, or `base-2`, `base-3`…: the first no component, App or other
-/// item of this plan has.
-async fn free_slug(
-    db: &DatabaseConnection,
-    base: &str,
-    taken: &mut HashSet<String>,
-) -> Result<String, sea_orm::DbErr> {
-    for n in 1.. {
-        let slug = if n == 1 {
-            base.to_string()
-        } else {
-            format!("{base}-{n}")
-        };
-        if !taken.contains(&slug)
-            && !apps::Model::slug_taken(db, &slug, None).await?
-            && groups::find_by_slug(db, &slug).await?.is_none()
-        {
-            taken.insert(slug.clone());
-            return Ok(slug);
-        }
-    }
-    unreachable!()
-}
+#[cfg(test)]
+mod tests {
+    use super::segment;
 
-struct Stored {
-    owner: i64,
-    at: Instant,
-    plan: Plan,
-}
-
-// ponytail: in-process store; a restart drops open previews, which the
-// Admin reads again in a few seconds.
-static PLANS: LazyLock<Mutex<HashMap<String, Stored>>> = LazyLock::new(Default::default);
-
-fn plans() -> std::sync::MutexGuard<'static, HashMap<String, Stored>> {
-    PLANS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Keep `plan` for user `owner`; returns its id.
-#[must_use]
-pub fn keep(owner: i64, plan: Plan) -> String {
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    let mut all = plans();
-    all.retain(|_, s| s.at.elapsed() < PLAN_TTL);
-    all.insert(
-        id.clone(),
-        Stored {
-            owner,
-            at: Instant::now(),
-            plan,
-        },
-    );
-    id
-}
-
-/// The plan `id` of `owner`, still fresh.
-#[must_use]
-pub fn peek(owner: i64, id: &str) -> Option<Plan> {
-    plans()
-        .get(id)
-        .filter(|s| s.owner == owner && s.at.elapsed() < PLAN_TTL)
-        .map(|s| s.plan.clone())
-}
-
-/// Take the plan `id` of `owner` out: it runs once.
-#[must_use]
-pub fn take(owner: i64, id: &str) -> Option<Plan> {
-    let mut all = plans();
-    match all.get(id) {
-        Some(s) if s.owner == owner && s.at.elapsed() < PLAN_TTL => all.remove(id).map(|s| s.plan),
-        _ => None,
+    #[test]
+    fn a_coolify_id_is_one_safe_path_segment() {
+        assert_eq!(segment("a0store-01_x").unwrap(), "a0store-01_x");
+        assert_eq!(segment("a/b?c#d").unwrap(), "a%2Fb%3Fc%23d");
+        // Dots are encoded, so `..x` cannot climb; dots alone are refused.
+        assert_eq!(segment("..x").unwrap(), "%2E%2Ex");
+        assert!(segment("..").is_err());
+        assert!(segment(".").is_err());
+        assert!(segment("").is_err());
     }
 }

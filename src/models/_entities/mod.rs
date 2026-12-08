@@ -21,6 +21,7 @@ pub mod environment_env_vars;
 pub mod environments;
 pub mod group_deployments;
 pub mod group_env_vars;
+pub mod import_origins;
 pub mod invites;
 pub mod log_drains;
 pub mod metrics;
