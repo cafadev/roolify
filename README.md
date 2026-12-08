@@ -346,7 +346,11 @@ Set these variables to skip the questions or change the source:
   Developer role.
 - **Audit log.** Settings > Audit log (Admin) lists the last 200 changes
   made by members and API tokens: who, what, on which target, when and from
-  which IP. Every request that changes something and succeeds is written,
+  which IP. It filters by who and what (any part of the text) and by a
+  range of UTC days, and **Export CSV** downloads every row the filter
+  matches, newest first; the export is itself written to the log. A cell
+  that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`
+  or `@`) gets a leading `'`. Every request that changes something and succeeds is written,
   from the panel, the API and MCP: deploys, deletes, variables, backups and
   restores, members, invites, tokens, 2FA resets and every Settings form.
   Sign-ins are written too, and failed ones (a wrong password or code) when
