@@ -329,6 +329,8 @@ pub async fn settle(db: &DatabaseConnection, plan: &mut Plan) -> Result<(), sea_
             None => fresh.push(i),
         }
     }
+    // Joined items last: they are named after their parent's settled slug.
+    fresh.sort_by_key(|&i| plan.items[i].joins.is_some());
     for i in fresh {
         plan.items[i].imported = None;
         // A joined component is named inside its App, as the panel does.
@@ -374,11 +376,14 @@ pub struct Outcome {
 
 /// Make the items of `plan` whose keys are `picked`, in plan order, on
 /// `server` (`None`: this server). Items an earlier import made are
-/// skipped; links are written once every item is made. Each create is in
-/// the audit log under the request's actor.
+/// skipped, and count as made for `joins` and `links`. An item is
+/// remembered as soon as its component exists, so a step failing after
+/// that (variables, build settings, placement, links) is a problem on its
+/// outcome and the next import still finds it. Each create is in the audit
+/// log under the request's actor.
 ///
 /// # Errors
-/// Database failure.
+/// The secret key is missing, or the origin table cannot be read.
 pub async fn apply(
     ctx: &AppContext,
     plan: &Plan,
@@ -389,8 +394,15 @@ pub async fn apply(
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
-    // Key to component, made now or by an earlier import.
+    // Key to component: what earlier imports made, then what this one does.
     let mut made: HashMap<&str, apps::Model> = HashMap::new();
+    let mut earlier = HashSet::new();
+    for item in &plan.items {
+        if let Some(c) = origin(&ctx.db, plan, item).await? {
+            earlier.insert(item.key.as_str());
+            made.insert(&item.key, c);
+        }
+    }
     let mut outcomes = Vec::new();
     for item in plan.items.iter().filter(|i| picked.contains(&i.key)) {
         let mut outcome = Outcome {
@@ -400,28 +412,58 @@ pub async fn apply(
             slug: None,
             problem: None,
         };
-        if let Some(earlier) = origin(&ctx.db, plan, item).await? {
+        if earlier.contains(item.key.as_str()) {
             outcome.status = Status::Already;
-            outcome.slug = Some(earlier.slug.clone());
-            made.insert(&item.key, earlier);
-        } else {
-            match make(ctx, &key, plan, item, &made, server).await? {
-                Ok((app, problem)) => {
-                    remember(&ctx.db, plan, item, app.id).await?;
-                    audit::also(
-                        &ctx.db,
-                        &format!("import {} from {}", item.make.kind(), plan.source.as_str()),
-                        &app.slug,
-                    )
-                    .await;
-                    outcome.status = Status::Made;
-                    outcome.slug = Some(app.slug.clone());
-                    outcome.problem = problem;
-                    made.insert(&item.key, app);
+            outcome.slug = made.get(item.key.as_str()).map(|c| c.slug.clone());
+            outcomes.push(outcome);
+            continue;
+        }
+        let created = create(ctx, &key, plan, item, &made, server).await;
+        let app = match created {
+            Ok(Ok(app)) => app,
+            Ok(Err(why)) => {
+                outcome.problem = Some(why);
+                outcomes.push(outcome);
+                continue;
+            }
+            // It broke inside the create: a component under its slug was
+            // made by this item (settle made the slug free), so keep it.
+            Err(e) => {
+                tracing::error!(error = %e, item = item.key, "import create failed");
+                match apps::Model::find_by_slug(&ctx.db, &item.slug).await {
+                    Ok(Some(app)) => {
+                        outcome.problem = Some(SETUP_FAILED.into());
+                        app
+                    }
+                    _ => {
+                        outcome.problem = Some(crate::controllers::api::INTERNAL.into());
+                        outcomes.push(outcome);
+                        continue;
+                    }
                 }
-                Err(why) => outcome.problem = Some(why),
+            }
+        };
+        if let Err(e) = remember(&ctx.db, plan, item, app.id).await {
+            tracing::error!(error = %e, item = item.key, "could not record an import");
+        }
+        audit::also(
+            &ctx.db,
+            &format!("import {} from {}", item.make.kind(), plan.source.as_str()),
+            &app.slug,
+        )
+        .await;
+        if outcome.problem.is_none() {
+            match finish(ctx, &key, item, &app, server).await {
+                Ok(problem) => outcome.problem = problem,
+                Err(e) => {
+                    tracing::error!(error = %e, item = item.key, "import setup failed");
+                    outcome.problem = Some(SETUP_FAILED.into());
+                }
             }
         }
+        outcome.status = Status::Made;
+        outcome.slug = Some(app.slug.clone());
+        made.insert(&item.key, app);
         outcomes.push(outcome);
     }
     for o in outcomes.iter_mut().filter(|o| o.status == Status::Made) {
@@ -434,13 +476,17 @@ pub async fn apply(
         let app = &made[item.key.as_str()];
         let mut missing = Vec::new();
         for (var, db_key) in links {
-            let url = match made.get(db_key.as_str()) {
-                Some(db) => crate::controllers::apps::connection(ctx, db, true).await?,
-                None => None,
+            let linked = match made.get(db_key.as_str()) {
+                Some(db) => link(ctx, &key, app, db, var).await,
+                None => Ok(false),
             };
-            match url {
-                Some(url) => env_vars::upsert(&ctx.db, app.id, var, key.seal(&url)).await?,
-                None => missing.push(var.as_str()),
+            match linked {
+                Ok(true) => {}
+                Ok(false) => missing.push(var.as_str()),
+                Err(e) => {
+                    tracing::error!(error = %e, item = item.key, "import link failed");
+                    missing.push(var.as_str());
+                }
             }
         }
         if !missing.is_empty() {
@@ -464,25 +510,46 @@ pub async fn apply(
     Ok(outcomes)
 }
 
-/// Make one item. The inner `Err` says why nothing was made; a made
-/// item's `Some` says what of it did not take.
-async fn make(
+/// What a made item hears when a step after its create broke; the panel
+/// log has the error.
+const SETUP_FAILED: &str =
+    "It was made, but its setup did not finish: check its variables, build settings and server.";
+
+/// Seal `db`'s connection URL into `app`'s variable `var`; false when `db`
+/// is not a database.
+async fn link(
+    ctx: &AppContext,
+    key: &SecretKey,
+    app: &apps::Model,
+    db: &apps::Model,
+    var: &str,
+) -> Result<bool> {
+    let Some(url) = crate::controllers::apps::connection(ctx, db, true).await? else {
+        return Ok(false);
+    };
+    env_vars::upsert(&ctx.db, app.id, var, key.seal(&url)).await?;
+    Ok(true)
+}
+
+/// Make the component of one item, and nothing after. The inner `Err`
+/// says why nothing was made.
+async fn create(
     ctx: &AppContext,
     key: &SecretKey,
     plan: &Plan,
     item: &Item,
     made: &HashMap<&str, apps::Model>,
     server: Option<i64>,
-) -> Result<std::result::Result<(apps::Model, Option<String>), String>> {
+) -> Result<std::result::Result<apps::Model, String>> {
     let joined = match &item.joins {
         None => None,
         Some(parent) => {
-            let found = made.get(parent.as_str()).and_then(|p| p.group_id);
-            let group = match found {
+            let found = made.get(parent.as_str());
+            let group = match found.and_then(|p| p.group_id) {
                 Some(g) => app_groups::Entity::find_by_id(g).one(&ctx.db).await?,
                 None => None,
             };
-            let Some(group) = group else {
+            let (Some(group), Some(parent_row)) = (group, found) else {
                 let name = plan
                     .items
                     .iter()
@@ -490,7 +557,7 @@ async fn make(
                     .map_or(parent.as_str(), |i| i.name.as_str());
                 return Ok(Err(format!("{name} was not made.")));
             };
-            Some((group, made[parent.as_str()].id))
+            Some((group, parent_row.id))
         }
     };
     let (project, env) = if joined.is_some() {
@@ -510,47 +577,13 @@ async fn make(
         };
         (Some(project), env.name)
     };
-    let server_field = server.map(|s| s.to_string()).unwrap_or_default();
-    let component = |form: AppForm| {
-        let mut form = AppForm {
-            slug: item.slug.clone(),
-            project_id: project
-                .as_ref()
-                .map(|p| p.id.to_string())
-                .unwrap_or_default(),
-            environment: env.clone(),
-            server: server_field.clone(),
-            ..form
-        };
-        if let Some((group, from)) = &joined {
-            form.group.clone_from(&group.slug);
-            form.source = "reuse".into();
-            form.image_from = from.to_string();
-            form.server = String::new();
-        }
-        form
-    };
-    let (app, env_vars, build) = match &item.make {
-        Make::App {
-            form, build, env, ..
-        } => {
-            let form = component((**form).clone());
-            match crate::controllers::apps::create_component(ctx, &form, false).await? {
-                Ok(app) => (app, env, Some(build)),
-                Err(errors) => return Ok(Err(errors.into_values().collect::<Vec<_>>().join(" "))),
-            }
-        }
-        Make::Compose { yaml, env } => {
-            let form = component(AppForm {
-                source: "compose".into(),
-                compose: yaml.clone(),
-                ..AppForm::default()
-            });
-            match crate::controllers::apps::create_component(ctx, &form, false).await? {
-                Ok(app) => (app, env, None),
-                Err(errors) => return Ok(Err(errors.into_values().collect::<Vec<_>>().join(" "))),
-            }
-        }
+    let form = match &item.make {
+        Make::App { form, .. } => (**form).clone(),
+        Make::Compose { yaml, .. } => AppForm {
+            source: "compose".into(),
+            compose: yaml.clone(),
+            ..AppForm::default()
+        },
         Make::Database { kind, image } => {
             let Some(project) = &project else {
                 return Ok(Err("A database is not a component of another App.".into()));
@@ -574,35 +607,72 @@ async fn make(
                 },
             )
             .await?;
-            groups::place(&ctx.db, &app, &env).await?;
-            let mut problem = None;
-            if let Some(server) = server {
-                let app = apps::Entity::find_by_id(app.id)
-                    .one(&ctx.db)
-                    .await?
-                    .ok_or(Error::NotFound)?;
-                let g = app_groups::Entity::find_by_id(app.group_id.unwrap_or_default())
-                    .one(&ctx.db)
-                    .await?
-                    .ok_or(Error::NotFound)?;
-                if let Err(why) =
-                    crate::models::servers::place_app(&ctx.db, &g, Some(server)).await?
-                {
-                    problem = Some(format!("It stays on this server: {why}"));
-                }
-            }
-            let app = apps::Entity::find_by_id(app.id)
-                .one(&ctx.db)
-                .await?
-                .ok_or(Error::NotFound)?;
-            return Ok(Ok((app, problem)));
+            return Ok(Ok(app));
         }
     };
-    for (k, value) in env_vars {
+    let mut form = AppForm {
+        slug: item.slug.clone(),
+        project_id: project
+            .as_ref()
+            .map(|p| p.id.to_string())
+            .unwrap_or_default(),
+        environment: env,
+        server: server.map(|s| s.to_string()).unwrap_or_default(),
+        ..form
+    };
+    if let Some((group, from)) = &joined {
+        form.group.clone_from(&group.slug);
+        form.source = "reuse".into();
+        form.image_from = from.to_string();
+        form.server = String::new();
+    }
+    Ok(
+        match crate::controllers::apps::create_component(ctx, &form, false).await? {
+            Ok(app) => Ok(app),
+            Err(errors) => Err(errors.into_values().collect::<Vec<_>>().join(" ")),
+        },
+    )
+}
+
+/// What follows a create: a database's App and server, an App's or
+/// Compose file's variables and build settings. `Some` says what did not
+/// take.
+async fn finish(
+    ctx: &AppContext,
+    key: &SecretKey,
+    item: &Item,
+    app: &apps::Model,
+    server: Option<i64>,
+) -> Result<Option<String>> {
+    let (vars, build) = match &item.make {
+        Make::Database { .. } => {
+            groups::place(&ctx.db, app, &item.environment).await?;
+            let Some(server) = server else {
+                return Ok(None);
+            };
+            let placed = apps::Entity::find_by_id(app.id)
+                .one(&ctx.db)
+                .await?
+                .and_then(|a| a.group_id);
+            let Some(g) = app_groups::Entity::find_by_id(placed.unwrap_or_default())
+                .one(&ctx.db)
+                .await?
+            else {
+                return Ok(Some("It stays on this server.".into()));
+            };
+            return Ok(crate::models::servers::place_app(&ctx.db, &g, Some(server))
+                .await?
+                .err()
+                .map(|why| format!("It stays on this server: {why}")));
+        }
+        Make::App { env, build, .. } => (env, Some(build)),
+        Make::Compose { env, .. } => (env, None),
+    };
+    for (k, value) in vars {
         env_vars::upsert(&ctx.db, app.id, k, key.seal(value)).await?;
     }
     let Some((dir, dockerfile)) = build.filter(|b| !b.0.is_empty() || !b.1.is_empty()) else {
-        return Ok(Ok((app, None)));
+        return Ok(None);
     };
     let build = BuildForm {
         build_dir: dir.clone(),
@@ -610,13 +680,10 @@ async fn make(
         ..BuildForm::default()
     };
     match app.set_build(&ctx.db, key, &build).await {
-        Ok(_) => Ok(Ok((app, None))),
-        Err(Ok(errors)) => Ok(Ok((
-            app,
-            Some(format!(
-                "Build settings stayed empty: {}",
-                errors.into_values().collect::<Vec<_>>().join(" ")
-            )),
+        Ok(_) => Ok(None),
+        Err(Ok(errors)) => Ok(Some(format!(
+            "Build settings stayed empty: {}",
+            errors.into_values().collect::<Vec<_>>().join(" ")
         ))),
         Err(Err(db)) => Err(db.into()),
     }

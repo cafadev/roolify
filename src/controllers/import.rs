@@ -63,10 +63,17 @@ async fn read(
     super::navigate(&headers, &format!("/settings/import/coolify/{id}"))
 }
 
-/// The plan in the URL, if it is this Admin's and read from `source`.
-fn plan_of(me: i64, source: &str, id: &str, get: fn(i64, &str) -> Option<Plan>) -> Result<Plan> {
-    match get(me, id) {
-        Some(p) if p.source.as_str() == source => Ok(p),
+/// The plan in the URL, if it is this Admin's and read from `source`;
+/// `take` takes it out of the store, once it is known to match.
+fn plan_of(me: i64, source: &str, id: &str, take: bool) -> Result<Plan> {
+    match import::peek(me, id) {
+        Some(p) if p.source.as_str() == source => {
+            if take {
+                import::take(me, id).ok_or(Error::NotFound)
+            } else {
+                Ok(p)
+            }
+        }
         _ => Err(Error::NotFound),
     }
 }
@@ -76,7 +83,7 @@ async fn preview(
     Member(me): Member,
     Path((source, id)): Path<(String, String)>,
 ) -> Result<Response> {
-    let plan = plan_of(me.id, &source, &id, import::peek)?;
+    let plan = plan_of(me.id, &source, &id, false)?;
     format::render().view(
         &v,
         "settings/import_preview.html",
@@ -100,7 +107,7 @@ async fn run(
     Path((source, id)): Path<(String, String)>,
     axum_extra::extract::Form(picks): axum_extra::extract::Form<Picks>,
 ) -> Result<Response> {
-    let plan = plan_of(me.id, &source, &id, import::take)?;
+    let plan = plan_of(me.id, &source, &id, true)?;
     let outcomes = import::apply(&ctx, &plan, &picks.pick, None).await?;
     format::render().view(
         &v,
