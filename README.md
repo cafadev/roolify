@@ -601,6 +601,12 @@ SQLite, preview-only variables, lower-case variable names, build-only
 variables and Coolify's generated sslip.io addresses. Coolify services
 (one-click templates) are not read; install them from the catalog.
 
+Reading Coolify again is safe: whatever an earlier import made shows as
+"Already imported as" its slug, has no box to tick, and is never made a
+second time, so nothing ends up as a `-2` copy. Delete the component and
+the next import offers it again. Each component an import makes is a row
+of its own in the audit log (`import app from coolify`, with its slug).
+
 ## Docker Swarm
 
 A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**
