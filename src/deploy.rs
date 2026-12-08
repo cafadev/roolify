@@ -1152,8 +1152,8 @@ async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> 
     leg.at = Step::Job;
     step(deps, id, Step::Job, &format!("job {short}")).await?;
     let app_net = groups::network(job.group_id.unwrap_or_default());
-    deps.engine.ensure_network(NETWORK).await?;
-    deps.engine.ensure_network(&app_net).await?;
+    bounded(deps.engine.ensure_network(NETWORK)).await?;
+    bounded(deps.engine.ensure_network(&app_net)).await?;
     let env = env(deps, job, Some(id)).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
     let spec = ContainerSpec {
@@ -1341,7 +1341,7 @@ async fn finish(
         Err(e) => {
             // The old version was only stopped: bring it back first.
             for old in &leg.stopped {
-                match deps.engine.start(old).await {
+                match crate::runtime::patient(old, deps.engine.start(old)).await {
                     Ok(()) => log(deps, id, &format!("started {old} again")).await?,
                     Err(e) => log(deps, id, &format!("could not start {old}: {e}")).await?,
                 }
@@ -1415,7 +1415,7 @@ async fn fail(
         .flatten()
         .and_then(|a| a.current_deployment_id);
     if current != Some(id) {
-        if let Err(e) = deps.engine.remove(name).await {
+        if let Err(e) = bounded(deps.engine.remove(name)).await {
             let _ = log(deps, id, &format!("could not remove {name}: {e}")).await;
         }
     }
@@ -1454,6 +1454,25 @@ async fn step(deps: &Deps, id: i64, step: Step, line: &str) -> Result<()> {
     log(deps, id, &format!("==> {line}")).await
 }
 
+/// A Docker call a deploy makes while it holds its components' locks,
+/// given up after [`ENGINE_SLACK`](crate::runtime::ENGINE_SLACK) so a hung
+/// Docker fails the deploy instead of keeping the component locked. Never
+/// a start: see [`crate::runtime::patient`].
+async fn bounded<T>(f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    crate::runtime::within(crate::runtime::ENGINE_SLACK, f).await
+}
+
+/// Stop `name` gracefully, given up once its grace period and
+/// [`ENGINE_SLACK`](crate::runtime::ENGINE_SLACK) passed. A stop that lands
+/// late only stops the old version, which the deploy does anyway.
+async fn stop(deps: &Deps, name: &str, grace: Duration) -> Result<()> {
+    crate::runtime::within(
+        grace + crate::runtime::ENGINE_SLACK,
+        deps.engine.stop_graceful(name, grace),
+    )
+    .await
+}
+
 /// Get the deployment's image: build it, pull it, or (rollback) reuse it.
 async fn prepare(
     deps: &Deps,
@@ -1483,9 +1502,9 @@ async fn swap(
     let id = d.id;
     *at = Step::Start;
     step(deps, id, Step::Start, &format!("start {name}")).await?;
-    deps.engine.ensure_network(NETWORK).await?;
+    bounded(deps.engine.ensure_network(NETWORK)).await?;
     let app_net = groups::network(app.group_id.unwrap_or_default());
-    deps.engine.ensure_network(&app_net).await?;
+    bounded(deps.engine.ensure_network(&app_net)).await?;
     let volumes = crate::models::app_volumes::for_app(&deps.db, app.id).await?;
     let env = env(deps, app, Some(id)).await?;
     let vars: BTreeMap<String, String> = env.iter().cloned().collect();
@@ -1533,11 +1552,18 @@ async fn swap(
         // Two containers must never write the same volume: stop the old
         // version first, at the cost of a few seconds of downtime. It is
         // only stopped: a failed deploy starts it again, cleanup removes it.
-        for old in deps.engine.containers_for_app(&app.slug).await? {
+        for old in bounded(deps.engine.containers_for_app(&app.slug)).await? {
             if old != name {
-                deps.engine.stop_graceful(&old, grace).await?;
+                // A stop given up on may still land: nothing would start
+                // the old version again then.
+                stop(deps, &old, grace).await.map_err(|e| {
+                    Error::string(&format!(
+                        "could not stop {old}: {e}. It may still stop later: \
+                         start the component from its Logs tab if it does"
+                    ))
+                })?;
                 if closing {
-                    deps.engine.remove(&old).await?;
+                    bounded(deps.engine.remove(&old)).await?;
                     log(deps, id, &format!("removed {old}: its public port closes")).await?;
                 } else {
                     log(deps, id, &format!("stopped {old} before starting")).await?;
@@ -1588,9 +1614,10 @@ async fn swap(
     if deps.server.as_ref().is_some_and(|s| s.swarm) {
         // It may have run as a service before: its name must not answer
         // from two versions at once.
-        deps.engine.remove_service(&app.slug).await?;
+        bounded(deps.engine.remove_service(&app.slug)).await?;
     }
-    deps.engine.run(&spec).await?;
+    // Under the lock: a start given up on could land after the next deploy.
+    crate::runtime::patient(name, deps.engine.run(&spec)).await?;
     set(deps, id, |r| r.container_name = Set(Some(name.to_string()))).await?;
 
     *at = Step::Health;
@@ -1613,7 +1640,7 @@ async fn swap(
     // never a failed deploy.
     *at = Step::Cleanup;
     step(deps, id, Step::Cleanup, "cleanup").await?;
-    let old = match deps.engine.containers_for_app(&app.slug).await {
+    let old = match bounded(deps.engine.containers_for_app(&app.slug)).await {
         Ok(names) => names,
         Err(e) => {
             log(deps, id, &format!("could not list old containers: {e}")).await?;
@@ -1622,10 +1649,10 @@ async fn swap(
     };
     for old in old.into_iter().filter(|o| o != name) {
         // SIGTERM first: the old version finishes what it holds.
-        if let Err(e) = deps.engine.stop_graceful(&old, grace).await {
+        if let Err(e) = stop(deps, &old, grace).await {
             log(deps, id, &format!("could not stop {old}: {e}")).await?;
         }
-        match deps.engine.remove(&old).await {
+        match bounded(deps.engine.remove(&old)).await {
             Ok(()) => log(deps, id, &format!("removed {old}")).await?,
             Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
         }
@@ -1660,10 +1687,13 @@ async fn service_swap(
     // same tag, and only this deploy's tasks count as ready.
     let generation = u64::try_from(id).unwrap_or_default();
     let login = crate::registry::login_for(&deps.db, &deps.key, &d.image).await?;
-    let created = deps
-        .engine
-        .run_service(&spec, replicas, generation, login.as_ref())
-        .await?;
+    // Swarm starts its tasks: never given up on, like a start.
+    let created = crate::runtime::patient(
+        name,
+        deps.engine
+            .run_service(&spec, replicas, generation, login.as_ref()),
+    )
+    .await?;
     log(
         deps,
         id,
@@ -1688,11 +1718,11 @@ async fn service_swap(
     .await;
     if let Err(e) = live {
         let undone = if created {
-            deps.engine.remove_service(name).await
+            bounded(deps.engine.remove_service(name)).await
         } else if swarm_went_back {
             Ok(())
         } else {
-            deps.engine.undo_service(name).await
+            bounded(deps.engine.undo_service(name)).await
         };
         if let Err(u) = undone {
             log(deps, id, &format!("could not put the service back: {u}")).await?;
@@ -1704,16 +1734,14 @@ async fn service_swap(
     // Containers from before the component ran as a service. Its tasks
     // carry no roolify.app label, so they are not listed.
     let grace = Duration::from_secs(grace);
-    for old in deps
-        .engine
-        .containers_for_app(&app.slug)
+    for old in bounded(deps.engine.containers_for_app(&app.slug))
         .await
         .unwrap_or_default()
     {
-        if let Err(e) = deps.engine.stop_graceful(&old, grace).await {
+        if let Err(e) = stop(deps, &old, grace).await {
             log(deps, id, &format!("could not stop {old}: {e}")).await?;
         }
-        match deps.engine.remove(&old).await {
+        match bounded(deps.engine.remove(&old)).await {
             Ok(()) => log(deps, id, &format!("removed {old}")).await?,
             Err(e) => log(deps, id, &format!("could not remove {old}: {e}")).await?,
         }
@@ -1734,7 +1762,7 @@ async fn service_ready(
     let timeout = deps.settings.health_timeout_secs;
     let deadline = Instant::now() + Duration::from_secs(timeout);
     loop {
-        let s = deps.engine.service_state(name, generation).await?;
+        let s = bounded(deps.engine.service_state(name, generation)).await?;
         if s.failed.is_some() {
             return Ok(s.failed);
         }
@@ -1757,6 +1785,9 @@ async fn service_ready(
     }
 }
 
+/// How often a pull checks that Docker still reports progress.
+const PULL_POLL: Duration = Duration::from_millis(500);
+
 /// Pull the deployment's image, logging Docker's progress lines once each.
 async fn pull(deps: &Deps, d: &deployments::Model, at: &mut Step) -> Result<()> {
     let id = d.id;
@@ -1773,14 +1804,38 @@ async fn pull(deps: &Deps, d: &deployments::Model, at: &mut Step) -> Result<()> 
     }
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();
-    let pulled = deps
-        .engine
-        .pull(&d.image, login.as_ref(), &move |l| {
-            sink.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(l)
-        })
-        .await;
+    let heard = Arc::new(Mutex::new(Instant::now()));
+    let last = heard.clone();
+    let on_line = move |l| {
+        *last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+        sink.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(l);
+    };
+    let work = deps.engine.pull(&d.image, login.as_ref(), &on_line);
+    // A pull may take long, but not long without progress: a stalled
+    // registry must not keep the component locked.
+    let idle = Duration::from_secs(deps.settings.pull_idle_secs);
+    tokio::pin!(work);
+    let pulled = loop {
+        tokio::select! {
+            r = &mut work => break r,
+            () = tokio::time::sleep(PULL_POLL) => {
+                let quiet = heard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .elapsed();
+                if quiet >= idle {
+                    break Err(Error::string(&format!(
+                        "the pull made no progress for {}s",
+                        idle.as_secs()
+                    )));
+                }
+            }
+        }
+    };
     let lines = std::mem::take(
         &mut *lines
             .lock()
@@ -2066,7 +2121,7 @@ async fn compose_steps(
     let vars =
         crate::catalog::project_env(&text, url.as_deref(), raw_env(deps, app, Some(id)).await?);
     write_private(&dir.join(ENV), &env_file(&vars)).await?;
-    deps.engine.ensure_network(NETWORK).await?;
+    bounded(deps.engine.ensure_network(NETWORK)).await?;
     let compose = deps.compose.clone();
     streamed(deps, id, |on| {
         let (project, dir, compose) = (project.clone(), dir.clone(), compose.clone());
@@ -2077,10 +2132,12 @@ async fn compose_steps(
     // bare service name as an alias: two Apps' `web` would answer as one.
     // Before the start, so a service reaches other Apps as it boots; Compose
     // recreates for a missing network it expects, never for an extra one.
-    for (container, service) in deps.engine.compose_containers(&project).await? {
-        deps.engine
-            .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)])
-            .await?;
+    for (container, service) in bounded(deps.engine.compose_containers(&project)).await? {
+        bounded(
+            deps.engine
+                .connect(&container, NETWORK, &[format!("{}-{service}", app.slug)]),
+        )
+        .await?;
     }
     streamed(deps, id, |on| {
         let (project, dir) = (project.clone(), dir.clone());
@@ -2239,7 +2296,7 @@ async fn pinned(
     let Some(kind) = crate::models::databases::find(&app.kind) else {
         return Ok(Err("only a database has a public port".into()));
     };
-    Ok(match deps.engine.image_digests(image).await? {
+    Ok(match bounded(deps.engine.image_digests(image)).await? {
         Some((at, digests)) if kind.has_official_digest(&digests) => Ok(at),
         _ => Err(format!(
             "{image} on this host is not the official image from the registry"
@@ -2355,13 +2412,13 @@ async fn docker_health(deps: &Deps, name: &str, h: &crate::advanced::Health) -> 
     let budget = own.max(deps.settings.health_timeout_secs);
     let deadline = Instant::now() + Duration::from_secs(budget);
     loop {
-        match deps.engine.health_status(name).await?.as_deref() {
+        match bounded(deps.engine.health_status(name)).await?.as_deref() {
             Some("healthy") => return Ok(()),
             Some("unhealthy") => {
                 return Err(Error::string("health check reported unhealthy"));
             }
             status => {
-                if !deps.engine.is_running(name).await? {
+                if !bounded(deps.engine.is_running(name)).await? {
                     return Err(Error::string("stopped before its health check passed"));
                 }
                 if Instant::now() >= deadline {
@@ -2381,7 +2438,9 @@ async fn docker_health(deps: &Deps, name: &str, h: &crate::advanced::Health) -> 
 async fn worker_check(deps: &Deps, name: &str) -> Result<()> {
     let settle = deps.settings.worker_settle_secs;
     tokio::time::sleep(Duration::from_secs(settle)).await;
-    if deps.engine.is_running(name).await? && deps.engine.restarts(name).await? == 0 {
+    if bounded(deps.engine.is_running(name)).await?
+        && bounded(deps.engine.restarts(name)).await? == 0
+    {
         return Ok(());
     }
     Err(Error::string(&format!(
@@ -2393,7 +2452,7 @@ async fn worker_check(deps: &Deps, name: &str) -> Result<()> {
 /// health path any status below 500 passes; without one a TCP connect does.
 async fn health(deps: &Deps, app: &apps::Model, name: &str) -> Result<()> {
     let port = u16::try_from(app.port).map_err(|_| Error::string("port out of range"))?;
-    let ip = deps.engine.ip(name, NETWORK).await?;
+    let ip = bounded(deps.engine.ip(name, NETWORK)).await?;
     let addr = SocketAddr::from((ip, port));
     let timeout = deps.settings.health_timeout_secs;
     let deadline = Instant::now() + Duration::from_secs(timeout);

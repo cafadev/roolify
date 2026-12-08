@@ -322,7 +322,13 @@ Set these variables to skip the questions or change the source:
   A stop or remove that Docker has not finished 10 s past the grace
   period is given up, so a hung stop never keeps deploys out. A start is
   always awaited to the end (Docker's client gives up after 120 s): one
-  that landed after a deploy took over would run two copies. The
+  that landed after a deploy took over would run two copies. A deploy's
+  own Docker calls are bounded the same way while it holds the component:
+  listing, inspecting, creating and removing containers, networks and
+  services are given up after 10 s, a stop after its grace period plus
+  10 s, and an image pull once Docker reports no progress for 2 minutes
+  (`pull_idle_secs`). Starting the new container, or a Swarm service, is
+  awaited to the end. The
   header says "Deploying…" meanwhile, and the Overview says why an action
   failed for 10 minutes after. The
   same works from the API, the CLI and MCP, on the server the App runs
@@ -918,8 +924,9 @@ cannot spare twice that, the drill is skipped the same way. After three
 skipped drills in a row, a warning alert says the server never has room
 for one; it resolves when a drill runs. Drills run one at a time, in the
 background, so a long one holds up no backup. A
-throwaway container a panel restart left behind on the panel host is
-removed when the panel starts.
+throwaway container a panel restart left behind is removed when the panel
+starts, on the panel host and on the server of the App whose drill was
+cut short; a server out of reach then is cleaned before its next drill.
 
 To move the panel to a new server:
 

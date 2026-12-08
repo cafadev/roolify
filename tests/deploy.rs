@@ -3523,6 +3523,91 @@ async fn a_deploy_waits_for_a_slow_docker_start_to_return() {
     assert_eq!(roolify::runtime::last_failure(w.app_id), None);
 }
 
+/// `deploy::run` of a new deployment of "blog", given up on after `limit`.
+async fn deploy_within(w: &World, limit: std::time::Duration) -> deployments::Model {
+    let id = deploy::enqueue(&w.ctx, w.app_id, None).await.unwrap();
+    let ran = tokio::time::timeout(limit, deploy::run(&Deps::from_ctx(&w.ctx).unwrap(), id)).await;
+    assert!(
+        ran.is_ok(),
+        "a hung Docker kept the deploy, and its lock, for good"
+    );
+    deployment(&w.ctx, id).await
+}
+
+#[tokio::test]
+#[serial]
+async fn a_pull_that_stops_making_progress_fails_the_deploy() {
+    let w = world(healthy_port().await).await;
+    // The registry answers nothing more, like a stalled pull.
+    w.engine.hang("pull");
+    // config/test.yaml gives a pull 1 s without progress.
+    let d = deploy_within(&w, std::time::Duration::from_secs(10)).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.step.as_deref(), Some("pull"));
+    let why = d.error.unwrap_or_default();
+    assert!(why.contains("no progress"), "{why}");
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+    let free = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        roolify::runtime::hold(&[w.app_id]),
+    )
+    .await;
+    assert!(free.is_ok(), "the component stayed locked");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_hung_docker_network_call_fails_the_deploy_and_lets_go_of_the_component() {
+    let w = world(healthy_port().await).await;
+    w.engine.hang("ensure_network");
+    let limit = roolify::runtime::ENGINE_SLACK + std::time::Duration::from_secs(5);
+    let d = deploy_within(&w, limit).await;
+    assert_eq!(d.status, "failed");
+    assert_eq!(d.step.as_deref(), Some("start"));
+    let why = d.error.unwrap_or_default();
+    assert!(why.contains("did not answer"), "{why}");
+    // The old version keeps serving.
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+    assert!(w.engine.names().contains(&"roolify-blog-1".to_string()));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_hung_stop_before_a_stop_first_start_fails_the_deploy_and_says_so() {
+    let w = world(healthy_port().await).await;
+    set_component(&w.ctx, w.app_id, |a| {
+        a.one_at_a_time = Set(true);
+        a.grace_secs = Set(0);
+    })
+    .await;
+    let _gate = w.engine.hold_stop("roolify-blog-1");
+    let limit = roolify::runtime::ENGINE_SLACK + std::time::Duration::from_secs(5);
+    let d = deploy_within(&w, limit).await;
+    assert_eq!(d.status, "failed");
+    let why = d.error.unwrap_or_default();
+    assert!(why.contains("could not stop roolify-blog-1"), "{why}");
+    assert!(why.contains("may still stop later"), "{why}");
+    assert!(!w.engine.calls().iter().any(|c| c == "run roolify-blog-2"));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_hung_docker_remove_at_cleanup_is_logged_and_the_deploy_succeeds() {
+    let w = world(healthy_port().await).await;
+    w.engine.hang("remove");
+    let limit = roolify::runtime::ENGINE_SLACK + std::time::Duration::from_secs(5);
+    let d = deploy_within(&w, limit).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+    let lines = log_lines(&w.ctx, d.id).await;
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("could not remove roolify-blog-1")
+                && l.contains("did not answer")),
+        "{lines:?}"
+    );
+}
+
 #[tokio::test]
 #[serial]
 async fn a_stop_that_fails_is_not_a_deliberate_stop() {

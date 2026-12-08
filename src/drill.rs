@@ -45,14 +45,41 @@ pub async fn hold() -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 /// After a panel restart: a drill that was running did not finish, and its
-/// throwaway container may still be there.
+/// throwaway container may still be there, on the panel host or on the
+/// server of the App it drilled. A server out of reach now is swept by its
+/// next drill (see [`check`]).
 pub async fn recover(ctx: &AppContext) {
-    // ponytail: only the panel host is swept; a drill container a crash left
-    // on a remote server stays (no network) until removed by hand. Sweep
-    // each server too if that ever matters.
+    let _one = ONE.lock().await;
     if let Ok(d) = backup::dumper(ctx) {
-        if let Err(e) = d.sweep_drills().await {
-            tracing::warn!(error = %e, "could not remove leftover drill containers");
+        sweep(d.as_ref(), "the panel host").await;
+    }
+    let cut: Vec<i64> = backup_jobs::Entity::find()
+        .filter(backup_jobs::Column::DrillStatus.eq(RUNNING))
+        .all(&ctx.db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|j| j.app_id)
+        .collect();
+    let cut = apps::Entity::find()
+        .filter(apps::Column::Id.is_in(cut))
+        .all(&ctx.db)
+        .await
+        .unwrap_or_default();
+    let mut swept = Vec::new();
+    for app in cut {
+        let Ok(Some(server)) = crate::deploy::Deps::server_of(&ctx.db, &app).await else {
+            continue;
+        };
+        if swept.contains(&server.id) {
+            continue;
+        }
+        swept.push(server.id);
+        match backup::dumper_for(ctx, &app).await {
+            Ok(d) => sweep(d.as_ref(), &server.name).await,
+            Err(e) => {
+                tracing::warn!(server = server.name, error = %e, "could not remove leftover drill containers")
+            }
         }
     }
     let _ = backup_jobs::Entity::update_many()
@@ -70,6 +97,17 @@ pub async fn recover(ctx: &AppContext) {
 }
 
 const STOPPED: &str = "The panel stopped during the drill.";
+
+/// How long removing leftover drill containers from one server may take.
+const SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Remove the drill containers `dumper`'s server holds. Only called while
+/// no drill runs (at boot, or under [`ONE`]), so none of them is in use.
+async fn sweep(dumper: &dyn backup::Dumper, server: &str) {
+    if let Err(e) = crate::runtime::within(SWEEP, dumper.sweep_drills()).await {
+        tracing::warn!(server, error = %e, "could not remove leftover drill containers");
+    }
+}
 
 /// Due after a good backup when drills are on and the last one failed,
 /// was skipped, never ran, or is `drill_days` old.
@@ -200,6 +238,9 @@ async fn check(
         .ok_or(Error::NotFound)?;
     // The App's own server: its image is there, and so is the restore.
     let dumper = backup::dumper_for(ctx, &app).await?;
+    // What a crash left from an earlier drill there goes first, and gives
+    // back its disk and memory before they are measured.
+    sweep(dumper.as_ref(), "the App's server").await;
     if backup::DUMPED.contains(&app.kind.as_str()) {
         // The restored database takes about the dump's size again on the
         // server, next to the live one: a small server is not filled up.

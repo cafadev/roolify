@@ -25,6 +25,10 @@ pub struct Settings {
     pub health_timeout_secs: u64,
     /// How long a worker must stay up, with no restart, to pass its check.
     pub worker_settle_secs: u64,
+    /// How long a deploy's image pull may go without a progress line from
+    /// Docker before it is given up, so a stalled registry cannot keep the
+    /// component locked.
+    pub pull_idle_secs: u64,
     /// Start Caddy and the `roolify` network at boot. On in production.
     pub manage_runtime: bool,
     /// Where cgroup v2 is mounted; the dev stack points it at the host's.
@@ -65,6 +69,7 @@ impl Default for Settings {
             base_domain: None,
             health_timeout_secs: 60,
             worker_settle_secs: 10,
+            pull_idle_secs: 120,
             manage_runtime: false,
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             proc_root: PathBuf::from("/proc"),
