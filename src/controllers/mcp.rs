@@ -409,6 +409,41 @@ const TOOLS: &[Tool] = &[
         args: &[("id", "integer", "Import id, as import_dump returned it")],
         required: &["id"],
     },
+    Tool {
+        name: "import_plan",
+        description: "Read Coolify, Dokploy, CapRover, Dokku or a repository's PaaS files and plan what Roolify would make: items to pick by key, and what is skipped and why. Makes nothing. A credential passed here is used for this read only. Needs an Admin token that reaches every project.",
+        endpoint: ("POST", "/api/import-plans"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("source", "string", "coolify, dokploy, caprover, dokku or repo"),
+            ("url", "string", "The platform's address, or the repository's Git URL"),
+            ("token", "string", "Coolify's API token or Dokploy's API key"),
+            ("password", "string", "CapRover's panel password"),
+            ("otp", "string", "CapRover's one-time code, when its two-factor is on"),
+            ("server", "integer", "Dokku: the server to read, from list_servers; this server when left out"),
+            ("branch", "string", "repo: the branch; main when left out"),
+        ],
+        required: &["source"],
+    },
+    Tool {
+        name: "import_apply",
+        description: "Make the picked items of a plan from import_plan, once. Each comes back made, already (an earlier import made it) or failed with the reason. Nothing deploys.",
+        endpoint: ("POST", "/api/import-plans/{plan}/apply"),
+        write: true,
+        reads_output: false,
+        confirm: Some("import_apply would make the items {keys} of plan {plan} as new Apps, components and databases (on server {server}, or this server), with new projects and environments where missing. Nothing deploys."),
+        confirm_if: None,
+        args: &[
+            ("plan", "string", "The plan's id, from import_plan"),
+            ("keys", "array", "The key of each item to make"),
+            ("server", "integer", "Where new Apps run, from list_servers; this server when left out"),
+            CONFIRM,
+        ],
+        required: &["plan", "keys"],
+    },
 ];
 
 /// Each tool's API call, `(method, path)`, so a test can hold them to the
@@ -474,7 +509,13 @@ fn unconfirmed(what: &str, args: &Value) -> String {
 }
 
 /// Run tool `t` through its API endpoint.
-async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply> {
+async fn run(
+    ctx: &AppContext,
+    role: Role,
+    owner: Option<i64>,
+    t: &Tool,
+    a: &Value,
+) -> Result<Reply> {
     let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
     let b = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or_default();
     let id = || a.get("id").and_then(Value::as_i64).unwrap_or_default();
@@ -554,6 +595,21 @@ async fn run(ctx: &AppContext, role: Role, t: &Tool, a: &Value) -> Result<Reply>
         "restore_backup" => api::restore(ctx, role, id()).await,
         "import_dump" => api::import_dump(ctx, role, s("app"), s("url"), s("key")).await,
         "get_import" => api::read_import(ctx, role, id()).await,
+        "import_plan" => match serde_json::from_value(a.clone()) {
+            Ok(p) => api::import_plan(ctx, role, owner.ok_or(Error::NotFound)?, p).await,
+            Err(e) => refused(e),
+        },
+        "import_apply" => {
+            let keys = a.get("keys").cloned().unwrap_or_else(|| json!([]));
+            let body = json!({"keys": keys, "server": a.get("server")});
+            match serde_json::from_value(body) {
+                Ok(p) => {
+                    let owner = owner.ok_or(Error::NotFound)?;
+                    api::import_apply(ctx, role, owner, s("plan"), p).await
+                }
+                Err(e) => refused(e),
+            }
+        }
         other => Err(Error::string(&format!("tool {other} has no endpoint"))),
     }
 }
@@ -598,7 +654,12 @@ fn text(text: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Result<Value, Value> {
+async fn call(
+    ctx: &AppContext,
+    role: Role,
+    owner: Option<i64>,
+    params: &Value,
+) -> std::result::Result<Value, Value> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -646,7 +707,7 @@ async fn call(ctx: &AppContext, role: Role, params: &Value) -> std::result::Resu
     }
     // An endpoint that fails with an error rather than a status still
     // answers as tool text, inside the JSON-RPC envelope.
-    let (status, body) = api::answer(run(ctx, role, tool, &args).await);
+    let (status, body) = api::answer(run(ctx, role, owner, tool, &args).await);
     if tool.write && status.is_success() {
         super::audit::action(format!("mcp {}", tool.name));
         let on = ["app", "slug", "id", "deployment", "project", "name"]
@@ -739,7 +800,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, delete. Tools that destroy or interrupt (delete_component, delete_variable, rollback, restore_backup, import_dump, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
+                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, import Apps from another platform (import_plan, then import_apply), delete. Tools that destroy, interrupt or make many things at once (delete_component, delete_variable, rollback, restore_backup, import_dump, import_apply, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
             }))
         }
         "ping" => Ok(json!({})),
@@ -751,7 +812,10 @@ pub async fn rpc(
                 .collect();
             Ok(json!({"tools": tools}))
         }
-        "tools/call" => call(&ctx, role, &params).await,
+        "tools/call" => {
+            let owner = api::token_owner(&ctx, &headers).await.ok().flatten();
+            call(&ctx, role, owner, &params).await
+        }
         other => Err(json!({"code": -32601, "message": format!("method not found: {other}")})),
     };
     Ok(answer(id, outcome))

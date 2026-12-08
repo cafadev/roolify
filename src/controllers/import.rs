@@ -1,6 +1,7 @@
 //! Settings > Import: read another platform, preview what it becomes,
-//! make what the Admin picks. Admin-only through `/settings`. The token is used for
-//! the one read and dropped; variable values never reach the browser.
+//! make what the Admin picks, on this server or one it manages. Admin-only
+//! through `/settings`. A credential is used for the one read and dropped;
+//! variable values never reach the browser.
 
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
@@ -8,12 +9,21 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    import::{self, coolify, Plan},
+    import::{self, Plan, Source},
     views::Views,
 };
 
 async fn page(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    format::render().view(&v, "settings/import.html", data!({"section": "import"}))
+    let sources: Vec<_> = import::Source::ALL
+        .into_iter()
+        .filter(|s| s.available())
+        .map(|s| serde_json::json!({"key": s.as_str(), "label": s.label(), "blurb": s.blurb()}))
+        .collect();
+    format::render().view(
+        &v,
+        "settings/import.html",
+        data!({"section": "import", "sources": sources}),
+    )
 }
 
 fn form_view(v: &Views, url: &str, notice: Option<&str>, status: StatusCode) -> Result<Response> {
@@ -48,17 +58,22 @@ async fn read(
 ) -> Result<Response> {
     // Changes nothing: no audit row.
     super::audit::skip();
-    let refused = |why: String| form_view(&v, &f.url, Some(&why), StatusCode::UNPROCESSABLE_ENTITY);
-    let base = match coolify::base_url(&f.url) {
-        Ok(b) => b,
-        Err(why) => return refused(why),
+    let fields = import::Fields {
+        url: f.url,
+        token: f.token,
+        ..import::Fields::default()
     };
-    let inventory = match coolify::read(base, &f.token).await {
-        Ok(i) => i,
-        Err(why) => return refused(why),
+    let plan = match import::read(&ctx, Source::Coolify, &fields).await? {
+        Ok(p) => p,
+        Err(why) => {
+            return form_view(
+                &v,
+                &fields.url,
+                Some(&why),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+        }
     };
-    let mut plan = coolify::plan(inventory);
-    import::settle(&ctx.db, &mut plan).await?;
     let id = import::keep(me.id, plan);
     super::navigate(&headers, &format!("/settings/import/coolify/{id}"))
 }
@@ -79,17 +94,23 @@ fn plan_of(me: i64, source: &str, id: &str, take: bool) -> Result<Plan> {
 }
 
 async fn preview(
+    State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Member(me): Member,
     Path((source, id)): Path<(String, String)>,
 ) -> Result<Response> {
     let plan = plan_of(me.id, &source, &id, false)?;
+    let servers: Vec<_> = crate::models::servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
+        .collect();
     format::render().view(
         &v,
         "settings/import_preview.html",
         data!({
             "section": "import", "id": id, "source": source, "label": plan.source.label(),
-            "host": plan.host, "items": plan.items, "skipped": plan.skipped,
+            "host": plan.host, "items": plan.items, "skipped": plan.skipped, "servers": servers,
         }),
     )
 }
@@ -98,6 +119,9 @@ async fn preview(
 struct Picks {
     #[serde(default)]
     pick: Vec<String>,
+    /// Where to make them, by id; empty: this server.
+    #[serde(default)]
+    server: String,
 }
 
 async fn run(
@@ -107,8 +131,15 @@ async fn run(
     Path((source, id)): Path<(String, String)>,
     axum_extra::extract::Form(picks): axum_extra::extract::Form<Picks>,
 ) -> Result<Response> {
+    let server = match picks.server.trim() {
+        "" => None,
+        id => Some(
+            id.parse::<i64>()
+                .map_err(|_| Error::BadRequest("server".into()))?,
+        ),
+    };
     let plan = plan_of(me.id, &source, &id, true)?;
-    let outcomes = import::apply(&ctx, &plan, &picks.pick, None).await?;
+    let outcomes = import::apply(&ctx, &plan, &picks.pick, server).await?;
     format::render().view(
         &v,
         "settings/import_done.html",

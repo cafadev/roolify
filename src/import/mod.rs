@@ -75,7 +75,7 @@ impl Source {
             Self::Dokploy => "Dokploy",
             Self::CapRover => "CapRover",
             Self::Dokku => "Dokku",
-            Self::Repo => "the repository",
+            Self::Repo => "repository files",
         }
     }
 
@@ -83,6 +83,72 @@ impl Source {
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|x| x.as_str() == s)
     }
+
+    /// Whether its reader is in: the hub shows it and [`read`] takes it.
+    #[must_use]
+    pub const fn available(self) -> bool {
+        matches!(self, Self::Coolify)
+    }
+
+    /// What comes over, for the hub.
+    #[must_use]
+    pub const fn blurb(self) -> &'static str {
+        match self {
+            Self::Coolify => "Reads Coolify's API v4 once with a token you paste. The token is not stored. Applications from an image or a Git repository and standalone databases come over; data does not: load it with a dump import after the database deploys.",
+            Self::Dokploy => "Reads Dokploy's API once with an API key you paste. The key is not stored. Applications, Compose services, databases, domains and variables come over; data does not.",
+            Self::CapRover => "Logs in to CapRover once with the panel password you type. The password is not stored. Apps with their image or captain-definition, variables, domains and port, and one-click databases come over; data does not.",
+            Self::Dokku => "Runs read-only dokku commands over SSH on a server Roolify manages, or this one. Apps with their Git or image source, variables, domains and ports, and plugin databases come over; data does not.",
+            Self::Repo => "Reads app.json and Procfile, render.yaml, fly.toml or railway.json from a Git repository. Services, workers, jobs, variables and add-on databases come over.",
+        }
+    }
+}
+
+/// What a source's form or API call gives its reader; each reader takes
+/// the fields it needs. A credential here is used for the one read.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Fields {
+    /// The platform's address, or a repository's Git URL.
+    pub url: String,
+    /// An API token or key.
+    pub token: String,
+    /// A panel password.
+    pub password: String,
+    /// A one-time code, for a panel whose login asks for one.
+    pub otp: String,
+    /// A server Roolify manages, by id; `None`: this server.
+    pub server: Option<i64>,
+    /// A repository's branch.
+    pub branch: String,
+}
+
+/// Read `source` with `fields` into a plan whose slugs are settled. The
+/// inner `Err` says why not, in words for the form or the API.
+///
+/// # Errors
+/// Database failure.
+pub async fn read(
+    ctx: &AppContext,
+    source: Source,
+    fields: &Fields,
+) -> Result<std::result::Result<Plan, String>> {
+    // One arm per reader.
+    let read = match source {
+        Source::Coolify => match coolify::base_url(&fields.url) {
+            Ok(base) => coolify::read(base, &fields.token).await.map(coolify::plan),
+            Err(why) => Err(why),
+        },
+        other => Err(format!(
+            "Importing from {} is not available yet.",
+            other.label()
+        )),
+    };
+    let mut plan = match read {
+        Ok(p) => p,
+        Err(why) => return Ok(Err(why)),
+    };
+    settle(&ctx.db, &mut plan).await?;
+    Ok(Ok(plan))
 }
 
 /// One thing the Admin may pick. Only `make` holds variable values, and
@@ -418,6 +484,11 @@ pub async fn apply(
             outcomes.push(outcome);
             continue;
         }
+        // Only a component that appears under this slug during the create
+        // is this item's.
+        let free_before = apps::Model::find_by_slug(&ctx.db, &item.slug)
+            .await?
+            .is_none();
         let created = create(ctx, &key, plan, item, &made, server).await;
         let app = match created {
             Ok(Ok(app)) => app,
@@ -426,12 +497,14 @@ pub async fn apply(
                 outcomes.push(outcome);
                 continue;
             }
-            // It broke inside the create: a component under its slug was
-            // made by this item (settle made the slug free), so keep it.
+            // It broke inside the create, maybe after its insert: a
+            // component that now holds the slug it found free is this
+            // item's, so keep it.
             Err(e) => {
                 tracing::error!(error = %e, item = item.key, "import create failed");
-                match apps::Model::find_by_slug(&ctx.db, &item.slug).await {
-                    Ok(Some(app)) => {
+                let now = apps::Model::find_by_slug(&ctx.db, &item.slug).await;
+                match now {
+                    Ok(Some(app)) if free_before => {
                         outcome.problem = Some(SETUP_FAILED.into());
                         app
                     }
