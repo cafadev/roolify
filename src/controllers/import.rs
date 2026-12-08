@@ -8,7 +8,8 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    import::{self, coolify, Plan},
+    import::{self, coolify, dokku, Plan},
+    models::servers,
     views::Views,
 };
 
@@ -61,6 +62,85 @@ async fn read(
     import::settle(&ctx.db, &mut plan).await?;
     let id = import::keep(me.id, plan);
     super::navigate(&headers, &format!("/settings/import/coolify/{id}"))
+}
+
+async fn dokku_view(
+    ctx: &AppContext,
+    v: &Views,
+    server: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let servers: Vec<serde_json::Value> = servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
+        .collect();
+    super::settings::form_page(
+        v,
+        "settings/dokku.html",
+        "import",
+        serde_json::json!({"servers": servers, "server": server}),
+        notice,
+        status,
+    )
+}
+
+async fn dokku_form(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    dokku_view(&ctx, &v, "", None, StatusCode::OK).await
+}
+
+#[derive(Deserialize)]
+struct DokkuForm {
+    /// A server's id; empty for the panel host.
+    #[serde(default)]
+    server: String,
+}
+
+async fn dokku_read(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
+    headers: HeaderMap,
+    Form(f): Form<DokkuForm>,
+) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
+    let server = match f.server.trim() {
+        "" => None,
+        s => match s.parse::<i64>() {
+            Ok(id) => Some(id),
+            Err(_) => {
+                return dokku_view(
+                    &ctx,
+                    &v,
+                    "",
+                    Some("Pick a server."),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                )
+                .await
+            }
+        },
+    };
+    let mut plan = match dokku::plan_from(&ctx, server).await {
+        Ok(p) => p,
+        Err(why) => {
+            return dokku_view(
+                &ctx,
+                &v,
+                &f.server,
+                Some(&why),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+    };
+    import::settle(&ctx.db, &mut plan).await?;
+    let id = import::keep(me.id, plan);
+    super::navigate(&headers, &format!("/settings/import/dokku/{id}"))
 }
 
 /// The plan in the URL, if it is this Admin's and read from `source`;
@@ -121,6 +201,8 @@ pub fn routes() -> Routes {
         .add("/settings/import", get(page))
         .add("/settings/import/coolify", get(form))
         .add("/settings/import/coolify", post(read))
+        .add("/settings/import/dokku", get(dokku_form))
+        .add("/settings/import/dokku", post(dokku_read))
         .add("/settings/import/{source}/{id}", get(preview))
         .add("/settings/import/{source}/{id}", post(run))
 }

@@ -7,12 +7,27 @@
 //! dokku-postgres 2.7.0 and its siblings) prints `:list` and `:info`. The
 //! values are made up.
 
-use roolify::{
-    import::{dokku, Make},
-    servers::safe_arg,
-};
+use std::sync::Arc;
 
-use super::fakes::fake_shell::FakeShell;
+use loco_rs::testing::prelude::*;
+use roolify::{
+    app::App,
+    import::{dokku, Make},
+    models::{
+        _entities::{apps, env_vars},
+        servers::{self, NewServer},
+        users::{Model, RegisterParams, Role},
+    },
+    secrets::SecretKey,
+    servers::{safe_arg, Connector, Shell},
+};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use serial_test::serial;
+
+use super::{
+    fakes::{fake_connector::FakeConnector, fake_shell::FakeShell},
+    support::{config, signed_in},
+};
 
 macro_rules! fixture {
     ($($name:tt)+) => {
@@ -24,6 +39,11 @@ macro_rules! fixture {
 /// a postgres and a redis service, and no mysql, mariadb or mongo plugin.
 fn dokku_server() -> FakeShell {
     let s = FakeShell::default();
+    answer_dokku(&s);
+    s
+}
+
+fn answer_dokku(s: &FakeShell) {
     s.answer("dokku --quiet apps:list", 0, fixture!("apps-list.txt"));
     macro_rules! app {
         ($app:literal) => {
@@ -68,7 +88,6 @@ fn dokku_server() -> FakeShell {
         0,
         fixture!("redis-info-cache.txt"),
     );
-    s
 }
 
 fn app<'a>(plan: &'a roolify::import::Plan, key: &str) -> &'a roolify::import::Item {
@@ -224,5 +243,178 @@ fn only_plain_words_reach_a_shell() {
         "", "a b", "x;y", "$(id)", "`id`", "-x", "a'b", "a\nb", "a|b", "a&b",
     ] {
         assert!(!safe_arg(bad), "{bad:?}");
+    }
+}
+
+async fn vars(ctx: &loco_rs::app::AppContext, app_id: i64) -> Vec<(String, String)> {
+    let key = ctx.shared_store.get::<SecretKey>().unwrap();
+    let mut out: Vec<(String, String)> = env_vars::Entity::find()
+        .filter(env_vars::Column::AppId.eq(app_id))
+        .all(&ctx.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|v| (v.key, key.open(&v.value_sealed).unwrap()))
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+#[serial]
+async fn a_dokku_server_is_previewed_then_the_picked_ones_made() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let connector = FakeConnector::default();
+        ctx.shared_store
+            .insert::<Arc<dyn Connector>>(Arc::new(connector.clone()));
+        let key: SecretKey = ctx.shared_store.get().unwrap();
+        let s = servers::create(
+            &ctx.db,
+            &key,
+            &NewServer {
+                name: "old-dokku".into(),
+                host: "203.0.113.20".into(),
+                port: 22,
+                user: "root".into(),
+            },
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n",
+            "ssh-ed25519 AAAA roolify",
+        )
+        .await
+        .unwrap();
+        answer_dokku(&connector.shell(s.id));
+        let t = signed_in(&mut server, &ctx).await;
+
+        let hub = server.get("/settings/import").await.text();
+        assert!(hub.contains("href=\"/settings/import/dokku\" data-drawer"));
+        let form = server.get("/settings/import/dokku").await.text();
+        assert!(form.contains("action=\"/settings/import/dokku\""));
+        assert!(form.contains(&format!("value=\"{}\"", s.id)), "{form}");
+        assert!(form.contains("old-dokku"));
+
+        let res = server
+            .post("/settings/import/dokku")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("server", s.id.to_string().as_str()),
+            ])
+            .await;
+        res.assert_status_see_other();
+        let preview_url = res.header("location").to_str().unwrap().to_string();
+        assert!(preview_url.starts_with("/settings/import/dokku/"));
+        // Through the server's SSH connection, with the sealed key.
+        assert!(connector.calls().contains(&format!(
+            "connect {} -----BEGIN OPENSSH PRIVATE KEY-----",
+            s.id
+        )));
+
+        let preview = server.get(&preview_url).await;
+        preview.assert_status_ok();
+        let html = preview.text();
+        for shown in [
+            "203.0.113.20",
+            "https://github.com/acme/blog.git",
+            "dokku/api:latest",
+            "ghcr.io/acme/docs:1.4",
+            "postgres:17.2",
+            "blogdb",
+            "/app/uploads",
+            "reboot",
+        ] {
+            assert!(html.contains(shown), "{shown} missing");
+        }
+        assert!(!html.contains("s3cr3t-value"), "a value reached the page");
+
+        let before = apps::Entity::find().count(&ctx.db).await.unwrap();
+        let done = server
+            .post(&preview_url)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("pick", "blog"),
+                ("pick", "postgres:blogdb"),
+            ])
+            .await;
+        done.assert_status_ok();
+        assert!(!done.text().contains("s3cr3t-value"));
+        assert_eq!(
+            apps::Entity::find().count(&ctx.db).await.unwrap(),
+            before + 2
+        );
+
+        let blog = apps::Entity::find()
+            .filter(apps::Column::Slug.eq("blog"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            blog.git_url.as_deref(),
+            Some("https://github.com/acme/blog.git")
+        );
+        assert_eq!(blog.git_branch.as_deref(), Some("main"));
+        assert_eq!(blog.port, 5000);
+        assert_eq!(blog.domain.as_deref(), Some("blog.example.com"));
+        assert_eq!(blog.build_dir.as_deref(), Some("web"));
+        let v = vars(&ctx, blog.id).await;
+        let names: Vec<&str> = v.iter().map(|(k, _)| k.as_str()).collect();
+        // REDIS_URL's database was not picked: it stays empty, not stale.
+        assert_eq!(names, ["DATABASE_URL", "SECRET_KEY_BASE"]);
+        assert!(!v[0].1.contains("dokku-postgres-blogdb"), "{}", v[0].1);
+        assert!(v[0].1.starts_with("postgres"), "{}", v[0].1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_panel_host_without_dokku_comes_back_to_the_form() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let shell = FakeShell::default();
+        shell.answer("dokku --quiet apps:list", 127, "");
+        ctx.shared_store
+            .insert::<Arc<dyn Shell>>(Arc::new(shell.clone()));
+        let t = signed_in(&mut server, &ctx).await;
+        let res = server
+            .post("/settings/import/dokku")
+            .form(&[("authenticity_token", t.as_str()), ("server", "")])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(
+            res.text().contains("Dokku is not installed on this server"),
+            "{}",
+            res.text()
+        );
+        assert_eq!(shell.calls(), ["dokku --quiet apps:list"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn only_admins_import_from_dokku() {
+    for role in [Role::Developer, Role::Viewer] {
+        request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+            let m = Model::create_member(
+                &ctx.db,
+                &RegisterParams {
+                    email: "m@example.com".into(),
+                    password: "correct-horse-battery".into(),
+                    name: "member".into(),
+                },
+                role,
+            )
+            .await
+            .unwrap();
+            sign_in(&mut server, &ctx, m.pid.to_string()).await.unwrap();
+            assert_eq!(
+                server.get("/settings/import/dokku").await.status_code(),
+                403
+            );
+            assert_eq!(
+                server.post("/settings/import/dokku").await.status_code(),
+                403
+            );
+        })
+        .await;
     }
 }
