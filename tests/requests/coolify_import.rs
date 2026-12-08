@@ -213,6 +213,15 @@ async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
         // Nothing is made before the Admin picks.
         assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), before);
 
+        // Another source's path neither serves nor spends this plan.
+        let elsewhere = preview_url.replace("/coolify/", "/dokploy/");
+        assert_eq!(server.get(&elsewhere).await.status_code(), 404);
+        let res = server
+            .post(&elsewhere)
+            .form(&[("authenticity_token", t.as_str())])
+            .await;
+        assert_eq!(res.status_code(), 404);
+
         let done = server
             .post(&preview_url)
             .form(&[

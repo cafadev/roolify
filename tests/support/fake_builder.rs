@@ -22,6 +22,7 @@ struct State {
     fail_clone: Option<String>,
     fail_build: Option<String>,
     fail_push: Option<String>,
+    fail_keygen: Option<String>,
     usage: Vec<roolify::disk::DiskRow>,
     hang_build: bool,
     /// (dir, dockerfile, args, secrets) of the last build.
@@ -58,6 +59,9 @@ impl FakeBuilder {
     pub fn fail_push(&self, msg: &str) {
         self.0.lock().unwrap().fail_push = Some(msg.into());
     }
+    pub fn fail_keygen(&self, msg: &str) {
+        self.0.lock().unwrap().fail_keygen = Some(msg.into());
+    }
 }
 
 #[async_trait]
@@ -68,6 +72,9 @@ impl Builder for FakeBuilder {
             .unwrap()
             .calls
             .push(format!("keygen {comment}"));
+        if let Some(m) = self.0.lock().unwrap().fail_keygen.take() {
+            return Err(Error::string(&m));
+        }
         Ok((
             "-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----\n".into(),
             format!("ssh-ed25519 AAAAfake {comment}"),

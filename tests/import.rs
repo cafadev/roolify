@@ -1,6 +1,10 @@
 //! The shared import core: settling slugs, making each kind of item, and
 //! never making the same thing twice.
 
+mod support;
+
+use std::sync::Arc;
+
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
@@ -206,4 +210,138 @@ async fn a_joined_item_reuses_its_apps_image_and_links_reach_the_database() {
     assert_eq!(report.len(), 1);
     assert_eq!(report[0].status, Status::Failed);
     assert_eq!(report[0].problem.as_deref(), Some("api was not made."));
+}
+
+#[tokio::test]
+#[serial]
+async fn what_an_earlier_import_made_counts_for_links_and_joins() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let db = || {
+        item(
+            "db",
+            "shop-db",
+            Make::Database {
+                kind: "postgres",
+                image: "postgres:16-alpine".into(),
+            },
+        )
+    };
+    let web = || {
+        item(
+            "web",
+            "web",
+            image_app("nginx:1.27", vec![("DATABASE_URL".into(), "db".into())]),
+        )
+    };
+    let worker = || {
+        let mut w = item("worker", "worker", image_app("nginx:1.27", Vec::new()));
+        if let Make::App { form, .. } = &mut w.make {
+            form.name = "worker".into();
+            form.role = "worker".into();
+        }
+        w.joins = Some("web".into());
+        w
+    };
+    // First the database alone, then the App alone, then its worker alone,
+    // as the preview offers them: an imported item has no box to tick.
+    let mut p = plan(vec![db(), web(), worker()]);
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    import::apply(&ctx, &p, &["db".to_string()], None)
+        .await
+        .unwrap();
+    let mut p = plan(vec![db(), web(), worker()]);
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    let report = import::apply(&ctx, &p, &["web".to_string()], None)
+        .await
+        .unwrap();
+    assert_eq!(report[0].status, Status::Made);
+    assert_eq!(report[0].problem, None);
+    let web_row = find(&ctx, "web").await;
+    let url = var(&ctx, web_row.id, "DATABASE_URL").await.unwrap();
+    assert!(url.contains("shop-db"), "{url}");
+    let mut p = plan(vec![db(), web(), worker()]);
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    let report = import::apply(&ctx, &p, &["worker".to_string()], None)
+        .await
+        .unwrap();
+    assert_eq!(report[0].status, Status::Made, "{:?}", report[0].problem);
+    assert_eq!(find(&ctx, "web-worker").await.group_id, web_row.group_id);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_whose_setup_fails_is_still_remembered() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let builder = support::fake_builder::FakeBuilder::default();
+    builder.fail_keygen("ssh-keygen: out of entropy");
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::builder::Builder>>(Arc::new(builder));
+    let git = || {
+        item(
+            "api",
+            "api",
+            Make::App {
+                form: Box::new(AppForm {
+                    source: "git".into(),
+                    git_url: "git@github.com:acme/api.git".into(),
+                    git_branch: "main".into(),
+                    port: "8080".into(),
+                    ..Default::default()
+                }),
+                build: (String::new(), String::new()),
+                env: Vec::new(),
+                links: Vec::new(),
+            },
+        )
+    };
+    let mut p = plan(vec![
+        git(),
+        item("web", "web", image_app("nginx:1.27", Vec::new())),
+    ]);
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    let report = import::apply(&ctx, &p, &keys(&p), None).await.unwrap();
+    // The row exists, so it is reported as made, with what went wrong;
+    // the next item is made all the same.
+    assert_eq!(report[0].status, Status::Made);
+    assert_eq!(report[0].slug.as_deref(), Some("api"));
+    assert!(report[0].problem.is_some());
+    assert_eq!(report[1].status, Status::Made);
+    let mut again = plan(vec![git()]);
+    import::settle(&ctx.db, &mut again).await.unwrap();
+    assert_eq!(
+        again.items[0].imported.as_deref(),
+        Some("api"),
+        "never api-2"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_joined_item_is_named_after_its_settled_parent() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let mut first = plan(vec![item(
+        "other",
+        "web",
+        image_app("nginx:1.27", Vec::new()),
+    )]);
+    import::settle(&ctx.db, &mut first).await.unwrap();
+    import::apply(&ctx, &first, &keys(&first), None)
+        .await
+        .unwrap();
+    // The child comes first in the plan; its parent must become web-2.
+    let mut worker = item("worker", "worker", image_app("nginx:1.27", Vec::new()));
+    if let Make::App { form, .. } = &mut worker.make {
+        form.name = "worker".into();
+    }
+    worker.joins = Some("web".into());
+    let mut p = plan(vec![
+        worker,
+        item("web", "web", image_app("nginx:1.27", Vec::new())),
+    ]);
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    assert_eq!(p.items[1].slug, "web-2");
+    assert_eq!(p.items[0].slug, "web-2-worker");
 }
