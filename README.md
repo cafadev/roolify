@@ -613,6 +613,37 @@ second time, so nothing ends up as a `-2` copy. Delete the component and
 the next import offers it again. Each component an import makes is a row
 of its own in the audit log (`import app from coolify`, with its slug).
 
+## Import from Dokku
+
+Settings > Import > Import from Dokku (Admins only) reads a Dokku server.
+Pick one of your servers (Settings > Servers) or this one. Roolify runs
+only Dokku's read-only commands there, over the server's existing SSH
+connection (`apps:list`, `config:export`, and the `apps`, `domains`,
+`ports`, `git`, `builder`, `ps` and `storage` reports of each app, then
+`list` and `info` of the postgres, mysql, mariadb, mongo and redis
+plugins installed). The SSH user must be able to run `dokku` (root, or a
+user with sudo to the `dokku` user). Names that are not Dokku app names
+are never passed to a command; they show as skipped. Nothing changes on
+the Dokku server.
+
+Each picked item becomes an App in a project named Dokku:
+
+- an app synced with `git:sync` becomes a Git App on its repository and
+  deploy branch, built from its build directory. An app deployed with
+  `git:from-image` runs that image. Any other app (pushed with
+  `git push`, or from an archive) runs `dokku/<app>:latest`, the image
+  Dokku built, which exists only on that server: deploy the App there,
+  push the image to a registry, or switch it to its Git repository.
+- its variables, without Dokku's own (`DOKKU_*`, `GIT_REV`). A variable a
+  database link set (`DATABASE_URL`, `REDIS_URL`...) is linked to the
+  imported database instead, once both are made.
+- its domains (sslip.io and nip.io ones stay behind), its HTTP container
+  port and its start command. Other port maps, storage mounts, worker
+  processes and extra web containers are listed as notes.
+- each postgres, mysql, mariadb, mongo or redis service, with the same
+  image and a new password. `dokku <plugin>:export <service>` gives a dump
+  to load with Import dump.
+
 ## Docker Swarm
 
 A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**
