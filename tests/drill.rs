@@ -209,7 +209,8 @@ async fn a_drill_that_fails_is_recorded_with_why() {
         "{:?}",
         after.drill_note
     );
-    assert_eq!(w.dumper.calls().len(), calls);
+    // Only the sweep of earlier leftovers ran.
+    assert_eq!(w.dumper.calls()[calls..], ["sweep_drills"]);
 }
 
 #[tokio::test]
@@ -388,11 +389,9 @@ async fn a_drill_the_panel_stopped_in_the_middle_of_is_failed_at_boot() {
     assert!(w.dumper.calls().contains(&"sweep_drills".to_string()));
 }
 
-#[tokio::test]
-#[serial]
-async fn a_drill_of_an_app_on_a_server_runs_on_that_server() {
-    let w = world().await;
-    let db = live(&w.ctx, "db", "postgres").await;
+/// Component `db` runs on a new server "edge", reached through the
+/// returned connector.
+async fn on_server(w: &World, db: &apps::Model) -> (servers::Model, FakeConnector) {
     let connector = FakeConnector::default();
     w.ctx
         .shared_store
@@ -424,6 +423,15 @@ async fn a_drill_of_an_app_on_a_server_runs_on_that_server() {
         .into();
     g.server_id = Set(Some(s.id));
     g.update(&w.ctx.db).await.unwrap();
+    (s, connector)
+}
+
+#[tokio::test]
+#[serial]
+async fn a_drill_of_an_app_on_a_server_runs_on_that_server() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let (s, connector) = on_server(&w, &db).await;
 
     let j = job(&w.ctx, Some(db.id)).await;
     backup::run(&w.ctx, &j).await.unwrap();
@@ -566,5 +574,60 @@ async fn skipped_drills_are_counted_until_one_runs() {
     assert_eq!(
         failed.drill_skips, 0,
         "a drill that ran, even failed, resets it"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_drill_container_a_crash_left_on_a_server_is_removed_at_boot() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let (s, _connector) = on_server(&w, &db).await;
+    let j = job(&w.ctx, Some(db.id)).await;
+    let mut row: backup_jobs::ActiveModel = j.clone().into();
+    row.drilled_at = Set(Some(Utc::now().into()));
+    row.drill_status = Set(Some("running".into()));
+    row.update(&w.ctx.db).await.unwrap();
+
+    drill::recover(&w.ctx).await;
+    let calls = w.dumper.calls();
+    assert!(calls.contains(&"sweep_drills".to_string()), "{calls:?}");
+    assert!(
+        calls.contains(&format!("sweep_drills on fake://{}", s.id)),
+        "{calls:?}"
+    );
+    assert_eq!(
+        reload(&w.ctx, &j).await.drill_status.as_deref(),
+        Some("failed")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_drill_on_a_server_first_removes_what_an_earlier_one_left_there() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    let (s, connector) = on_server(&w, &db).await;
+    let j = job(&w.ctx, Some(db.id)).await;
+    backup::run(&w.ctx, &j).await.unwrap();
+    let after = drill::run(&w.ctx, &j).await.unwrap();
+    assert_eq!(after.drill_status.as_deref(), Some("passed"));
+    let calls = w.dumper.calls();
+    let sweep = calls
+        .iter()
+        .position(|c| c == &format!("sweep_drills on fake://{}", s.id));
+    let drill = calls.iter().position(|c| c.starts_with("drill_db"));
+    assert!(sweep.is_some() && sweep < drill, "{calls:?}");
+
+    // A server out of reach at boot is swept by its next drill; boot does
+    // not wait on it.
+    connector.unreachable(s.id, "connection refused");
+    let mut row: backup_jobs::ActiveModel = reload(&w.ctx, &j).await.into();
+    row.drill_status = Set(Some("running".into()));
+    row.update(&w.ctx.db).await.unwrap();
+    drill::recover(&w.ctx).await;
+    assert_eq!(
+        reload(&w.ctx, &j).await.drill_status.as_deref(),
+        Some("failed")
     );
 }
