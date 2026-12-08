@@ -1242,6 +1242,8 @@ roolify deploy blog --wait                # prints the logs until the deploy end
 roolify deploy blog --all                 # deploys every component of the App blog is in
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
+roolify logs blog --follow                # then each new line, until blog's containers stop
+roolify logs 42 --follow                  # deployment 42's logs as they come, until it ends
 roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
 roolify backup decrypt roolify/blog/12/dump  # no panel needed; see "Opening a backup without a panel"
 ```
@@ -1253,7 +1255,10 @@ else prompts. In CI, skip `login`: with `ROOLIFY_URL` and `ROOLIFY_TOKEN`
 set, a deploy is one command. `deploy --wait` exits non-zero when a
 deployment fails and names the ids to pass to `roolify logs`; it gives up
 after `--timeout` seconds (default 1800), while the deploy goes on.
-`logs` exits non-zero when the deployment failed. Every command exits
+`logs` exits non-zero when the deployment failed. `logs --follow` (`-f`)
+asks the panel every 2 seconds: for a deployment it stops when the
+deployment ends, exiting non-zero unless it succeeded; for a component it
+prints each line once and stops when its containers stop. Every command exits
 non-zero when the call fails. The CLI never follows a redirect: if an
 `http://` URL redirects to `https://`, it says so and asks you to log in
 with the new URL.
