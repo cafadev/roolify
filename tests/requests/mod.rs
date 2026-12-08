@@ -7,6 +7,7 @@ mod backup_targets;
 mod build_server;
 mod build_settings;
 mod cli;
+mod caprover_import;
 mod coolify_import;
 mod deployments;
 mod disk;
