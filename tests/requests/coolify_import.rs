@@ -10,6 +10,7 @@ use roolify::{
     app::App,
     models::{
         _entities::{app_volumes, apps, deployments, env_vars, environments, projects},
+        audit_events,
         users::{Model, RegisterParams, Role},
     },
     secrets::SecretKey,
@@ -321,6 +322,61 @@ async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
             ])
             .await;
         assert_eq!(again.status_code(), 404);
+
+        // Every create is in the audit log, by the Admin who imported.
+        let rows: Vec<(String, String, String)> = audit_events::Entity::find()
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.actor, e.action, e.target))
+            .collect();
+        for (action, target) in [
+            ("import app from coolify", "acme-storefront-main-a0store"),
+            ("import app from coolify", "api"),
+            ("import database from coolify", "shop-db"),
+            ("import database from coolify", "cache-2"),
+        ] {
+            assert!(
+                rows.contains(&("ops@example.com".into(), action.into(), target.into())),
+                "{action} {target} in {rows:?}"
+            );
+        }
+
+        // Read again: what came over is marked, keeps its name, and is not
+        // made twice; the rest is still offered.
+        let res = server
+            .post("/settings/import/coolify")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("url", base.as_str()),
+                ("token", TOKEN),
+            ])
+            .await;
+        let preview_url = res.header("location").to_str().unwrap().to_string();
+        let html = server.get(&preview_url).await.text();
+        for slug in ["acme-storefront-main-a0store", "cache-2"] {
+            let marked = format!("Already imported as <a class=\"mono\" href=\"/apps/{slug}\">");
+            assert!(html.contains(&marked), "{slug} is marked");
+        }
+        assert!(!html.contains("cache-3") && !html.contains("main-a0store-2"));
+        assert!(!html.contains("value=\"a0store00000000000000001\""));
+        assert!(html.contains("value=\"a0whoami0000000000000003\""));
+        let done = server
+            .post(&preview_url)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("pick", "a0store00000000000000001"),
+                ("pick", "a0whoami0000000000000003"),
+            ])
+            .await
+            .text();
+        assert!(done.contains("Already imported"), "{done}");
+        assert!(done.contains("/apps/whoami"));
+        assert_eq!(
+            apps::Entity::find().count(&ctx.db).await.unwrap(),
+            before + 5
+        );
     })
     .await;
 }
