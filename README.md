@@ -578,6 +578,25 @@ key stays in `authorized_keys` until you remove that line. Deleting an App
 on a server removes its containers but leaves its images there; prune them
 with `docker image prune -a` on the server.
 
+## Moving to Roolify
+
+Settings > Import (Admins only) brings another platform's Apps over without
+retyping them. Each source reads once, shows a preview, and makes only what
+you tick, on this server or one Roolify manages. Nothing deploys and no
+data is copied. A credential typed for an import is used for that read and
+never stored, logged or shown again. Reading the same place again marks
+what came over ("Already imported as" its slug) and never makes it twice.
+The same works over the API and MCP (`import_plan`, then `import_apply`)
+with an Admin token that reaches every project.
+
+| Source | What you give | What it reads |
+| --- | --- | --- |
+| Coolify | its address and an API token | applications, standalone databases, domains and variables, through its API v4 (below) |
+| Dokploy | its address and an API key | applications, Compose services, databases, domains and variables, through its API |
+| CapRover | its address and the panel password | apps (image or captain-definition), variables, custom domains, ports and one-click databases |
+| Dokku | a server Roolify manages, or this one | apps, variables, domains, ports and plugin databases, with read-only `dokku` commands over SSH |
+| Repository files | a Git URL and branch | Heroku `app.json` and `Procfile`, `render.yaml`, `fly.toml`, `railway.json` or `railway.toml` |
+
 ## Import from Coolify
 
 Settings > Import > Import from Coolify (Admins only) moves a Coolify
@@ -1090,6 +1109,8 @@ is not Admin, as in the panel.
 | `POST` | `/api/apps/{slug}/import` | Import a dump into a database component from `{"url"}` (https, public addresses only) or `{"key"}` (a file in the backup storage); answers `202` with the import's id and URL |
 | `POST` | `/api/apps/{slug}/import/upload` | The same, with the dump as the request body |
 | `GET` | `/api/imports/{id}` | An import's status, error and log. Needs a Developer token |
+| `POST` | `/api/import-plans` | Read another platform from `{"source", ...}` (see [Moving to Roolify](#moving-to-roolify)) and answer the plan: its `id`, the `items` to pick by `key` (an earlier import's are marked `imported`) and what is `skipped` and why. Makes nothing. Needs an Admin token that reaches every project |
+| `POST` | `/api/import-plans/{plan}/apply` | Make the plan's items named in `{"keys": [...]}`, on `"server"` (an id) or this server, once: each outcome is `made`, `already` or `failed` with its `problem`. Only the token owner that read the plan applies it, within 30 minutes |
 | `POST` | `/api/mcp` | The MCP server, below |
 | `GET` | `/api/openapi.json` | This API as an OpenAPI 3.1 document, built from the same table that routes the calls. Needs no token |
 
@@ -1168,15 +1189,17 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" --data-binary @app.dump.g
 servers, create components from an image or Git and databases, deploy, roll
 back or cancel a deploy, read a deploy's status and logs, read what a
 component prints, start, stop or restart it, set variables, domains and More
-domains, back up, restore, import a database dump and delete. It speaks MCP over Streamable HTTP and
+domains, back up, restore, import a database dump, import Apps from another
+platform and delete. It speaks MCP over Streamable HTTP and
 takes the same token. Each tool calls one endpoint above, and an API error
 comes back as the tool's text. A Viewer token only sees the read tools, and
 not `get_logs` or `get_import`. Send one JSON-RPC message per request: batches answer
 `-32600`. The server answers with JSON and opens no event stream, and it
 refuses a browser request whose `Origin` is another site.
 
-The tools that destroy or interrupt (`delete_component`, `delete_variable`,
-`rollback`, `restore_backup`, `import_dump` and `stop`, and `link_database` with
+The tools that destroy, interrupt or make many things at once
+(`delete_component`, `delete_variable`, `rollback`, `restore_backup`,
+`import_dump`, `import_apply` and `stop`, and `link_database` with
 `overwrite: true`) carry MCP's `destructiveHint` and do nothing until
 called with `confirm: true`: without it they answer, as an
 error, what they would do, so the agent can ask you first. The REST calls
@@ -1209,6 +1232,8 @@ take no `confirm`.
 | `restore_backup` (confirm) | `POST /api/backups/{id}/restore` |
 | `import_dump` (confirm) | `POST /api/apps/{slug}/import` (a URL or a file in the backup storage) |
 | `get_import` | `GET /api/imports/{id}` |
+| `import_plan` | `POST /api/import-plans` |
+| `import_apply` (confirm) | `POST /api/import-plans/{plan}/apply` |
 
 Register it in Claude Code:
 
