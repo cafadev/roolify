@@ -1,0 +1,22 @@
+       Deployed:                         true
+       Processes:                        1
+       Ps can scale:                     false
+       Ps computed dockerfile start cmd: 
+       Ps computed procfile path:        Procfile
+       Ps computed restart policy:       on-failure:10
+       Ps computed skip deploy:          false
+       Ps computed start cmd:            
+       Ps computed stop timeout seconds: 30
+       Ps dockerfile start cmd:          
+       Ps global procfile path:          Procfile
+       Ps global restart policy:         on-failure:10
+       Ps global skip deploy:            
+       Ps global stop timeout seconds:   30
+       Ps procfile path:                 
+       Ps restart policy:                
+       Ps skip deploy:                   
+       Ps start cmd:                     
+       Ps stop timeout seconds:          
+       Restore:                          true
+       Running:                          true
+       Status web 1:                     running (CID: 0a1b2c3d4e5)
