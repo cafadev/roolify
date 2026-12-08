@@ -422,3 +422,100 @@ async fn logs_of_a_component_and_restart_go_to_its_containers() {
     let err = c.act("nope", "stop", &mut Vec::new()).await.unwrap_err();
     assert!(err.contains("no such component"), "{err}");
 }
+
+#[tokio::test]
+#[serial]
+async fn logs_follow_prints_a_deploy_until_it_ends() {
+    let (ctx, url, token) = panel().await;
+    worker(&ctx, "fail");
+    let c = client(&url, &token);
+    let (id, _) = c
+        .deploy("blog", false, None, &mut Vec::new())
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    c.follow_logs(id, &mut out).await.unwrap();
+    assert_eq!(
+        text(out),
+        format!("pulling img:1\nDeployment {id} succeeded\n")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn logs_follow_prints_new_component_lines_until_it_stops() {
+    use roolify::engine::{ContainerSpec, Engine};
+    let (ctx, url, token) = panel().await;
+    let engine = super::fakes::fake_engine::FakeEngine::default();
+    ctx.shared_store
+        .insert::<std::sync::Arc<dyn Engine>>(std::sync::Arc::new(engine.clone()));
+    let app = apps::Entity::find()
+        .filter(apps::Column::Slug.eq("blog"))
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let d = deployments::ActiveModel {
+        app_id: Set(app.id),
+        status: Set("succeeded".into()),
+        image: Set("img:1".into()),
+        container_name: Set(Some("roolify-blog-1".into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let mut a: apps::ActiveModel = app.into();
+    a.current_deployment_id = Set(Some(d.id));
+    a.update(&ctx.db).await.unwrap();
+    engine.add(ContainerSpec {
+        name: "roolify-blog-1".into(),
+        ..ContainerSpec::default()
+    });
+    let t0 = chrono::Utc::now();
+    engine.print("roolify-blog-1", t0, "listening on :80");
+
+    let follow = tokio::spawn({
+        let c = client(&url, &token);
+        async move {
+            let mut out = Vec::new();
+            c.follow_runtime_logs("blog", 50, &mut out)
+                .await
+                .map(|()| out)
+        }
+    });
+    let asked = |n: &str| {
+        engine
+            .calls()
+            .iter()
+            .filter(|c| c.as_str() == format!("tail roolify-blog-1 {n}"))
+            .count()
+    };
+    for _ in 0..200 {
+        if asked("1000") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    engine.print(
+        "roolify-blog-1",
+        t0 + chrono::Duration::seconds(1),
+        "GET / 200",
+    );
+    let polls = asked("1000");
+    for _ in 0..200 {
+        if asked("1000") > polls + 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    engine.exit("roolify-blog-1");
+    let out = tokio::time::timeout(Duration::from_secs(10), follow)
+        .await
+        .expect("follow ends once the component stops")
+        .unwrap()
+        .unwrap();
+    // Each line once, however many polls read it.
+    assert_eq!(text(out), "listening on :80\nGET / 200\nblog is stopped\n");
+    assert_eq!(asked("50"), 1, "{:?}", engine.calls());
+}
