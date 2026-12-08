@@ -20,11 +20,11 @@ use serial_test::serial;
 
 use super::support::{config, signed_in};
 
-const TOKEN: &str = "3|coolify-token-abc";
+pub(super) const TOKEN: &str = "3|coolify-token-abc";
 
 /// A Coolify that answers with the fixtures to `Bearer TOKEN`, and 401
 /// to anything else. Returns its base URL.
-async fn fake_coolify() -> String {
+pub(super) async fn fake_coolify() -> String {
     use axum::{
         extract::Path,
         http::{HeaderMap, StatusCode},
