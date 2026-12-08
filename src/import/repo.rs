@@ -258,7 +258,10 @@ impl Component {
             ..Default::default()
         };
         Self {
-            what: format!("{} running {parent_name}'s image", label(role)),
+            what: match command.trim() {
+                "" => format!("{} running {parent_name}'s image", label(role)),
+                c => format!("{} running {parent_name}'s image: {c}", label(role)),
+            },
             joins: Some(parent.to_string()),
             ..Self::new(key, name, form)
         }
@@ -1248,7 +1251,7 @@ fn fly(at: &At, text: &str, out: &mut Out) -> Result<(), String> {
             &name,
             (&key, &app),
             "worker",
-            "",
+            &cmd,
         );
         w.form.command = cmd;
         as_vars(&mut w);
@@ -1260,7 +1263,7 @@ fn fly(at: &At, text: &str, out: &mut Out) -> Result<(), String> {
             "release",
             (&key, &app),
             "job",
-            "",
+            cmd,
         );
         j.form.command = cmd.to_string();
         j.notes.push(
@@ -1506,6 +1509,10 @@ mod tests {
 
         let release = item(&p, "heroku:release");
         assert_eq!(release.joins.as_deref(), Some("heroku:web"));
+        assert_eq!(
+            release.what,
+            "Job running Small Sharp Tool's image: ./release-tasks.sh"
+        );
         let (form, _, env, links) = app(release);
         assert_eq!((form.role.as_str(), form.name.as_str()), ("job", "release"));
         assert_eq!(form.command, "./release-tasks.sh");
