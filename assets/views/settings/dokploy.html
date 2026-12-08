@@ -9,7 +9,7 @@
   {{ csrf_field() | safe }}
   <label class="field"><span>Dokploy address</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://dokploy.example.com" required>
     <span class="help">The address you open Dokploy on, such as http://203.0.113.10:3000. Over http:// the key crosses the network in clear.</span></label>
-  <label class="field"><span>API key</span><input class="input" type="password" name="key" autocomplete="off" required></label>
+  <label class="field"><span>API key</span><input class="input" type="password" name="token" autocomplete="off" required></label>
   <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading Dokploy…">Read Dokploy</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
 </form>
 {% endblock form %}

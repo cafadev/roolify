@@ -899,7 +899,7 @@ fn compose(c: Compose) -> Result<Item, Skipped> {
             })
             .collect();
         notes.push(format!(
-            "Give its services their domains after import: {}.",
+            "Route {} from the App's Domains after deploying.",
             to.join(", ")
         ));
     }
