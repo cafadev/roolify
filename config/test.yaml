@@ -107,4 +107,5 @@ settings:
   data_dir: target/test-data
   health_timeout_secs: 3
   worker_settle_secs: 0
+  pull_idle_secs: 1
   public_ip: 203.0.113.7

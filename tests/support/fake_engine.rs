@@ -73,6 +73,9 @@ struct State {
     stats: BTreeMap<String, Stats>,
     /// The machine's memory; 1 GiB when unset.
     memory_total: Option<u64>,
+    /// Calls (`pull`, `ensure_network`, `containers_for_app`, `remove`)
+    /// that never return, like a wedged Docker daemon.
+    hang: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -185,6 +188,17 @@ impl FakeEngine {
     pub fn fail_remove(&self, msg: &str) {
         self.0.lock().unwrap().fail_remove = Some(msg.into());
     }
+    /// Every later `call` (`pull`, `ensure_network`, `containers_for_app`,
+    /// `remove`) never returns, like a wedged Docker daemon.
+    pub fn hang(&self, call: &str) {
+        self.0.lock().unwrap().hang.push(call.into());
+    }
+    async fn maybe_hang(&self, call: &str) {
+        let hung = self.0.lock().unwrap().hang.iter().any(|h| h == call);
+        if hung {
+            std::future::pending::<()>().await;
+        }
+    }
     /// Removing works again.
     pub fn allow_remove(&self) {
         self.0.lock().unwrap().fail_remove = None;
@@ -250,6 +264,7 @@ impl FakeEngine {
 impl Engine for FakeEngine {
     async fn ensure_network(&self, name: &str) -> Result<()> {
         self.record(format!("ensure_network {name}"));
+        self.maybe_hang("ensure_network").await;
         Ok(())
     }
     async fn pull(
@@ -262,6 +277,7 @@ impl Engine for FakeEngine {
             Some(l) => self.record(format!("pull {image} as {}", l.username)),
             None => self.record(format!("pull {image}")),
         }
+        self.maybe_hang("pull").await;
         if let Some(m) = self.0.lock().unwrap().fail_pull.clone() {
             return Err(Error::string(&m));
         }
@@ -288,6 +304,7 @@ impl Engine for FakeEngine {
     }
     async fn remove(&self, name: &str) -> Result<()> {
         self.record(format!("remove {name}"));
+        self.maybe_hang("remove").await;
         let mut s = self.0.lock().unwrap();
         if let Some(m) = s.fail_remove.clone() {
             return Err(Error::string(&m));
@@ -325,6 +342,7 @@ impl Engine for FakeEngine {
         Ok(())
     }
     async fn containers_for_app(&self, slug: &str) -> Result<Vec<String>> {
+        self.maybe_hang("containers_for_app").await;
         let s = self.0.lock().unwrap();
         if s.fail_list.iter().any(|f| f == slug) {
             return Err(Error::string("docker is down"));
