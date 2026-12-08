@@ -529,19 +529,30 @@ impl Engine for DockerEngine {
     }
 
     async fn run(&self, spec: &ContainerSpec) -> Result<()> {
-        match self.0.inspect_container(&spec.name, None).await {
+        // The inspect, create and connects are given up on, so a hung Docker
+        // cannot keep a deploy's lock; a late create leaves a container that
+        // never started. The start is not: see `runtime::patient`.
+        let limit = crate::runtime::ENGINE_SLACK;
+        let inspected = crate::runtime::within(limit, async {
+            Ok(self.0.inspect_container(&spec.name, None).await)
+        })
+        .await?;
+        match inspected {
             Ok(info) if info.state.as_ref().and_then(|s| s.running) == Some(true) => return Ok(()),
             Ok(_) => {}
             Err(e) if not_found(&e) => {
                 let opts = CreateContainerOptionsBuilder::new()
                     .name(&spec.name)
                     .build();
-                self.0
-                    .create_container(Some(opts), create_body(spec))
-                    .await
-                    .map_err(message)?;
+                crate::runtime::within(limit, async {
+                    self.0
+                        .create_container(Some(opts), create_body(spec))
+                        .await
+                        .map_err(message)
+                })
+                .await?;
                 for (n, aliases) in &spec.extra_networks {
-                    self.connect(&spec.name, n, aliases).await?;
+                    crate::runtime::within(limit, self.connect(&spec.name, n, aliases)).await?;
                 }
             }
             Err(e) => return Err(message(e)),
