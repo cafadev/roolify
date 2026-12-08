@@ -12,7 +12,7 @@ use roolify::{
         servers::{self, NewServer},
     },
     secrets::SecretKey,
-    servers::{dial_args, tunnel_args, Connector},
+    servers::{dial_args, exec_args, tunnel_args, Connector},
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serial_test::serial;
@@ -91,6 +91,25 @@ fn a_probe_goes_through_the_master_to_the_container() {
     assert!(has_option(&args, "BatchMode=yes"));
     assert!(args.join(" ").contains("-W 172.18.0.5:3000"));
     assert_eq!(&args[args.len() - 2..], ["--", "deploy@203.0.113.7"]);
+}
+
+#[test]
+fn a_command_goes_through_the_master_after_the_destination() {
+    let args = exec_args(
+        &server(3),
+        Path::new("/data/servers/3"),
+        Path::new("/data/known_hosts"),
+        "dokku --quiet apps:list",
+    );
+    assert_eq!(&args[..2], ["-F", "/dev/null"]);
+    assert!(has_option(&args, "ControlPath=/data/servers/3/ctl"));
+    assert!(has_option(&args, "ControlMaster=no"));
+    assert!(has_option(&args, "BatchMode=yes"));
+    assert!(args.join(" ").contains("-p 2222"));
+    assert_eq!(
+        &args[args.len() - 3..],
+        ["--", "deploy@203.0.113.7", "dokku --quiet apps:list"]
+    );
 }
 
 fn new(name: &str, host: &str, port: i32, user: &str) -> NewServer {

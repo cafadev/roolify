@@ -59,6 +59,130 @@ pub struct Remote {
     /// The server's Docker as a `DOCKER_HOST` value for the docker CLI.
     pub docker_host: String,
     pub dialer: Arc<dyn Dialer>,
+    /// Runs fixed commands on the server.
+    pub shell: Arc<dyn Shell>,
+}
+
+/// What a command printed, and its exit code (`None`: killed by a signal).
+pub struct Ran {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Runs fixed commands on a machine: the panel host, or a server through
+/// its SSH master.
+#[async_trait]
+pub trait Shell: Send + Sync {
+    /// Run `argv`. Every argument must be [`safe_arg`]: over SSH the
+    /// remote shell parses the line.
+    ///
+    /// # Errors
+    /// An unsafe argument, or a command that could not start, ran longer
+    /// than [`RUN_TIMEOUT`] or printed more than [`RUN_MAX`] bytes.
+    async fn run(&self, argv: &[&str]) -> std::io::Result<Ran>;
+}
+
+/// How long one command may run.
+pub const RUN_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most a command may print on stdout.
+pub const RUN_MAX: u64 = 8 << 20;
+
+/// Letters, digits and `._:/=-`, not starting with `-` unless it is a
+/// `--flag`: nothing a shell expands or splits.
+#[must_use]
+pub fn safe_arg(a: &str) -> bool {
+    !a.is_empty()
+        && (!a.starts_with('-') || a.starts_with("--"))
+        && a.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:/=-".contains(&b))
+}
+
+/// Run `cmd` with no stdin, at most [`RUN_TIMEOUT`] and [`RUN_MAX`].
+async fn run_bounded(mut cmd: Command) -> std::io::Result<Ran> {
+    use std::io::{Error as IoError, ErrorKind};
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn()?;
+    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(IoError::other("no stdio"));
+    };
+    let work = async {
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        let (mut out, mut err) = (out.take(RUN_MAX + 1), err.take(64 << 10));
+        let (a, b) = tokio::join!(out.read_to_end(&mut o), err.read_to_end(&mut e));
+        a?;
+        b?;
+        if o.len() as u64 > RUN_MAX {
+            return Err(IoError::other(format!("printed more than {RUN_MAX} bytes")));
+        }
+        Ok((child.wait().await?, o, e))
+    };
+    let (status, o, e) = tokio::time::timeout(RUN_TIMEOUT, work)
+        .await
+        .map_err(|_| {
+            IoError::new(
+                ErrorKind::TimedOut,
+                format!("ran longer than {}s", RUN_TIMEOUT.as_secs()),
+            )
+        })??;
+    Ok(Ran {
+        code: status.code(),
+        stdout: String::from_utf8_lossy(&o).into_owned(),
+        stderr: String::from_utf8_lossy(&e).into_owned(),
+    })
+}
+
+fn refuse_unsafe(argv: &[&str]) -> std::io::Result<()> {
+    match argv.iter().find(|a| !safe_arg(a)) {
+        Some(a) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("refused to run an unsafe argument: {a:?}"),
+        )),
+        None if argv.is_empty() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "no command",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Commands on the panel host, without a shell.
+pub struct LocalShell;
+
+#[async_trait]
+impl Shell for LocalShell {
+    async fn run(&self, argv: &[&str]) -> std::io::Result<Ran> {
+        refuse_unsafe(argv)?;
+        let mut cmd = Command::new(argv[0]);
+        cmd.args(&argv[1..]);
+        run_bounded(cmd).await
+    }
+}
+
+/// Commands on a server, through its master connection.
+struct SshShell {
+    ssh: PathBuf,
+    server: servers::Model,
+    dir: PathBuf,
+    known_hosts: PathBuf,
+}
+
+#[async_trait]
+impl Shell for SshShell {
+    async fn run(&self, argv: &[&str]) -> std::io::Result<Ran> {
+        refuse_unsafe(argv)?;
+        let mut cmd = Command::new(&self.ssh);
+        cmd.args(exec_args(
+            &self.server,
+            &self.dir,
+            &self.known_hosts,
+            &argv.join(" "),
+        ));
+        run_bounded(cmd).await
+    }
 }
 
 #[async_trait]
@@ -168,6 +292,32 @@ pub fn dial_args(
     out
 }
 
+/// The arguments of an `ssh` that runs `command` on the server through the
+/// control master in `dir`. The remote shell parses `command`: build it
+/// from [`safe_arg`] words only.
+#[must_use]
+pub fn exec_args(
+    server: &servers::Model,
+    dir: &Path,
+    known_hosts: &Path,
+    command: &str,
+) -> Vec<String> {
+    let mut out = common_args(known_hosts);
+    out.extend([
+        "-o".to_string(),
+        format!("ControlPath={}", dir.join("ctl").display()),
+        "-o".to_string(),
+        "ControlMaster=no".to_string(),
+        "-p".to_string(),
+        server.port.to_string(),
+        "-T".to_string(),
+        "--".to_string(),
+        destination(server),
+        command.to_string(),
+    ]);
+    out
+}
+
 /// A connection to a server: its master `ssh` and where it goes.
 struct Tunnel {
     child: Child,
@@ -245,6 +395,12 @@ impl SshConnector {
             }),
             docker_host,
             dialer: Arc::new(SshDialer {
+                server: server.clone(),
+                dir: dir.clone(),
+                known_hosts: self.known_hosts.clone(),
+            }),
+            shell: Arc::new(SshShell {
+                ssh: self.ssh.clone(),
                 server: server.clone(),
                 dir,
                 known_hosts: self.known_hosts.clone(),
