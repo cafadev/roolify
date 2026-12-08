@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    import::{self, coolify, Plan},
+    import::{self, caprover, coolify, Plan},
     views::Views,
 };
 
@@ -61,6 +61,64 @@ async fn read(
     import::settle(&ctx.db, &mut plan).await?;
     let id = import::keep(me.id, plan);
     super::navigate(&headers, &format!("/settings/import/coolify/{id}"))
+}
+
+fn caprover_view(
+    v: &Views,
+    url: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    super::settings::form_page(
+        v,
+        "settings/caprover.html",
+        "import",
+        serde_json::json!({"url": url}),
+        notice,
+        status,
+    )
+}
+
+async fn caprover_form(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    caprover_view(&v, "", None, StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct CapRoverForm {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    otp: String,
+}
+
+/// Log in to CapRover once; the password goes to its login call and is
+/// dropped there.
+async fn caprover_read(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
+    headers: HeaderMap,
+    Form(f): Form<CapRoverForm>,
+) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
+    let CapRoverForm { url, password, otp } = f;
+    let refused =
+        |why: String| caprover_view(&v, &url, Some(&why), StatusCode::UNPROCESSABLE_ENTITY);
+    let base = match caprover::base_url(&url) {
+        Ok(b) => b,
+        Err(why) => return refused(why),
+    };
+    let inventory = match caprover::read(base, password, &otp).await {
+        Ok(i) => i,
+        Err(why) => return refused(why),
+    };
+    let mut plan = caprover::plan(inventory);
+    import::settle(&ctx.db, &mut plan).await?;
+    let id = import::keep(me.id, plan);
+    super::navigate(&headers, &format!("/settings/import/caprover/{id}"))
 }
 
 /// The plan in the URL, if it is this Admin's and read from `source`;
@@ -121,6 +179,8 @@ pub fn routes() -> Routes {
         .add("/settings/import", get(page))
         .add("/settings/import/coolify", get(form))
         .add("/settings/import/coolify", post(read))
+        .add("/settings/import/caprover", get(caprover_form))
+        .add("/settings/import/caprover", post(caprover_read))
         .add("/settings/import/{source}/{id}", get(preview))
         .add("/settings/import/{source}/{id}", post(run))
 }

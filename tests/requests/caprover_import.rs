@@ -42,10 +42,12 @@ async fn fake_caprover(two_factor: bool) -> (String, Arc<Mutex<Vec<String>>>) {
             post(move |Json(b): Json<serde_json::Value>| async move {
                 let otp = b["otpToken"].as_str().unwrap_or_default();
                 if b["password"] != PASSWORD {
-                    return r#"{"status":1105,"description":"Password is incorrect.","data":{}}"#.to_string();
+                    return r#"{"status":1105,"description":"Password is incorrect.","data":{}}"#
+                        .to_string();
                 }
                 if two_factor && otp != OTP {
-                    return r#"{"status":1114,"description":"Enter OTP token as well","data":{}}"#.to_string();
+                    return r#"{"status":1114,"description":"Enter OTP token as well","data":{}}"#
+                        .to_string();
                 }
                 include_str!("../fixtures/import/caprover/login.json").to_string()
             }),
@@ -53,13 +55,19 @@ async fn fake_caprover(two_factor: bool) -> (String, Arc<Mutex<Vec<String>>>) {
         .route(
             "/api/v2/user/apps/appDefinitions",
             get(|h: HeaderMap| async move {
-                answer(&h, include_str!("../fixtures/import/caprover/app_definitions.json"))
+                answer(
+                    &h,
+                    include_str!("../fixtures/import/caprover/app_definitions.json"),
+                )
             }),
         )
         .route(
             "/api/v2/user/projects",
             get(|h: HeaderMap| async move {
-                answer(&h, include_str!("../fixtures/import/caprover/projects.json"))
+                answer(
+                    &h,
+                    include_str!("../fixtures/import/caprover/projects.json"),
+                )
             }),
         )
         .layer(axum::middleware::from_fn(
@@ -98,11 +106,20 @@ async fn caprover_apps_and_one_click_databases_become_a_plan() {
     // captain-definition, variables, custom domains and port. A variable
     // that points at a one-click database becomes a link to it.
     let store = item(&plan, "storefront");
-    assert_eq!((store.project.as_str(), store.project_name.as_str()), ("shop", "Shop"));
+    assert_eq!(
+        (store.project.as_str(), store.project_name.as_str()),
+        ("shop", "Shop")
+    );
     assert_eq!(store.environment, "production");
     assert_eq!(store.slug, "storefront");
     assert_eq!(store.domains, ["shop.example.com", "www.shop.example.com"]);
-    let Make::App { form, build, env, links } = &store.make else {
+    let Make::App {
+        form,
+        build,
+        env,
+        links,
+    } = &store.make
+    else {
         panic!("storefront is an App")
     };
     assert_eq!(form.source, "git");
@@ -119,17 +136,29 @@ async fn caprover_apps_and_one_click_databases_become_a_plan() {
             ("CACHE_HOST".to_string(), "srv-captain--cache".to_string()),
         ]
     );
-    assert_eq!(links, &[("DATABASE_URL".to_string(), "shop-db".to_string())]);
+    assert_eq!(
+        links,
+        &[("DATABASE_URL".to_string(), "shop-db".to_string())]
+    );
     assert_eq!(store.vars, 3);
     let notes = store.notes.join("\n");
-    for said in ["2 instances", "Git login", "captain-definition", "CACHE_HOST", "storefront.apps.example.com"] {
+    for said in [
+        "2 instances",
+        "Git login",
+        "captain-definition",
+        "CACHE_HOST",
+        "storefront.apps.example.com",
+    ] {
         assert!(notes.contains(said), "storefront notes say {said}: {notes}");
     }
 
     // An image App: the deployed image, CapRover's default port 80, what
     // stays behind in notes.
     let who = item(&plan, "whoami");
-    assert_eq!((who.project.as_str(), who.environment.as_str()), ("default", "production"));
+    assert_eq!(
+        (who.project.as_str(), who.environment.as_str()),
+        ("default", "production")
+    );
     let Make::App { form, env, .. } = &who.make else {
         panic!("whoami is an App")
     };
@@ -137,7 +166,10 @@ async fn caprover_apps_and_one_click_databases_become_a_plan() {
     assert_eq!(form.image, "traefik/whoami:v1.11.0");
     assert_eq!(form.port, "80");
     assert_eq!(form.domain, "");
-    assert_eq!(env, &[("WHOAMI_NAME".to_string(), "edge-node-7".to_string())]);
+    assert_eq!(
+        env,
+        &[("WHOAMI_NAME".to_string(), "edge-node-7".to_string())]
+    );
     let notes = who.notes.join("\n");
     for said in ["api_key", "HTTP basic auth", "nginx", "8081"] {
         assert!(notes.contains(said), "whoami notes say {said}: {notes}");
@@ -157,7 +189,9 @@ async fn caprover_apps_and_one_click_databases_become_a_plan() {
 
     // One-click databases: same engine and image, data left behind.
     let db = item(&plan, "shop-db");
-    assert!(matches!(&db.make, Make::Database { kind: "postgres", image } if image == "postgres:14.5"));
+    assert!(
+        matches!(&db.make, Make::Database { kind: "postgres", image } if image == "postgres:14.5")
+    );
     assert!(db.notes.join("\n").contains("dump"));
     let cache = item(&plan, "cache");
     assert!(matches!(&cache.make, Make::Database { kind: "redis", image } if image == "redis:7.2"));
@@ -169,39 +203,65 @@ async fn caprover_apps_and_one_click_databases_become_a_plan() {
         .map(|s| (s.name.as_str(), s.reason.as_str()))
         .collect();
     assert_eq!(skipped.len(), 2, "{skipped:?}");
-    assert!(skipped.iter().any(|(n, r)| *n == "uploader" && r.contains("CapRover built")));
-    assert!(skipped.iter().any(|(n, r)| *n == "empty" && r.contains("never deployed")));
+    assert!(skipped
+        .iter()
+        .any(|(n, r)| *n == "uploader" && r.contains("CapRover built")));
+    assert!(skipped
+        .iter()
+        .any(|(n, r)| *n == "empty" && r.contains("never deployed")));
     assert_eq!(plan.items.len(), 5);
 
     // What a page shows never holds a password, a token or a value.
     let shown = serde_json::to_string(&(&plan.items, &plan.skipped)).unwrap();
-    for secret in [PASSWORD, TOKEN, "ghp_git-password-storefront", "s3cret-shopdb", "webhook-token", "deploy-token", "edge-node-7"] {
+    for secret in [
+        PASSWORD,
+        TOKEN,
+        "ghp_git-password-storefront",
+        "s3cret-shopdb",
+        "webhook-token",
+        "deploy-token",
+        "edge-node-7",
+    ] {
         assert!(!shown.contains(secret), "the plan hides {secret}");
     }
     // The password went in a body, never in a URL.
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3, "{seen:?}");
-    assert!(seen.iter().all(|u| !u.contains(PASSWORD) && !u.contains(TOKEN)));
+    assert!(seen
+        .iter()
+        .all(|u| !u.contains(PASSWORD) && !u.contains(TOKEN)));
 }
 
 #[tokio::test]
 async fn a_wrong_password_or_a_missing_code_is_said_in_words() {
     let (base, _) = fake_caprover(true).await;
     let url = || caprover::base_url(&base).unwrap();
-    let err = caprover::read(url(), "nope".into(), "").await.err().unwrap();
+    let err = caprover::read(url(), "nope".into(), "")
+        .await
+        .err()
+        .unwrap();
     assert!(err.contains("refused the password"), "{err}");
     assert!(!err.contains("nope"));
-    let err = caprover::read(url(), PASSWORD.into(), "").await.err().unwrap();
+    let err = caprover::read(url(), PASSWORD.into(), "")
+        .await
+        .err()
+        .unwrap();
     assert!(err.contains("one-time code"), "{err}");
     assert!(caprover::read(url(), PASSWORD.into(), OTP).await.is_ok());
     let err = caprover::read(url(), "  ".into(), "").await.err().unwrap();
     assert!(err.contains("password"), "{err}");
 
-    for bad in ["ftp://captain.example.com", "https://u:p@captain.example.com", "https://captain.example.com/?x=1"] {
+    for bad in [
+        "ftp://captain.example.com",
+        "https://u:p@captain.example.com",
+        "https://captain.example.com/?x=1",
+    ] {
         assert!(caprover::base_url(bad).is_err(), "{bad} is refused");
     }
     assert_eq!(
-        caprover::base_url("https://captain.example.com/api/v2/").unwrap().as_str(),
+        caprover::base_url("https://captain.example.com/api/v2/")
+            .unwrap()
+            .as_str(),
         "https://captain.example.com/"
     );
 }
@@ -297,7 +357,13 @@ mod panel {
             ] {
                 assert!(html.contains(shown), "preview shows {shown}");
             }
-            for secret in [PASSWORD, TOKEN, "ghp_git-password-storefront", "s3cret-shopdb", "edge-node-7"] {
+            for secret in [
+                PASSWORD,
+                TOKEN,
+                "ghp_git-password-storefront",
+                "s3cret-shopdb",
+                "edge-node-7",
+            ] {
                 assert!(!html.contains(secret), "preview hides {secret}");
             }
 
@@ -314,7 +380,10 @@ mod panel {
             assert!(done.text().contains("/apps/storefront"));
 
             let store = app(&ctx, "storefront").await;
-            assert_eq!(store.git_url.as_deref(), Some("https://github.com/acme/storefront"));
+            assert_eq!(
+                store.git_url.as_deref(),
+                Some("https://github.com/acme/storefront")
+            );
             assert_eq!(store.git_branch.as_deref(), Some("main"));
             assert_eq!(store.port, 3000);
             assert_eq!(store.domain.as_deref(), Some("shop.example.com"));
@@ -325,10 +394,16 @@ mod panel {
             // Linked to the new database, not CapRover's old password.
             let url = &env[1].1;
             assert!(url.starts_with("postgres"), "{url}");
-            assert!(!url.contains("s3cret-shopdb") && !url.contains("srv-captain--"), "{url}");
+            assert!(
+                !url.contains("s3cret-shopdb") && !url.contains("srv-captain--"),
+                "{url}"
+            );
 
             let db = app(&ctx, "shop-db").await;
-            assert_eq!((db.kind.as_str(), db.image.as_str()), ("postgres", "postgres:14.5"));
+            assert_eq!(
+                (db.kind.as_str(), db.image.as_str()),
+                ("postgres", "postgres:14.5")
+            );
             let worker = app(&ctx, "worker").await;
             assert_eq!(worker.image, "ghcr.io/acme/worker:2.1");
             assert_eq!(worker.role, "internal");
@@ -355,7 +430,10 @@ mod panel {
             let html = res.text();
             assert!(html.contains("refused the password"), "{html}");
             assert!(html.contains(&base), "the URL stays typed");
-            assert!(!html.contains("wrong-password-xyz"), "the password is not echoed");
+            assert!(
+                !html.contains("wrong-password-xyz"),
+                "the password is not echoed"
+            );
         })
         .await;
     }
@@ -377,8 +455,14 @@ mod panel {
                 .await
                 .unwrap();
                 sign_in(&mut server, &ctx, m.pid.to_string()).await.unwrap();
-                assert_eq!(server.get("/settings/import/caprover").await.status_code(), 403);
-                assert_eq!(server.post("/settings/import/caprover").await.status_code(), 403);
+                assert_eq!(
+                    server.get("/settings/import/caprover").await.status_code(),
+                    403
+                );
+                assert_eq!(
+                    server.post("/settings/import/caprover").await.status_code(),
+                    403
+                );
             })
             .await;
         }

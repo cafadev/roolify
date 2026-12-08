@@ -229,9 +229,15 @@ impl CapRover {
                         .into(),
                 )
             }
-            1102 | 1106 => return Err("CapRover did not take its own login token. Try again.".into()),
+            1102 | 1106 => {
+                return Err("CapRover did not take its own login token. Try again.".into())
+            }
             1101 => return Err("CapRover is still loading: try again in a moment.".into()),
-            code => return Err(format!("CapRover answered status {code} to /api/v2/{path}.")),
+            code => {
+                return Err(format!(
+                    "CapRover answered status {code} to /api/v2/{path}."
+                ))
+            }
         }))
     }
 
@@ -272,7 +278,10 @@ pub async fn read(base: Url, password: String, otp: &str) -> Result<Inventory, S
         .post(c.url("login")?)
         .header("content-type", "application/json")
         .body(login);
-    let data = c.call(req, "login").await?.ok_or_else(|| not_caprover("login"))?;
+    let data = c
+        .call(req, "login")
+        .await?
+        .ok_or_else(|| not_caprover("login"))?;
     let token = data["token"]
         .as_str()
         .filter(|t| !t.is_empty())
@@ -291,9 +300,11 @@ pub async fn read(base: Url, password: String, otp: &str) -> Result<Inventory, S
     // Projects came in CapRover 1.14; older ones have no such route.
     let path = "user/projects";
     let projects = match c.call(get(path)?, path).await? {
-        Some(d) => serde_json::from_value::<Projects>(d)
-            .map_err(|_| not_caprover(path))?
-            .projects,
+        Some(d) => {
+            serde_json::from_value::<Projects>(d)
+                .map_err(|_| not_caprover(path))?
+                .projects
+        }
         None => Vec::new(),
     };
     Ok(Inventory {
@@ -433,11 +444,9 @@ pub fn plan(inv: Inventory) -> Plan {
         .iter()
         .map(|p| (p.id.as_str(), p.name.as_str()))
         .collect();
-    let place = |id: Option<&String>| {
-        match id.and_then(|id| projects.get(id.as_str())) {
-            Some(name) => ((*name).to_string(), slugify(name, 32)),
-            None => ("Default".to_string(), "default".to_string()),
-        }
+    let place = |id: Option<&String>| match id.and_then(|id| projects.get(id.as_str())) {
+        Some(name) => ((*name).to_string(), slugify(name, 32)),
+        None => ("Default".to_string(), "default".to_string()),
     };
     let sources: Vec<(&AppDef, Result<From, String>)> =
         inv.apps.iter().map(|a| (a, a.source())).collect();
@@ -538,7 +547,10 @@ pub fn plan(inv: Inventory) -> Plan {
                 ));
                 let r = a.repo().map(|r| r.has_password || r.has_ssh_key);
                 if r == Some(true) {
-                    notes.push("CapRover's Git login stays behind: give Roolify access to the repository.".into());
+                    notes.push(
+                        "CapRover's Git login stays behind: give Roolify access to the repository."
+                            .into(),
+                    );
                 }
                 (
                     format!("Git {url} ({branch})"),
@@ -595,7 +607,9 @@ pub fn plan(inv: Inventory) -> Plan {
                 paths.join(", ")
             ));
         } else if a.has_persistent_data {
-            notes.push("It kept persistent data in CapRover: add volumes and copy the files.".into());
+            notes.push(
+                "It kept persistent data in CapRover: add volumes and copy the files.".into(),
+            );
         }
         let ports: Vec<String> = a
             .ports
@@ -609,7 +623,10 @@ pub fn plan(inv: Inventory) -> Plan {
             ));
         }
         let some = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
-        if a.http_auth.as_ref().is_some_and(|h| h["user"].as_str().is_some_and(|u| !u.is_empty())) {
+        if a.http_auth
+            .as_ref()
+            .is_some_and(|h| h["user"].as_str().is_some_and(|u| !u.is_empty()))
+        {
             notes.push("Its HTTP basic auth stays behind.".into());
         }
         if some(&a.custom_nginx_config) {
