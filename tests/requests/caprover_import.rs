@@ -219,3 +219,168 @@ async fn something_that_is_not_caprover_is_refused() {
         .unwrap();
     assert!(err.contains("not what CapRover"), "{err}");
 }
+
+mod panel {
+    use loco_rs::testing::prelude::*;
+    use roolify::{
+        app::App,
+        models::{
+            _entities::{apps, deployments, env_vars},
+            users::{Model, RegisterParams, Role},
+        },
+        secrets::SecretKey,
+    };
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    use serial_test::serial;
+
+    use super::{fake_caprover, PASSWORD, TOKEN};
+    use crate::requests::support::{config, signed_in};
+
+    async fn app(ctx: &loco_rs::app::AppContext, slug: &str) -> apps::Model {
+        apps::Entity::find()
+            .filter(apps::Column::Slug.eq(slug))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("{slug} was not made"))
+    }
+
+    async fn vars(ctx: &loco_rs::app::AppContext, app_id: i64) -> Vec<(String, String)> {
+        let key = ctx.shared_store.get::<SecretKey>().unwrap();
+        let mut out: Vec<(String, String)> = env_vars::Entity::find()
+            .filter(env_vars::Column::AppId.eq(app_id))
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|v| (v.key, key.open(&v.value_sealed).unwrap()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn caprover_apps_are_previewed_then_the_picked_ones_made() {
+        request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+            let (base, _) = fake_caprover(false).await;
+            let t = signed_in(&mut server, &ctx).await;
+            let form = server.get("/settings/import/caprover").await.text();
+            assert!(form.contains("action=\"/settings/import/caprover\""));
+            assert!(form.contains("type=\"password\" name=\"password\""));
+            assert!(form.contains("name=\"otp\""));
+
+            let res = server
+                .post("/settings/import/caprover")
+                .form(&[
+                    ("authenticity_token", t.as_str()),
+                    ("url", base.as_str()),
+                    ("password", PASSWORD),
+                    ("otp", ""),
+                ])
+                .await;
+            res.assert_status_see_other();
+            let preview_url = res.header("location").to_str().unwrap().to_string();
+            assert!(preview_url.starts_with("/settings/import/caprover/"));
+
+            let html = server.get(&preview_url).await.text();
+            for shown in [
+                "storefront",
+                "https://github.com/acme/storefront",
+                "shop.example.com",
+                "traefik/whoami:v1.11.0",
+                "postgres:14.5",
+                "redis:7.2",
+                "uploader",
+                "never deployed",
+                "HTTP basic auth",
+            ] {
+                assert!(html.contains(shown), "preview shows {shown}");
+            }
+            for secret in [PASSWORD, TOKEN, "ghp_git-password-storefront", "s3cret-shopdb", "edge-node-7"] {
+                assert!(!html.contains(secret), "preview hides {secret}");
+            }
+
+            let done = server
+                .post(&preview_url)
+                .form(&[
+                    ("authenticity_token", t.as_str()),
+                    ("pick", "storefront"),
+                    ("pick", "shop-db"),
+                    ("pick", "worker"),
+                ])
+                .await;
+            done.assert_status_ok();
+            assert!(done.text().contains("/apps/storefront"));
+
+            let store = app(&ctx, "storefront").await;
+            assert_eq!(store.git_url.as_deref(), Some("https://github.com/acme/storefront"));
+            assert_eq!(store.git_branch.as_deref(), Some("main"));
+            assert_eq!(store.port, 3000);
+            assert_eq!(store.domain.as_deref(), Some("shop.example.com"));
+            assert_eq!(store.build_dir.as_deref(), Some("web"));
+            let env = vars(&ctx, store.id).await;
+            let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+            assert_eq!(keys, ["CACHE_HOST", "DATABASE_URL", "NODE_ENV"]);
+            // Linked to the new database, not CapRover's old password.
+            let url = &env[1].1;
+            assert!(url.starts_with("postgres"), "{url}");
+            assert!(!url.contains("s3cret-shopdb") && !url.contains("srv-captain--"), "{url}");
+
+            let db = app(&ctx, "shop-db").await;
+            assert_eq!((db.kind.as_str(), db.image.as_str()), ("postgres", "postgres:14.5"));
+            let worker = app(&ctx, "worker").await;
+            assert_eq!(worker.image, "ghcr.io/acme/worker:2.1");
+            assert_eq!(worker.role, "internal");
+            assert_eq!(deployments::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_refused_password_comes_back_to_the_form_without_it() {
+        request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+            let (base, _) = fake_caprover(false).await;
+            let t = signed_in(&mut server, &ctx).await;
+            let res = server
+                .post("/settings/import/caprover")
+                .form(&[
+                    ("authenticity_token", t.as_str()),
+                    ("url", base.as_str()),
+                    ("password", "wrong-password-xyz"),
+                ])
+                .await;
+            assert_eq!(res.status_code(), 422);
+            let html = res.text();
+            assert!(html.contains("refused the password"), "{html}");
+            assert!(html.contains(&base), "the URL stays typed");
+            assert!(!html.contains("wrong-password-xyz"), "the password is not echoed");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn only_admins_import_from_caprover() {
+        for role in [Role::Developer, Role::Viewer] {
+            request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+                let m = Model::create_member(
+                    &ctx.db,
+                    &RegisterParams {
+                        email: "m@example.com".into(),
+                        password: "correct-horse-battery".into(),
+                        name: "member".into(),
+                    },
+                    role,
+                )
+                .await
+                .unwrap();
+                sign_in(&mut server, &ctx, m.pid.to_string()).await.unwrap();
+                assert_eq!(server.get("/settings/import/caprover").await.status_code(), 403);
+                assert_eq!(server.post("/settings/import/caprover").await.status_code(), 403);
+            })
+            .await;
+        }
+    }
+}
