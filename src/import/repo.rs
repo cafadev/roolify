@@ -1405,14 +1405,10 @@ mod tests {
             .unwrap_or_else(|| panic!("no item {key}"))
     }
 
-    fn app(
-        i: &Item,
-    ) -> (
-        &apps::AppForm,
-        &(String, String),
-        &Vec<(String, String)>,
-        &Vec<(String, String)>,
-    ) {
+    type Pairs = Vec<(String, String)>;
+
+    /// An App item's form, build, variables and links.
+    fn app(i: &Item) -> (&apps::AppForm, &(String, String), &Pairs, &Pairs) {
         match &i.make {
             Make::App {
                 form,
