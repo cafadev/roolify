@@ -4088,6 +4088,7 @@ dependencies = [
  "tera",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "totp-rs",
  "tracing",
  "tracing-subscriber",
