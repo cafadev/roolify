@@ -1,0 +1,15 @@
+{% extends "settings/_form.html" %}
+{% block title %}Import from Dokploy · Settings · Roolify{% endblock title %}
+{% block back %}/settings/import{% endblock back %}
+{% block back_label %}Import{% endblock back_label %}
+{% block heading %}Import from Dokploy{% endblock heading %}
+{% block sub %}<p class="page-sub">Roolify reads Dokploy's projects, applications with their variables and domains, Compose services and databases, then shows what it would make. In Dokploy, an owner or admin creates a key under Settings &gt; Profile &gt; API/CLI Keys. The key is used for this one read and never stored.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/import/dokploy">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Dokploy address</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://dokploy.example.com" required>
+    <span class="help">The address you open Dokploy on, such as http://203.0.113.10:3000. Over http:// the key crosses the network in clear.</span></label>
+  <label class="field"><span>API key</span><input class="input" type="password" name="key" autocomplete="off" required></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading Dokploy…">Read Dokploy</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
+</form>
+{% endblock form %}
