@@ -35,6 +35,7 @@ struct Note {
     actor: Option<String>,
     action: Option<String>,
     target: Option<String>,
+    ip: Option<String>,
 }
 
 tokio::task_local! {
@@ -74,6 +75,22 @@ pub fn target(on: impl Into<String>) {
     note(|n| n.target = Some(on));
 }
 
+/// Write one more row now, for one of several things this request makes
+/// (an import makes many), under the request's actor and address. Outside
+/// a request, or before the actor is known, nothing is written.
+pub async fn also(db: &sea_orm::DatabaseConnection, action: &str, target: &str) {
+    let Ok(Some((who, ip))) = NOTE.try_with(|n| {
+        n.lock()
+            .ok()
+            .and_then(|n| n.actor.clone().map(|a| (a, n.ip.clone())))
+    }) else {
+        return;
+    };
+    if let Err(e) = audit_events::record(db, &who, action, target, ip.as_deref()).await {
+        tracing::warn!(error = %e, action, "could not write the audit log");
+    }
+}
+
 /// The client's address: the last `X-Forwarded-For` hop, which Caddy in
 /// front of the panel writes from the connection it took (it trusts no
 /// earlier hop), else the peer of a direct TCP connection.
@@ -107,7 +124,10 @@ pub async fn layer(ctx: AppContext, req: Request, next: Next) -> Response {
         })
         .unwrap_or_default();
     let ip = client_ip(&parts.headers, parts.extensions.get());
-    let slot = Arc::new(Mutex::new(Note::default()));
+    let slot = Arc::new(Mutex::new(Note {
+        ip: ip.clone(),
+        ..Note::default()
+    }));
     let res = NOTE
         .scope(slot.clone(), next.run(Request::from_parts(parts, body)))
         .await;

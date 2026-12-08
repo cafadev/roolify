@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% block title %}Import from Coolify · Settings · Roolify{% endblock title %}
+{% block title %}Import from {{ label }} · Settings · Roolify{% endblock title %}
 {% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
 {% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
 {% block body %}
@@ -7,32 +7,32 @@
   <div><p class="label"><a href="/settings/import">Import</a> /</p><h1 class="page-title">From {{ host }}</h1>
   <p class="page-sub">Pick what to make. Each becomes an App of its own in the project and environment shown, made when missing. Nothing deploys: deploy each when you are ready to switch. Data is not copied: after a database deploys, load its data with a dump import, then point the Apps' variables at it. This preview expires in 30 minutes.</p></div>
 </header>
-<form method="post" action="/settings/import/coolify/{{ id }}">
+<form method="post" action="/settings/import/{{ source }}/{{ id }}">
   {{ csrf_field() | safe }}
   <div class="grid">
     <div class="mtile mtile--full scroll"><table class="data">
-      <thead><tr><th>Make</th><th>In Coolify</th><th>Becomes</th><th>From</th><th>Domains</th><th>Variables</th></tr></thead>
+      <thead><tr><th>Make</th><th>In {{ label }}</th><th>Becomes</th><th>From</th><th>Domains</th><th>Variables</th></tr></thead>
       <tbody>
       {% for i in items %}
       <tr>
-        <td><input type="checkbox" name="pick" value="{{ i.key }}" checked aria-label="Make {{ i.name }}"></td>
+        <td>{% if not i.imported %}<input type="checkbox" name="pick" value="{{ i.key }}" checked aria-label="Make {{ i.name }}">{% endif %}</td>
         <td>{{ i.name }}</td>
-        <td><span class="mono">{{ i.slug }}</span><br><span class="help">{{ i.project }} · {{ i.environment }}</span></td>
+        <td>{% if i.imported %}Already imported as <a class="mono" href="/apps/{{ i.imported }}">{{ i.imported }}</a>{% else %}<span class="mono">{{ i.slug }}</span>{% endif %}<br><span class="help">{{ i.project }} · {{ i.environment }}</span></td>
         <td class="mono">{{ i.what }}</td>
         <td class="mono">{% for d in i.domains %}{{ d }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
         <td>{{ i.vars }}</td>
       </tr>
       {% if i.notes | length > 0 %}<tr><td></td><td colspan="5"><ul class="help">{% for n in i.notes %}<li>{{ n }}</li>{% endfor %}</ul></td></tr>{% endif %}
       {% else %}
-      <tr><td colspan="6">Coolify has no application or database Roolify can make.</td></tr>
+      <tr><td colspan="6">{{ label }} has nothing Roolify can make.</td></tr>
       {% endfor %}
       </tbody>
     </table></div>
     {% if skipped | length > 0 %}
     <div class="mtile mtile--full">
-      <span class="k">Stays in Coolify</span>
+      <span class="k">Stays in {{ label }}</span>
       <ul class="help">{% for s in skipped %}<li><strong>{{ s.name }}</strong>: {{ s.reason }}</li>{% endfor %}</ul>
-      <span class="foot">Coolify services (one-click templates) are not read: install them from Roolify's catalog.</span>
+      {% if source == "coolify" %}<span class="foot">Coolify services (one-click templates) are not read: install them from Roolify's catalog.</span>{% endif %}
     </div>
     {% endif %}
   </div>
