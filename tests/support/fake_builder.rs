@@ -27,6 +27,8 @@ struct State {
     hang_build: bool,
     /// (dir, dockerfile, args, secrets) of the last build.
     opts: Option<Opts>,
+    /// Files a clone puts in `work/src`, by name.
+    files: Vec<(String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +57,13 @@ impl FakeBuilder {
     /// (dir, dockerfile, args, secrets) of the last build.
     pub fn last_opts(&self) -> Option<Opts> {
         self.0.lock().unwrap().opts.clone()
+    }
+    /// Every clone holds these files at its root.
+    pub fn serve_files(&self, files: &[(&str, &str)]) {
+        self.0.lock().unwrap().files = files
+            .iter()
+            .map(|(n, t)| ((*n).to_string(), (*t).to_string()))
+            .collect();
     }
     pub fn fail_push(&self, msg: &str) {
         self.0.lock().unwrap().fail_push = Some(msg.into());
@@ -87,9 +96,16 @@ impl Builder for FakeBuilder {
         branch: &str,
         commit: Option<&str>,
         key: Option<&str>,
-        _work: &Path,
+        work: &Path,
         on_line: OnLine<'_>,
     ) -> Result<String> {
+        let files = self.0.lock().unwrap().files.clone();
+        if !files.is_empty() {
+            std::fs::create_dir_all(work.join("src"))?;
+            for (name, text) in files {
+                std::fs::write(work.join("src").join(name), text)?;
+            }
+        }
         let mut s = self.0.lock().unwrap();
         s.calls.push(format!(
             "clone {url} {branch} {} key={}",

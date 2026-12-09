@@ -1,0 +1,15 @@
+{% extends "settings/_form.html" %}
+{% block title %}Import from repository files · Settings · Roolify{% endblock title %}
+{% block back %}/settings/import{% endblock back %}
+{% block back_label %}Import{% endblock back_label %}
+{% block heading %}Import from Heroku, Render, Fly.io or Railway{% endblock heading %}
+{% block sub %}<p class="page-sub">Roolify clones the branch shallow, reads <code>app.json</code> and <code>Procfile</code>, <code>render.yaml</code>, <code>fly.toml</code> and <code>railway.json</code> or <code>railway.toml</code> at its root, then shows what it would make. Secrets the platform generates get new values; variables it asks for are listed to set before deploying.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/import/repo">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Repository</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://github.com/acme/shop.git" required>
+    <span class="help">A public repository over HTTPS, or the SSH URL of a repository an App of Roolify already deploys: its deploy key is used.</span></label>
+  <label class="field"><span>Branch</span><input class="input mono" name="branch" value="{{ branch }}" placeholder="main"></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading the repository…">Read the repository</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

@@ -1,0 +1,14 @@
+# Keys from Railway's config-as-code schema
+# (railway.com/railway.schema.json, read 2026-12-07); values made up.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "docker/Dockerfile.railway"
+watchPatterns = ["src/**", "package.json"]
+
+[deploy]
+startCommand = "npm run start"
+preDeployCommand = ["npm run migrate"]
+healthcheckPath = "/ready"
+healthcheckTimeout = 100
+restartPolicyType = "ON_FAILURE"
+numReplicas = 2
