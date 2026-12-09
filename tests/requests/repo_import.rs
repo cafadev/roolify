@@ -84,6 +84,8 @@ async fn heroku_files_become_an_app_with_components_and_linked_databases() {
         ]);
         let t = signed_in(&mut server, &ctx).await;
 
+        let hub = server.get("/settings/import").await.text();
+        assert!(hub.contains("href=\"/settings/import/repo\" data-drawer"));
         let form = server.get("/settings/import/repo").await.text();
         assert!(form.contains("action=\"/settings/import/repo\""), "{form}");
 

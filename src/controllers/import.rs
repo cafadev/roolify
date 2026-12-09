@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    import::{self, coolify, Plan},
+    import::{self, coolify, dokploy, Plan},
     views::Views,
 };
 
@@ -61,6 +61,52 @@ async fn read(
     import::settle(&ctx.db, &mut plan).await?;
     let id = import::keep(me.id, plan);
     super::navigate(&headers, &format!("/settings/import/coolify/{id}"))
+}
+
+fn dokploy_view(
+    v: &Views,
+    url: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    super::settings::form_page(
+        v,
+        "settings/dokploy.html",
+        "import",
+        serde_json::json!({"url": url}),
+        notice,
+        status,
+    )
+}
+
+async fn dokploy_form(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    dokploy_view(&v, "", None, StatusCode::OK)
+}
+
+/// The API key in `token` is used for this read and dropped.
+async fn dokploy_read(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
+    headers: HeaderMap,
+    Form(f): Form<ReadForm>,
+) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
+    let refused =
+        |why: String| dokploy_view(&v, &f.url, Some(&why), StatusCode::UNPROCESSABLE_ENTITY);
+    let base = match dokploy::base_url(&f.url) {
+        Ok(b) => b,
+        Err(why) => return refused(why),
+    };
+    let inventory = match dokploy::read(base, &f.token).await {
+        Ok(i) => i,
+        Err(why) => return refused(why),
+    };
+    let mut plan = dokploy::plan(inventory);
+    import::settle(&ctx.db, &mut plan).await?;
+    let id = import::keep(me.id, plan);
+    super::navigate(&headers, &format!("/settings/import/dokploy/{id}"))
 }
 
 fn repo_view(
@@ -168,6 +214,8 @@ pub fn routes() -> Routes {
         .add("/settings/import", get(page))
         .add("/settings/import/coolify", get(form))
         .add("/settings/import/coolify", post(read))
+        .add("/settings/import/dokploy", get(dokploy_form))
+        .add("/settings/import/dokploy", post(dokploy_read))
         .add("/settings/import/repo", get(repo_form))
         .add("/settings/import/repo", post(repo_read))
         .add("/settings/import/{source}/{id}", get(preview))
