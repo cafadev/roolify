@@ -5,9 +5,9 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">Audit log</h1>
-  <p class="page-sub">The last {{ shown }} changes made by members and API tokens that match the filter; Export CSV gives every match: sign-ins, deploys, deletes, variables, backups, members, tokens and settings. Values such as passwords, variables and tokens are never written here. Kept {{ kept_days }} days; nobody can edit or delete an entry.</p></div>
+  <p class="page-sub">The last {{ shown }} changes made by members and API tokens: sign-ins, deploys, deletes, variables, backups, members, tokens and settings. Values such as passwords, variables and tokens are never written here. Kept {{ kept_days }} days; nobody can edit or delete an entry.</p></div>
 </header>
-<form class="search" method="get" action="/settings/audit" role="search" aria-label="Filter the audit log">
+<form class="search search--wide" method="get" action="/settings/audit" role="search" aria-label="Filter the audit log">
   <label class="field"><span>Who</span><input class="input" type="search" name="who" value="{{ filter.who }}" placeholder="ops@example.com"></label>
   <label class="field"><span>What</span><input class="input" type="search" name="action" value="{{ filter.action }}" placeholder="delete"></label>
   <label class="field"><span>From (UTC)</span><input class="input" type="date" name="from" value="{{ filter.from }}"></label>
