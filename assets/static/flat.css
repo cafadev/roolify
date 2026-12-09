@@ -142,7 +142,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail { overflow-y: auto; scrollbar-width: none; }
 .rail-sets { display: grid; gap: 18px; margin-top: 28px; }
 .rail-sets .g { display: grid; gap: 0; }
-.rail-sets .h { padding-bottom: 4px; font: 600 9px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); opacity: .7; }
+.rail-sets .h { padding-bottom: 4px; font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
 .rail-sets a { padding: 6px 0; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); transition: color var(--dur-2); }
 .rail-sets a:hover { color: var(--ink); }
 .rail-sets a.on { color: var(--brand-ink); }

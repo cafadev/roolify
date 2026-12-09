@@ -462,8 +462,11 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     super::audit::actor(user.email.clone());
     let path = parts.uri.path().to_string();
     parts.extensions.insert(user);
-    ROLE.scope(role, PATH.scope(path, next.run(Request::from_parts(parts, body))))
-        .await
+    ROLE.scope(
+        role,
+        PATH.scope(path, next.run(Request::from_parts(parts, body))),
+    )
+    .await
 }
 
 /// False for a session signed in before the member's 2FA was reset or

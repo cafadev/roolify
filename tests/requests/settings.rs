@@ -236,7 +236,10 @@ async fn an_admin_reaches_every_setting_from_any_page() {
         for heading in ["Infrastructure", "Access", "Operations", "System"] {
             assert!(nav.contains(heading), "{heading} missing");
         }
-        assert!(!nav.contains("aria-current"), "no setting is current on /projects");
+        assert!(
+            !nav.contains("aria-current"),
+            "no setting is current on /projects"
+        );
     })
     .await;
 }
@@ -279,7 +282,10 @@ async fn members_below_admin_see_only_security() {
             let nav = sidebar(&page);
             assert!(nav.contains("href=\"/settings/security\""));
             for href in SECTIONS.iter().filter(|h| **h != "/settings/security") {
-                assert!(!nav.contains(&format!("href=\"{href}\"")), "{email} sees {href}");
+                assert!(
+                    !nav.contains(&format!("href=\"{href}\"")),
+                    "{email} sees {href}"
+                );
             }
             for heading in ["Infrastructure", "Operations", "System"] {
                 assert!(!nav.contains(heading), "{email} sees {heading}");
