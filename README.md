@@ -346,7 +346,11 @@ Set these variables to skip the questions or change the source:
   Developer role.
 - **Audit log.** Settings > Audit log (Admin) lists the last 200 changes
   made by members and API tokens: who, what, on which target, when and from
-  which IP. Every request that changes something and succeeds is written,
+  which IP. It filters by who and what (any part of the text) and by a
+  range of UTC days, and **Export CSV** downloads every row the filter
+  matches, newest first; the export is itself written to the log. A cell
+  that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`
+  or `@`) gets a leading `'`. Every request that changes something and succeeds is written,
   from the panel, the API and MCP: deploys, deletes, variables, backups and
   restores, members, invites, tokens, 2FA resets and every Settings form.
   Sign-ins are written too, and failed ones (a wrong password or code) when
@@ -612,6 +616,38 @@ Reading Coolify again is safe: whatever an earlier import made shows as
 second time, so nothing ends up as a `-2` copy. Delete the component and
 the next import offers it again. Each component an import makes is a row
 of its own in the audit log (`import app from coolify`, with its slug).
+
+## Import from Dokploy
+
+Settings > Import > Import from Dokploy (Admins only) works the same way.
+Paste Dokploy's address and an API key an owner or admin created under
+Settings > Profile > API/CLI Keys. The key goes in the `x-api-key` header
+of that one read and is never stored, logged or shown again. Dokploy
+v0.25 or later (with environments) is needed.
+
+Roolify reads `project.all`, then each service's `one`, and offers:
+
+- an application from GitHub, GitLab (self-hosted too), Bitbucket, Gitea,
+  a plain Git URL or a Docker image, with its branch, build path,
+  Dockerfile, domains (host and path), the domains' container port and its
+  variables. `${{project.X}}` and `${{environment.X}}` references are
+  filled in as Dokploy does; one that names nothing becomes a "Set X
+  before deploying" note. A variable whose URL points at a Dokploy
+  database of the same read is linked to that database once both are made.
+  Dokploy builds a Dockerfile in its own folder, so that folder becomes
+  the base directory. Nixpacks, Heroku, Paketo and static builds become
+  Railpack builds.
+- a Compose service whose file was typed into Dokploy, with its
+  variables. Its domains are listed to set on the services afterwards.
+- a PostgreSQL, MySQL, MariaDB, MongoDB or Redis database with the same
+  image and a new password.
+
+The preview names what stays in Dokploy: uploaded (drop) applications,
+Compose files kept in Git, Swarm stacks, libSQL, mounts and their data,
+Swarm settings, replicas, Traefik middlewares and certificate resolvers,
+basic auth, redirects, registry logins, SSH keys, command overrides,
+build args and secrets (by name only), and the generated traefik.me
+addresses. Reading again marks what came over, as with Coolify.
 
 ## Docker Swarm
 
@@ -1242,6 +1278,8 @@ roolify deploy blog --wait                # prints the logs until the deploy end
 roolify deploy blog --all                 # deploys every component of the App blog is in
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
+roolify logs blog --follow                # then each new line, until blog's containers stop
+roolify logs 42 --follow                  # deployment 42's logs as they come, until it ends
 roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
 roolify backup decrypt roolify/blog/12/dump  # no panel needed; see "Opening a backup without a panel"
 ```
@@ -1253,7 +1291,10 @@ else prompts. In CI, skip `login`: with `ROOLIFY_URL` and `ROOLIFY_TOKEN`
 set, a deploy is one command. `deploy --wait` exits non-zero when a
 deployment fails and names the ids to pass to `roolify logs`; it gives up
 after `--timeout` seconds (default 1800), while the deploy goes on.
-`logs` exits non-zero when the deployment failed. Every command exits
+`logs` exits non-zero when the deployment failed. `logs --follow` (`-f`)
+asks the panel every 2 seconds: for a deployment it stops when the
+deployment ends, exiting non-zero unless it succeeded; for a component it
+prints each line once and stops when its containers stop. Every command exits
 non-zero when the call fails. The CLI never follows a redirect: if an
 `http://` URL redirects to `https://`, it says so and asks you to log in
 with the new URL.

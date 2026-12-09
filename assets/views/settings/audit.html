@@ -5,8 +5,16 @@
   <div><p class="label">Settings</p><h1 class="page-title">Audit log</h1>
   <p class="page-sub">The last {{ shown }} changes made by members and API tokens: sign-ins, deploys, deletes, variables, backups, members, tokens and settings. Values such as passwords, variables and tokens are never written here. Kept {{ kept_days }} days; nobody can edit or delete an entry.</p></div>
 </header>
+<form class="search search--wide" method="get" action="/settings/audit" role="search" aria-label="Filter the audit log">
+  <label class="field"><span>Who</span><input class="input" type="search" name="who" value="{{ filter.who }}" placeholder="ops@example.com"></label>
+  <label class="field"><span>What</span><input class="input" type="search" name="action" value="{{ filter.action }}" placeholder="delete"></label>
+  <label class="field"><span>From (UTC)</span><input class="input" type="date" name="from" value="{{ filter.from }}"></label>
+  <label class="field"><span>To (UTC)</span><input class="input" type="date" name="to" value="{{ filter.to }}"></label>
+  <button class="btn" type="submit">Filter</button>
+  <button class="btn" type="submit" formaction="/settings/audit.csv">Export CSV</button>
+</form>
 <div class="panel">
-  {% if events | length == 0 %}<p class="muted">Nothing recorded yet.</p>{% else %}
+  {% if events | length == 0 %}<p class="muted">{% if filter.who or filter.action or filter.from or filter.to %}Nothing matches this filter.{% else %}Nothing recorded yet.{% endif %}</p>{% else %}
   <div class="scroll"><table class="data">
     <thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Target</th><th>IP</th></tr></thead>
     <tbody>
