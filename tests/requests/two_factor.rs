@@ -559,7 +559,7 @@ async fn requiring_2fa_needs_your_own_first() {
         full_login(&server, &ctx, &user).await;
         switch(&server, "true").await.assert_status_see_other();
         assert!(required(&ctx).await);
-        let last = roolify::models::audit_events::recent(&ctx.db)
+        let last = roolify::models::audit_events::matching(&ctx.db, &Default::default(), Some(1))
             .await
             .unwrap()
             .remove(0);

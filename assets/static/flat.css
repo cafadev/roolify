@@ -404,6 +404,8 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 .restore .input { width: 130px; height: 30px; }
 .search { display: flex; gap: 10px; align-items: end; margin-bottom: 18px; max-width: 560px; }
 .search .field { flex: 1; }
+.search--wide { max-width: none; flex-wrap: wrap; }
+.search--wide .field { flex: 1 1 160px; }
 /* A catalog app's logo, or its first letter when none was vendored. */
 .logo { flex: none; box-sizing: border-box; width: 32px; height: 32px; padding: 4px; object-fit: contain; background: var(--tile-2); border-radius: var(--r-ctl); }
 .logo-letter { display: inline-grid; place-items: center; padding: 0; color: var(--ink-3); font: 600 15px/1 var(--f-body); }
