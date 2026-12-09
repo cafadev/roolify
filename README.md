@@ -613,6 +613,38 @@ second time, so nothing ends up as a `-2` copy. Delete the component and
 the next import offers it again. Each component an import makes is a row
 of its own in the audit log (`import app from coolify`, with its slug).
 
+## Import from Dokploy
+
+Settings > Import > Import from Dokploy (Admins only) works the same way.
+Paste Dokploy's address and an API key an owner or admin created under
+Settings > Profile > API/CLI Keys. The key goes in the `x-api-key` header
+of that one read and is never stored, logged or shown again. Dokploy
+v0.25 or later (with environments) is needed.
+
+Roolify reads `project.all`, then each service's `one`, and offers:
+
+- an application from GitHub, GitLab (self-hosted too), Bitbucket, Gitea,
+  a plain Git URL or a Docker image, with its branch, build path,
+  Dockerfile, domains (host and path), the domains' container port and its
+  variables. `${{project.X}}` and `${{environment.X}}` references are
+  filled in as Dokploy does; one that names nothing becomes a "Set X
+  before deploying" note. A variable whose URL points at a Dokploy
+  database of the same read is linked to that database once both are made.
+  Dokploy builds a Dockerfile in its own folder, so that folder becomes
+  the base directory. Nixpacks, Heroku, Paketo and static builds become
+  Railpack builds.
+- a Compose service whose file was typed into Dokploy, with its
+  variables. Its domains are listed to set on the services afterwards.
+- a PostgreSQL, MySQL, MariaDB, MongoDB or Redis database with the same
+  image and a new password.
+
+The preview names what stays in Dokploy: uploaded (drop) applications,
+Compose files kept in Git, Swarm stacks, libSQL, mounts and their data,
+Swarm settings, replicas, Traefik middlewares and certificate resolvers,
+basic auth, redirects, registry logins, SSH keys, command overrides,
+build args and secrets (by name only), and the generated traefik.me
+addresses. Reading again marks what came over, as with Coolify.
+
 ## Docker Swarm
 
 A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**
