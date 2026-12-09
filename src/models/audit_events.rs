@@ -4,8 +4,8 @@
 //! are never written here, only names.
 
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 
 pub use super::_entities::audit_events::{ActiveModel, Column, Entity, Model};
@@ -43,14 +43,50 @@ pub async fn record(
     Ok(())
 }
 
-/// The last [`SHOWN`] rows, newest first.
+/// What Settings > Audit log filters by. An empty field matches every row;
+/// `who` and `action` match part of the text, `from` and `to` are UTC days
+/// (`YYYY-MM-DD`), both included.
+#[derive(Debug, Default, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct Filter {
+    pub who: String,
+    pub action: String,
+    pub from: String,
+    pub to: String,
+}
+
+fn day(field: &str, v: &str) -> loco_rs::Result<Option<chrono::NaiveDate>> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(None);
+    }
+    chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| loco_rs::Error::BadRequest(format!("{field}: use a date like 2026-12-31")))
+}
+
+/// The rows `f` matches, newest first, at most `limit` of them.
 ///
 /// # Errors
-/// Database failure.
-pub async fn recent(db: &DatabaseConnection) -> Result<Vec<Model>, DbErr> {
-    Entity::find()
-        .order_by_desc(Column::Id)
-        .limit(SHOWN)
-        .all(db)
-        .await
+/// A date that is not `YYYY-MM-DD`, or a database failure.
+pub async fn matching(
+    db: &DatabaseConnection,
+    f: &Filter,
+    limit: Option<u64>,
+) -> loco_rs::Result<Vec<Model>> {
+    let mut q = Entity::find().order_by_desc(Column::Id).limit(limit);
+    if !f.who.trim().is_empty() {
+        q = q.filter(Column::Actor.contains(f.who.trim()));
+    }
+    if !f.action.trim().is_empty() {
+        q = q.filter(Column::Action.contains(f.action.trim()));
+    }
+    // `created_at` is SQLite's text (`2026-12-31 23:59:59`): compared as text.
+    if let Some(from) = day("from", &f.from)? {
+        q = q.filter(Column::CreatedAt.gte(format!("{from} 00:00:00")));
+    }
+    if let Some(to) = day("to", &f.to)?.and_then(|d| d.succ_opt()) {
+        q = q.filter(Column::CreatedAt.lt(format!("{to} 00:00:00")));
+    }
+    Ok(q.all(db).await?)
 }

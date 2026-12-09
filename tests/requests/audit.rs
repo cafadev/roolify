@@ -258,3 +258,92 @@ async fn only_an_admin_reads_the_log() {
     })
     .await;
 }
+
+/// Rows from three people over three days, oldest first.
+async fn history(ctx: &loco_rs::app::AppContext) {
+    ctx.db
+        .execute_unprepared(
+            "INSERT INTO audit_events (created_at, updated_at, actor, action, target, ip) VALUES \
+             ('2026-12-01 09:00:00', '2026-12-01 09:00:00', 'alice@example.com', 'POST /apps/{slug}/delete', 'blog', '198.51.100.7'), \
+             ('2026-12-02 23:59:59', '2026-12-02 23:59:59', 'bob@example.com', 'POST /apps/{slug}/env', 'shop', NULL), \
+             ('2026-12-03 00:00:00', '2026-12-03 00:00:00', '=HYPERLINK(\"http://x\")', 'sign-in failed: wrong password', '', '203.0.113.9')",
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn the_log_filters_by_who_what_and_days() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        history(&ctx).await;
+        let page = |q: &'static str| {
+            let server = &server;
+            async move {
+                let r = server.get(&format!("/settings/audit?{q}")).await;
+                r.assert_status_ok();
+                r.text()
+            }
+        };
+        let html = page("who=alice").await;
+        assert!(html.contains("POST /apps/{slug}/delete"), "{html}");
+        assert!(!html.contains("POST /apps/{slug}/env"));
+        assert!(
+            html.contains("value=\"alice\""),
+            "the form keeps the filter"
+        );
+
+        let html = page("action=env").await;
+        assert!(html.contains("bob@example.com"));
+        assert!(!html.contains("alice@example.com"));
+
+        // Both days included, whole days in UTC.
+        let html = page("who=&action=&from=2026-12-02&to=2026-12-02").await;
+        assert!(html.contains("bob@example.com"), "{html}");
+        assert!(!html.contains("alice@example.com"));
+        assert!(!html.contains("wrong password"));
+
+        let bad = server.get("/settings/audit?from=12/01/2026").await;
+        bad.assert_status_bad_request();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_admin_exports_what_the_filter_matches_as_csv() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        history(&ctx).await;
+        let r = server.get("/settings/audit.csv?from=2026-12-02&to=2026-12-03").await;
+        r.assert_status_ok();
+        assert_eq!(
+            r.header("content-type").to_str().unwrap(),
+            "text/csv; charset=utf-8"
+        );
+        assert!(r
+            .header("content-disposition")
+            .to_str()
+            .unwrap()
+            .starts_with("attachment"));
+        assert_eq!(
+            r.text(),
+            "when_utc,who,action,target,ip\r\n\
+             \"2026-12-03 00:00:00\",\"'=HYPERLINK(\"\"http://x\"\")\",\"sign-in failed: wrong password\",\"\",\"203.0.113.9\"\r\n\
+             \"2026-12-02 23:59:59\",\"bob@example.com\",\"POST /apps/{slug}/env\",\"shop\",\"\"\r\n"
+        );
+        // Taking a copy is recorded.
+        let last = events(&ctx).await.pop().unwrap();
+        assert_eq!(last.action, "export the audit log");
+        assert_eq!(last.actor, "ops@example.com");
+        assert_eq!(
+            roolify::controllers::session::required_role(
+                &axum::http::Method::GET,
+                "/settings/audit.csv"
+            ),
+            roolify::models::users::Role::Admin
+        );
+    })
+    .await;
+}

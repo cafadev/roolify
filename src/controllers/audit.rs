@@ -156,9 +156,13 @@ pub async fn layer(ctx: AppContext, req: Request, next: Next) -> Response {
     res
 }
 
-/// Settings > Audit log: the last rows, newest first.
-async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    let rows: Vec<_> = audit_events::recent(&ctx.db)
+/// Settings > Audit log: the last rows the filter matches, newest first.
+async fn show(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Query(f): Query<audit_events::Filter>,
+) -> Result<Response> {
+    let rows: Vec<_> = audit_events::matching(&ctx.db, &f, Some(audit_events::SHOWN))
         .await?
         .into_iter()
         .map(|e| {
@@ -172,12 +176,63 @@ async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -
         &v,
         "settings/audit.html",
         data!({
-            "section": "audit", "events": rows,
+            "section": "audit", "events": rows, "filter": f,
             "shown": audit_events::SHOWN, "kept_days": audit_events::KEPT_DAYS,
         }),
     )
 }
 
+/// Every row the filter matches, newest first, as CSV for a spreadsheet.
+async fn export(
+    State(ctx): State<AppContext>,
+    Query(f): Query<audit_events::Filter>,
+) -> Result<Response> {
+    let rows = audit_events::matching(&ctx.db, &f, None).await?;
+    // Who took a copy of the log is itself in the log.
+    action("export the audit log");
+    let mut csv = String::from("when_utc,who,action,target,ip\r\n");
+    for e in rows {
+        let at = e.created_at.format("%Y-%m-%d %H:%M:%S").to_string();
+        let line = [
+            at.as_str(),
+            &e.actor,
+            &e.action,
+            &e.target,
+            e.ip.as_deref().unwrap_or_default(),
+        ]
+        .map(cell)
+        .join(",");
+        csv.push_str(&line);
+        csv.push_str("\r\n");
+    }
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"roolify-audit.csv\"",
+            ),
+        ],
+        csv,
+    )
+        .into_response())
+}
+
+/// One quoted CSV cell. A spreadsheet runs a cell that starts with `=`,
+/// `+`, `-`, `@`, a tab or a carriage return as a formula, and anyone can
+/// type an email into the sign-in form: such a cell gets a leading `'`.
+#[must_use]
+pub fn cell(v: &str) -> String {
+    let v = if v.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{v}")
+    } else {
+        v.to_string()
+    };
+    format!("\"{}\"", v.replace('"', "\"\""))
+}
+
 pub fn routes() -> Routes {
-    Routes::new().add("/settings/audit", get(show))
+    Routes::new()
+        .add("/settings/audit", get(show))
+        .add("/settings/audit.csv", get(export))
 }
