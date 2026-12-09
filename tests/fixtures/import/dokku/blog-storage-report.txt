@@ -1,0 +1,3 @@
+       Storage build mounts:          
+       Storage deploy mounts:         -v /var/lib/dokku/data/storage/blog-uploads:/app/uploads
+       Storage run mounts:            -v /var/lib/dokku/data/storage/blog-uploads:/app/uploads

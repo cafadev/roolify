@@ -1,0 +1,6 @@
+       App created at:                  1765050000
+       App deploy source:               docker-image
+       App deploy source metadata:      ghcr.io/acme/docs:1.4
+       App dir:                         /home/dokku/docs
+       App global disable autocreation: false
+       App locked:                      false

@@ -1,0 +1,1 @@
+{"DATABASE_URL": "postgres://postgres:0f9e8d7c6b5a@dokku-postgres-blogdb:5432/blogdb", "DOKKU_APP_RESTORE": "1", "DOKKU_APP_TYPE": "dockerfile", "DOKKU_PROXY_PORT": "80", "GIT_REV": "5f3c2a9d8e7b6a5f4c3d2e1f0a9b8c7d6e5f4a3b", "REDIS_URL": "redis://:a1b2c3d4@dokku-redis-cache:6379", "SECRET_KEY_BASE": "s3cr3t-value"}

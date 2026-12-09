@@ -1,0 +1,4 @@
+       Ports map:                     http:80:8080 tcp:9000:9000
+       Ports map detected:            http:80:8080
+       Ports map detected json:       []
+       Ports map json:                []

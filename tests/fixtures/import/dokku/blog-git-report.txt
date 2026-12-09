@@ -1,0 +1,15 @@
+       Git computed archive max files:     
+       Git computed archive max size:      
+       Git computed deploy branch:         main
+       Git computed keep git dir:          false
+       Git deploy branch:                  main
+       Git global archive max files:       
+       Git global archive max size:        
+       Git global build dir allowed paths: 
+       Git global deploy branch:           master
+       Git global keep git dir:            false
+       Git keep git dir:                   
+       Git last updated at:                1765200000
+       Git rev env var:                    GIT_REV
+       Git sha:                            5f3c2a9d
+       Git source image:                   

@@ -1,0 +1,4 @@
+       Ports map:                     
+       Ports map detected:            http:80:5000
+       Ports map detected json:       [{"scheme":"http","host_port":80,"container_port":5000}]
+       Ports map json:                []
