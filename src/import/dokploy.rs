@@ -10,8 +10,10 @@ use std::{
 };
 
 use reqwest::{header::HeaderValue, Url};
-use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::Value;
+use serde::{
+    de::{DeserializeOwned, IgnoredAny},
+    Deserialize,
+};
 
 use super::{slugify, variables, Item, Make, Plan, Skipped, Source, Var};
 use crate::models::{apps, databases};
@@ -119,12 +121,14 @@ struct Application {
     domains: Vec<Domain>,
     mounts: Vec<Mount>,
     ports: Vec<Port>,
-    redirects: Vec<Value>,
-    security: Vec<Value>,
+    /// Counted, never kept: basic auth rows hold passwords.
+    redirects: Vec<IgnoredAny>,
+    security: Vec<IgnoredAny>,
     environment: Place,
-    /// Everything else; the `*Swarm` settings are looked for here.
+    /// Every other field's name and whether it is set; no value is kept
+    /// (the registry `password` lands here). `*Swarm` ones become a note.
     #[serde(flatten)]
-    rest: HashMap<String, Value>,
+    rest: HashMap<String, Option<IgnoredAny>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -766,6 +770,15 @@ fn application(a: Application, hosts: &[(String, String, String)]) -> Result<Ite
             "Its login to {registry} stays behind: add it under Settings > Registries before deploying."
         ));
     }
+    if let Some(via) = match a.source_type.as_str() {
+        "github" => Some("GitHub"),
+        "gitlab" => Some("GitLab"),
+        "bitbucket" => Some("Bitbucket"),
+        "gitea" => Some("Gitea"),
+        _ => None,
+    } {
+        notes.push(format!("Dokploy reached it through its {via} connection; Roolify clones the public HTTPS URL. If the repository is private, switch it to the SSH URL to get a deploy key."));
+    }
     if some(a.custom_git_ssh_key_id.as_ref()).is_some() {
         notes.push("Dokploy cloned it with an SSH key it holds: give Roolify a deploy key for the repository.".into());
     }
@@ -787,7 +800,7 @@ fn application(a: Application, hosts: &[(String, String, String)]) -> Result<Ite
     let swarm: BTreeSet<&str> = a
         .rest
         .iter()
-        .filter(|(k, v)| k.ends_with("Swarm") && !v.is_null())
+        .filter(|(k, v)| k.ends_with("Swarm") && v.is_some())
         .map(|(k, _)| k.as_str())
         .collect();
     if !swarm.is_empty() {

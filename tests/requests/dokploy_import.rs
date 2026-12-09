@@ -187,6 +187,7 @@ async fn dokploy_applications_map_to_apps_with_their_source_build_and_domains() 
         "lower.case",
         "NPM_TOKEN",
         "DATABASE_URL now points at shop-db",
+        "If the repository is private",
     ] {
         assert!(n.contains(said), "storefront notes name {said}: {n}");
     }
