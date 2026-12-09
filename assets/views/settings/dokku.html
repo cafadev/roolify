@@ -1,0 +1,18 @@
+{% extends "settings/_form.html" %}
+{% block title %}Import from Dokku · Settings · Roolify{% endblock title %}
+{% block back %}/settings/import{% endblock back %}
+{% block back_label %}Import{% endblock back_label %}
+{% block heading %}Import from Dokku{% endblock heading %}
+{% block sub %}<p class="page-sub">Roolify runs Dokku's read-only report commands on the server you pick and shows what it would make of its apps, variables, domains and postgres, mysql, mariadb, mongo and redis services. Nothing changes on the Dokku server. Add it under Settings &gt; Servers first; its SSH user must be able to run <code>dokku</code>.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/import/dokku">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Dokku server</span>
+    <select class="input" name="server">
+      <option value="">This server (the panel's)</option>
+      {% for s in servers %}<option value="{{ s.id }}"{% if server == s.id ~ "" %} selected{% endif %}>{{ s.name }} · {{ s.host }}</option>{% endfor %}
+    </select>
+    <span class="help">Data does not move: load it with a dump import after each database deploys.</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading Dokku…">Read Dokku</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

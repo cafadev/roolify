@@ -1,0 +1,6 @@
+       App created at:                  1765100000
+       App deploy source:               git-sync
+       App deploy source metadata:      https://github.com/acme/blog.git#5f3c2a9d8e7b6a5f4c3d2e1f0a9b8c7d6e5f4a3b
+       App dir:                         /home/dokku/blog
+       App global disable autocreation: false
+       App locked:                      false

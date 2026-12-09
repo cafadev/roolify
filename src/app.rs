@@ -108,6 +108,8 @@ impl Hooks for App {
                 settings_dir.join("known_hosts"),
             ));
         ctx.shared_store.insert(connector);
+        let shell: Arc<dyn crate::servers::Shell> = Arc::new(crate::servers::LocalShell);
+        ctx.shared_store.insert(shell);
         Ok(ctx)
     }
 

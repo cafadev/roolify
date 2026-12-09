@@ -1,0 +1,21 @@
+       Backend:                       
+       Config dir:                    /var/lib/dokku/services/redis/cache/config
+       Config options:                
+       Data dir:                      /var/lib/dokku/services/redis/cache/data
+       Dsn:                           redis://u:pw@dokku-redis-cache:6379/cache
+       Exposed dsn:                   
+       Exposed ports:                 -
+       Id:                            4c3b2a1f0e9d
+       Image:                         redis
+       Image version:                 7.4.1
+       Initial network:               
+       Internal ip:                   172.17.0.5
+       Links:                         blog
+       Memory:                        
+       Post create network:           
+       Post start network:            
+       Service:                       cache
+       Service root:                  /var/lib/dokku/services/redis/cache
+       Shm size:                      
+       Status:                        running
+       Version:                       redis:7.4.1

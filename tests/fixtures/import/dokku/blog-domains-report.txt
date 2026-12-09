@@ -1,0 +1,4 @@
+       Domains app enabled:           true
+       Domains app vhosts:            blog.example.com www.blog.example.com
+       Domains global enabled:        true
+       Domains global vhosts:         dokku.example.net
