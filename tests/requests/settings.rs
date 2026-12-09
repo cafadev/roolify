@@ -199,3 +199,92 @@ async fn every_drawer_form_is_a_page_of_its_own() {
     })
     .await;
 }
+
+const SECTIONS: [&str; 14] = [
+    "/settings/servers",
+    "/settings/disk",
+    "/settings/registries",
+    "/settings/members",
+    "/settings/sign-in",
+    "/settings/api",
+    "/settings/security",
+    "/settings/alerts",
+    "/settings/log-drains",
+    "/settings/audit",
+    "/settings/terminal",
+    "/settings/import",
+    "/settings",
+    "/settings/update",
+];
+
+/// The Settings part of the sidebar on `page`.
+fn sidebar(page: &str) -> &str {
+    let start = page.find("aria-label=\"Settings\"").expect("settings nav");
+    &page[start..start + page[start..].find("</nav>").unwrap()]
+}
+
+#[tokio::test]
+#[serial]
+async fn an_admin_reaches_every_setting_from_any_page() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let page = server.get("/projects").await.text();
+        let nav = sidebar(&page);
+        for href in SECTIONS {
+            assert!(nav.contains(&format!("href=\"{href}\"")), "{href} missing");
+        }
+        for heading in ["Infrastructure", "Access", "Operations", "System"] {
+            assert!(nav.contains(heading), "{heading} missing");
+        }
+        assert!(!nav.contains("aria-current"), "no setting is current on /projects");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_open_setting_is_marked_current_and_only_it() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        for (path, current) in [
+            ("/settings", "/settings"),
+            ("/settings/alerts", "/settings/alerts"),
+            ("/settings/servers/new", "/settings/servers"),
+            ("/settings/import", "/settings/import"),
+        ] {
+            let page = server.get(path).await.text();
+            let nav = sidebar(&page);
+            assert_eq!(nav.matches("aria-current=\"page\"").count(), 1, "{path}");
+            assert!(
+                nav.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
+                "{path} marks {current}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn members_below_admin_see_only_security() {
+    use roolify::models::users::Role;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        for (email, role) in [
+            ("dev@example.com", Role::Developer),
+            ("viewer@example.com", Role::Viewer),
+        ] {
+            let m = super::members::member(&ctx, email, role).await;
+            super::members::as_member(&mut server, &ctx, &m).await;
+            let page = server.get("/projects").await.text();
+            let nav = sidebar(&page);
+            assert!(nav.contains("href=\"/settings/security\""));
+            for href in SECTIONS.iter().filter(|h| **h != "/settings/security") {
+                assert!(!nav.contains(&format!("href=\"{href}\"")), "{email} sees {href}");
+            }
+            for heading in ["Infrastructure", "Operations", "System"] {
+                assert!(!nav.contains(heading), "{email} sees {heading}");
+            }
+        }
+    })
+    .await;
+}

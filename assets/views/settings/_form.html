@@ -2,8 +2,6 @@
     thing opens it in the drawer; without JavaScript it is a plain page.
     A child sets title, back, back_label, heading, sub and form. -#}
 {% extends "layout.html" %}
-{% block nav_settings %}class="on" aria-current="page"{% endblock nav_settings %}
-{% block appbar %}{% include "settings/_bar.html" %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Settings{% endblock back_label %}</a> /</p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
