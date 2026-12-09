@@ -1,0 +1,87 @@
+# Shaped after render.com/docs/blueprint-spec (example Blueprint and field
+# reference, read 2026-12-07); names and values are made up.
+services:
+  - type: web
+    name: django-app
+    runtime: python
+    rootDir: web
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn mysite.wsgi:application
+    preDeployCommand: python manage.py migrate
+    healthCheckPath: /healthz
+    numInstances: 2
+    domains:
+      - Example.com
+      - www.example.com
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: django-db
+          property: connectionString
+      - key: DB_USER
+        fromDatabase:
+          name: django-db
+          property: user
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: cache
+          property: connectionString
+      - key: API_HOST
+        fromService:
+          type: pserv
+          name: internal-api
+          property: hostport
+      - key: SECRET_KEY
+        generateValue: true
+      - key: STRIPE_API_KEY
+        sync: false
+      - key: DJANGO_SETTINGS_MODULE
+        value: mysite.settings
+      - key: WEB_CONCURRENCY
+        value: 4
+      - fromGroup: shared-settings
+  - type: worker
+    name: queue
+    runtime: docker
+    dockerContext: ./worker
+    dockerfilePath: ./worker/Dockerfile.worker
+    dockerCommand: ./bin/worker --queue default
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 10
+  - type: pserv
+    name: internal-api
+    runtime: image
+    image:
+      url: docker.io/library/nginx:1.27
+  - type: cron
+    name: nightly
+    runtime: python
+    rootDir: web
+    schedule: "0 3 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python manage.py clearsessions
+  - type: cron
+    name: report
+    runtime: node
+    schedule: "*/15 * * * *"
+    buildCommand: npm ci
+    startCommand: node report.js
+  - type: keyvalue
+    name: cache
+    ipAllowList: []
+  - type: web
+    name: docs
+    runtime: static
+    buildCommand: npm run build
+    staticPublishPath: ./public
+databases:
+  - name: django-db
+    postgresMajorVersion: "16"
+envVarGroups:
+  - name: shared-settings
+    envVars:
+      - key: LOG_LEVEL
+        value: info

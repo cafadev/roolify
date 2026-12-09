@@ -649,6 +649,44 @@ basic auth, redirects, registry logins, SSH keys, command overrides,
 build args and secrets (by name only), and the generated traefik.me
 addresses. Reading again marks what came over, as with Coolify.
 
+## Import from Heroku, Render, Fly.io or Railway
+
+Settings > Import > Repository files (Admins only) reads the platform files
+a repository already has and previews what they become. Give a Git URL
+and a branch (`main` when empty). An HTTPS URL must be public; an SSH URL
+clones with the deploy key of the newest App that already deploys it.
+Roolify clones the branch shallow with the builder's git, reads only these
+files at its root (each up to 1 MiB, plain files only, not symlinks) and
+removes the clone:
+
+- **Heroku** `app.json` and `Procfile`: the `web` process becomes the App
+  (port 8080 and `PORT=8080`), other processes become worker components
+  and `release` a job that runs in every deploy, all on the web image.
+  `env` values come over; `generator: secret` gets a new random value;
+  required variables without a value are listed to set before deploying.
+  `heroku-postgresql` and `heroku-redis` add-ons become databases whose
+  URL is written into `DATABASE_URL` and `REDIS_URL` (or `<as>_URL`).
+- **Render** `render.yaml`: `web`, `pserv` and `worker` services become
+  Apps (public, internal, worker) with their root directory, Dockerfile,
+  start command, health check path, domains and `envVars`;
+  `generateValue` gets a new value, `sync: false` is listed to set,
+  `fromDatabase` and Key Value `fromService` connection strings link the
+  new database, `fromGroup` brings the group's variables. A `cron`
+  service becomes a scheduled job of the service that builds the same
+  source; `preDeployCommand` a job that runs in every deploy.
+  `databases` become PostgreSQL at the same major version.
+- **Fly.io** `fly.toml`: the app with its image or Dockerfile, `[env]`,
+  `internal_port`, first HTTP check path, `[processes]` as workers and
+  `release_command` as a job.
+- **Railway** `railway.json` or `railway.toml`: the builder, Dockerfile
+  path, start command, health check path, watch patterns and
+  `preDeployCommand` as a job. Railway keeps variables outside the
+  repository: set them before deploying.
+
+The preview notes what stays behind: build commands (Railpack finds its
+own, or set `RAILPACK_BUILD_CMD`), buildpacks, instance counts, volumes
+and disks, other add-ons and static sites. Data is not copied.
+
 ## Docker Swarm
 
 A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**

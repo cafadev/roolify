@@ -52,6 +52,8 @@ bollard = "0.22"
 futures-util = { version = "0.3.34", features = ["sink"] }
 rpassword = "7"
 serde_yaml_ng = "0.10"
+# fly.toml and railway.toml; already in the tree through loco-rs.
+toml = "1"
 # statvfs for the host disk gauge; already in the tree through tempfile.
 # Notifications: reqwest is already in the tree through opendal; lettre
 # sends email over SMTP with the same rustls provider.
