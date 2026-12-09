@@ -1,0 +1,38 @@
+# Shaped after fly.io/docs/reference/configuration (read 2026-12-07);
+# names and values are made up.
+app = "fly-shop"
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile.prod"
+
+[build.args]
+  NODE_VERSION = "22"
+
+[deploy]
+  release_command = "npx prisma migrate deploy"
+
+[env]
+  NODE_ENV = "production"
+  WORKERS = 4
+
+[processes]
+  app = "node server.js"
+  worker = "node worker.js"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  processes = ["app"]
+
+[[http_service.checks]]
+  grace_period = "10s"
+  interval = "30s"
+  method = "GET"
+  timeout = "5s"
+  path = "/health"
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+  processes = ["app"]

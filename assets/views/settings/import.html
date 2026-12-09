@@ -18,5 +18,11 @@
     <span class="foot">Reads Dokploy's API once with an API key you paste. The key is not stored. Applications from Git or an image, Compose files typed into Dokploy and its databases come over; data does not: load it with a dump import after the database deploys.</span>
     <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/dokploy" data-drawer>Import from Dokploy</a></div>
   </div>
+  <div class="mtile mtile--wide">
+    <span class="k">Heroku, Render, Fly.io, Railway</span>
+    <span class="v">Apps, workers, jobs, variables, databases</span>
+    <span class="foot">Reads app.json and Procfile, render.yaml, fly.toml or railway.json from a Git repository you name. Nothing is stored; generated secrets get new values and the variables the platform asked for are listed to set.</span>
+    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/repo" data-drawer>Import from repository files</a></div>
+  </div>
 </div>
 {% endblock body %}
