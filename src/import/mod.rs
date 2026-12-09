@@ -10,6 +10,7 @@
 
 pub mod caprover;
 pub mod coolify;
+pub mod dokploy;
 
 use std::{
     collections::{HashMap, HashSet},

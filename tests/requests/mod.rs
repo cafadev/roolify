@@ -11,6 +11,7 @@ mod cli;
 mod coolify_import;
 mod deployments;
 mod disk;
+mod dokploy_import;
 mod domains;
 mod dump_import;
 mod environments;
