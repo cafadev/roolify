@@ -26,6 +26,7 @@ mod previews;
 mod projects;
 mod public_port;
 mod registries;
+mod repo_import;
 mod routing;
 mod runtime;
 mod scoped_access;

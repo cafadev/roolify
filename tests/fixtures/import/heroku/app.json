@@ -1,0 +1,50 @@
+{
+  "name": "Small Sharp Tool",
+  "description": "This app does one little thing, and does it well.",
+  "repository": "https://github.com/jane-doe/small-sharp-tool",
+  "scripts": {
+    "postdeploy": "bundle exec rake bootstrap"
+  },
+  "env": {
+    "SECRET_TOKEN": {
+      "description": "A secret key for verifying the integrity of signed cookies.",
+      "generator": "secret"
+    },
+    "WEB_CONCURRENCY": {
+      "description": "The number of processes to run.",
+      "value": "5"
+    },
+    "RAILS_ENV": "production",
+    "STRIPE_API_KEY": {
+      "description": "Live key from the Stripe dashboard."
+    },
+    "SENTRY_DSN": {
+      "description": "Error reports, when set.",
+      "required": false
+    }
+  },
+  "formation": {
+    "web": {
+      "quantity": 2,
+      "size": "standard-1x"
+    }
+  },
+  "addons": [
+    "openredis",
+    {
+      "plan": "heroku-redis:mini",
+      "as": "CACHE"
+    },
+    {
+      "plan": "heroku-postgresql",
+      "options": {
+        "version": "16"
+      }
+    }
+  ],
+  "buildpacks": [
+    {
+      "url": "heroku/ruby"
+    }
+  ]
+}
