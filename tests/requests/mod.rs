@@ -6,6 +6,7 @@ mod audit;
 mod backup_targets;
 mod build_server;
 mod build_settings;
+mod caprover_import;
 mod cli;
 mod coolify_import;
 mod deployments;

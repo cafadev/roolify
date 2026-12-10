@@ -1,0 +1,10 @@
+{
+  "status": 100,
+  "description": "Projects are retrieved.",
+  "data": {
+    "projects": [
+      {"id": "6f1c2a7e-3b8d-4c61-9a52-0d4e8f7b1a01", "name": "Shop", "description": "The storefront and its data"},
+      {"id": "9a3e5b10-7c2f-4d84-8e61-2b5f9c0d3e02", "name": "Internal Tools", "description": "", "parentProjectId": "6f1c2a7e-3b8d-4c61-9a52-0d4e8f7b1a01"}
+    ]
+  }
+}

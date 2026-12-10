@@ -8,6 +8,7 @@
 //! key), so a second read of the same platform marks it "already
 //! imported" under the name it got, and [`apply`] skips it.
 
+pub mod caprover;
 pub mod coolify;
 pub mod dokku;
 pub mod dokploy;
