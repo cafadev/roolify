@@ -163,6 +163,10 @@ async fn only_an_admin_token_that_reaches_every_project_imports() {
                 .authorization_bearer(&admin)
                 .json(&body)
         };
+        // CapRover is a source: a bad address is its reader's answer.
+        let res = post(json!({"source": "caprover", "url": "ftp://x", "password": "p"})).await;
+        assert_eq!(res.status_code(), 422);
+        assert!(!res.text().contains("not available"), "{}", res.text());
         let res = post(json!({"source": "heroku"})).await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("heroku"), "{}", res.text());
