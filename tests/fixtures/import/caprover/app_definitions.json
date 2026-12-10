@@ -1,0 +1,321 @@
+{
+  "status": 100,
+  "description": "App definitions are retrieved.",
+  "data": {
+    "rootDomain": "apps.example.com",
+    "captainSubDomain": "captain",
+    "defaultNginxConfig": "server { listen 80; }",
+    "appDefinitions": [
+      {
+        "appName": "storefront",
+        "projectId": "6f1c2a7e-3b8d-4c61-9a52-0d4e8f7b1a01",
+        "description": "",
+        "isAppBuilding": false,
+        "isLegacyAppName": false,
+        "deployedVersion": 4,
+        "notExposeAsWebApp": false,
+        "hasPersistentData": false,
+        "hasDefaultSubDomainSsl": true,
+        "containerHttpPort": 3000,
+        "captainDefinitionRelativeFilePath": "./web/captain-definition",
+        "forceSsl": true,
+        "websocketSupport": true,
+        "instanceCount": 2,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [
+          {
+            "publicDomain": "shop.example.com",
+            "hasSsl": true
+          },
+          {
+            "publicDomain": "www.shop.example.com",
+            "hasSsl": false
+          }
+        ],
+        "tags": [
+          {
+            "tagName": "web"
+          }
+        ],
+        "ports": [],
+        "volumes": [],
+        "envVars": [
+          {
+            "key": "NODE_ENV",
+            "value": "production"
+          },
+          {
+            "key": "DATABASE_URL",
+            "value": "postgres://postgres:s3cret-shopdb@srv-captain--shop-db:5432/postgres"
+          },
+          {
+            "key": "CACHE_HOST",
+            "value": "srv-captain--cache"
+          }
+        ],
+        "versions": [
+          {
+            "version": 3,
+            "deployedImageName": "img-captain-storefront:3",
+            "timeStamp": "2026-11-30T10:00:00.000Z",
+            "gitHash": "a1b2c3d"
+          },
+          {
+            "version": 4,
+            "deployedImageName": "img-captain-storefront:4",
+            "timeStamp": "2026-12-01T10:00:00.000Z",
+            "gitHash": "e4f5a6b"
+          }
+        ],
+        "appPushWebhook": {
+          "tokenVersion": "1",
+          "pushWebhookToken": "webhook-token-storefront",
+          "repoInfo": {
+            "repo": "github.com/acme/storefront",
+            "branch": "main",
+            "user": "acme-bot",
+            "password": "ghp_git-password-storefront",
+            "sshKey": ""
+          }
+        },
+        "appDeployTokenConfig": {
+          "enabled": true,
+          "appDeployToken": "deploy-token-storefront"
+        }
+      },
+      {
+        "appName": "whoami",
+        "description": "",
+        "isAppBuilding": false,
+        "isLegacyAppName": false,
+        "deployedVersion": 1,
+        "notExposeAsWebApp": false,
+        "hasPersistentData": false,
+        "hasDefaultSubDomainSsl": false,
+        "captainDefinitionRelativeFilePath": "./captain-definition",
+        "forceSsl": false,
+        "websocketSupport": false,
+        "instanceCount": 1,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [],
+        "ports": [
+          {
+            "containerPort": 80,
+            "hostPort": 8081
+          }
+        ],
+        "volumes": [],
+        "envVars": [
+          {
+            "key": "WHOAMI_NAME",
+            "value": "edge-node-7"
+          },
+          {
+            "key": "api_key",
+            "value": "lowercase-key-value"
+          }
+        ],
+        "versions": [
+          {
+            "version": 0,
+            "deployedImageName": "caprover/caprover-placeholder-app:latest",
+            "timeStamp": "2026-11-01T09:00:00.000Z"
+          },
+          {
+            "version": 1,
+            "deployedImageName": "traefik/whoami:v1.11.0",
+            "timeStamp": "2026-11-02T09:00:00.000Z"
+          }
+        ],
+        "httpAuth": {
+          "user": "admin",
+          "passwordHashed": "$2a$10$hashed-basic-auth"
+        },
+        "customNginxConfig": "# custom\nserver { listen 80; }",
+        "redirectDomain": ""
+      },
+      {
+        "appName": "shop-db",
+        "projectId": "6f1c2a7e-3b8d-4c61-9a52-0d4e8f7b1a01",
+        "description": "",
+        "isAppBuilding": false,
+        "deployedVersion": 1,
+        "notExposeAsWebApp": true,
+        "hasPersistentData": true,
+        "hasDefaultSubDomainSsl": false,
+        "captainDefinitionRelativeFilePath": "./captain-definition",
+        "forceSsl": false,
+        "websocketSupport": false,
+        "instanceCount": 1,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [],
+        "ports": [],
+        "volumes": [
+          {
+            "containerPath": "/var/lib/postgresql/data",
+            "volumeName": "shop-db-data"
+          }
+        ],
+        "envVars": [
+          {
+            "key": "POSTGRES_PASSWORD",
+            "value": "s3cret-shopdb"
+          }
+        ],
+        "versions": [
+          {
+            "version": 0,
+            "deployedImageName": "caprover/caprover-placeholder-app:latest",
+            "timeStamp": "2026-10-01T08:59:00.000Z"
+          },
+          {
+            "version": 1,
+            "deployedImageName": "postgres:14.5",
+            "timeStamp": "2026-10-01T09:00:00.000Z"
+          }
+        ]
+      },
+      {
+        "appName": "cache",
+        "description": "",
+        "isAppBuilding": false,
+        "deployedVersion": 1,
+        "notExposeAsWebApp": true,
+        "hasPersistentData": true,
+        "hasDefaultSubDomainSsl": false,
+        "captainDefinitionRelativeFilePath": "./captain-definition",
+        "forceSsl": false,
+        "websocketSupport": false,
+        "instanceCount": 1,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [],
+        "ports": [],
+        "volumes": [
+          {
+            "containerPath": "/data",
+            "volumeName": "cache-data"
+          }
+        ],
+        "envVars": [],
+        "versions": [
+          {
+            "version": 0,
+            "deployedImageName": "caprover/caprover-placeholder-app:latest",
+            "timeStamp": "2026-10-01T08:59:00.000Z"
+          },
+          {
+            "version": 1,
+            "deployedImageName": "redis:7.2",
+            "timeStamp": "2026-10-01T09:05:00.000Z"
+          }
+        ]
+      },
+      {
+        "appName": "worker",
+        "projectId": "9a3e5b10-7c2f-4d84-8e61-2b5f9c0d3e02",
+        "description": "",
+        "isAppBuilding": false,
+        "deployedVersion": 2,
+        "notExposeAsWebApp": true,
+        "hasPersistentData": true,
+        "hasDefaultSubDomainSsl": false,
+        "captainDefinitionRelativeFilePath": "./captain-definition",
+        "forceSsl": false,
+        "websocketSupport": false,
+        "instanceCount": 1,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [],
+        "ports": [],
+        "volumes": [
+          {
+            "containerPath": "/srv/files",
+            "hostPath": "/captain/data/files"
+          }
+        ],
+        "envVars": [
+          {
+            "key": "QUEUE",
+            "value": "default"
+          }
+        ],
+        "versions": [
+          {
+            "version": 1,
+            "deployedImageName": "ghcr.io/acme/worker:2.0",
+            "timeStamp": "2026-11-10T09:00:00.000Z"
+          },
+          {
+            "version": 2,
+            "deployedImageName": "ghcr.io/acme/worker:2.1",
+            "timeStamp": "2026-11-11T09:00:00.000Z"
+          }
+        ],
+        "preDeployFunction": "var preDeployFunction = function (captainAppObj, dockerUpdateObject) { return Promise.resolve(dockerUpdateObject); };"
+      },
+      {
+        "appName": "uploader",
+        "description": "",
+        "isAppBuilding": false,
+        "deployedVersion": 3,
+        "notExposeAsWebApp": false,
+        "hasPersistentData": false,
+        "hasDefaultSubDomainSsl": false,
+        "captainDefinitionRelativeFilePath": "./captain-definition",
+        "forceSsl": false,
+        "websocketSupport": false,
+        "instanceCount": 1,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [],
+        "ports": [],
+        "volumes": [],
+        "envVars": [],
+        "versions": [
+          {
+            "version": 3,
+            "deployedImageName": "registry.apps.example.com:996/captain/img-captain-uploader:3",
+            "timeStamp": "2026-11-20T09:00:00.000Z"
+          }
+        ]
+      },
+      {
+        "appName": "empty",
+        "description": "",
+        "isAppBuilding": false,
+        "deployedVersion": 0,
+        "notExposeAsWebApp": false,
+        "hasPersistentData": false,
+        "hasDefaultSubDomainSsl": false,
+        "captainDefinitionRelativeFilePath": "./captain-definition",
+        "forceSsl": false,
+        "websocketSupport": false,
+        "instanceCount": 1,
+        "networks": [
+          "captain-overlay-network"
+        ],
+        "customDomain": [],
+        "ports": [],
+        "volumes": [],
+        "envVars": [],
+        "versions": [
+          {
+            "version": 0,
+            "deployedImageName": "caprover/caprover-placeholder-app:latest",
+            "timeStamp": "2026-12-01T09:00:00.000Z"
+          }
+        ]
+      }
+    ]
+  }
+}

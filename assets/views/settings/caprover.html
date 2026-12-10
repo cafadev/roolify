@@ -1,0 +1,17 @@
+{% extends "settings/_form.html" %}
+{% block title %}Import from CapRover · Settings · Roolify{% endblock title %}
+{% block back %}/settings/import{% endblock back %}
+{% block back_label %}Import{% endblock back_label %}
+{% block heading %}Import from CapRover{% endblock heading %}
+{% block sub %}<p class="page-sub">Roolify logs in to CapRover once, reads its apps with their variables and domains, then shows what it would make. One-click PostgreSQL, MySQL, MariaDB, MongoDB and Redis apps become databases. The password is used for this one login and never stored.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/import/caprover">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>CapRover address</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://captain.apps.example.com" required>
+    <span class="help">The address you open the CapRover dashboard on. Over http:// the password crosses the network in clear.</span></label>
+  <label class="field"><span>Panel password</span><input class="input" type="password" name="password" autocomplete="off" required></label>
+  <label class="field"><span>One-time code</span><input class="input mono" name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
+    <span class="help">Only when CapRover has two-factor authentication on.</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading CapRover…">Read CapRover</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

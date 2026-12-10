@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    import::{self, dokku, dokploy, Plan, Source},
+    import::{self, caprover, dokku, dokploy, Plan, Source},
     models::servers,
     views::Views,
 };
@@ -251,6 +251,64 @@ async fn dokku_read(
     super::navigate(&headers, &format!("/settings/import/dokku/{id}"))
 }
 
+fn caprover_view(
+    v: &Views,
+    url: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    super::settings::form_page(
+        v,
+        "settings/caprover.html",
+        "import",
+        serde_json::json!({"url": url}),
+        notice,
+        status,
+    )
+}
+
+async fn caprover_form(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    caprover_view(&v, "", None, StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct CapRoverForm {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    otp: String,
+}
+
+/// Log in to CapRover once; the password goes to its login call and is
+/// dropped there.
+async fn caprover_read(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
+    headers: HeaderMap,
+    Form(f): Form<CapRoverForm>,
+) -> Result<Response> {
+    // Changes nothing: no audit row.
+    super::audit::skip();
+    let CapRoverForm { url, password, otp } = f;
+    let refused =
+        |why: String| caprover_view(&v, &url, Some(&why), StatusCode::UNPROCESSABLE_ENTITY);
+    let base = match caprover::base_url(&url) {
+        Ok(b) => b,
+        Err(why) => return refused(why),
+    };
+    let inventory = match caprover::read(base, password, &otp).await {
+        Ok(i) => i,
+        Err(why) => return refused(why),
+    };
+    let mut plan = caprover::plan(inventory);
+    import::settle(&ctx.db, &mut plan).await?;
+    let id = import::keep(me.id, plan);
+    super::navigate(&headers, &format!("/settings/import/caprover/{id}"))
+}
+
 /// The plan in the URL, if it is this Admin's and read from `source`;
 /// `take` takes it out of the store, once it is known to match.
 fn plan_of(me: i64, source: &str, id: &str, take: bool) -> Result<Plan> {
@@ -331,6 +389,8 @@ pub fn routes() -> Routes {
         .add("/settings/import/repo", post(repo_read))
         .add("/settings/import/dokku", get(dokku_form))
         .add("/settings/import/dokku", post(dokku_read))
+        .add("/settings/import/caprover", get(caprover_form))
+        .add("/settings/import/caprover", post(caprover_read))
         .add("/settings/import/{source}/{id}", get(preview))
         .add("/settings/import/{source}/{id}", post(run))
 }

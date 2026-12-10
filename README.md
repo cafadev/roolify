@@ -736,6 +736,36 @@ The preview notes what stays behind: build commands (Railpack finds its
 own, or set `RAILPACK_BUILD_CMD`), buildpacks, instance counts, volumes
 and disks, other add-ons and static sites. Data is not copied.
 
+## Import from CapRover
+
+Settings > Import > CapRover (Admins only) takes the dashboard address,
+the panel password and, when CapRover has two-factor on, a one-time code.
+Roolify logs in once, reads the app definitions and projects, and drops the
+password and CapRover's login token right after. Neither is stored, logged
+or shown again.
+
+Each picked app becomes an App in a project named like its CapRover
+project (`default` when it has none), with the same preview, re-import and
+audit rules as Coolify:
+
+- an app deployed from a Git repository (its push webhook) becomes a Git
+  App on that branch, built from the directory of its `captain-definition`
+  with the Dockerfile there or Railpack. CapRover's Git login stays behind:
+  for a private repository, use the SSH URL and Roolify's deploy key.
+- an app running an image from a registry becomes an image App with that
+  image.
+- a one-click PostgreSQL, MySQL, MariaDB, MongoDB or Redis app (recognised
+  by its official image) becomes a database with the same image and a new
+  password. A variable whose URL points at it (`srv-captain--<name>`)
+  becomes a link to the new database's connection URL.
+
+Variables, custom domains and the container HTTP port come along; an app
+not exposed as a web app becomes an internal component. The preview notes
+what stays behind: persistent data, instance counts, host ports, HTTP basic
+auth, custom nginx config, pre-deploy functions and the `<app>.<root
+domain>` address. Apps never deployed, and apps whose image CapRover built
+from an upload into its own registry, are skipped with the reason.
+
 ## Docker Swarm
 
 A remote server's Swarm page (Settings, Admin only) has a **Turn on Swarm**

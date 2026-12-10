@@ -8,6 +8,7 @@
 //! key), so a second read of the same platform marks it "already
 //! imported" under the name it got, and [`apply`] skips it.
 
+pub mod caprover;
 pub mod coolify;
 pub mod dokku;
 pub mod dokploy;
@@ -170,6 +171,12 @@ pub async fn read(
         },
         Source::Dokku => dokku::plan_from(ctx, fields.server).await,
         Source::Repo => repo::load(ctx, &fields.url, &fields.branch).await?,
+        Source::CapRover => match caprover::base_url(&fields.url) {
+            Ok(base) => caprover::read(base, fields.password.clone(), &fields.otp)
+                .await
+                .map(caprover::plan),
+            Err(why) => Err(why),
+        },
         other => Err(format!(
             "Importing from {} is not available yet.",
             other.label()
