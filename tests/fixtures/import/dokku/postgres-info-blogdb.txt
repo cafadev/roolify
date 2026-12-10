@@ -1,0 +1,21 @@
+       Backend:                       
+       Config dir:                    /var/lib/dokku/services/postgres/blogdb/config
+       Config options:                
+       Data dir:                      /var/lib/dokku/services/postgres/blogdb/data
+       Dsn:                           postgres://u:pw@dokku-postgres-blogdb:5432/blogdb
+       Exposed dsn:                   
+       Exposed ports:                 -
+       Id:                            4c3b2a1f0e9d
+       Image:                         postgres
+       Image version:                 17.2
+       Initial network:               
+       Internal ip:                   172.17.0.5
+       Links:                         blog
+       Memory:                        
+       Post create network:           
+       Post start network:            
+       Service:                       blogdb
+       Service root:                  /var/lib/dokku/services/postgres/blogdb
+       Shm size:                      
+       Status:                        running
+       Version:                       postgres:17.2

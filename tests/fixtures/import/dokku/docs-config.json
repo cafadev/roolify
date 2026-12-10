@@ -1,0 +1,1 @@
+{"DOKKU_APP_TYPE": "dockerfile", "DOKKU_DOCKERFILE_PORTS": "8080/tcp"}
