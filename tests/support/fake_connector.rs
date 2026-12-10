@@ -14,11 +14,15 @@ use roolify::{
     servers::{Connector, Remote, TcpDialer},
 };
 
-use super::{fake_builder::FakeBuilder, fake_engine::FakeEngine, fake_proxy::FakeProxy};
+use super::{
+    fake_builder::FakeBuilder, fake_engine::FakeEngine, fake_proxy::FakeProxy,
+    fake_shell::FakeShell,
+};
 
 #[derive(Default)]
 struct State {
     hosts: BTreeMap<i64, (FakeEngine, FakeProxy, FakeBuilder)>,
+    shells: BTreeMap<i64, FakeShell>,
     /// `connect <id> <key>` and `forget <id>`, in order.
     calls: Vec<String>,
     /// Servers whose connection fails with this message.
@@ -41,6 +45,10 @@ impl FakeConnector {
     }
     pub fn builder(&self, id: i64) -> FakeBuilder {
         self.host(id).2
+    }
+    /// The shell standing in for server `id`, made on first use.
+    pub fn shell(&self, id: i64) -> FakeShell {
+        self.0.lock().unwrap().shells.entry(id).or_default().clone()
     }
     pub fn calls(&self) -> Vec<String> {
         self.0.lock().unwrap().calls.clone()
@@ -74,6 +82,7 @@ impl Connector for FakeConnector {
             builder: Arc::new(builder),
             docker_host: format!("fake://{}", server.id),
             dialer: Arc::new(TcpDialer),
+            shell: Arc::new(self.shell(server.id)),
         })
     }
 

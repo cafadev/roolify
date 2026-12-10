@@ -48,6 +48,10 @@ enum Cmd {
         /// For a component: how many lines, 1 to 1000
         #[arg(long, short = 'n', default_value_t = 200)]
         lines: usize,
+        /// Keep printing new lines: a deployment's until it ends, a
+        /// component's until its containers stop
+        #[arg(long, short = 'f')]
+        follow: bool,
     },
     /// Start a stopped component's containers, without a deploy
     Start { component: String },
@@ -148,11 +152,17 @@ async fn run(cmd: Cmd) -> Result<()> {
                 }
             }
         }
-        Cmd::Logs { target, lines } => {
+        Cmd::Logs {
+            target,
+            lines,
+            follow,
+        } => {
             let c = configured().await?;
-            match target.parse() {
-                Ok(deployment) => c.logs(deployment, &mut out).await,
-                Err(_) => c.runtime_logs(&target, lines, &mut out).await,
+            match (target.parse(), follow) {
+                (Ok(deployment), false) => c.logs(deployment, &mut out).await,
+                (Ok(deployment), true) => c.follow_logs(deployment, &mut out).await,
+                (Err(_), false) => c.runtime_logs(&target, lines, &mut out).await,
+                (Err(_), true) => c.follow_runtime_logs(&target, lines, &mut out).await,
             }
         }
         Cmd::Start { component } => configured().await?.act(&component, "start", &mut out).await,
@@ -454,7 +464,7 @@ impl Client {
         if let Some(limit) = wait {
             let deadline = Instant::now() + limit;
             for d in ids {
-                if !self.follow(d, deadline, out).await? {
+                if !self.follow(d, Some(deadline), out).await? {
                     failed.push(d);
                 }
             }
@@ -462,8 +472,14 @@ impl Client {
         Ok((id, failed))
     }
 
-    /// Prints new log lines until the deployment ends; true when it succeeded.
-    async fn follow(&self, id: i64, deadline: Instant, out: &mut impl Write) -> Result<bool> {
+    /// Prints new log lines until the deployment ends, or until `deadline`;
+    /// true when it succeeded.
+    async fn follow(
+        &self,
+        id: i64,
+        deadline: Option<Instant>,
+        out: &mut impl Write,
+    ) -> Result<bool> {
         let mut seen = 0;
         loop {
             let body = self.read(id).await?;
@@ -481,7 +497,7 @@ impl Client {
                 }
                 return Ok(status == "succeeded");
             }
-            if Instant::now() >= deadline {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
                 return Err(format!(
                     "deployment {id} still {status} when the wait timed out; it goes on on the panel"
                 ));
@@ -520,6 +536,65 @@ impl Client {
             return Err(format!("deployment {id} failed"));
         }
         Ok(())
+    }
+
+    /// Prints a deployment's logs as they come, until it ends.
+    ///
+    /// # Errors
+    /// The call failed, or the deployment did.
+    pub async fn follow_logs(&self, id: i64, out: &mut impl Write) -> Result<()> {
+        if self.follow(id, None, out).await? {
+            Ok(())
+        } else {
+            Err(format!("deployment {id} did not succeed"))
+        }
+    }
+
+    /// Prints the last `lines` lines component `slug`'s containers printed,
+    /// then each new line, asking the log endpoint every `poll`, until the
+    /// containers stop.
+    ///
+    /// # Errors
+    /// A call failed.
+    pub async fn follow_runtime_logs(
+        &self,
+        slug: &str,
+        lines: usize,
+        out: &mut impl Write,
+    ) -> Result<()> {
+        // ponytail: the endpoint has no cursor, so each poll reads the last
+        // 1000 lines and prints those newer than the last one printed; more
+        // than 1000 lines between two polls loses the oldest of them. A
+        // `since` query on the endpoint if that ever matters.
+        let mut last: Option<chrono::DateTime<chrono::Utc>> = None;
+        let mut ask = lines;
+        loop {
+            let query = format!("lines={ask}");
+            let body = self
+                .send(
+                    reqwest::Method::GET,
+                    &["api", "apps", slug, "logs"],
+                    Some(&query),
+                )
+                .await?;
+            let rows = body["lines"].as_array().ok_or_else(|| self.not_panel())?;
+            for l in rows {
+                let at = l["at"]
+                    .as_str()
+                    .and_then(|a| chrono::DateTime::parse_from_rfc3339(a).ok())
+                    .map(|a| a.with_timezone(&chrono::Utc));
+                if last.is_some() && at <= last {
+                    continue;
+                }
+                writeln!(out, "{}", l["text"].as_str().unwrap_or_default()).map_err(io)?;
+                last = last.max(at);
+            }
+            if body["running"] == Value::Bool(false) {
+                return writeln!(out, "{slug} is stopped").map_err(io);
+            }
+            ask = 1000;
+            tokio::time::sleep(self.poll).await;
+        }
     }
 
     /// Prints the last `lines` lines component `slug`'s containers printed.

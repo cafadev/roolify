@@ -1,0 +1,10 @@
+       Builder build dir:             web
+       Builder computed build dir:    web
+       Builder computed selected:     dockerfile
+       Builder computed skip cleanup: false
+       Builder detected:              dockerfile
+       Builder global build dir:      
+       Builder global selected:       
+       Builder global skip cleanup:   
+       Builder selected:              
+       Builder skip cleanup:          

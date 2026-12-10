@@ -346,7 +346,11 @@ Set these variables to skip the questions or change the source:
   Developer role.
 - **Audit log.** Settings > Audit log (Admin) lists the last 200 changes
   made by members and API tokens: who, what, on which target, when and from
-  which IP. Every request that changes something and succeeds is written,
+  which IP. It filters by who and what (any part of the text) and by a
+  range of UTC days, and **Export CSV** downloads every row the filter
+  matches, newest first; the export is itself written to the log. A cell
+  that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`
+  or `@`) gets a leading `'`. Every request that changes something and succeeds is written,
   from the panel, the API and MCP: deploys, deletes, variables, backups and
   restores, members, invites, tokens, 2FA resets and every Settings form.
   Sign-ins are written too, and failed ones (a wrong password or code) when
@@ -631,6 +635,106 @@ Reading Coolify again is safe: whatever an earlier import made shows as
 second time, so nothing ends up as a `-2` copy. Delete the component and
 the next import offers it again. Each component an import makes is a row
 of its own in the audit log (`import app from coolify`, with its slug).
+
+## Import from Dokku
+
+Settings > Import > Import from Dokku (Admins only) reads a Dokku server.
+Pick one of your servers (Settings > Servers) or this one. Roolify runs
+only Dokku's read-only commands there, over the server's existing SSH
+connection (`apps:list`, `config:export`, and the `apps`, `domains`,
+`ports`, `git`, `builder`, `ps` and `storage` reports of each app, then
+`list` and `info` of the postgres, mysql, mariadb, mongo and redis
+plugins installed). The SSH user must be able to run `dokku` (root, or a
+user with sudo to the `dokku` user). Names that are not Dokku app names
+are never passed to a command; they show as skipped. Nothing changes on
+the Dokku server.
+
+Each picked item becomes an App in a project named Dokku:
+
+- an app synced with `git:sync` becomes a Git App on its repository and
+  deploy branch, built from its build directory. An app deployed with
+  `git:from-image` runs that image. Any other app (pushed with
+  `git push`, or from an archive) runs `dokku/<app>:latest`, the image
+  Dokku built, which exists only on that server: deploy the App there,
+  push the image to a registry, or switch it to its Git repository.
+- its variables, without Dokku's own (`DOKKU_*`, `GIT_REV`). A variable a
+  database link set (`DATABASE_URL`, `REDIS_URL`...) is linked to the
+  imported database instead, once both are made.
+- its domains (sslip.io and nip.io ones stay behind), its HTTP container
+  port and its start command. Other port maps, storage mounts, worker
+  processes and extra web containers are listed as notes.
+- each postgres, mysql, mariadb, mongo or redis service, with the same
+  image and a new password. `dokku <plugin>:export <service>` gives a dump
+  to load with Import dump.
+## Import from Dokploy
+
+Settings > Import > Import from Dokploy (Admins only) works the same way.
+Paste Dokploy's address and an API key an owner or admin created under
+Settings > Profile > API/CLI Keys. The key goes in the `x-api-key` header
+of that one read and is never stored, logged or shown again. Dokploy
+v0.25 or later (with environments) is needed.
+
+Roolify reads `project.all`, then each service's `one`, and offers:
+
+- an application from GitHub, GitLab (self-hosted too), Bitbucket, Gitea,
+  a plain Git URL or a Docker image, with its branch, build path,
+  Dockerfile, domains (host and path), the domains' container port and its
+  variables. `${{project.X}}` and `${{environment.X}}` references are
+  filled in as Dokploy does; one that names nothing becomes a "Set X
+  before deploying" note. A variable whose URL points at a Dokploy
+  database of the same read is linked to that database once both are made.
+  Dokploy builds a Dockerfile in its own folder, so that folder becomes
+  the base directory. Nixpacks, Heroku, Paketo and static builds become
+  Railpack builds.
+- a Compose service whose file was typed into Dokploy, with its
+  variables. Its domains are listed to set on the services afterwards.
+- a PostgreSQL, MySQL, MariaDB, MongoDB or Redis database with the same
+  image and a new password.
+
+The preview names what stays in Dokploy: uploaded (drop) applications,
+Compose files kept in Git, Swarm stacks, libSQL, mounts and their data,
+Swarm settings, replicas, Traefik middlewares and certificate resolvers,
+basic auth, redirects, registry logins, SSH keys, command overrides,
+build args and secrets (by name only), and the generated traefik.me
+addresses. Reading again marks what came over, as with Coolify.
+
+## Import from Heroku, Render, Fly.io or Railway
+
+Settings > Import > Repository files (Admins only) reads the platform files
+a repository already has and previews what they become. Give a Git URL
+and a branch (`main` when empty). An HTTPS URL must be public; an SSH URL
+clones with the deploy key of the newest App that already deploys it.
+Roolify clones the branch shallow with the builder's git, reads only these
+files at its root (each up to 1 MiB, plain files only, not symlinks) and
+removes the clone:
+
+- **Heroku** `app.json` and `Procfile`: the `web` process becomes the App
+  (port 8080 and `PORT=8080`), other processes become worker components
+  and `release` a job that runs in every deploy, all on the web image.
+  `env` values come over; `generator: secret` gets a new random value;
+  required variables without a value are listed to set before deploying.
+  `heroku-postgresql` and `heroku-redis` add-ons become databases whose
+  URL is written into `DATABASE_URL` and `REDIS_URL` (or `<as>_URL`).
+- **Render** `render.yaml`: `web`, `pserv` and `worker` services become
+  Apps (public, internal, worker) with their root directory, Dockerfile,
+  start command, health check path, domains and `envVars`;
+  `generateValue` gets a new value, `sync: false` is listed to set,
+  `fromDatabase` and Key Value `fromService` connection strings link the
+  new database, `fromGroup` brings the group's variables. A `cron`
+  service becomes a scheduled job of the service that builds the same
+  source; `preDeployCommand` a job that runs in every deploy.
+  `databases` become PostgreSQL at the same major version.
+- **Fly.io** `fly.toml`: the app with its image or Dockerfile, `[env]`,
+  `internal_port`, first HTTP check path, `[processes]` as workers and
+  `release_command` as a job.
+- **Railway** `railway.json` or `railway.toml`: the builder, Dockerfile
+  path, start command, health check path, watch patterns and
+  `preDeployCommand` as a job. Railway keeps variables outside the
+  repository: set them before deploying.
+
+The preview notes what stays behind: build commands (Railpack finds its
+own, or set `RAILPACK_BUILD_CMD`), buildpacks, instance counts, volumes
+and disks, other add-ons and static sites. Data is not copied.
 
 ## Docker Swarm
 
@@ -1267,6 +1371,8 @@ roolify deploy blog --wait                # prints the logs until the deploy end
 roolify deploy blog --all                 # deploys every component of the App blog is in
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
+roolify logs blog --follow                # then each new line, until blog's containers stop
+roolify logs 42 --follow                  # deployment 42's logs as they come, until it ends
 roolify restart blog                      # also `roolify stop blog`, `roolify start blog`
 roolify backup decrypt roolify/blog/12/dump  # no panel needed; see "Opening a backup without a panel"
 ```
@@ -1278,7 +1384,10 @@ else prompts. In CI, skip `login`: with `ROOLIFY_URL` and `ROOLIFY_TOKEN`
 set, a deploy is one command. `deploy --wait` exits non-zero when a
 deployment fails and names the ids to pass to `roolify logs`; it gives up
 after `--timeout` seconds (default 1800), while the deploy goes on.
-`logs` exits non-zero when the deployment failed. Every command exits
+`logs` exits non-zero when the deployment failed. `logs --follow` (`-f`)
+asks the panel every 2 seconds: for a deployment it stops when the
+deployment ends, exiting non-zero unless it succeeded; for a component it
+prints each line once and stops when its containers stop. Every command exits
 non-zero when the call fails. The CLI never follows a redirect: if an
 `http://` URL redirects to `https://`, it says so and asks you to log in
 with the new URL.

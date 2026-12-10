@@ -1,0 +1,15 @@
+       Git computed archive max files:     
+       Git computed archive max size:      
+       Git computed deploy branch:         master
+       Git computed keep git dir:          false
+       Git deploy branch:                  
+       Git global archive max files:       
+       Git global archive max size:        
+       Git global build dir allowed paths: 
+       Git global deploy branch:           master
+       Git global keep git dir:            false
+       Git keep git dir:                   
+       Git last updated at:                1765050000
+       Git rev env var:                    GIT_REV
+       Git sha:                            
+       Git source image:                   ghcr.io/acme/docs:1.4

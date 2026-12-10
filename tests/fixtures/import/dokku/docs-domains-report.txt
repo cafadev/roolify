@@ -1,0 +1,4 @@
+       Domains app enabled:           false
+       Domains app vhosts:            
+       Domains global enabled:        true
+       Domains global vhosts:         dokku.example.net

@@ -9,6 +9,9 @@
 //! imported" under the name it got, and [`apply`] skips it.
 
 pub mod coolify;
+pub mod dokku;
+pub mod dokploy;
+pub mod repo;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -87,7 +90,7 @@ impl Source {
     /// Whether its reader is in: the hub shows it and [`read`] takes it.
     #[must_use]
     pub const fn available(self) -> bool {
-        matches!(self, Self::Coolify)
+        matches!(self, Self::Coolify | Self::Dokploy | Self::Dokku | Self::Repo)
     }
 
     /// What comes over, for the hub.
@@ -95,10 +98,10 @@ impl Source {
     pub const fn blurb(self) -> &'static str {
         match self {
             Self::Coolify => "Reads Coolify's API v4 once with a token you paste. The token is not stored. Applications from an image or a Git repository and standalone databases come over; data does not: load it with a dump import after the database deploys.",
-            Self::Dokploy => "Reads Dokploy's API once with an API key you paste. The key is not stored. Applications, Compose services, databases, domains and variables come over; data does not.",
+            Self::Dokploy => "Reads Dokploy's API once with an API key you paste. The key is not stored. Applications from Git or an image, Compose files typed into Dokploy and its databases come over; data does not: load it with a dump import after the database deploys.",
             Self::CapRover => "Logs in to CapRover once with the panel password you type. The password is not stored. Apps with their image or captain-definition, variables, domains and port, and one-click databases come over; data does not.",
-            Self::Dokku => "Runs read-only dokku commands over SSH on a server Roolify manages, or this one. Apps with their Git or image source, variables, domains and ports, and plugin databases come over; data does not.",
-            Self::Repo => "Reads app.json and Procfile, render.yaml, fly.toml or railway.json from a Git repository. Services, workers, jobs, variables and add-on databases come over.",
+            Self::Dokku => "Runs Dokku's read-only report commands on a server you added, or on this one, over its SSH connection. Nothing changes there. Apps, their variables and domains, and postgres, mysql, mariadb, mongo and redis services come over; data does not.",
+            Self::Repo => "Heroku, Render, Fly.io and Railway: reads app.json and Procfile, render.yaml, fly.toml or railway.json from a Git repository you name. Nothing is stored; generated secrets get new values and the variables the platform asked for are listed to set.",
         }
     }
 }
@@ -138,6 +141,12 @@ pub async fn read(
             Ok(base) => coolify::read(base, &fields.token).await.map(coolify::plan),
             Err(why) => Err(why),
         },
+        Source::Dokploy => match dokploy::base_url(&fields.url) {
+            Ok(base) => dokploy::read(base, &fields.token).await.map(dokploy::plan),
+            Err(why) => Err(why),
+        },
+        Source::Dokku => dokku::plan_from(ctx, fields.server).await,
+        Source::Repo => repo::load(ctx, &fields.url, &fields.branch).await?,
         other => Err(format!(
             "Importing from {} is not available yet.",
             other.label()
