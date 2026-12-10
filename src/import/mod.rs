@@ -177,10 +177,6 @@ pub async fn read(
                 .map(caprover::plan),
             Err(why) => Err(why),
         },
-        other => Err(format!(
-            "Importing from {} is not available yet.",
-            other.label()
-        )),
     };
     let mut plan = match read {
         Ok(p) => p,
