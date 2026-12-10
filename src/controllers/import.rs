@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::session::Member;
 use crate::{
-    import::{self, coolify, dokku, dokploy, Plan, Source},
+    import::{self, dokku, dokploy, Plan, Source},
     models::servers,
     views::Views,
 };
