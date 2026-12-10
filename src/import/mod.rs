@@ -96,6 +96,26 @@ impl Source {
         )
     }
 
+    /// The hub's tile heading: the names people look for.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Repo => "Heroku, Render, Fly.io, Railway",
+            other => other.label(),
+        }
+    }
+
+    /// One line on what comes over, for the hub.
+    #[must_use]
+    pub const fn summary(self) -> &'static str {
+        match self {
+            Self::Coolify | Self::Dokku => "Apps, variables, domains, databases",
+            Self::Dokploy => "Apps, Compose files, variables, domains, databases",
+            Self::CapRover => "Apps, variables, domains, databases",
+            Self::Repo => "Apps, workers, jobs, variables, databases",
+        }
+    }
+
     /// What comes over, for the hub.
     #[must_use]
     pub const fn blurb(self) -> &'static str {
@@ -104,7 +124,7 @@ impl Source {
             Self::Dokploy => "Reads Dokploy's API once with an API key you paste. The key is not stored. Applications from Git or an image, Compose files typed into Dokploy and its databases come over; data does not: load it with a dump import after the database deploys.",
             Self::CapRover => "Logs in to CapRover once with the panel password you type. The password is not stored. Apps with their image or captain-definition, variables, domains and port, and one-click databases come over; data does not.",
             Self::Dokku => "Runs Dokku's read-only report commands on a server you added, or on this one, over its SSH connection. Nothing changes there. Apps, their variables and domains, and postgres, mysql, mariadb, mongo and redis services come over; data does not.",
-            Self::Repo => "Heroku, Render, Fly.io and Railway: reads app.json and Procfile, render.yaml, fly.toml or railway.json from a Git repository you name. Nothing is stored; generated secrets get new values and the variables the platform asked for are listed to set.",
+            Self::Repo => "Heroku, Render, Fly.io and Railway: reads app.json and Procfile, render.yaml, fly.toml, railway.json or railway.toml from a Git repository you name. Nothing is stored; generated secrets get new values and the variables the platform asked for are listed to set.",
         }
     }
 }

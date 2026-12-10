@@ -10,9 +10,10 @@
 <div class="grid">
   {% for s in sources %}
   <div class="mtile mtile--wide">
-    <span class="k">{{ s.label }}</span>
+    <span class="k">{{ s.title }}</span>
+    <span class="v">{{ s.summary }}</span>
     <span class="foot">{{ s.blurb }}</span>
-    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/{{ s.key }}" data-drawer>Import from {{ s.label }}</a></div>
+    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/{{ s.key }}" data-drawer>Import from {{ s.title }}</a></div>
   </div>
   {% endfor %}
 </div>

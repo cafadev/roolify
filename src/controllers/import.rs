@@ -18,7 +18,7 @@ async fn page(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
     let sources: Vec<_> = import::Source::ALL
         .into_iter()
         .filter(|s| s.available())
-        .map(|s| serde_json::json!({"key": s.as_str(), "label": s.label(), "blurb": s.blurb()}))
+        .map(|s| serde_json::json!({"key": s.as_str(), "title": s.title(), "summary": s.summary(), "blurb": s.blurb()}))
         .collect();
     format::render().view(
         &v,
