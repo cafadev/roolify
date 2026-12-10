@@ -90,7 +90,10 @@ impl Source {
     /// Whether its reader is in: the hub shows it and [`read`] takes it.
     #[must_use]
     pub const fn available(self) -> bool {
-        matches!(self, Self::Coolify | Self::Dokploy | Self::Dokku | Self::Repo)
+        matches!(
+            self,
+            Self::Coolify | Self::Dokploy | Self::Dokku | Self::Repo
+        )
     }
 
     /// What comes over, for the hub.
