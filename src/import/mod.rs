@@ -93,7 +93,7 @@ impl Source {
     pub const fn available(self) -> bool {
         matches!(
             self,
-            Self::Coolify | Self::Dokploy | Self::Dokku | Self::Repo
+            Self::Coolify | Self::Dokploy | Self::CapRover | Self::Dokku | Self::Repo
         )
     }
 
@@ -112,7 +112,7 @@ impl Source {
         match self {
             Self::Coolify | Self::Dokku => "Apps, variables, domains, databases",
             Self::Dokploy => "Apps, Compose files, variables, domains, databases",
-            Self::CapRover => "Apps, variables, domains, databases",
+            Self::CapRover => "Apps, variables, domains, one-click databases",
             Self::Repo => "Apps, workers, jobs, variables, databases",
         }
     }

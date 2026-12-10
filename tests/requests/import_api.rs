@@ -259,6 +259,10 @@ async fn the_hub_lists_the_sources_and_the_preview_picks_a_server() {
         let hub = server.get("/settings/import").await.text();
         assert!(hub.contains("href=\"/settings/import/coolify\" data-drawer"));
         assert!(hub.contains("Heroku, Render, Fly.io, Railway"));
+        for source in ["coolify", "dokploy", "caprover", "dokku", "repo"] {
+            let tile = format!("href=\"/settings/import/{source}\" data-drawer");
+            assert!(hub.contains(&tile), "{source} has a tile");
+        }
         assert!(hub.contains("<span class=\"v\">Apps, variables, domains, databases</span>"));
 
         let res = server
