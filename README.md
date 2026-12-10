@@ -370,8 +370,10 @@ Set these variables to skip the questions or change the source:
   Settings > Alerts; without one, the page shows the link to copy. A Viewer
   reads every App page, a Developer also deploys and edits Apps, and only an
   Admin opens Settings, Members and Update. Pages show each member only the
-  buttons and forms their role can use; Settings in the sidebar takes a
-  Developer or Viewer to their own Security page. Removing a member ends their
+  buttons and forms their role can use. The sidebar lists every Settings
+  section under Infrastructure, Access, Operations and System, one click from
+  any page; a Developer or Viewer sees only Security. On a phone the sections
+  fold into the Settings icon. Removing a member ends their
   sessions and revokes their API tokens; the last admin cannot be removed.
   **Project access:** the Access button on a member (and the invite form)
   limits a Developer or Viewer to chosen projects. They then see only those

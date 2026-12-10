@@ -320,8 +320,13 @@ pub fn forbidden_because(why: &str) -> Response {
 tokio::task_local! {
     /// The signed-in member's role while their request runs.
     static ROLE: Role;
+    /// The path of the member's request, for `here()` in a template.
+    static PATH: String;
 }
 
+/// `here(path="/settings/alerts")` says whether the request is that page
+/// or one under it (`exact=true`: only that page), to mark the sidebar.
+///
 /// `can(role="developer")` in a template: whether the member whose request
 /// renders it has at least that role, so a page shows only the controls
 /// they can use. False outside a member's request. The server still checks
@@ -338,6 +343,22 @@ pub fn register_template_functions(tera: &mut tera::Tera) {
             ))
         },
     );
+    tera.register_function(
+        "here",
+        |kwargs: tera::Kwargs, _: &tera::State<'_>| -> tera::TeraResult<tera::Value> {
+            let want: &str = kwargs.must_get("path")?;
+            let exact: bool = kwargs.get("exact")?.unwrap_or(false);
+            Ok(tera::Value::from(
+                PATH.try_with(|p| here(p, want, exact)).unwrap_or(false),
+            ))
+        },
+    );
+}
+
+/// Whether the request at `path` is the page `want`, or with `exact` unset,
+/// one of the pages under it.
+fn here(path: &str, want: &str, exact: bool) -> bool {
+    path == want || (!exact && path.starts_with(want) && path[want.len()..].starts_with('/'))
 }
 
 /// Why a Developer is refused a change to a database with an open port.
@@ -439,9 +460,13 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     }
     // Only now: a redirect away from a stale session changes nothing.
     super::audit::actor(user.email.clone());
+    let path = parts.uri.path().to_string();
     parts.extensions.insert(user);
-    ROLE.scope(role, next.run(Request::from_parts(parts, body)))
-        .await
+    ROLE.scope(
+        role,
+        PATH.scope(path, next.run(Request::from_parts(parts, body))),
+    )
+    .await
 }
 
 /// False for a session signed in before the member's 2FA was reset or

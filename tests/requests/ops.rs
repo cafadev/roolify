@@ -70,7 +70,9 @@ async fn overviews_show_the_latest_sample() {
         assert!(page.contains("3.0<small>%</small>"));
         assert!(page.contains("48<small>MiB</small>"));
         assert!(page.contains("9 % of"), "{page}");
-        assert!(!page.contains("Disk"));
+        // The sidebar links to Settings > Disk; the App's page has no disk tile.
+        let main = &page[page.find("<main").unwrap()..];
+        assert!(!main.contains("Disk"));
     })
     .await;
 }

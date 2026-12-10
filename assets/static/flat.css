@@ -131,12 +131,22 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .shell { display: flex; min-height: 100vh; }
 .rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 296px; padding: 44px 24px 40px 76px; display: flex; flex-direction: column; }
 .rail-top, .rail-end { display: grid; gap: 6px; }
-.rail-mid { flex: 1; min-height: 0; display: flex; margin-block: 32px; }
+.rail-mid { flex: 1 0 auto; display: flex; margin-block: 32px; }
 .rail-top a, .rail-end a, .rail-end button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 0; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); text-align: left; transition: color var(--dur-2); }
 .rail-top a:hover, .rail-end a:hover, .rail-end button:hover { color: var(--ink); }
 .rail-top a.on, .rail-end a.on { color: var(--brand-ink); }
 .rail .ic { width: 18px; height: 18px; }
 .rail .out { margin: 0; }
+/* Settings, grouped, one click from any page. The rail scrolls when an
+   app's section bar is open too. */
+.rail { overflow-y: auto; scrollbar-width: none; }
+.rail-sets { display: grid; gap: 18px; margin-top: 28px; }
+.rail-sets .g { display: grid; gap: 0; }
+.rail-sets .h { padding-bottom: 4px; font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
+.rail-sets a { padding: 6px 0; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); transition: color var(--dur-2); }
+.rail-sets a:hover { color: var(--ink); }
+.rail-sets a.on { color: var(--brand-ink); }
+.rail-end .to-sets { display: none; }
 .brand { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--f-brand); letter-spacing: .24em; color: var(--ink); }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
 /* The section bar: what can be done with one app, project or setting. */
@@ -173,6 +183,14 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   .rail .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .rail-mid { order: 3; width: 100%; flex: none; margin: 0; }
   .rail-mid:empty { display: none; }
+  /* Settings fold into the gear; on a settings page they are a row below. */
+  .rail { overflow: visible; }
+  .rail-end .to-sets { display: flex; }
+  .rail-end .to-sets.on { color: var(--brand-ink); }
+  .rail-sets { display: none; }
+  .rail-sets.here { order: 3; width: 100%; display: flex; gap: 18px; margin: 0; padding: 8px 4px 2px; overflow-x: auto; }
+  .rail-sets .g { display: flex; gap: 18px; }
+  .rail-sets .h { display: none; }
   .appbar { padding: 8px 4px 2px; flex-direction: row; justify-content: flex-start; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; overflow: visible; }
   .appbar .name { margin: 0; font-size: 18px; }
   .appbar nav { display: flex; gap: 18px; overflow-x: auto; width: 100%; }
