@@ -1629,6 +1629,148 @@ async fn get_import(
     Ok(send(answer(read_import(&ctx, role, id).await)))
 }
 
+/// The user behind the request's token, which [`authorized`] has checked.
+pub(crate) async fn token_owner(ctx: &AppContext, headers: &HeaderMap) -> Result<Option<i64>> {
+    let Some(token) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+    else {
+        return Ok(None);
+    };
+    Ok(api_tokens::Entity::find()
+        .filter(api_tokens::Column::TokenHash.eq(api_tokens::hash(token)))
+        .one(&ctx.db)
+        .await?
+        .and_then(|t| t.user_id))
+}
+
+/// Why `role` may not import: it reads another platform's credentials and
+/// makes projects, so only an Admin whose token reaches every project.
+fn import_refusal(role: Role) -> Option<Reply> {
+    (role < Role::Admin || crate::scope::current() != crate::scope::Access::All).then(|| {
+        fail(
+            StatusCode::FORBIDDEN,
+            "importing needs an Admin token that reaches every project",
+        )
+    })
+}
+
+/// What to read, for `POST /api/import-plans`.
+#[derive(serde::Deserialize)]
+pub(crate) struct NewPlan {
+    #[serde(default)]
+    pub(crate) source: String,
+    #[serde(flatten)]
+    pub(crate) fields: crate::import::Fields,
+}
+
+pub(crate) async fn import_plan(
+    ctx: &AppContext,
+    role: Role,
+    owner: i64,
+    p: NewPlan,
+) -> Result<Reply> {
+    if let Some(r) = import_refusal(role) {
+        return Ok(r);
+    }
+    let Some(source) = crate::import::Source::parse(p.source.trim()) else {
+        let known: Vec<&str> = crate::import::Source::ALL
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
+        return Ok(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "{} is not a source Roolify imports from: {}",
+                p.source.trim(),
+                known.join(", ")
+            ),
+        ));
+    };
+    let plan = match crate::import::read(ctx, source, &p.fields).await? {
+        Ok(plan) => plan,
+        Err(why) => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, why)),
+    };
+    let body = json!({
+        "source": plan.source, "host": plan.host, "items": plan.items, "skipped": plan.skipped,
+    });
+    let id = crate::import::keep(owner, plan);
+    let mut body = body;
+    body["id"] = json!(id);
+    Ok((StatusCode::OK, body))
+}
+
+/// Which items of a plan to make, and where.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ApplyPlan {
+    pub(crate) keys: Vec<String>,
+    #[serde(default)]
+    pub(crate) server: Option<i64>,
+}
+
+pub(crate) async fn import_apply(
+    ctx: &AppContext,
+    role: Role,
+    owner: i64,
+    id: &str,
+    a: ApplyPlan,
+) -> Result<Reply> {
+    if let Some(r) = import_refusal(role) {
+        return Ok(r);
+    }
+    if let Some(server) = a.server {
+        if crate::models::servers::Entity::find_by_id(server)
+            .one(&ctx.db)
+            .await?
+            .is_none()
+        {
+            return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "no such server"));
+        }
+    }
+    let Some(plan) = crate::import::take(owner, id) else {
+        return Ok(fail(
+            StatusCode::NOT_FOUND,
+            "no such plan: a plan runs once and waits 30 minutes",
+        ));
+    };
+    let outcomes = crate::import::apply(ctx, &plan, &a.keys, a.server).await?;
+    Ok((StatusCode::OK, json!({"outcomes": outcomes})))
+}
+
+async fn new_import_plan(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(p): Body<NewPlan>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    // Reads another platform; makes nothing here.
+    super::audit::skip();
+    let owner = token_owner(&ctx, &headers).await?.ok_or(Error::NotFound)?;
+    Ok(send(answer(import_plan(&ctx, role, owner, p).await)))
+}
+
+async fn apply_import_plan(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Path(plan): Path<String>,
+    Body(a): Body<ApplyPlan>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    let owner = token_owner(&ctx, &headers).await?.ok_or(Error::NotFound)?;
+    Ok(send(answer(
+        import_apply(&ctx, role, owner, &plan, a).await,
+    )))
+}
+
 async fn list_servers(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
     if let Err(r) = authorized(&ctx, &headers, false).await {
         return Ok(r);
@@ -1956,6 +2098,39 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[],
         ok: 200,
         route: || get(get_import),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/import-plans",
+        id: "import_plan",
+        summary: "Read another platform and plan what Roolify would make of it: `items` to pick by `key`, and what is `skipped` and why. Makes nothing; the plan waits 30 minutes for one apply. Needs an Admin token that reaches every project. A credential sent here is used for this read only",
+        role: Some(Role::Admin),
+        query: &[],
+        body: &[
+            ("source", "string", true, "coolify, dokploy, caprover, dokku or repo"),
+            ("url", "string", false, "The platform's address, or the repository's Git URL"),
+            ("token", "string", false, "Coolify's API token or Dokploy's API key"),
+            ("password", "string", false, "CapRover's panel password"),
+            ("otp", "string", false, "CapRover's one-time code, when its two-factor is on"),
+            ("server", "integer", false, "Dokku: the server to read, from list_servers; this server when left out"),
+            ("branch", "string", false, "repo: the branch; main when left out"),
+        ],
+        ok: 200,
+        route: || post(new_import_plan),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/import-plans/{plan}/apply",
+        id: "import_apply",
+        summary: "Make the picked items of a plan, once: each comes back made, already (an earlier import made it) or failed with the reason. Nothing deploys. Needs the Admin token's owner that read the plan",
+        role: Some(Role::Admin),
+        query: &[],
+        body: &[
+            ("keys", "array", true, "The `key` of each item to make"),
+            ("server", "integer", false, "Where new Apps run, from list_servers; this server when left out"),
+        ],
+        ok: 200,
+        route: || post(apply_import_plan),
     },
     Endpoint {
         method: "post",

@@ -20,6 +20,7 @@ mod environments;
 #[path = "../support/mod.rs"]
 mod fakes;
 mod groups;
+mod import_api;
 mod log_drains;
 mod members;
 mod ops;

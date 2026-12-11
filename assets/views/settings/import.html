@@ -3,32 +3,16 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label">Settings</p><h1 class="page-title">Import</h1>
-  <p class="page-sub">Bring Apps and databases over from another panel. Nothing is made until you pick it, and nothing deploys on its own.</p></div>
+  <p class="page-sub">Bring Apps and databases over from another panel or a repository's PaaS files. Reading the same place again marks what already came over and never makes it twice. Nothing is made until you pick it, and nothing deploys on its own.</p></div>
 </header>
 <div class="grid">
+  {% for s in sources %}
   <div class="mtile mtile--wide">
-    <span class="k">Coolify</span>
-    <span class="v">Apps, variables, domains, databases</span>
-    <span class="foot">Reads Coolify's API v4 once with a token you paste. The token is not stored. Applications from an image or a Git repository and standalone databases come over; data does not: load it with a dump import after the database deploys.</span>
-    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/coolify" data-drawer>Import from Coolify</a></div>
+    <span class="k">{{ s.title }}</span>
+    <span class="v">{{ s.summary }}</span>
+    <span class="foot">{{ s.blurb }}</span>
+    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/{{ s.key }}" data-drawer>Import from {{ s.title }}</a></div>
   </div>
-  <div class="mtile mtile--wide">
-    <span class="k">Dokku</span>
-    <span class="v">Apps, variables, domains, databases</span>
-    <span class="foot">Runs Dokku's read-only report commands on a server you added, or on this one, over its SSH connection. Nothing changes there. Apps, their variables and domains, and postgres, mysql, mariadb, mongo and redis services come over; data does not.</span>
-    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/dokku" data-drawer>Import from Dokku</a></div>
-  </div>
-  <div class="mtile mtile--wide">
-    <span class="k">Dokploy</span>
-    <span class="v">Apps, Compose files, variables, domains, databases</span>
-    <span class="foot">Reads Dokploy's API once with an API key you paste. The key is not stored. Applications from Git or an image, Compose files typed into Dokploy and its databases come over; data does not: load it with a dump import after the database deploys.</span>
-    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/dokploy" data-drawer>Import from Dokploy</a></div>
-  </div>
-  <div class="mtile mtile--wide">
-    <span class="k">Heroku, Render, Fly.io, Railway</span>
-    <span class="v">Apps, workers, jobs, variables, databases</span>
-    <span class="foot">Reads app.json and Procfile, render.yaml, fly.toml or railway.json from a Git repository you name. Nothing is stored; generated secrets get new values and the variables the platform asked for are listed to set.</span>
-    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/repo" data-drawer>Import from repository files</a></div>
-  </div>
+  {% endfor %}
 </div>
 {% endblock body %}

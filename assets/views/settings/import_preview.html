@@ -34,6 +34,10 @@
     </div>
     {% endif %}
   </div>
+  {% if items | length > 0 and servers | length > 0 %}
+  <label class="field"><span>Make them on</span><select class="input" name="server"><option value="">This server</option>{% for s in servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }})</option>{% endfor %}</select>
+    <span class="help">Each new App runs there. Compose stacks run on this server only.</span></label>
+  {% endif %}
   {% if items | length > 0 %}<div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Importing…">Import the picked ones</button><a class="btn btn-ghost" href="/settings/import">Cancel</a></div>{% endif %}
 </form>
 {% endblock body %}
