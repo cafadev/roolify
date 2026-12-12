@@ -14,6 +14,7 @@ pub struct Model {
     pub domain: String,
     /// `fallback` or `roolify`.
     pub served_by: String,
+    pub plain_http: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

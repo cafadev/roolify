@@ -39,10 +39,14 @@ async fn page(
         ),
         HandoffStatus::Broken { why } => ("broken", None, None, Some(why)),
     };
+    let plain = fallback::plain_http(&ctx.db).await?;
     let domains: Vec<_> = fallback::list(&ctx.db)
         .await?
         .into_iter()
-        .map(|(d, by)| serde_json::json!({"domain": d, "by": by}))
+        .map(|(d, by)| {
+            let plain = plain.contains(&d);
+            serde_json::json!({"domain": d, "by": by, "plain": plain})
+        })
         .collect();
     let html = format::render().view(
         v,
@@ -110,6 +114,8 @@ async fn restore(
 #[derive(Deserialize)]
 struct Add {
     domain: String,
+    #[serde(default)]
+    plain_http: Option<String>,
 }
 
 async fn add(
@@ -119,7 +125,10 @@ async fn add(
 ) -> Result<Response> {
     audit::action("list a domain on the other proxy");
     audit::target(f.domain.trim());
-    let r = fallback::set_domain_served_by(&ctx, &f.domain, ServedBy::Fallback).await;
+    let mut r = fallback::set_domain_served_by(&ctx, &f.domain, ServedBy::Fallback).await;
+    if r.is_ok() && f.plain_http.is_some() {
+        r = fallback::set_plain_http(&ctx, &f.domain, true).await;
+    }
     done(&ctx, &v, r).await
 }
 

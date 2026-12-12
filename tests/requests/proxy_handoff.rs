@@ -160,6 +160,66 @@ async fn an_admin_hands_over_moves_a_domain_and_restores() {
 
 #[tokio::test]
 #[serial]
+async fn a_failed_recreate_leaves_coolify_serving_and_restore_ready() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (engine, _) = fakes(&ctx);
+        engine.set_record("coolify-proxy", coolify_proxy());
+        engine.fail_run("conflict: network coolify");
+        let res = server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[]))
+            .await;
+        res.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            res.text().contains("Restore puts the proxy back"),
+            "{}",
+            res.text()
+        );
+        // Coolify's proxy is as it was, with its ports.
+        assert_eq!(engine.record_of("coolify-proxy").unwrap(), coolify_proxy());
+        assert!(engine.container("roolify-caddy").is_none());
+        assert!(roolify::proxy::handoff::current(&ctx.db)
+            .await
+            .unwrap()
+            .is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_plain_http_domain_goes_to_coolifys_http_side() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (engine, proxy) = fakes(&ctx);
+        engine.set_record("coolify-proxy", coolify_proxy());
+        server
+            .post("/settings/proxy/domains")
+            .form(&form(
+                &t,
+                &[("domain", "old.example.com"), ("plain_http", "1")],
+            ))
+            .await
+            .assert_status_see_other();
+        server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[]))
+            .await
+            .assert_status_see_other();
+        assert_eq!(
+            dial_of(&proxy, "old.example.com").as_deref(),
+            Some("coolify-proxy:80")
+        );
+        let cfg = proxy.configs().pop().unwrap();
+        let skip = cfg["apps"]["http"]["servers"]["http"]["automatic_https"]["skip"].to_string();
+        assert!(skip.contains("old.example.com"), "{skip}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_server_without_coolify_has_nothing_to_hand_over() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;

@@ -73,6 +73,8 @@ pub struct ContainerSpec {
     /// options, already resolved. Aliases, host files and start order are
     /// the deploy's business and are not read here.
     pub advanced: crate::advanced::Advanced,
+    /// `(host, container)` TCP ports published on 127.0.0.1 only.
+    pub local_ports: Vec<(u16, u16)>,
 }
 
 /// A process inside a container, attached to a TTY: what it prints comes
@@ -502,16 +504,75 @@ impl Engine for DockerEngine {
     }
 
     async fn recreate(&self, name: &str, record: &serde_json::Value) -> Result<()> {
-        let body: ContainerCreateBody =
+        use bollard::query_parameters::RenameContainerOptionsBuilder;
+        let mut body: ContainerCreateBody =
             serde_json::from_value(record.clone()).map_err(Error::wrap)?;
-        self.remove(name).await?;
-        let opts = CreateContainerOptionsBuilder::new().name(name).build();
-        self.0
-            .create_container(Some(opts), body)
+        // Docker before API 1.44 creates on one network only: the rest are
+        // connected after.
+        let mut nets: Vec<(String, EndpointSettings)> = body
+            .networking_config
+            .take()
+            .and_then(|n| n.endpoints_config)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        nets.sort_by(|a, b| a.0.cmp(&b.0));
+        let rest = nets.split_off(nets.len().min(1));
+        body.networking_config = Some(NetworkingConfig {
+            endpoints_config: Some(nets.into_iter().collect()),
+        });
+        // The old container steps aside, stopped but kept, until the new
+        // one runs; on any failure it comes back as it was.
+        let old = format!("{name}-roolify-old");
+        let existed = match self
+            .0
+            .rename_container(
+                name,
+                RenameContainerOptionsBuilder::new().name(&old).build(),
+            )
             .await
-            .map_err(message)?;
-        self.0.start_container(name, None).await.map_err(message)?;
-        Ok(())
+        {
+            Ok(()) => true,
+            Err(e) if not_found(&e) => false,
+            Err(e) => return Err(message(e)),
+        };
+        if existed {
+            self.stop_graceful(&old, Duration::from_secs(10)).await?;
+        }
+        let made = async {
+            let opts = CreateContainerOptionsBuilder::new().name(name).build();
+            self.0
+                .create_container(Some(opts), body)
+                .await
+                .map_err(message)?;
+            for (net, e) in rest {
+                self.connect(name, &net, &e.aliases.unwrap_or_default())
+                    .await?;
+            }
+            self.0.start_container(name, None).await.map_err(message)?;
+            Ok::<(), Error>(())
+        }
+        .await;
+        match made {
+            Ok(()) if existed => self.remove(&old).await,
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if existed {
+                    let _ = self.remove(name).await;
+                    let back = self
+                        .0
+                        .rename_container(
+                            &old,
+                            RenameContainerOptionsBuilder::new().name(name).build(),
+                        )
+                        .await;
+                    if back.is_ok() {
+                        let _ = self.0.start_container(name, None).await;
+                    }
+                }
+                Err(e)
+            }
+        }
     }
 
     async fn ensure_network(&self, name: &str) -> Result<()> {
@@ -1398,6 +1459,15 @@ pub fn create_body(spec: &ContainerSpec) -> ContainerCreateBody {
                 m
             },
         );
+    for (host, inside) in &spec.local_ports {
+        port_bindings
+            .entry(format!("{inside}/tcp"))
+            .or_default()
+            .push(PortBinding {
+                host_ip: Some("127.0.0.1".into()),
+                host_port: Some(host.to_string()),
+            });
+    }
     let exposed: Vec<String> = port_bindings.keys().cloned().collect();
     let some_vec = |v: &Vec<String>| (!v.is_empty()).then(|| v.clone());
     ContainerCreateBody {

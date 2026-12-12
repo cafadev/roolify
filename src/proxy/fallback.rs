@@ -46,6 +46,37 @@ pub async fn list<C: ConnectionTrait>(db: &C) -> Result<Vec<(String, ServedBy)>>
         .collect())
 }
 
+/// The listed domains Coolify serves on plain HTTP only.
+///
+/// # Errors
+/// Database failure.
+pub async fn plain_http<C: ConnectionTrait>(db: &C) -> Result<Vec<String>> {
+    Ok(fallback_domains::Entity::find()
+        .filter(fallback_domains::Column::PlainHttp.eq(true))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|d| d.domain)
+        .collect())
+}
+
+/// Mark a listed `domain` as served by the other proxy on plain HTTP only
+/// (or not), then reload Caddy.
+///
+/// # Errors
+/// Database or Caddy failure.
+pub async fn set_plain_http(ctx: &AppContext, domain: &str, plain: bool) -> Result<()> {
+    fallback_domains::Entity::update_many()
+        .col_expr(
+            fallback_domains::Column::PlainHttp,
+            sea_orm::sea_query::Expr::value(plain),
+        )
+        .filter(fallback_domains::Column::Domain.eq(domain.trim().to_ascii_lowercase()))
+        .exec(&ctx.db)
+        .await?;
+    Deps::from_ctx(ctx)?.sync_proxy(&ctx.db).await
+}
+
 /// The domains the other proxy still serves.
 ///
 /// # Errors

@@ -298,6 +298,7 @@ pub async fn sites<C: ConnectionTrait>(
     let Some(h) = handoff::current(db).await?.filter(|_| server.is_none()) else {
         return Ok(sites);
     };
+    let plain: HashSet<String> = fallback::plain_http(db).await?.into_iter().collect();
     let back: HashSet<String> = fallback::list(db)
         .await?
         .into_iter()
@@ -307,14 +308,23 @@ pub async fn sites<C: ConnectionTrait>(
     // Not cut over yet: the other proxy answers, even where an App
     // imported into Roolify already names the domain.
     sites.retain(|s| !back.contains(&s.host));
-    sites.extend(back.into_iter().map(|host| Site {
-        host,
-        path: None,
-        upstream: Upstream::Fallback(format!("{}:443", h.fallback)),
-        tls: true,
-        auth: None,
-        cert: None,
-        tunnel: false,
+    sites.extend(back.into_iter().map(|host| {
+        let tls = !plain.contains(&host);
+        let upstream = if tls {
+            Upstream::Fallback(format!("{}:443", h.fallback))
+        } else {
+            // Coolify has no HTTPS router for it, and no redirect either.
+            Upstream::Dial(format!("{}:80", h.fallback))
+        };
+        Site {
+            host,
+            path: None,
+            upstream,
+            tls,
+            auth: None,
+            cert: None,
+            tunnel: false,
+        }
     }));
     Ok(sites)
 }
@@ -354,6 +364,19 @@ async fn routed<C: ConnectionTrait>(
             host: d.clone(),
             upstream: panel.clone(),
             tls: true,
+            tunnel: false,
+            path: None,
+            auth: None,
+            cert: None,
+        });
+    }
+    // Through an SSH tunnel to the side port while another platform's
+    // proxy holds 80/443 (see `boot::SIDE_PORT`).
+    if here.is_none() {
+        sites.push(Site {
+            host: "localhost".into(),
+            upstream: panel.clone(),
+            tls: false,
             tunnel: false,
             path: None,
             auth: None,

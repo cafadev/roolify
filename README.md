@@ -607,8 +607,10 @@ with an Admin token that reaches every project.
 
 Roolify can run on the server Coolify already runs on and take its Apps
 over one domain at a time. Until then Coolify's proxy (`coolify-proxy`)
-holds ports 80 and 443, so the panel answers on port 8880
-(`http://<ip>.sslip.io:8880`).
+holds ports 80 and 443, so the panel answers only on 127.0.0.1:8880 of
+the server, in plain HTTP: reach it through an SSH tunnel,
+`ssh -L 8880:127.0.0.1:8880 root@<server>`, then open
+`http://localhost:8880`.
 
 Settings > Proxy (Admins only):
 
@@ -620,15 +622,22 @@ Settings > Proxy (Admins only):
 2. **Domains not moved yet** stay with Coolify: Caddy holds their
    certificates and forwards them to `coolify-proxy` over HTTPS on the
    `coolify` network, with the Host and `X-Forwarded-*` headers set. List
-   them by hand or through the Coolify import.
+   them by hand or through the Coolify import. A domain Coolify serves on
+   plain HTTP only (tick "plain HTTP only") is forwarded to its HTTP side
+   instead, with no certificate.
 3. **Serve from Roolify** moves one domain once an App deployed in Roolify
    answers on it; **Send back to Coolify** undoes it.
-4. **Restore Coolify's proxy** gives the ports back and creates
-   `coolify-proxy` again exactly as saved.
+4. **Restore Coolify's proxy** gives the ports back. `coolify-proxy` keeps
+   its current settings (a Coolify update since the handoff stays) and gets
+   its saved ports 80 and 443 back; if it is gone, it is created again
+   exactly as saved.
+
+Re-creating `coolify-proxy` renames the old container aside and starts it
+again if the new one fails, so a failed handoff or restore leaves Coolify
+serving.
 
 The page warns when `coolify-proxy` publishes ports 80 or 443 again (a
 Coolify update re-created it) or is gone: Restore, then hand over again.
-Coolify domains served over plain HTTP only are not forwarded.
 
 ## Import from Coolify
 

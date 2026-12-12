@@ -55,7 +55,7 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
     let bind = crate::proxy::handoff::caddy_binds_web(engine).await?;
     if !bind {
         tracing::warn!(
-            "{} holds ports 80/443: the panel answers on port {SIDE_PORT} until Settings > Proxy hands them over",
+            "{} holds ports 80/443: reach the panel through `ssh -L {SIDE_PORT}:127.0.0.1:{SIDE_PORT}` at http://localhost:{SIDE_PORT} until Settings > Proxy hands them over",
             crate::proxy::handoff::FALLBACK
         );
     }
@@ -126,30 +126,27 @@ pub fn remote_caddy_spec() -> ContainerSpec {
     }
 }
 
-/// The host port Caddy's HTTP side publishes while another platform's
-/// proxy holds 80/443, so the panel can be reached to hand them over.
+/// The port Caddy's HTTP side publishes on 127.0.0.1 while another
+/// platform's proxy holds 80/443, so an Admin reaches the panel through an
+/// SSH tunnel to hand them over. Never public: it is plain HTTP.
 pub const SIDE_PORT: u16 = 8880;
 
 /// The Caddy container: on `roolify` with the Apps, and on the tunnel
 /// network with `cloudflared`. It publishes 80/443 when `bind`, else only
-/// its HTTP side on [`SIDE_PORT`].
+/// its HTTP side on 127.0.0.1:[`SIDE_PORT`].
 #[must_use]
 pub fn caddy_spec(caddy_dir: &Path, bind: bool) -> ContainerSpec {
-    let mut advanced = crate::advanced::Advanced::default();
-    if !bind {
-        advanced.ports.push(crate::advanced::PortMap {
-            host: SIDE_PORT,
-            container: 80,
-            udp: false,
-        });
-    }
     ContainerSpec {
         name: CADDY_NAME.into(),
         image: CADDY_IMAGE.into(),
         network: NETWORK.into(),
         extra_networks: vec![(crate::tunnel::NETWORK.into(), vec![])],
         ports: if bind { vec![80, 443] } else { Vec::new() },
-        advanced,
+        local_ports: if bind {
+            Vec::new()
+        } else {
+            vec![(SIDE_PORT, 80)]
+        },
         binds: vec![
             "roolify-caddy-data:/data".into(),
             "roolify-caddy-config:/config".into(),

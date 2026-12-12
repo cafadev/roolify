@@ -241,6 +241,8 @@ async fn sites_hold_the_panel_and_only_live_apps() {
             ("203-0-113-7.sslip.io".into(), unix.clone(), false),
             ("blog.203-0-113-7.sslip.io".into(), blog2.clone(), false),
             ("blog.example.com".into(), blog2, true),
+            // Through an SSH tunnel while Coolify holds 80/443.
+            ("localhost".into(), unix.clone(), false),
             ("panel.example.com".into(), unix, true),
         ]
     );
@@ -295,7 +297,7 @@ async fn only_public_components_get_a_route() {
     a.update(db).await.unwrap();
     assert_eq!(
         hosts(sites(db, &settings, None).await.unwrap()),
-        ["203-0-113-7.sslip.io"]
+        ["localhost", "203-0-113-7.sslip.io"]
     );
 }
 
@@ -558,6 +560,7 @@ async fn a_tunnelled_component_has_no_public_route_and_keeps_its_password() {
     assert_eq!(
         hosts,
         [
+            ("localhost", false, false),
             ("203-0-113-7.sslip.io", false, false),
             ("www.shop.example.com", false, true),
             ("shop.example.com", false, true),
@@ -623,7 +626,7 @@ async fn a_tunnelled_component_without_a_domain_has_no_route() {
         .into_iter()
         .map(|s| s.host)
         .collect();
-    assert_eq!(hosts, ["203-0-113-7.sslip.io"]);
+    assert_eq!(hosts, ["localhost", "203-0-113-7.sslip.io"]);
 }
 
 fn site(host: &str, path: Option<&str>, dial: &str) -> Site {

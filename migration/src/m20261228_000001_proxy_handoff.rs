@@ -30,6 +30,9 @@ impl MigrationTrait for Migration {
                 ("id", ColType::PkAuto),
                 ("domain", ColType::StringUniq),
                 ("served_by", ColType::String),
+                // Coolify serves it on plain HTTP only: forwarded to its
+                // HTTP entrypoint, no certificate.
+                ("plain_http", ColType::BooleanWithDefault(false)),
             ],
             &[],
         )

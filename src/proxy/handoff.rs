@@ -74,6 +74,23 @@ pub fn without_web(record: &Value) -> Value {
     r
 }
 
+/// `current` (the proxy as it runs now, perhaps re-created by a Coolify
+/// update) with `saved`'s ports 80/443 put back.
+#[must_use]
+pub fn with_web(current: &Value, saved: &Value) -> Value {
+    let mut r = without_web(current);
+    if !r["HostConfig"]["PortBindings"].is_object() {
+        r["HostConfig"]["PortBindings"] = serde_json::json!({});
+    }
+    for p in WEB_PORTS {
+        let b = &saved["HostConfig"]["PortBindings"][p];
+        if !b.is_null() {
+            r["HostConfig"]["PortBindings"][p] = b.clone();
+        }
+    }
+    r
+}
+
 /// The network Caddy joins to reach the proxy: Coolify's when it is on
 /// it, else its first.
 fn network_of(record: &Value) -> Option<String> {
@@ -238,7 +255,10 @@ pub async fn hand_off(deps: &Deps) -> Result<()> {
         .map_err(|e| Error::string(&format!("The handoff stopped halfway: {e}. {kept}")))
 }
 
-/// Put the other proxy back as recorded: Caddy gives 80/443 up first.
+/// Put the other proxy back: Caddy gives 80/443 up first. The proxy as it
+/// runs now keeps its settings (a Coolify update since the handoff stays)
+/// and gets its recorded ports 80/443 back; when it is gone, the record
+/// is created again whole.
 ///
 /// # Errors
 /// `BadRequest` with no handoff; Docker, database or Caddy failure.
@@ -246,7 +266,11 @@ pub async fn restore(deps: &Deps) -> Result<()> {
     let Some(row) = current(&deps.db).await? else {
         return Err(Error::BadRequest("Nothing was handed over.".into()));
     };
-    let record: Value = serde_json::from_str(&row.record).map_err(Error::wrap)?;
+    let saved: Value = serde_json::from_str(&row.record).map_err(Error::wrap)?;
+    let record = match deps.engine.create_record(&row.fallback).await? {
+        Some(now) => with_web(&now, &saved),
+        None => saved,
+    };
     rerun_caddy(deps, false).await?;
     deps.engine.recreate(&row.fallback, &record).await?;
     row.delete(&deps.db).await?;
@@ -279,5 +303,14 @@ mod tests {
         assert!(w["HostConfig"]["PortBindings"]["8080/tcp"].is_array());
         assert_eq!(w["Image"], r["Image"]);
         assert_eq!(network_of(&r).as_deref(), Some("coolify"));
+        // A Coolify update since: its new image stays, the ports come back.
+        let mut updated = w.clone();
+        updated["Image"] = json!("traefik:v3.8");
+        let back = with_web(&updated, &r);
+        assert_eq!(back["Image"], "traefik:v3.8");
+        assert_eq!(
+            back["HostConfig"]["PortBindings"],
+            r["HostConfig"]["PortBindings"]
+        );
     }
 }
