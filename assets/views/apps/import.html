@@ -26,7 +26,7 @@
 <form class="panel form" method="post" action="/settings/import/copy" aria-labelledby="copy-title">
   {{ csrf_field() | safe }}
   <h2 class="label" id="copy-title">Or copy from a container</h2>
-  <p class="help">A {{ app.kind }} container on the same server that Roolify does not manage, like one Coolify runs. Its dump is piped straight into {{ app.slug }}: no file, nothing over the network, and the container is only read.</p>
+  <p class="help">A {{ app.kind }} container on the same server that Roolify does not manage, like one Coolify runs. Its dump is piped straight into {{ app.slug }}: no file, nothing over the network, and the container is only read. The tables, databases or collections it holds replace those of the same name in {{ app.slug }} now.</p>
   <input type="hidden" name="target" value="{{ app.slug }}">
   <label class="field"><span>Container</span>
     <select class="input mono" name="source" required>
@@ -34,7 +34,7 @@
     </select></label>
   <label class="field"><span>Type {{ app.slug }} to confirm</span>
     <input class="input" name="confirm" autocomplete="off" required></label>
-  <div class="form-acts"><button class="btn btn-primary" type="submit">Copy data</button></div>
+  <div class="form-acts"><button class="btn" type="submit" data-busy="Copying…">Copy data</button></div>
 </form>
 {% endif %}
 {% endblock form %}
