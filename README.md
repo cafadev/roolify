@@ -626,8 +626,30 @@ environment named like Coolify's, made when missing:
   a new password. Its public port stays closed.
 
 Nothing deploys on its own. Data is not copied: deploy the database, load
-its data with a dump import, then point the Apps' variables at it. The
-preview lists what stays in Coolify and why: Docker Compose applications,
+its data with a dump import, then point the Apps' variables at it.
+
+**Copy from a container on the same server.** When the old database still
+runs on the server the new component runs on (Coolify on the same machine,
+say), an Admin copies it directly from the component's Import dump drawer,
+`POST /api/import-copies` or the MCP tool `import_copy`. Roolify lists the
+running Postgres, MySQL, MariaDB and MongoDB containers it does not manage
+(known by their official image), runs the engine's dump tool in the source
+container and pipes it into the restore tool in the component's container
+through `docker exec`: no file, nothing over the network, and the source is
+only read. Postgres copies the source's `POSTGRES_DB` into the component's
+`postgres` database (the source may not be a newer major version); MySQL and
+MariaDB copy every database but the system ones; MongoDB every database but
+`admin` and `config`, so the component keeps its own users. The component
+must be empty unless you choose to replace what is there (`replace` in the
+API and MCP): only a Postgres load is one transaction, so a MySQL, MariaDB or
+MongoDB copy that stops early leaves part of it, and the copy fails saying
+so. A source larger than the import limit is refused before anything runs,
+and the form says when a Postgres container holds other databases that stay
+behind. The copy holds
+the component's lock, stops past `ROOLIFY_IMPORT_MAX_MB` or after two hours,
+and logs its steps like a dump import. Redis is listed but not copied.
+
+The preview lists what stays in Coolify and why: Docker Compose applications,
 SQLite, preview-only variables, lower-case variable names, build-only
 variables and Coolify's generated sslip.io addresses. Coolify services
 (one-click templates) are not read; install them from the catalog.

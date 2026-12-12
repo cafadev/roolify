@@ -26,6 +26,12 @@ pub struct FakeDumper {
     pub drill_fail: Arc<Mutex<bool>>,
     /// Free disk and free memory on the server, in bytes; plenty when unset.
     pub room: Arc<Mutex<Option<(u64, u64)>>>,
+    /// Containers Roolify does not manage, as (name, image).
+    pub foreign: Arc<Mutex<Vec<(String, String)>>>,
+    /// What `probe` prints, by container; "0" when unset.
+    pub probes: Arc<Mutex<std::collections::HashMap<String, String>>>,
+    /// The bytes a `pipe` copies.
+    pub piped: Arc<Mutex<u64>>,
 }
 
 impl FakeDumper {
@@ -119,5 +125,30 @@ impl Dumper for FakeDumper {
     async fn room(&self) -> Result<roolify::backup::Room> {
         let (disk, memory) = self.room.lock().unwrap().unwrap_or((1 << 40, 8 << 30));
         Ok(roolify::backup::Room { disk, memory })
+    }
+    async fn foreign(&self) -> Result<Vec<(String, String)>> {
+        // Not noted: a page lists them on every open.
+        Ok(self.foreign.lock().unwrap().clone())
+    }
+    async fn pipe(&self, from: &str, dump: &str, to: &str, load: &str, cap: u64) -> Result<u64> {
+        let hold = self.hold.lock().unwrap().clone();
+        if let Some(n) = hold {
+            n.notified().await;
+        }
+        self.note(format!("pipe {from} [{dump}] -> {to} [{load}]"))?;
+        let n = *self.piped.lock().unwrap();
+        if n > cap {
+            return Err(Error::BadRequest("past the import limit".into()));
+        }
+        Ok(n)
+    }
+    async fn probe(&self, container: &str, _script: &str) -> Result<String> {
+        Ok(self
+            .probes
+            .lock()
+            .unwrap()
+            .get(container)
+            .cloned()
+            .unwrap_or_else(|| "0".into()))
     }
 }

@@ -43,6 +43,10 @@ pub enum Source {
     },
     /// An object in the backup storage.
     Bucket(String),
+    /// A database container on the same server, that Roolify does not
+    /// manage, of the same engine: dumped and loaded through a pipe, never
+    /// a file. Checked by [`crate::import::copy::begin`].
+    Container(String),
 }
 
 impl Source {
@@ -59,6 +63,7 @@ impl Source {
                 url.path()
             ),
             Self::Bucket(key) => format!("storage {key}"),
+            Self::Container(name) => format!("container {name}"),
         }
     }
 }
@@ -512,8 +517,12 @@ impl Import {
     }
 
     async fn steps(&mut self, ctx: &AppContext) -> Result<()> {
+        if let Source::Container(from) = self.source.clone() {
+            return self.copy(ctx, &from).await;
+        }
         let file = self.dir.join("dump");
         match self.source.clone() {
+            Source::Container(_) => unreachable!("copied above"),
             Source::Upload(_) => {
                 let size = self
                     .sink
@@ -587,6 +596,61 @@ impl Import {
         let loaded = dumper.load(&container, script, &file).await;
         drop(held);
         loaded
+    }
+
+    /// Stream the dump of container `from` into this component's container.
+    async fn copy(&mut self, ctx: &AppContext, from: &str) -> Result<()> {
+        let kind = self.app.kind.clone();
+        let (dump, load) = crate::import::copy::scripts(&kind)
+            .ok_or_else(|| Error::BadRequest(NOT_A_DUMPED_DATABASE.into()))?;
+        let dumper = backup::dumper_for(ctx, &self.app).await?;
+        let held = crate::runtime::hold(&[self.app.id]).await;
+        let container = backup::live_container(&ctx.db, &self.app)
+            .await?
+            .ok_or_else(|| Error::BadRequest(NOT_RUNNING.into()))?;
+        let tool = dump.split_whitespace().next().unwrap_or_default();
+        if kind == "postgres" {
+            self.step(
+                ctx,
+                &format!("Only {from}'s POSTGRES_DB database is copied; its other databases stay behind."),
+            )
+            .await?;
+        }
+        self.step(
+            ctx,
+            &format!(
+                "Copying {from} into {container} with {tool}, through a pipe; {from} is only read…"
+            ),
+        )
+        .await?;
+        let limit = crate::import::copy::LIMIT;
+        let copied =
+            tokio::time::timeout(limit, dumper.pipe(from, dump, &container, load, self.cap))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(Error::BadRequest(format!(
+                        "The copy did not finish within {} minutes and was stopped.",
+                        limit.as_secs() / 60
+                    )))
+                });
+        drop(held);
+        // Only a Postgres load is one transaction; the others keep what
+        // they ran before the stream stopped.
+        let n = copied.map_err(|e| {
+            if kind == "postgres" {
+                e
+            } else {
+                Error::BadRequest(format!(
+                    "{} {} may now hold part of the copy: restore its last backup or copy again.",
+                    message(&e),
+                    self.app.slug
+                ))
+            }
+        })?;
+        if n == 0 {
+            return Err(Error::BadRequest(format!("The dump of {from} was empty.")));
+        }
+        self.step(ctx, &format!("Copied {}.", size_of(n))).await
     }
 }
 

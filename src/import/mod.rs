@@ -10,6 +10,7 @@
 
 pub mod caprover;
 pub mod coolify;
+pub mod copy;
 pub mod dokku;
 pub mod dokploy;
 pub mod repo;

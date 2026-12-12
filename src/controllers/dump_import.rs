@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::session::Member;
+use crate::models::users::Role;
 
 const FORM: &str = "apps/import.html";
 
@@ -33,7 +34,20 @@ async fn page(
     app: &apps::Model,
     error: Option<&str>,
     status: StatusCode,
+    admin: bool,
 ) -> Result<Response> {
+    // Only an Admin copies from a container; listing them asks Docker.
+    let copies: Vec<_> = if admin {
+        let server = crate::deploy::Deps::server_of(&ctx.db, app).await?;
+        crate::import::copy::sources(ctx, server.map(|s| s.id))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s.engine == app.kind)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let has_target = backup_targets::Entity::find().one(&ctx.db).await?.is_some()
         || ctx.shared_store.contains::<crate::backup::TestStore>();
     let max_mb = import::max_bytes(ctx) / (1024 * 1024);
@@ -42,7 +56,7 @@ async fn page(
         v,
         app,
         FORM,
-        serde_json::json!({"import_error": error, "has_target": has_target, "max_mb": max_mb}),
+        serde_json::json!({"import_error": error, "has_target": has_target, "max_mb": max_mb, "copies": copies}),
         status,
     )
     .await
@@ -52,9 +66,18 @@ async fn form(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Member(me): Member,
 ) -> Result<Response> {
     let app = component(&ctx, &slug).await?;
-    page(&ctx, &v, &app, None, StatusCode::OK).await
+    page(
+        &ctx,
+        &v,
+        &app,
+        None,
+        StatusCode::OK,
+        me.role() >= Role::Admin,
+    )
+    .await
 }
 
 /// Start an import from the drawer: the form's text fields come first, the
@@ -148,7 +171,73 @@ async fn start(
 }
 
 async fn refused(ctx: &AppContext, v: &Views, app: &apps::Model, why: String) -> Result<Response> {
-    page(ctx, v, app, Some(&why), StatusCode::UNPROCESSABLE_ENTITY).await
+    page(
+        ctx,
+        v,
+        app,
+        Some(&why),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        false,
+    )
+    .await
+}
+
+async fn copy_refused(
+    ctx: &AppContext,
+    v: &Views,
+    app: &apps::Model,
+    why: &str,
+) -> Result<Response> {
+    page(
+        ctx,
+        v,
+        app,
+        Some(why),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        true,
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+struct CopyForm {
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    confirm: String,
+    #[serde(default)]
+    replace: Option<String>,
+}
+
+/// Copy a container's database into a component, from the drawer. Admin
+/// only: it reads a container Roolify does not manage.
+async fn copy(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Member(me): Member,
+    headers: HeaderMap,
+    Form(f): Form<CopyForm>,
+) -> Result<Response> {
+    let app = component(&ctx, f.target.trim()).await?;
+    if let Some(r) = super::session::locked(me.role(), &app) {
+        return Ok(r);
+    }
+    if f.confirm.trim() != app.slug {
+        let why = format!("Type {} to copy into it.", app.slug);
+        return copy_refused(&ctx, &v, &app, &why).await;
+    }
+    super::audit::action("import copy");
+    super::audit::target(format!("{} -> {}", f.source.trim(), app.slug));
+    match crate::import::copy::begin(&ctx, &f.source, &app, f.replace.is_some()).await {
+        Ok(job) => {
+            job.spawn(&ctx, Ok(()));
+            super::navigate(&headers, &format!("/apps/{}/settings#import", app.slug))
+        }
+        Err(e @ Error::BadRequest(_)) => copy_refused(&ctx, &v, &app, &import::message(&e)).await,
+        Err(e) => Err(e),
+    }
 }
 
 /// The longest text field the form takes, a URL included.
@@ -161,8 +250,11 @@ fn confirm_first(app: &apps::Model) -> String {
 }
 
 pub fn routes() -> Routes {
-    Routes::new().add("/apps/{slug}/import", get(form)).add(
-        "/apps/{slug}/import",
-        post(start).layer(DefaultBodyLimit::disable()),
-    )
+    Routes::new()
+        .add("/apps/{slug}/import", get(form))
+        .add(
+            "/apps/{slug}/import",
+            post(start).layer(DefaultBodyLimit::disable()),
+        )
+        .add("/settings/import/copy", post(copy))
 }
