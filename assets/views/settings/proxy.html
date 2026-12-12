@@ -1,0 +1,62 @@
+{% extends "layout.html" %}
+{% block title %}Proxy · Settings · Roolify{% endblock title %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label">Settings</p><h1 class="page-title">Proxy</h1>
+  <p class="page-sub">Move from Coolify on this server one domain at a time. Roolify's Caddy takes ports 80 and 443, Coolify's proxy keeps answering every domain not moved yet, and each domain can go back.</p></div>
+</header>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if state == "broken" %}<p class="notice" role="alert">{{ why }}</p>{% endif %}
+<div class="grid">
+  <div class="mtile mtile--full">
+    <span class="k">Ports 80 and 443</span>
+    {% if state == "active" %}
+    <span class="v">Roolify</span>
+    <span class="foot">Handed over from {{ fallback }} on {{ since }}. Domains below that are not moved yet go to it.</span>
+    {% elif state == "broken" %}
+    <span class="v">Needs attention</span>
+    {% elif preview %}
+    <span class="v">{{ preview.fallback }}</span>
+    <span class="foot">Coolify's proxy holds them, so this panel answers only through an SSH tunnel (<code>ssh -L 8880:127.0.0.1:8880</code>, then http://localhost:8880) until you hand them over.</span>
+    {% else %}
+    <span class="v">Roolify</span>
+    <span class="foot">No other proxy on this server holds them.</span>
+    {% endif %}
+    <div class="acts">
+      {% if preview %}<a class="btn btn-sm btn-primary" href="/settings/proxy/handoff" data-drawer>Hand over ports 80 and 443</a>{% endif %}
+      {% if state != "none" %}<form method="post" action="/settings/proxy/handoff/restore" hx-post="/settings/proxy/handoff/restore" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Give ports 80 and 443 back to Coolify's proxy, as it was before? Every domain, moved or not, is served by Coolify again.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit" data-busy="Restoring…">Restore Coolify's proxy</button></form>{% endif %}
+    </div>
+  </div>
+  <div class="mtile mtile--full scroll">
+    <span class="k">Domains</span>
+    <span class="foot">Caddy gets a certificate for each listed domain. Serve one from Roolify once an App deployed here answers on it.</span>
+    {% if domains %}
+    <table class="data">
+      <caption class="visually-hidden">Domains and who serves them</caption>
+      <thead><tr><th>Domain</th><th>Served by</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+      {% for d in domains %}<tr>
+        <td class="mono">{{ d.domain }}{% if d.plain %} <span class="foot">plain HTTP</span>{% endif %}</td>
+        <td>{% if d.by == "roolify" and state == "active" %}Roolify{% elif state == "active" %}Coolify{% else %}Coolify, until ports 80 and 443 are handed over{% endif %}</td>
+        <td class="acts">
+          {% if state != "active" %}
+          {% elif d.by == "roolify" %}
+          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/fallback" hx-post="/settings/proxy/domains/{{ d.domain }}/fallback" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Send {{ d.domain }} back to Coolify? Its visitors reach the Coolify App again.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send back to Coolify</button></form>
+          {% else %}
+          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/serve" hx-post="/settings/proxy/domains/{{ d.domain }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.domain }} from Roolify? Its visitors reach the Roolify App from now on.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Serve from Roolify</button></form>
+          {% endif %}
+          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/remove" hx-post="/settings/proxy/domains/{{ d.domain }}/remove" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Take {{ d.domain }} off the list? Caddy stops answering it unless a Roolify App does.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-ghost" type="submit">Remove</button></form>
+        </td>
+      </tr>{% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="foot">No domains yet. Importing from Coolify lists its domains here, or add one.</p>{% endif %}
+    <form class="form" method="post" action="/settings/proxy/domains">
+      {{ csrf_field() | safe }}
+      <label class="field"><span>Add a domain Coolify serves</span><input class="input mono" name="domain" placeholder="app.example.com" required autocomplete="off"></label>
+      <label class="check"><input type="checkbox" name="plain_http" value="1"> Coolify serves it on plain HTTP only (no certificate)</label>
+      <div class="form-acts"><button class="btn btn-sm" type="submit">Add</button></div>
+    </form>
+  </div>
+</div>
+{% endblock body %}

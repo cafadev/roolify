@@ -50,7 +50,16 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
             _ => {}
         }
     }
-    engine.run(&caddy_spec(&caddy_dir)).await?;
+    // On a server where another platform's proxy still holds 80/443, Caddy
+    // waits on SIDE_PORT until Settings > Proxy hands the ports over.
+    let bind = crate::proxy::handoff::caddy_binds_web(engine).await?;
+    if !bind {
+        tracing::warn!(
+            "{} holds ports 80/443: reach the panel through `ssh -L {SIDE_PORT}:127.0.0.1:{SIDE_PORT}` at http://localhost:{SIDE_PORT} until Settings > Proxy hands them over",
+            crate::proxy::handoff::FALLBACK
+        );
+    }
+    engine.run(&caddy_spec(&caddy_dir, bind)).await?;
     wait_for_socket(Path::new(ADMIN_SOCKET), Duration::from_secs(10)).await
 }
 
@@ -117,16 +126,27 @@ pub fn remote_caddy_spec() -> ContainerSpec {
     }
 }
 
+/// The port Caddy's HTTP side publishes on 127.0.0.1 while another
+/// platform's proxy holds 80/443, so an Admin reaches the panel through an
+/// SSH tunnel to hand them over. Never public: it is plain HTTP.
+pub const SIDE_PORT: u16 = 8880;
+
 /// The Caddy container: on `roolify` with the Apps, and on the tunnel
-/// network with `cloudflared`.
+/// network with `cloudflared`. It publishes 80/443 when `bind`, else only
+/// its HTTP side on 127.0.0.1:[`SIDE_PORT`].
 #[must_use]
-pub fn caddy_spec(caddy_dir: &Path) -> ContainerSpec {
+pub fn caddy_spec(caddy_dir: &Path, bind: bool) -> ContainerSpec {
     ContainerSpec {
         name: CADDY_NAME.into(),
         image: CADDY_IMAGE.into(),
         network: NETWORK.into(),
         extra_networks: vec![(crate::tunnel::NETWORK.into(), vec![])],
-        ports: vec![80, 443],
+        ports: if bind { vec![80, 443] } else { Vec::new() },
+        local_ports: if bind {
+            Vec::new()
+        } else {
+            vec![(SIDE_PORT, 80)]
+        },
         binds: vec![
             "roolify-caddy-data:/data".into(),
             "roolify-caddy-config:/config".into(),

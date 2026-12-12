@@ -48,7 +48,7 @@ fn the_tunnel_container_gets_the_token_only_through_its_environment() {
 
 #[test]
 fn caddy_joins_the_tunnel_network() {
-    let caddy = roolify::boot::caddy_spec(std::path::Path::new("/data/caddy"));
+    let caddy = roolify::boot::caddy_spec(std::path::Path::new("/data/caddy"), true);
     assert_eq!(caddy.network, roolify::deploy::NETWORK);
     assert_eq!(caddy.extra_networks, vec![(NETWORK.to_string(), vec![])]);
 }

@@ -14,6 +14,7 @@ pub mod log_drains;
 pub mod mcp;
 pub mod members;
 pub mod projects;
+pub mod proxy;
 pub mod registries;
 pub mod runtime;
 pub mod servers;

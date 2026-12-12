@@ -3050,9 +3050,10 @@ async fn every_container_the_panel_creates_caps_its_log() {
     assert_eq!(deploy_once(&w).await.status, "succeeded");
     running(&w).iter().for_each(capped);
     // Caddy.
-    capped(&roolify::boot::caddy_spec(std::path::Path::new(
-        "/etc/caddy",
-    )));
+    capped(&roolify::boot::caddy_spec(
+        std::path::Path::new("/etc/caddy"),
+        true,
+    ));
 }
 
 /// Put App "blog" on server "edge" (198.51.100.9), whose Docker already

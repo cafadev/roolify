@@ -8,6 +8,9 @@ use std::{
     time::Duration,
 };
 
+pub mod fallback;
+pub mod handoff;
+
 use async_trait::async_trait;
 use loco_rs::{Error, Result};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
@@ -31,6 +34,11 @@ pub enum Upstream {
     Dial(String),
     /// A permanent redirect to this origin, keeping path and query.
     Redirect(String),
+    /// The other platform's proxy at `host:443`, over TLS with the
+    /// request's own name: it serves its domains on HTTPS only, and over
+    /// HTTP would redirect to HTTPS forever. Its certificate is not
+    /// checked (it can no longer renew it), Caddy holds the real one.
+    Fallback(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +130,17 @@ fn handlers(s: &Site) -> Vec<Value> {
     let dial = match &s.upstream {
         Upstream::Unix(p) => format!("unix/{}", p.display()),
         Upstream::Dial(d) => d.clone(),
+        // Host is passed on as is; Caddy sets X-Forwarded-For/-Proto/-Host.
+        Upstream::Fallback(d) => {
+            return vec![json!({
+                "handler": "reverse_proxy",
+                "upstreams": [{"dial": d}],
+                "transport": {"protocol": "http", "tls": {
+                    "insecure_skip_verify": true,
+                    "server_name": "{http.request.host}",
+                }},
+            })]
+        }
         Upstream::Redirect(to) => {
             return vec![json!({
                 "handler": "static_response",
@@ -264,12 +283,61 @@ pub fn public_ip(settings: &Settings, server: Option<&servers::Model>) -> Option
 }
 
 /// The sites one Caddy should serve: on the panel host (`server` None),
-/// the panel and every App with no server; on a server, its own Apps.
+/// the panel, every App with no server and, after a handoff, the domains
+/// the other platform's proxy still answers; on a server, its own Apps.
 /// Only components with a live deployment are routed.
 ///
 /// # Errors
 /// Database failure.
 pub async fn sites<C: ConnectionTrait>(
+    db: &C,
+    settings: &Settings,
+    server: Option<&servers::Model>,
+) -> Result<Vec<Site>> {
+    let mut sites = routed(db, settings, server).await?;
+    let Some(h) = handoff::current(db).await?.filter(|_| server.is_none()) else {
+        return Ok(sites);
+    };
+    let plain: HashSet<String> = fallback::plain_http(db).await?.into_iter().collect();
+    let back: HashSet<String> = fallback::list(db)
+        .await?
+        .into_iter()
+        .filter(|(_, by)| *by == fallback::ServedBy::Fallback)
+        .map(|(d, _)| d)
+        .collect();
+    // Not cut over yet: the other proxy answers, even where an App
+    // imported into Roolify already names the domain.
+    sites.retain(|s| !back.contains(&s.host));
+    sites.extend(back.into_iter().map(|host| {
+        let tls = !plain.contains(&host);
+        let upstream = if tls {
+            Upstream::Fallback(format!("{}:443", h.fallback))
+        } else {
+            // Coolify has no HTTPS router for it, and no redirect either.
+            Upstream::Dial(format!("{}:80", h.fallback))
+        };
+        Site {
+            host,
+            path: None,
+            upstream,
+            tls,
+            auth: None,
+            cert: None,
+            tunnel: false,
+        }
+    }));
+    Ok(sites)
+}
+
+/// The panel host's own sites, without the other proxy's domains.
+///
+/// # Errors
+/// Database failure.
+pub async fn own_sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Vec<Site>> {
+    routed(db, settings, None).await
+}
+
+async fn routed<C: ConnectionTrait>(
     db: &C,
     settings: &Settings,
     server: Option<&servers::Model>,
@@ -296,6 +364,19 @@ pub async fn sites<C: ConnectionTrait>(
             host: d.clone(),
             upstream: panel.clone(),
             tls: true,
+            tunnel: false,
+            path: None,
+            auth: None,
+            cert: None,
+        });
+    }
+    // Through an SSH tunnel to the side port while another platform's
+    // proxy holds 80/443 (see `boot::SIDE_PORT`).
+    if here.is_none() {
+        sites.push(Site {
+            host: "localhost".into(),
+            upstream: panel.clone(),
+            tls: false,
             tunnel: false,
             path: None,
             auth: None,

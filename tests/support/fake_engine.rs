@@ -76,6 +76,8 @@ struct State {
     /// Calls (`pull`, `ensure_network`, `containers_for_app`, `remove`)
     /// that never return, like a wedged Docker daemon.
     hang: Vec<String>,
+    /// Create records of containers made outside the panel.
+    records: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Default)]
@@ -255,6 +257,14 @@ impl FakeEngine {
     pub fn set_swarm(&self, addr: &str, nodes: Vec<SwarmNode>) {
         self.0.lock().unwrap().swarm = Some((addr.into(), nodes));
     }
+    /// A container made outside the panel (another platform's proxy),
+    /// created from `record`.
+    pub fn set_record(&self, name: &str, record: serde_json::Value) {
+        self.0.lock().unwrap().records.insert(name.into(), record);
+    }
+    pub fn record_of(&self, name: &str) -> Option<serde_json::Value> {
+        self.0.lock().unwrap().records.get(name).cloned()
+    }
     fn record(&self, call: String) {
         self.0.lock().unwrap().calls.push(call);
     }
@@ -262,6 +272,21 @@ impl FakeEngine {
 
 #[async_trait]
 impl Engine for FakeEngine {
+    async fn create_record(&self, name: &str) -> Result<Option<serde_json::Value>> {
+        Ok(self.0.lock().unwrap().records.get(name).cloned())
+    }
+    async fn recreate(&self, name: &str, record: &serde_json::Value) -> Result<()> {
+        self.record(format!("recreate {name}"));
+        if let Some(m) = self.0.lock().unwrap().fail_run.clone() {
+            return Err(Error::string(&m));
+        }
+        self.0
+            .lock()
+            .unwrap()
+            .records
+            .insert(name.into(), record.clone());
+        Ok(())
+    }
     async fn ensure_network(&self, name: &str) -> Result<()> {
         self.record(format!("ensure_network {name}"));
         self.maybe_hang("ensure_network").await;
