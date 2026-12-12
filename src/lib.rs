@@ -27,6 +27,7 @@ pub mod localhttp;
 pub mod lockout;
 pub mod loghub;
 pub mod metrics;
+pub mod migrate;
 pub mod models;
 pub mod notify;
 pub mod preview;

@@ -415,7 +415,11 @@ pub async fn frame(
         }
         None => None,
     };
-    Ok(serde_json::json!({"app": app, "project": project, "group": group, "section": section}))
+    let migrating = crate::migrate::origin(ctx, app.id).await?.is_some();
+    Ok(serde_json::json!({
+        "app": app, "project": project, "group": group, "section": section,
+        "migrating": migrating,
+    }))
 }
 
 /// The app named in the URL and its frame.

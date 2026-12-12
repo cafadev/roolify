@@ -50,6 +50,10 @@ impl BackgroundWorker<DeployArgs> for DeployWorker {
                 tracing::error!(group_id = g, error = %e, "could not remove a closed preview");
             }
         }
+        if res.is_ok() {
+            crate::migrate::after_deploy(&self.ctx, args.deployment_id, args.group_deployment_id)
+                .await;
+        }
         if let Err(e) = res {
             tracing::error!(deployment_id = args.deployment_id, error = %e, "deploy crashed");
             let _ = deploy::mark_failed(&self.ctx.db, args.deployment_id, &e.to_string()).await;

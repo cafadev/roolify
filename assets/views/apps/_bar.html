@@ -5,5 +5,6 @@
   <a {% if section == "environment" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/environment">Environment</a>
   {% if can(role="developer") %}<a {% if section == "logs" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/logs">Logs</a>{% endif %}
   {% if can(role="developer") %}<a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/terminal">Terminal</a>{% endif %}
+  {% if migrating and can(role="admin") %}<a {% if section == "migration" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/migration">Migration</a>{% endif %}
   <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/settings">Settings</a>
 </nav>

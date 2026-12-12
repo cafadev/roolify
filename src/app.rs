@@ -129,6 +129,8 @@ impl Hooks for App {
         let _ = std::fs::remove_dir_all(settings.data_dir.join(crate::backup::KEY_DIR));
         // Imports a stop cut short: failed, and their files gone.
         crate::dump_import::sweep(ctx).await;
+        // Data copies a stop cut short: failed, to run again.
+        crate::migrate::recover(ctx).await;
         if settings.manage_runtime {
             let deps = crate::deploy::Deps::from_ctx(ctx)?;
             crate::boot::ensure_runtime(deps.engine.as_ref(), &settings).await?;
@@ -201,6 +203,9 @@ impl Hooks for App {
     }
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         queue.register(DeployWorker::build(ctx)).await?;
+        queue
+            .register(crate::workers::copy::CopyWorker::build(ctx))
+            .await?;
         Ok(())
     }
 

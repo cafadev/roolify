@@ -3,7 +3,7 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/settings/import">Import</a> /</p><h1 class="page-title">From {{ host }}</h1>
-  <p class="page-sub">Pick what to make. Each becomes an App of its own in the project and environment shown, made when missing. Nothing deploys: deploy each when you are ready to switch. Data is not copied: after a database deploys, load its data with a dump import, then point the Apps' variables at it. This preview expires in 30 minutes.</p></div>
+  <p class="page-sub">Pick what to make. Each becomes an App of its own in the project and environment shown, made when missing. Nothing deploys: deploy each when you are ready to switch. Data is not copied unless you tick "Copy the data too" (offered for a Coolify database on this server); otherwise, after a database deploys, load its data with a dump import, then point the Apps' variables at it. This preview expires in 30 minutes.</p></div>
 </header>
 <form method="post" action="/settings/import/{{ source }}/{{ id }}">
   {{ csrf_field() | safe }}
@@ -20,6 +20,8 @@
         <td class="mono">{% for d in i.domains %}{{ d }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
         <td>{{ i.vars }}</td>
       </tr>
+      {% if i.key in copyable %}<tr><td></td><td colspan="5"><label class="check"><input type="checkbox" name="copy" value="{{ i.key }}" checked> Copy the data too</label>
+        <span class="help">Coolify's container <span class="mono">{{ i.key }}</span> runs on this server: its data is copied into the new database when it deploys. Coolify's copy is only read. Only when making them on this server.</span></td></tr>{% endif %}
       {% if i.notes | length > 0 %}<tr><td></td><td colspan="5"><ul class="help">{% for n in i.notes %}<li>{{ n }}</li>{% endfor %}</ul></td></tr>{% endif %}
       {% else %}
       <tr><td colspan="6">{{ label }} has nothing Roolify can make.</td></tr>

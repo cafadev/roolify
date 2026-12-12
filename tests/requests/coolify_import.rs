@@ -137,6 +137,11 @@ async fn environment_of(ctx: &loco_rs::app::AppContext, a: &apps::Model) -> (Str
 #[serial]
 async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        // The preview looks for database containers on this server.
+        ctx.shared_store
+            .insert::<std::sync::Arc<dyn roolify::backup::Dumper>>(std::sync::Arc::new(
+                super::fakes::fake_dumper::FakeDumper::default(),
+            ));
         let base = fake_coolify().await;
         let t = signed_in(&mut server, &ctx).await;
         // A component named like Coolify's redis takes the plain name.
