@@ -340,7 +340,7 @@ async fn a_project_has_its_own_bar() {
             let page = server.get(url).await;
             page.assert_status_ok();
             let body = page.text();
-            assert!(body.contains("class=\"appbar\""), "{url}: no project bar");
+            assert!(body.contains("class=\"tabs\""), "{url}: no project bar");
             assert!(
                 body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
                 "{url}: {current} not current"

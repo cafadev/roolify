@@ -1,7 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Settings · {{ project.name }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
-{% block appbar %}{% include "projects/_bar.html" %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div>
@@ -9,6 +8,7 @@
     <h1 class="page-title">Settings</h1>
   </div>
 </header>
+{% include "projects/_bar.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
   <div class="mtile mtile--wide">

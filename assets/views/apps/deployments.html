@@ -1,9 +1,9 @@
 {% extends "layout.html" %}
 {% block title %}Deployments · {{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
-{% block appbar %}{% include "apps/_bar.html" %}{% endblock appbar %}
 {% block body %}
 {% set heading = "Deployments" %}{% include "apps/_head.html" %}
+{% include "apps/_bar.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if running %}
 <p class="label">Deploy #{{ running }} in progress · <a href="/deployments/{{ running }}">watch the live log</a></p>
