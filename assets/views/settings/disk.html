@@ -11,6 +11,6 @@
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  <div class="mtile mtile--full" hx-get="/settings/disk/usage{{ q }}" hx-trigger="load" hx-swap="outerHTML" aria-busy="true" role="status"><span class="k">Docker</span><span class="v">Reading disk usage…</span><noscript><a href="/settings/disk/usage{{ q }}">Show disk usage</a></noscript></div>
+  <div class="mtile mtile--full" hx-get="/settings/disk/usage{{ q }}" hx-trigger="load" hx-swap="outerHTML" aria-busy="true" role="status"><span class="k">Docker</span><span class="v">Reading disk usage…</span></div>
 </div>
 {% endblock body %}
