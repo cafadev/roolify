@@ -16,7 +16,7 @@ async fn side_menu_marks_the_active_section() {
         for part in ["rail-top", "rail-end"] {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
-        for name in ["Projects", "Settings", "Theme", "Sign out"] {
+        for name in ["All projects", "Settings", "Theme", "Sign out"] {
             assert!(page.contains(&format!(">{name}</span>")), "no {name} label");
         }
         assert!(

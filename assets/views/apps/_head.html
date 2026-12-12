@@ -1,7 +1,7 @@
 <header class="page-h">
   <div>
     <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}<a href="/apps/{{ app.slug }}">{{ app.slug }}</a></p>
-    <h1 class="page-title">{{ heading }}</h1>
+    <h1 class="page-title">{% if app.name %}{{ app.name }}{% else %}{{ app.slug }}{% endif %}</h1>
   </div>
   {% if can(role="developer") %}{% if app.role == "job" %}
   <form class="page-actions" method="post" action="/apps/{{ app.slug }}/run">

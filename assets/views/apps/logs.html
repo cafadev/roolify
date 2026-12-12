@@ -2,7 +2,7 @@
 {% block title %}Logs · {{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% set heading = "Logs" %}{% include "apps/_head.html" %}
+{% include "apps/_head.html" %}
 {% include "apps/_bar.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if why %}

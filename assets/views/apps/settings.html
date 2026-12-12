@@ -2,7 +2,7 @@
 {% block title %}Settings · {{ app.slug }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% set heading = "Settings" %}{% include "apps/_head.html" %}
+{% include "apps/_head.html" %}
 {% include "apps/_bar.html" %}
 <div class="grid">
   <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">

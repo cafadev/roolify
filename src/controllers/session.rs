@@ -322,7 +322,12 @@ tokio::task_local! {
     static ROLE: Role;
     /// The path of the member's request, for `here()` in a template.
     static PATH: String;
+    /// The first projects the member can see, by name, for the sidebar.
+    static PROJECTS: Vec<(String, String)>;
 }
+
+/// How many projects the sidebar lists before "All projects".
+const SIDEBAR_PROJECTS: u64 = 8;
 
 /// `here(path="/settings/alerts")` says whether the request is that page
 /// or one under it (`exact=true`: only that page), to mark the sidebar.
@@ -340,6 +345,19 @@ pub fn register_template_functions(tera: &mut tera::Tera) {
                 .ok_or_else(|| tera::Error::message(format!("can(): unknown role {want}")))?;
             Ok(tera::Value::from(
                 ROLE.try_with(|r| *r >= min).unwrap_or(false),
+            ))
+        },
+    );
+    tera.register_function(
+        "sidebar_projects",
+        |_: tera::Kwargs, _: &tera::State<'_>| -> tera::TeraResult<tera::Value> {
+            let list = PROJECTS.try_with(Clone::clone).unwrap_or_default();
+            Ok(tera::Value::from(
+                list.into_iter()
+                    .map(|(slug, name)| {
+                        tera::Value::from(vec![tera::Value::from(slug), tera::Value::from(name)])
+                    })
+                    .collect::<Vec<_>>(),
             ))
         },
     );
@@ -461,16 +479,35 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     // Only now: a redirect away from a stale session changes nothing.
     super::audit::actor(user.email.clone());
     let path = parts.uri.path().to_string();
+    let sidebar = sidebar_projects(&ctx).await;
     parts.extensions.insert(user);
     ROLE.scope(
         role,
-        PATH.scope(path, next.run(Request::from_parts(parts, body))),
+        PATH.scope(
+            path,
+            PROJECTS.scope(sidebar, next.run(Request::from_parts(parts, body))),
+        ),
     )
     .await
 }
 
 /// False for a session signed in before the member's 2FA was reset or
 /// turned on, and on a database error (fail closed).
+/// The member's first projects by name, as `(slug, name)`; empty when
+/// the query fails, so a page still renders.
+async fn sidebar_projects(ctx: &AppContext) -> Vec<(String, String)> {
+    use crate::models::_entities::projects;
+    use sea_orm::{EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+    projects::Entity::find()
+        .filter(crate::scope::filter(projects::Column::Id))
+        .order_by_asc(projects::Column::Name)
+        .limit(SIDEBAR_PROJECTS)
+        .all(&ctx.db)
+        .await
+        .map(|l| l.into_iter().map(|p| (p.slug, p.name)).collect())
+        .unwrap_or_default()
+}
+
 async fn session_current(ctx: &AppContext, session: &Session, user: &users::Model) -> bool {
     let at = session.get::<i64>(SIGNED_IN_AT);
     two_factors::session_valid(&ctx.db, user.id, at)

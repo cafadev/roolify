@@ -24,8 +24,9 @@
 <div class="shell">
   <aside class="rail">
     <a class="rail-brand" href="/projects" aria-label="Roolify home"><span class="rail-mark">Roolify</span></a>
-    <nav class="rail-top" aria-label="Main"><p class="h" aria-hidden="true">Workspace</p>
-      <a {% block nav_projects %}{% endblock nav_projects %} href="/projects"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">Projects</span></a>
+    <nav class="rail-top" aria-label="Projects"><p class="h" aria-hidden="true">Projects</p>
+      {% for p in sidebar_projects() %}<a {% if project is defined and project and project.slug == p[0] %}class="on" aria-current="page" {% endif %}href="/projects/{{ p[0] }}">{{ p[1] }}</a>
+      {% endfor %}<a {% block nav_projects %}{% endblock nav_projects %} href="/projects"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">All projects</span></a>
     </nav>
     <nav class="rail-sets{% if here(path="/settings") %} here{% endif %}" aria-label="Settings">
       {% if can(role="admin") %}<div class="g" role="group" aria-label="Infrastructure"><p class="h" aria-hidden="true">Infrastructure</p>
