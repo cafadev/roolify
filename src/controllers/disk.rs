@@ -28,6 +28,8 @@ async fn aimed(ctx: &AppContext, server: Option<i64>) -> Result<(Deps, Option<se
     Ok((deps, server))
 }
 
+/// The page without Docker's numbers: they come from [`usage`] after it
+/// shows, so a slow `docker system df` never holds the page.
 async fn page(
     ctx: &AppContext,
     v: &Views,
@@ -35,22 +37,20 @@ async fn page(
     notice: Option<&str>,
     status: StatusCode,
 ) -> Result<Response> {
+    if let Some(id) = server {
+        servers::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+    }
     let all = servers::all(&ctx.db).await?;
-    let (rows, error) = match aimed(ctx, server).await {
-        Ok((deps, _)) => match crate::disk::usage(&deps).await {
-            Ok(rows) => (rows, None),
-            Err(e) => (Vec::new(), Some(e.to_string())),
-        },
-        Err(Error::NotFound) => return Err(Error::NotFound),
-        Err(e) => (Vec::new(), Some(e.to_string())),
-    };
     let html = format::render().view(
         v,
         "settings/disk.html",
         data!({
             "section": "disk", "servers": all, "selected": server.unwrap_or(0),
-            "q": server.map(|id| format!("?server={id}")).unwrap_or_default(), "rows": rows,
-            "error": error, "notice": notice,
+            "q": server.map(|id| format!("?server={id}")).unwrap_or_default(),
+            "notice": notice,
         }),
     )?;
     Ok((status, html).into_response())
@@ -62,6 +62,28 @@ async fn show(
     Query(w): Query<Which>,
 ) -> Result<Response> {
     page(&ctx, &v, w.server, None, StatusCode::OK).await
+}
+
+/// Docker's usage on the chosen server, as a fragment for the page. A
+/// failure is a tile that says so, with 200, so htmx swaps it in.
+async fn usage(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Query(w): Query<Which>,
+) -> Result<Response> {
+    let (rows, error) = match aimed(&ctx, w.server).await {
+        Ok((deps, _)) => match crate::disk::usage(&deps).await {
+            Ok(rows) => (rows, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        },
+        Err(Error::NotFound) => return Err(Error::NotFound),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    format::render().view(
+        &v,
+        "settings/_disk_usage.html",
+        data!({ "rows": rows, "error": error }),
+    )
 }
 
 async fn clean(
@@ -97,5 +119,6 @@ async fn clean(
 pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/disk", get(show))
+        .add("/settings/disk/usage", get(usage))
         .add("/settings/disk/clean", post(clean))
 }

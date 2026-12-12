@@ -11,15 +11,6 @@
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  {% if error %}
-  <div class="mtile mtile--wide mtile--down"><span class="k">Docker</span><span class="v">No answer</span><span class="foot">{{ error }}</span></div>
-  {% else %}
-  <div class="mtile mtile--full scroll"><table class="data">
-    <thead><tr><th>Kind</th><th>Count</th><th>In use</th><th>Size</th><th>Reclaimable</th></tr></thead>
-    <tbody>
-    {% for r in rows %}<tr><td>{{ r.kind }}</td><td>{{ r.total }}</td><td>{{ r.active }}</td><td class="mono">{{ r.size }}</td><td class="mono">{{ r.reclaimable }}</td></tr>{% else %}<tr><td colspan="5">Docker reported nothing.</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
-  {% endif %}
+  <div class="mtile mtile--full" hx-get="/settings/disk/usage{{ q }}" hx-trigger="load" hx-swap="outerHTML" aria-busy="true" role="status"><span class="k">Docker</span><span class="v">Reading disk usage…</span><noscript><a href="/settings/disk/usage{{ q }}">Show disk usage</a></noscript></div>
 </div>
 {% endblock body %}
