@@ -38,6 +38,7 @@ fn stub(copy: Option<Result<u64, String>>) -> Stub {
         }],
         fallback: Arc::new(Mutex::new(["shop.example.com".to_string()].into())),
         copy,
+        ..Default::default()
     }
 }
 
@@ -131,7 +132,13 @@ async fn a_ticked_copy_waits_for_the_deploy_then_runs() {
         assert!(!page.contains("Copy the data now"), "not before the deploy");
 
         let d = deployed(&ctx, db.id).await;
-        roolify::migrate::after_deploy(&ctx, d).await;
+        // Queued as a job of its own; the worker then runs it.
+        assert_eq!(
+            roolify::migrate::after_deploy(&ctx, d, None).await,
+            vec![db.id]
+        );
+        assert_eq!(copy_row(&ctx, db.id).await.unwrap().status, "pending");
+        roolify::migrate::copy(&ctx, db.id, false).await.unwrap();
         assert_eq!(copy_row(&ctx, db.id).await.unwrap().status, "done");
         let page = server
             .get(&format!("/apps/{}/migration", db.slug))
@@ -169,7 +176,8 @@ async fn a_failed_copy_says_why_and_can_run_again() {
         assert!(res.text().contains("Deploy the database first"));
 
         let d = deployed(&ctx, db.id).await;
-        roolify::migrate::after_deploy(&ctx, d).await;
+        roolify::migrate::after_deploy(&ctx, d, None).await;
+        roolify::migrate::copy(&ctx, db.id, false).await.unwrap();
         let page = server
             .get(&format!("/apps/{}/migration", db.slug))
             .await
@@ -183,13 +191,11 @@ async fn a_failed_copy_says_why_and_can_run_again() {
             .form(&[("authenticity_token", t.as_str())])
             .await;
         res.assert_status_see_other();
-        for _ in 0..50 {
-            if copy_row(&ctx, db.id).await.unwrap().status == "done" {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        panic!("the copy did not run again");
+        // The queued job takes a failed copy only as a retry.
+        roolify::migrate::copy(&ctx, db.id, false).await.unwrap();
+        assert_eq!(copy_row(&ctx, db.id).await.unwrap().status, "failed");
+        roolify::migrate::copy(&ctx, db.id, true).await.unwrap();
+        assert_eq!(copy_row(&ctx, db.id).await.unwrap().status, "done");
     })
     .await;
 }
@@ -296,4 +302,98 @@ async fn only_admins_see_the_migration() {
         })
         .await;
     }
+}
+
+/// Import shop-db with its copy asked for; its component.
+async fn asked(server: &mut axum_test::TestServer, ctx: &loco_rs::app::AppContext) -> apps::Model {
+    let t = signed_in(server, ctx).await;
+    let preview = read(server, &t).await;
+    server
+        .post(&preview)
+        .form(&[
+            ("authenticity_token", t.as_str()),
+            ("pick", SHOP_DB),
+            ("copy", SHOP_DB),
+        ])
+        .await;
+    component(ctx, SHOP_DB).await
+}
+
+#[tokio::test]
+#[serial]
+async fn a_double_start_runs_one_copy() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let s = stub(Some(Ok(1)));
+        let copies = s.copies.clone();
+        ctx.shared_store.insert(s);
+        let db = asked(&mut server, &ctx).await;
+        let (a, b) = tokio::join!(
+            roolify::migrate::copy(&ctx, db.id, true),
+            roolify::migrate::copy(&ctx, db.id, true)
+        );
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(copies.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(copy_row(&ctx, db.id).await.unwrap().status, "done");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_copy_cut_short_by_a_restart_fails_and_can_run_again() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        ctx.shared_store.insert(stub(Some(Ok(1))));
+        let db = asked(&mut server, &ctx).await;
+        let mut row: migration_copies::ActiveModel = copy_row(&ctx, db.id).await.unwrap().into();
+        row.status = Set("running".into());
+        row.update(&ctx.db).await.unwrap();
+        roolify::migrate::recover(&ctx).await;
+        let row = copy_row(&ctx, db.id).await.unwrap();
+        assert_eq!(row.status, "failed");
+        assert_eq!(row.problem.as_deref(), Some(roolify::migrate::INTERRUPTED));
+        roolify::migrate::copy(&ctx, db.id, true).await.unwrap();
+        assert_eq!(copy_row(&ctx, db.id).await.unwrap().status, "done");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_all_queues_the_copy() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        ctx.shared_store.insert(stub(Some(Ok(1))));
+        let db = asked(&mut server, &ctx).await;
+        let g = roolify::models::_entities::group_deployments::ActiveModel {
+            group_id: Set(db.group_id.unwrap()),
+            status: Set("succeeded".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap()
+        .id;
+        for (status, app_id) in [("failed", db.id), ("succeeded", db.id)] {
+            deployments::ActiveModel {
+                status: Set(status.into()),
+                image: Set("postgres:16-alpine".into()),
+                app_id: Set(app_id),
+                source: Set("image".into()),
+                group_deployment_id: Set(Some(g)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            roolify::migrate::after_deploy(&ctx, 0, Some(g)).await,
+            vec![db.id]
+        );
+        // Another group's deploy queues nothing.
+        assert!(roolify::migrate::after_deploy(&ctx, 0, Some(g + 1))
+            .await
+            .is_empty());
+    })
+    .await;
 }

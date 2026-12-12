@@ -4,7 +4,7 @@
 //! who serves each domain).
 
 use loco_rs::prelude::*;
-use sea_orm::{ActiveValue::Set, QueryFilter, QueryOrder};
+use sea_orm::{sea_query::Expr, ActiveValue::Set, QueryFilter, QueryOrder};
 use serde::Serialize;
 
 use crate::{
@@ -56,6 +56,8 @@ pub mod deps {
         pub sources: Vec<SourceDb>,
         pub fallback: Arc<Mutex<HashSet<String>>>,
         pub copy: Option<Result<u64, String>>,
+        /// How many copies ran.
+        pub copies: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     fn stub(ctx: &AppContext) -> Stub {
@@ -83,7 +85,11 @@ pub mod deps {
         _source_container: &str,
         _target_component: i64,
     ) -> std::result::Result<CopyReport, String> {
-        match stub(ctx).copy {
+        let s = stub(ctx);
+        s.copies.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A real copy takes a while; let a concurrent start try to claim.
+        tokio::task::yield_now().await;
+        match s.copy {
             Some(Ok(bytes)) => Ok(CopyReport { bytes }),
             Some(Err(why)) => Err(why),
             None => Err("Copying data is not available in this version yet.".into()),
@@ -178,22 +184,47 @@ async fn copy_of(ctx: &AppContext, app_id: i64) -> Result<Option<migration_copie
         .await?)
 }
 
-/// After a deploy: a database that just went live with a copy waiting
-/// gets its data now.
-pub async fn after_deploy(ctx: &AppContext, deployment_id: i64) {
-    let Ok(Some(d)) = deployments::Entity::find_by_id(deployment_id)
-        .one(&ctx.db)
-        .await
-    else {
-        return;
+/// After a deploy (one component's, or an App's "Deploy all" by
+/// `group`): each database that went live with a copy waiting gets its
+/// copy queued. Answers the components whose copy it queued.
+pub async fn after_deploy(ctx: &AppContext, deployment_id: i64, group: Option<i64>) -> Vec<i64> {
+    let found = match group {
+        Some(g) => {
+            deployments::Entity::find()
+                .filter(deployments::Column::GroupDeploymentId.eq(g))
+                .all(&ctx.db)
+                .await
+        }
+        None => deployments::Entity::find_by_id(deployment_id)
+            .one(&ctx.db)
+            .await
+            .map(|d| d.into_iter().collect()),
     };
-    if d.status != "succeeded" {
-        return;
+    let done = match found {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::error!(error = %e, "could not read a deploy for its data copy");
+            return Vec::new();
+        }
+    };
+    let mut queued = Vec::new();
+    for d in done.into_iter().filter(|d| d.status == "succeeded") {
+        match copy_of(ctx, d.app_id).await {
+            Ok(Some(r)) if r.status == PENDING => {
+                queue(ctx, d.app_id, false).await;
+                queued.push(d.app_id);
+            }
+            Ok(_) => {}
+            Err(e) => tracing::error!(error = %e, "could not read a migration copy"),
+        }
     }
-    match copy_of(ctx, d.app_id).await {
-        Ok(Some(r)) if r.status == PENDING => run(ctx, r).await,
-        Ok(_) => {}
-        Err(e) => tracing::error!(error = %e, "could not read a migration copy"),
+    queued
+}
+
+async fn queue(ctx: &AppContext, app_id: i64, retry: bool) {
+    let args = crate::workers::copy::CopyArgs { app_id, retry };
+    if let Err(e) = crate::workers::copy::CopyWorker::perform_later(ctx, args).await {
+        tracing::error!(error = %e, app_id, "could not queue a migration copy");
     }
 }
 
@@ -212,22 +243,62 @@ pub async fn start(ctx: &AppContext, app: &apps::Model) -> Result<std::result::R
     if !deployed(ctx, app.id).await? {
         return Ok(Err("Deploy the database first, then copy its data.".into()));
     }
-    let ctx = ctx.clone();
-    tokio::spawn(async move { run(&ctx, r).await });
+    queue(ctx, app.id, true).await;
     Ok(Ok(()))
 }
 
-async fn run(ctx: &AppContext, r: migration_copies::Model) {
-    let set = |status: &str, problem: Option<String>| {
-        let mut a: migration_copies::ActiveModel = r.clone().into();
-        a.status = Set(status.into());
-        a.problem = Set(problem);
-        a
+/// Take the copy of `app_id` for this run: one conditional update from
+/// pending (or failed, on `retry`) to running, so two starts never both
+/// restore into the same database.
+async fn claim(ctx: &AppContext, app_id: i64, retry: bool) -> Result<bool> {
+    let from: &[&str] = if retry {
+        &[PENDING, FAILED]
+    } else {
+        &[PENDING]
     };
-    if let Err(e) = set(RUNNING, None).update(&ctx.db).await {
-        tracing::error!(error = %e, "could not start a migration copy");
-        return;
+    let res = migration_copies::Entity::update_many()
+        .col_expr(migration_copies::Column::Status, Expr::value(RUNNING))
+        .col_expr(
+            migration_copies::Column::Problem,
+            Expr::value(Option::<String>::None),
+        )
+        .filter(migration_copies::Column::AppId.eq(app_id))
+        .filter(migration_copies::Column::Status.is_in(from.iter().copied()))
+        .exec(&ctx.db)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
+/// At boot: a copy a restart cut short is failed, so it can run again.
+pub async fn recover(ctx: &AppContext) {
+    let res = migration_copies::Entity::update_many()
+        .col_expr(migration_copies::Column::Status, Expr::value(FAILED))
+        .col_expr(
+            migration_copies::Column::Problem,
+            Expr::value(Some(INTERRUPTED.to_string())),
+        )
+        .filter(migration_copies::Column::Status.eq(RUNNING))
+        .exec(&ctx.db)
+        .await;
+    if let Err(e) = res {
+        tracing::error!(error = %e, "could not recover migration copies");
     }
+}
+
+pub const INTERRUPTED: &str =
+    "The panel restarted during the copy. Empty the database before copying again.";
+
+/// The copy of `app_id`, when this run claims it (the queued job).
+///
+/// # Errors
+/// Database failure.
+pub async fn copy(ctx: &AppContext, app_id: i64, retry: bool) -> Result<()> {
+    if !claim(ctx, app_id, retry).await? {
+        return Ok(());
+    }
+    let Some(r) = copy_of(ctx, app_id).await? else {
+        return Ok(());
+    };
     // The container name was checked when asked; check it is still there.
     let still = deps::sources(ctx, None)
         .await
@@ -243,13 +314,16 @@ async fn run(ctx: &AppContext, r: migration_copies::Model) {
             r.source_container
         ))
     };
-    let row = match res {
-        Ok(()) => set(DONE, None),
-        Err(why) => set(FAILED, Some(why)),
-    };
-    if let Err(e) = row.update(&ctx.db).await {
-        tracing::error!(error = %e, "could not record a migration copy");
+    let mut row: migration_copies::ActiveModel = r.into();
+    match res {
+        Ok(()) => row.status = Set(DONE.into()),
+        Err(why) => {
+            row.status = Set(FAILED.into());
+            row.problem = Set(Some(why));
+        }
     }
+    row.update(&ctx.db).await?;
+    Ok(())
 }
 
 async fn deployed(ctx: &AppContext, app_id: i64) -> Result<bool> {
