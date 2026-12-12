@@ -3534,18 +3534,38 @@ async fn deploy_within(w: &World, limit: std::time::Duration) -> deployments::Mo
     deployment(&w.ctx, id).await
 }
 
+/// The deps' setting for how long a pull may go without progress.
+fn pull_idle_secs(ctx: &AppContext, secs: u64) {
+    let mut s = ctx
+        .shared_store
+        .get::<roolify::settings::Settings>()
+        .unwrap();
+    s.pull_idle_secs = secs;
+    ctx.shared_store.insert(s);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_pull_idle_limit_of_0_still_lets_a_pull_finish() {
+    let w = world(healthy_port().await).await;
+    pull_idle_secs(&w.ctx, 0);
+    let d = deploy_within(&w, std::time::Duration::from_secs(10)).await;
+    assert_eq!(d.status, "succeeded", "{:?}", d.error);
+}
+
 #[tokio::test]
 #[serial]
 async fn a_pull_that_stops_making_progress_fails_the_deploy() {
     let w = world(healthy_port().await).await;
     // The registry answers nothing more, like a stalled pull.
     w.engine.hang("pull");
-    // config/test.yaml gives a pull 1 s without progress.
+    // 0 is taken as the least, 1 s without progress.
+    pull_idle_secs(&w.ctx, 0);
     let d = deploy_within(&w, std::time::Duration::from_secs(10)).await;
     assert_eq!(d.status, "failed");
     assert_eq!(d.step.as_deref(), Some("pull"));
     let why = d.error.unwrap_or_default();
-    assert!(why.contains("no progress"), "{why}");
+    assert!(why.contains("no progress for 1s"), "{why}");
     assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
     let free = tokio::time::timeout(
         std::time::Duration::from_secs(1),

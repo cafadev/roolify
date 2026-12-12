@@ -1817,7 +1817,8 @@ async fn pull(deps: &Deps, d: &deployments::Model, at: &mut Step) -> Result<()> 
     let work = deps.engine.pull(&d.image, login.as_ref(), &on_line);
     // A pull may take long, but not long without progress: a stalled
     // registry must not keep the component locked.
-    let idle = Duration::from_secs(deps.settings.pull_idle_secs);
+    // 0 would fail every pull before Docker's first line: 1 s is the least.
+    let idle = Duration::from_secs(deps.settings.pull_idle_secs.max(1));
     tokio::pin!(work);
     let pulled = loop {
         tokio::select! {
