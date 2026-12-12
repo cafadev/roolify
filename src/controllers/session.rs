@@ -491,8 +491,6 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     .await
 }
 
-/// False for a session signed in before the member's 2FA was reset or
-/// turned on, and on a database error (fail closed).
 /// The member's first projects by name, as `(slug, name)`; empty when
 /// the query fails, so a page still renders.
 async fn sidebar_projects(ctx: &AppContext) -> Vec<(String, String)> {
@@ -508,6 +506,8 @@ async fn sidebar_projects(ctx: &AppContext) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// False for a session signed in before the member's 2FA was reset or
+/// turned on, and on a database error (fail closed).
 async fn session_current(ctx: &AppContext, session: &Session, user: &users::Model) -> bool {
     let at = session.get::<i64>(SIGNED_IN_AT);
     two_factors::session_valid(&ctx.db, user.id, at)

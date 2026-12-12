@@ -1440,8 +1440,9 @@ async fn a_context_shows_its_sections_as_tabs_under_its_title() {
                 "{url}: sections in the rail"
             );
             assert!(
-                rail.contains("aria-current=\"page\" href=\"/projects\""),
-                "{url}: Projects not current"
+                rail.contains("class=\"on\" aria-current=\"")
+                    && rail.contains("href=\"/projects/default\""),
+                "{url}: its project not current"
             );
             let open = format!("<nav class=\"tabs\" aria-label=\"{label}\">");
             let tabs = main.split_once(&open).expect("a tab nav").1;
