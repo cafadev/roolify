@@ -312,10 +312,12 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 /* A button whose action is on its way (busy.js): disabled, a small ring,
    and a label that says what is happening. */
 .btn.is-loading, .btn[aria-busy="true"] { cursor: progress; pointer-events: none; }
-.btn.is-loading::before, .btn[aria-busy="true"]::before { content: ""; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: btn-spin .7s linear infinite; }
+.btn.is-loading::before, .btn[aria-busy="true"]::before, .mtile[aria-busy="true"] .v::before { content: ""; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: btn-spin .7s linear infinite; }
 .btn:disabled { opacity: .85; }
+/* A tile whose numbers are on their way (an hx-get on load). */
+.mtile[aria-busy="true"] .v { display: flex; align-items: center; gap: 8px; }
 @keyframes btn-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .btn.is-loading::before, .btn[aria-busy="true"]::before { animation: none; border-right-color: currentColor; opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .btn.is-loading::before, .btn[aria-busy="true"]::before, .mtile[aria-busy="true"] .v::before { animation: none; border-right-color: currentColor; opacity: .6; } }
 /* What a long job is doing; the page updates by itself (busy.js). */
 .live { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--r-ctl); background: color-mix(in srgb, var(--brand) 12%, var(--tile)); color: var(--ink); font-size: 13px; }
 .live::before { content: ""; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid var(--brand); border-right-color: transparent; animation: btn-spin .9s linear infinite; }
