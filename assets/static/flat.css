@@ -125,14 +125,11 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 
 /* ============================================================
    Shell: one sidebar on the page's own plane, in three parts. Top:
-   Projects. Middle: the section bar of an app, a project or the
-   settings. Bottom: the rest. The active item is marked by its text.
+   Projects. Middle: the settings, grouped. Bottom: the rest. The active item is marked by its text.
    ============================================================ */
 .shell { display: flex; min-height: 100vh; }
 .rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 296px; padding: 44px 24px 40px 76px; display: flex; flex-direction: column; }
 .rail-top, .rail-end { display: grid; gap: 6px; }
-.rail-mid { flex: 0 0 auto; display: flex; margin-top: 32px; }
-.rail-mid:empty { display: none; }
 /* Pinned to the bottom by its margin, not by a stretched middle, so the
    rail only scrolls when its content really is taller than the window. */
 .rail-end { margin-top: auto; padding-top: 32px; }
@@ -143,8 +140,8 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail-top a.on, .rail-end a.on { color: var(--brand-ink); }
 .rail .ic { width: 18px; height: 18px; }
 .rail .out { margin: 0; }
-/* Settings, grouped, one click from any page. The rail scrolls when an
-   app's section bar is open too. */
+/* Settings, grouped, one click from any page. The rail scrolls when the
+   window is short. */
 .rail { overflow-y: auto; scrollbar-width: none; }
 .rail-sets { display: grid; gap: 24px; margin-top: 24px; }
 .rail-top { gap: 2px; }
@@ -159,16 +156,12 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail-end .to-sets { display: none; }
 .brand { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--f-brand); letter-spacing: .24em; color: var(--ink); }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
-/* The section bar: what can be done with one app, project or setting. */
-.appbar { flex: 1; overflow-y: auto; padding: 20px 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
-.appbar .back { font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-2); }
-.appbar .back::before { content: "\2190\00a0\00a0"; }
-.appbar .back:hover { color: var(--ink); }
-.appbar .name { font: 300 22px/1.15 var(--f-body); color: var(--ink); overflow-wrap: anywhere; margin: 4px 0 14px; }
-.appbar nav { display: grid; gap: 2px; }
-.appbar nav a { padding: 9px 0; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); transition: color var(--dur-2); }
-.appbar nav a:hover { color: var(--ink); }
-.appbar nav a.on { color: var(--brand-ink); }
+/* A context's sections (an app, a project): tabs under its title,
+   styled like the rail's links. The row scrolls sideways when narrow. */
+.tabs { display: flex; gap: 24px; margin: -4px 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs a { flex: none; padding: 8px 0 10px; border-bottom: 2px solid transparent; font: 500 13px/1.2 var(--f-body); color: var(--ink-2); white-space: nowrap; transition: color var(--dur-2); }
+.tabs a:hover { color: var(--ink); }
+.tabs a.on { color: var(--brand-ink); border-bottom-color: var(--brand-ink); }
 .scroll { overflow-x: auto; }
 /* A two-way view switch. */
 .seg { display: inline-flex; background: var(--tile-2); border-radius: var(--r-ctl); }
@@ -183,7 +176,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .page-sub { margin-top: 6px; color: var(--ink-2); max-width: 72ch; }
 .page-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
-/* Phone: the sidebar becomes a top bar of icons, the section bar below. */
+/* Phone: the sidebar becomes a top bar of icons, the settings row below on a settings page. */
 @media (max-width: 760px) {
   .shell { flex-direction: column; }
   .rail { position: static; width: auto; height: auto; padding: 10px 12px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -191,8 +184,6 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   .rail-end { margin-left: auto; }
   .rail-top a, .rail-end a, .rail-end button { padding: 10px; }
   .rail .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .rail-mid { order: 3; width: 100%; flex: none; margin: 0; }
-  .rail-mid:empty { display: none; }
   /* Settings fold into the gear; on a settings page they are a row below. */
   .rail { overflow: visible; }
   .rail-end .to-sets { display: flex; }
@@ -205,9 +196,6 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   .rail-top a { padding: 10px; }
   .rail-brand { min-height: 0; margin: 0 8px 0 0; font-size: 14px; }
   .rail-end { margin-top: 0; padding-top: 0; }
-  .appbar { padding: 8px 4px 2px; flex-direction: row; justify-content: flex-start; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; overflow: visible; }
-  .appbar .name { margin: 0; font-size: 18px; }
-  .appbar nav { display: flex; gap: 18px; overflow-x: auto; width: 100%; }
   .page { padding: 16px 16px 48px; }
 }
 

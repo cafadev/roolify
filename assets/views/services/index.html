@@ -1,13 +1,13 @@
 {% extends "layout.html" %}
 {% block title %}New service · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
-{% block appbar %}{% include "projects/_bar.html" %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /</p><h1 class="page-title">New service</h1>
   <p class="page-sub">Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
   <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
 </header>
+{% include "projects/_bar.html" %}
 <form class="search" method="get" action="/projects/{{ project.slug }}/services/new" role="search">
   <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates and 4 databases"></label>
   {% if list %}<input type="hidden" name="view" value="list">{% endif %}

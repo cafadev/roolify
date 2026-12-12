@@ -367,7 +367,7 @@ async fn app_sections_live_in_the_app_bar() {
             let page = server.get(url).await;
             page.assert_status_ok();
             let body = page.text();
-            assert!(body.contains("class=\"appbar\""), "{url}: no app bar");
+            assert!(body.contains("class=\"tabs\""), "{url}: no app bar");
             assert!(
                 body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
                 "{url}: {current} not current"
@@ -382,7 +382,7 @@ async fn app_sections_live_in_the_app_bar() {
             .get("/projects")
             .await
             .text()
-            .contains("class=\"appbar\""));
+            .contains("class=\"tabs\""));
         server
             .get("/apps/nope/settings")
             .await
@@ -1414,6 +1414,45 @@ async fn mariadb_clickhouse_keydb_and_dragonfly_are_one_click_databases() {
             assert!(shown.contains(&url.replace("{pw}", &pw)), "{kind}");
         }
         assert_eq!(deploys(&ctx).await.len(), 4, "each first deploy is queued");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_context_shows_its_sections_as_tabs_under_its_title() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        blog(&ctx).await;
+        for (url, label, section) in [
+            (
+                "/projects/default",
+                "Project sections",
+                "/projects/default/settings",
+            ),
+            ("/apps/blog/logs", "App sections", "/apps/blog/deployments"),
+        ] {
+            let body = server.get(url).await.text();
+            let (rail, main) = body.split_once("<main").expect("a main");
+            // The tabs sit in the page, under the title, not in the rail.
+            assert!(
+                !rail.contains(&format!("href=\"{section}\"")),
+                "{url}: sections in the rail"
+            );
+            assert!(
+                rail.contains("aria-current=\"page\" href=\"/projects\""),
+                "{url}: Projects not current"
+            );
+            let open = format!("<nav class=\"tabs\" aria-label=\"{label}\">");
+            let tabs = main.split_once(&open).expect("a tab nav").1;
+            let tabs = tabs.split_once("</nav>").unwrap().0;
+            assert_eq!(tabs.matches("aria-current=\"page\"").count(), 1, "{url}");
+            let title = main.find("page-title").expect("a title");
+            assert!(
+                main.find(&open).unwrap() > title,
+                "{url}: tabs above the title"
+            );
+        }
     })
     .await;
 }

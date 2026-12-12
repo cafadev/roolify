@@ -11,9 +11,9 @@ async fn side_menu_marks_the_active_section() {
         signed_in(&mut server, &ctx).await;
         let page = server.get("/apps").await.text();
         assert!(page.contains("class=\"rail\""), "no rail");
-        // One sidebar: Projects on top, the section bar in the middle, the
+        // One sidebar: Projects on top, the settings in the middle, the
         // rest at the bottom, each with its name in words.
-        for part in ["rail-top", "rail-mid", "rail-end"] {
+        for part in ["rail-top", "rail-end"] {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
         for name in ["Projects", "Settings", "Theme", "Sign out"] {

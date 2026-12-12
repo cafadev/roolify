@@ -1,12 +1,12 @@
 {% extends "layout.html" %}
 {% block title %}{{ template.name }} · New service · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
-{% block appbar %}{% if project %}{% include "projects/_bar.html" %}{% endif %}{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="page-title">{% include "services/_logo.html" %}{{ template.name }}</h1>
   <p class="page-sub">{{ template.slogan }}</p></div>
 </header>
+{% if project %}{% include "projects/_bar.html" %}{% endif %}
 {% if blocked %}<p class="notice" role="alert">{{ blocked }} Roolify does not install it: on a shared server it could reach the server itself.</p>
 {% else %}{% if not template.tested %}<p class="notice" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}
 <form class="panel form" method="post" action="/services" hx-post="/services" hx-target="main" hx-select="main" hx-swap="outerHTML">

@@ -1,11 +1,6 @@
 {% extends "layout.html" %}
 {% block title %}Clone · {{ group.name }} · Roolify{% endblock title %}
 {% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
-{% block appbar %}<aside class="appbar" aria-label="App">
-  {% if project %}<a class="back" href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}
-  <p class="name">{{ group.name }}</p>
-  <nav><a href="/groups/{{ group.slug }}">Overview</a></nav>
-</aside>{% endblock appbar %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/groups/{{ group.slug }}">{{ group.name }}</a> /</p><h1 class="page-title">Clone into another environment</h1>

@@ -1,13 +1,9 @@
-<aside class="appbar" aria-label="App">
-  {% if group and group.slug != app.slug %}<a class="back" href="/groups/{{ group.slug }}">{{ group.name }}</a>{% elif project %}<a class="back" href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}
-  <p class="name">{{ app.slug }}</p>
-  <nav>
-    {% if group %}<a href="/groups/{{ group.slug }}">App</a>{% endif %}
-    <a {% if section == "overview" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}">Overview</a>
-    <a {% if section == "deployments" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/deployments">Deployments</a>
-    <a {% if section == "environment" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/environment">Environment</a>
-    {% if can(role="developer") %}<a {% if section == "logs" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/logs">Logs</a>{% endif %}
-    {% if can(role="developer") %}<a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/terminal">Terminal</a>{% endif %}
-    <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/settings">Settings</a>
-  </nav>
-</aside>
+<nav class="tabs" aria-label="App sections">
+  {% if group %}<a href="/groups/{{ group.slug }}">App</a>{% endif %}
+  <a {% if section == "overview" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}">Overview</a>
+  <a {% if section == "deployments" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/deployments">Deployments</a>
+  <a {% if section == "environment" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/environment">Environment</a>
+  {% if can(role="developer") %}<a {% if section == "logs" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/logs">Logs</a>{% endif %}
+  {% if can(role="developer") %}<a {% if section == "terminal" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/terminal">Terminal</a>{% endif %}
+  <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/settings">Settings</a>
+</nav>
