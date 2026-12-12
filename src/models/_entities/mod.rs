@@ -26,6 +26,7 @@ pub mod import_origins;
 pub mod invites;
 pub mod log_drains;
 pub mod metrics;
+pub mod migration_copies;
 pub mod notify_channels;
 pub mod panel_secrets;
 pub mod projects;

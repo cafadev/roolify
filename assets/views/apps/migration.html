@@ -1,0 +1,57 @@
+{% extends "layout.html" %}
+{% block title %}Migration · {{ app.slug }} · Roolify{% endblock title %}
+{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
+{% block body %}
+{% set heading = "Migration" %}{% include "apps/_head.html" %}
+{% include "apps/_bar.html" %}
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if handoff == "active" %}
+<p class="help" role="status">Roolify's proxy is in front. {{ fallback }} keeps serving every domain not moved yet (since {{ since }}). <a href="/settings/proxy">Proxy settings</a></p>
+{% elif handoff == "broken" %}
+<p class="notice" role="alert">The proxy handoff needs a look: {{ broken }} <a href="/settings/proxy">Open proxy settings</a></p>
+{% else %}
+<p class="help" role="status">Coolify's proxy still holds ports 80 and 443, so every domain is still served by Coolify. To move domains one at a time, <a href="/settings/proxy/handoff">put Roolify's proxy in front</a> first.</p>
+{% endif %}
+<div class="grid">
+  <div class="mtile mtile--full"><table class="data">
+    <caption class="k">Steps</caption>
+    <thead><tr><th>Step</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    <tr><td>Imported</td>
+      <td>{% if origin %}Done, from {{ origin.label }} at <span class="mono">{{ origin.host }}</span>{% else %}Not imported: made in Roolify{% endif %}</td><td></td></tr>
+    {% if is_database %}
+    <tr><td>Data copied</td>
+      <td>{% if not copy %}Not asked for. Load data with a <a href="/apps/{{ app.slug }}/import" data-drawer>dump import</a>.
+      {% elif copy.status == "done" %}Done, from container <span class="mono">{{ copy.container }}</span>
+      {% elif copy.status == "running" %}Copying from <span class="mono">{{ copy.container }}</span>…
+      {% elif copy.status == "failed" %}Failed: {{ copy.problem }}
+      {% else %}Waiting: copies from <span class="mono">{{ copy.container }}</span> when the database deploys{% endif %}</td>
+      <td>{% if copy and deployed and (copy.status == "pending" or copy.status == "failed") %}
+        <form method="post" action="/apps/{{ app.slug }}/migration/copy" hx-post="/apps/{{ app.slug }}/migration/copy" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Copy the data from Coolify's container {{ copy.container }} into {{ app.slug }}? Coolify's copy is only read; what is in {{ app.slug }} now is replaced.">{{ csrf_field() | safe }}<button class="btn" type="submit" data-busy="Copying…">{% if copy.status == "failed" %}Try again{% else %}Copy the data now{% endif %}</button></form>
+      {% endif %}</td></tr>
+    {% endif %}
+    <tr><td>Deployed</td>
+      <td>{% if deployed %}Done{% else %}Not yet: <a href="/apps/{{ app.slug }}">deploy it from the Overview</a>{% endif %}</td><td></td></tr>
+    </tbody>
+  </table></div>
+  {% if domains | length > 0 %}
+  <div class="mtile mtile--full"><table class="data">
+    <caption class="k">Domains</caption>
+    <thead><tr><th>Domain</th><th>Served by</th><th></th></tr></thead>
+    <tbody>
+    {% for d in domains %}
+    <tr><td class="mono">{{ d.host }}</td>
+      <td>{% if d.served_by == "roolify" %}Roolify{% elif d.served_by == "fallback" %}Coolify{% else %}Coolify, until Roolify's proxy is in front (see above){% endif %}</td>
+      <td>{% if d.served_by == "fallback" %}
+        <form method="post" action="/settings/proxy/domains/{{ d.host }}/serve" hx-post="/settings/proxy/domains/{{ d.host }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.host }} from Roolify? Coolify stops getting its requests; you can send it back.">{{ csrf_field() | safe }}<button class="btn" type="submit"{% if not deployed %} disabled aria-describedby="deploy-first"{% endif %}>Serve from Roolify</button></form>
+      {% elif d.served_by == "roolify" %}
+        <form method="post" action="/settings/proxy/domains/{{ d.host }}/fallback" hx-post="/settings/proxy/domains/{{ d.host }}/fallback" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Send {{ d.host }} back to Coolify? Coolify answers its requests again; the App in Roolify keeps running.">{{ csrf_field() | safe }}<button class="btn btn-ghost" type="submit">Send back to Coolify</button></form>
+      {% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if not deployed and handoff == "active" %}<span class="foot" id="deploy-first">Deploy the App before serving a domain from Roolify.</span>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock body %}

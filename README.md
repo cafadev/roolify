@@ -588,8 +588,8 @@ with `docker image prune -a` on the server.
 
 Settings > Import (Admins only) brings another platform's Apps over without
 retyping them. Each source reads once, shows a preview, and makes only what
-you tick, on this server or one Roolify manages. Nothing deploys and no
-data is copied. A credential typed for an import is used for that read and
+you tick, on this server or one Roolify manages. Nothing deploys, and no
+data is copied unless you ask for it (below, for Coolify on this server). A credential typed for an import is used for that read and
 never stored, logged or shown again. Reading the same place again marks
 what came over ("Already imported as" its slug) and never makes it twice.
 The same works over the API and MCP (`import_plan`, then `import_apply`)
@@ -695,6 +695,22 @@ Reading Coolify again is safe: whatever an earlier import made shows as
 second time, so nothing ends up as a `-2` copy. Delete the component and
 the next import offers it again. Each component an import makes is a row
 of its own in the audit log (`import app from coolify`, with its slug).
+
+### Migrating from Coolify on the same server
+
+When Roolify runs on the server Coolify runs on, the preview offers
+**Copy the data too** for each Coolify database whose container is on
+this server (Coolify names it after the database's uuid). Ticked, the
+data is copied container to container once the new database deploys;
+Coolify's copy is only read. A copy is never offered for an import onto
+another server.
+
+Each imported App gets a **Migration** tab (Admins only) with what is
+left: imported, data copied (with **Copy the data now** or **Try again**
+once the database is deployed), deployed, and each domain with who
+serves it, Coolify or Roolify, and a button to move it either way once
+Roolify's proxy is in front of Coolify's. A banner says whether that
+handoff happened.
 
 ## Import from Dokku
 

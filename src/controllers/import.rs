@@ -331,6 +331,7 @@ async fn preview(
     Path((source, id)): Path<(String, String)>,
 ) -> Result<Response> {
     let plan = plan_of(me.id, &source, &id, false)?;
+    let copyable = crate::migrate::copyable(&ctx, &plan).await;
     let servers: Vec<_> = crate::models::servers::all(&ctx.db)
         .await?
         .into_iter()
@@ -342,6 +343,7 @@ async fn preview(
         data!({
             "section": "import", "id": id, "source": source, "label": plan.source.label(),
             "host": plan.host, "items": plan.items, "skipped": plan.skipped, "servers": servers,
+            "copyable": copyable,
         }),
     )
 }
@@ -353,6 +355,9 @@ struct Picks {
     /// Where to make them, by id; empty: this server.
     #[serde(default)]
     server: String,
+    /// Databases whose data to copy from Coolify's container, by key.
+    #[serde(default)]
+    copy: Vec<String>,
 }
 
 async fn run(
@@ -370,12 +375,67 @@ async fn run(
         ),
     };
     let plan = plan_of(me.id, &source, &id, true)?;
-    let outcomes = import::apply(&ctx, &plan, &picks.pick, server).await?;
+    let mut outcomes = import::apply(&ctx, &plan, &picks.pick, server).await?;
+    crate::migrate::request(&ctx, &plan, &mut outcomes, &picks.copy, server).await?;
     format::render().view(
         &v,
         "settings/import_done.html",
-        data!({"section": "import", "label": plan.source.label(), "outcomes": outcomes}),
+        data!({
+            "section": "import", "label": plan.source.label(), "outcomes": outcomes,
+            "copied": !picks.copy.is_empty() && server.is_none(),
+        }),
     )
+}
+
+/// The App's Migration checklist, with `notice` when an action refused.
+async fn migration_view(
+    ctx: &AppContext,
+    v: &Views,
+    slug: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let (app, mut data) = super::apps::page(ctx, slug, "migration").await?;
+    if let serde_json::Value::Object(extra) = crate::migrate::checklist(ctx, &app).await? {
+        for (k, val) in extra {
+            data[k] = val;
+        }
+    }
+    data["notice"] = serde_json::json!(notice);
+    let html = format::render().view(v, "apps/migration.html", data)?;
+    Ok((status, html).into_response())
+}
+
+async fn migration(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    migration_view(&ctx, &v, &slug, None, StatusCode::OK).await
+}
+
+/// Copy the data now: a copy that waited or failed, once the database is
+/// deployed.
+async fn migration_copy(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let (app, _) = super::apps::page(&ctx, &slug, "migration").await?;
+    match crate::migrate::start(&ctx, &app).await? {
+        Ok(()) => super::navigate(&headers, &format!("/apps/{slug}/migration")),
+        Err(why) => {
+            migration_view(
+                &ctx,
+                &v,
+                &slug,
+                Some(&why),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+    }
 }
 
 pub fn routes() -> Routes {
@@ -393,4 +453,6 @@ pub fn routes() -> Routes {
         .add("/settings/import/caprover", post(caprover_read))
         .add("/settings/import/{source}/{id}", get(preview))
         .add("/settings/import/{source}/{id}", post(run))
+        .add("/apps/{slug}/migration", get(migration))
+        .add("/apps/{slug}/migration/copy", post(migration_copy))
 }

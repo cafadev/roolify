@@ -23,6 +23,7 @@ mod groups;
 mod import_api;
 mod log_drains;
 mod members;
+mod migrate_flow;
 mod ops;
 mod previews;
 mod projects;

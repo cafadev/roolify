@@ -3,14 +3,14 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/settings/import">Import</a> /</p><h1 class="page-title">Imported from {{ label }}</h1>
-  <p class="page-sub">Nothing is deployed yet. Open each one to check its settings, then deploy. A database starts empty: load its data with a dump import.</p></div>
+  <p class="page-sub">Nothing is deployed yet. Open each one to check its settings, then deploy. A database starts empty{% if copied %}, unless you asked to copy its data: that runs when it deploys{% endif %}; load other data with a dump import. Each App's Migration page tracks what is left.</p></div>
 </header>
 <div class="grid">
   <div class="mtile mtile--full scroll"><table class="data">
     <thead><tr><th>In {{ label }}</th><th>In Roolify</th><th></th></tr></thead>
     <tbody>
     {% for o in outcomes %}
-    <tr><td>{{ o.name }}</td><td>{% if o.slug %}{% if o.status == "already" %}Already imported as {% endif %}<a class="mono" href="/apps/{{ o.slug }}">{{ o.slug }}</a>{% else %}Not made{% endif %}</td><td class="help">{% if o.problem %}{{ o.problem }}{% endif %}</td></tr>
+    <tr><td>{{ o.name }}</td><td>{% if o.slug %}{% if o.status == "already" %}Already imported as {% endif %}<a class="mono" href="/apps/{{ o.slug }}">{{ o.slug }}</a> · <a href="/apps/{{ o.slug }}/migration">Migration</a>{% else %}Not made{% endif %}</td><td class="help">{% if o.problem %}{{ o.problem }}{% endif %}</td></tr>
     {% else %}
     <tr><td colspan="3">Nothing was picked.</td></tr>
     {% endfor %}
