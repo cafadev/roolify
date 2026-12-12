@@ -389,7 +389,7 @@ async fn run(
 }
 
 /// The App's Migration checklist, with `notice` when an action refused.
-async fn migration_view(
+pub(super) async fn migration_view(
     ctx: &AppContext,
     v: &Views,
     slug: &str,

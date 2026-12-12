@@ -132,24 +132,66 @@ async fn add(
     done(&ctx, &v, r).await
 }
 
+/// Where a serve or send-back form came from, to go back to.
+#[derive(Deserialize, Default)]
+struct Back {
+    #[serde(default)]
+    back: String,
+}
+
+/// The App whose Migration page `back` is: only `/apps/<slug>/migration`,
+/// so the redirect never leaves the panel.
+fn migration_of(back: &str) -> Option<&str> {
+    let slug = back.strip_prefix("/apps/")?.strip_suffix("/migration")?;
+    let ok = !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
+    ok.then_some(slug)
+}
+
+/// Like [`done`], but back on the App's Migration page when the form came
+/// from there, with a refusal shown on it.
+async fn moved(ctx: &AppContext, v: &Views, r: Result<()>, back: &str) -> Result<Response> {
+    let Some(slug) = migration_of(back) else {
+        return done(ctx, v, r).await;
+    };
+    match r {
+        Ok(()) => format::redirect(&format!("/apps/{slug}/migration")),
+        Err(Error::BadRequest(why)) => {
+            super::import::migration_view(
+                ctx,
+                v,
+                slug,
+                Some(&why),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+        Err(e) => done(ctx, v, Err(e)).await,
+    }
+}
+
 async fn serve(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(domain): Path<String>,
+    Form(b): Form<Back>,
 ) -> Result<Response> {
     audit::action("serve a domain from Roolify");
     let r = fallback::set_domain_served_by(&ctx, &domain, ServedBy::Roolify).await;
-    done(&ctx, &v, r).await
+    moved(&ctx, &v, r, &b.back).await
 }
 
 async fn send_back(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(domain): Path<String>,
+    Form(b): Form<Back>,
 ) -> Result<Response> {
     audit::action("send a domain back to the other proxy");
     let r = fallback::set_domain_served_by(&ctx, &domain, ServedBy::Fallback).await;
-    done(&ctx, &v, r).await
+    moved(&ctx, &v, r, &b.back).await
 }
 
 async fn remove(

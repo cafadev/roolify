@@ -315,6 +315,24 @@ struct Domain {
     served_by: &'static str,
 }
 
+/// The App's domains, lower-case and without paths.
+#[must_use]
+pub fn hosts(app: &apps::Model) -> Vec<String> {
+    let mut hosts: Vec<String> = std::iter::once(app.domain.as_deref().unwrap_or_default())
+        .chain(app.domains.as_deref().unwrap_or_default().lines())
+        .map(|d| {
+            d.trim()
+                .split('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        })
+        .filter(|d| !d.is_empty())
+        .collect();
+    hosts.dedup();
+    hosts
+}
+
 /// The checklist page's data.
 ///
 /// # Errors
@@ -330,18 +348,7 @@ pub async fn checklist(ctx: &AppContext, app: &apps::Model) -> Result<serde_json
     });
     let active = handoff.is_active();
     let listed = fallback::list(&ctx.db).await?;
-    let mut hosts: Vec<String> = std::iter::once(app.domain.as_deref().unwrap_or_default())
-        .chain(app.domains.as_deref().unwrap_or_default().lines())
-        .map(|d| {
-            d.trim()
-                .split('/')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-        })
-        .filter(|d| !d.is_empty())
-        .collect();
-    hosts.dedup();
+    let hosts = hosts(app);
     let domains: Vec<Domain> = hosts
         .into_iter()
         .map(|host| {

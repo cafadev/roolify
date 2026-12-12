@@ -350,6 +350,40 @@ async fn imported_domains_stay_on_coolify_until_served_from_roolify() {
             .await
             .text();
         assert!(page.contains("action=\"/settings/proxy/domains/api.example.com/fallback\""));
+        let back = format!("/apps/{}/migration", api.slug);
+        assert!(page.contains(&format!("name=\"back\" value=\"{back}\"")));
+
+        // Sent back from the checklist: back on the checklist.
+        let res = server
+            .post("/settings/proxy/domains/api.example.com/fallback")
+            .form(&[("authenticity_token", t.as_str()), ("back", back.as_str())])
+            .await;
+        res.assert_status_see_other();
+        assert_eq!(res.header("location"), back.as_str());
+        // A refusal shows on the checklist.
+        let res = server
+            .post("/settings/proxy/domains/api.example.com/serve")
+            .form(&[("authenticity_token", t.as_str()), ("back", back.as_str())])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        let html = res.text();
+        assert!(html.contains("No App deployed in Roolify answers on api.example.com"));
+        assert!(html.contains("<h1 class=\"page-title\">Migration</h1>"));
+        // Anything but a Migration page goes to Settings > Proxy.
+        for foreign in [
+            "https://evil.example/apps/x/migration",
+            "//evil.example/apps/x/migration",
+            "/apps/../settings/migration",
+            "/apps/X/migration",
+            "/settings/members",
+        ] {
+            let res = server
+                .post("/settings/proxy/domains/api.example.com/fallback")
+                .form(&[("authenticity_token", t.as_str()), ("back", foreign)])
+                .await;
+            res.assert_status_see_other();
+            assert_eq!(res.header("location"), "/settings/proxy", "{foreign}");
+        }
     })
     .await;
 }
