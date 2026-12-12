@@ -140,10 +140,12 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 /* Settings, grouped, one click from any page. The rail scrolls when an
    app's section bar is open too. */
 .rail { overflow-y: auto; scrollbar-width: none; }
-.rail-sets { display: grid; gap: 18px; margin-top: 28px; }
-.rail-sets .g { display: grid; gap: 0; }
-.rail-sets .h { padding-bottom: 4px; font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
-.rail-sets a { padding: 6px 0; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); transition: color var(--dur-2); }
+.rail-sets { display: grid; gap: 24px; margin-top: 32px; }
+.rail-sets .g { display: grid; gap: 2px; }
+/* Group captions read as labels: small tracked caps over a hairline.
+   Links read as items: sentence case, larger, brighter, indented. */
+.rail-sets .h { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
+.rail-sets a { padding: 6px 0 6px 12px; font: 500 13px/1.2 var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink-2); transition: color var(--dur-2); }
 .rail-sets a:hover { color: var(--ink); }
 .rail-sets a.on { color: var(--brand-ink); }
 .rail-end .to-sets { display: none; }
