@@ -1,6 +1,5 @@
 {% extends "layout.html" %}
 {% block title %}{{ template.name }} · New service · Roolify{% endblock title %}
-{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="page-title">{% include "services/_logo.html" %}{{ template.name }}</h1>

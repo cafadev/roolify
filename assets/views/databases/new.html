@@ -1,6 +1,5 @@
 {% extends "layout.html" %}
 {% block title %}{% if engine %}{{ engine.label }}{% else %}New database{% endif %} · Roolify{% endblock title %}
-{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="page-title">{% if engine %}{{ engine.label }}{% else %}New database{% endif %}</h1></div>

@@ -1,8 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}Environment · {{ app.slug }} · Roolify{% endblock title %}
-{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
-{% set heading = "Environment" %}{% include "apps/_head.html" %}
+{% include "apps/_head.html" %}
 {% include "apps/_bar.html" %}
 <div class="grid">
 {% include "apps/_env_list.html" %}

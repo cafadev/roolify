@@ -1,6 +1,5 @@
 {% extends "layout.html" %}
 {% block title %}Edit · {{ project.name }} · Roolify{% endblock title %}
-{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/settings">Settings</a> /</p><h1 class="page-title">Edit project</h1></div>

@@ -1,6 +1,5 @@
 {% extends "layout.html" %}
 {% block title %}{% if d.source in ["schedule", "manual"] %}Run{% else %}Deploy{% endif %} #{{ d.id }} · {{ app.slug }} · Roolify{% endblock title %}
-{% block nav_projects %}class="on" aria-current="page"{% endblock nav_projects %}
 {% block body %}
 <header class="page-h">
   <div>

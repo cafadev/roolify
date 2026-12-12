@@ -16,7 +16,7 @@ async fn side_menu_marks_the_active_section() {
         for part in ["rail-top", "rail-end"] {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
-        for name in ["Projects", "Settings", "Theme", "Sign out"] {
+        for name in ["Dashboard", "Settings", "Theme", "Sign out"] {
             assert!(page.contains(&format!(">{name}</span>")), "no {name} label");
         }
         assert!(
@@ -24,8 +24,13 @@ async fn side_menu_marks_the_active_section() {
             "deploys live in each app"
         );
         assert!(
-            page.contains("aria-current=\"page\" href=\"/projects\""),
-            "Projects not active"
+            !page.contains("aria-current=\"page\" href=\"/projects\""),
+            "Dashboard is current only on /projects"
+        );
+        let dash = server.get("/projects").await.text();
+        assert!(
+            dash.contains("class=\"on\" aria-current=\"page\" href=\"/projects\""),
+            "Dashboard not active on /projects"
         );
         assert!(page.contains("/static/vendor/evoheim-1.1.0.css"));
         assert!(page.contains("data-theme=\"dark\""));

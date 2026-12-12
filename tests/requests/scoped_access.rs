@@ -362,3 +362,64 @@ async fn a_token_never_reaches_more_than_its_owner() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn context_pages_are_titled_by_their_project_or_app() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        two_projects(&ctx).await;
+        signed_in(&mut server, &ctx).await;
+        for path in ["/projects/shop", "/projects/shop/settings"] {
+            let page = server.get(path).await.text();
+            assert!(
+                page.contains("<h1 class=\"page-title\">shop</h1>"),
+                "{path}: {page}"
+            );
+        }
+        for path in [
+            "/apps/shop-web",
+            "/apps/shop-web/settings",
+            "/apps/shop-web/deployments",
+        ] {
+            let page = server.get(path).await.text();
+            assert!(
+                page.contains("<h1 class=\"page-title\">shop-web</h1>"),
+                "{path}: {page}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_sidebar_lists_only_the_members_projects_and_marks_the_current_one() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (shop, _) = two_projects(&ctx).await;
+        let dev = shop_developer(&ctx, shop).await;
+        sign_in(&mut server, &ctx, dev.pid.to_string())
+            .await
+            .unwrap();
+        let rail = |html: &str| html.split("<main").next().unwrap().to_string();
+        let page = rail(&server.get("/apps").await.text());
+        assert!(page.contains("href=\"/projects/shop\""), "{page}");
+        assert!(!page.contains("/projects/blog"), "{page}");
+        assert!(page.contains(">Dashboard</span>"), "Dashboard link");
+        assert!(!page.contains("aria-current=\"page\" href=\"/projects/shop\""));
+        for (path, current) in [("/projects/shop", "page"), ("/apps/shop-web", "true")] {
+            let page = rail(&server.get(path).await.text());
+            assert!(
+                page.contains(&format!(
+                    "class=\"on\" aria-current=\"{current}\" href=\"/projects/shop\""
+                )),
+                "{path}: {page}"
+            );
+            assert_eq!(
+                page.matches("aria-current=\"page\"").count(),
+                usize::from(current == "page"),
+                "{path}"
+            );
+        }
+    })
+    .await;
+}
