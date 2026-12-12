@@ -31,6 +31,7 @@
       {% if can(role="admin") %}<div class="g" role="group" aria-label="Infrastructure"><p class="h" aria-hidden="true">Infrastructure</p>
         <a {% if here(path="/settings/servers") %}class="on" aria-current="page" {% endif %}href="/settings/servers">Servers</a>
         <a {% if here(path="/settings/disk") %}class="on" aria-current="page" {% endif %}href="/settings/disk">Disk</a>
+        <a {% if here(path="/settings/proxy") %}class="on" aria-current="page" {% endif %}href="/settings/proxy">Proxy</a>
         <a {% if here(path="/settings/registries") %}class="on" aria-current="page" {% endif %}href="/settings/registries">Registries</a>
       </div>{% endif %}
       <div class="g" role="group" aria-label="Access"><p class="h" aria-hidden="true">Access</p>

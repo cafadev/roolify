@@ -206,6 +206,13 @@ pub trait Engine: Send + Sync {
     /// Remove the local networks named `prefix*` that no container uses;
     /// the names removed.
     async fn remove_unused_networks(&self, prefix: &str) -> Result<Vec<String>>;
+    /// How container `name` was created, as the body Docker's create call
+    /// takes (`Config` fields, `HostConfig`, `NetworkingConfig` with each
+    /// network's aliases), or `None` when it does not exist.
+    async fn create_record(&self, name: &str) -> Result<Option<serde_json::Value>>;
+    /// Replace container `name` with one created from `record` (as
+    /// [`Engine::create_record`] gives it) and start it.
+    async fn recreate(&self, name: &str, record: &serde_json::Value) -> Result<()>;
 }
 
 /// A container's counters at one moment. CPU percent is the share of
@@ -458,6 +465,55 @@ fn split_tag(image: &str) -> (&str, &str) {
 
 #[async_trait]
 impl Engine for DockerEngine {
+    async fn create_record(&self, name: &str) -> Result<Option<serde_json::Value>> {
+        let info = match self.0.inspect_container(name, None).await {
+            Ok(i) => i,
+            Err(e) if not_found(&e) => return Ok(None),
+            Err(e) => return Err(message(e)),
+        };
+        let mut body =
+            serde_json::to_value(info.config.unwrap_or_default()).map_err(Error::wrap)?;
+        body["HostConfig"] = serde_json::to_value(info.host_config).map_err(Error::wrap)?;
+        // Docker adds the short container id as an alias: a new container
+        // gets its own.
+        let short = info
+            .id
+            .unwrap_or_default()
+            .chars()
+            .take(12)
+            .collect::<String>();
+        let nets: serde_json::Map<String, serde_json::Value> = info
+            .network_settings
+            .and_then(|n| n.networks)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(net, e)| {
+                let aliases: Vec<String> = e
+                    .aliases
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|a| *a != short)
+                    .collect();
+                (net, serde_json::json!({"Aliases": aliases}))
+            })
+            .collect();
+        body["NetworkingConfig"] = serde_json::json!({"EndpointsConfig": nets});
+        Ok(Some(body))
+    }
+
+    async fn recreate(&self, name: &str, record: &serde_json::Value) -> Result<()> {
+        let body: ContainerCreateBody =
+            serde_json::from_value(record.clone()).map_err(Error::wrap)?;
+        self.remove(name).await?;
+        let opts = CreateContainerOptionsBuilder::new().name(name).build();
+        self.0
+            .create_container(Some(opts), body)
+            .await
+            .map_err(message)?;
+        self.0.start_container(name, None).await.map_err(message)?;
+        Ok(())
+    }
+
     async fn ensure_network(&self, name: &str) -> Result<()> {
         let found = match self.0.inspect_network(name, None).await {
             Ok(n) => Some(n),

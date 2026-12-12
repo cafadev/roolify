@@ -603,6 +603,33 @@ with an Admin token that reaches every project.
 | Dokku | a server Roolify manages, or this one | apps, variables, domains, ports and plugin databases, with read-only `dokku` commands over SSH |
 | Repository files | a Git URL and branch | Heroku `app.json` and `Procfile`, `render.yaml`, `fly.toml`, `railway.json` or `railway.toml` |
 
+## Move from Coolify on the same server
+
+Roolify can run on the server Coolify already runs on and take its Apps
+over one domain at a time. Until then Coolify's proxy (`coolify-proxy`)
+holds ports 80 and 443, so the panel answers on port 8880
+(`http://<ip>.sslip.io:8880`).
+
+Settings > Proxy (Admins only):
+
+1. **Hand over ports 80 and 443.** The preview says what will change. On
+   confirm Roolify saves how `coolify-proxy` was created, creates it again
+   without ports 80 and 443 (every other setting kept), and Caddy takes the
+   ports and joins the `coolify` network. Visitors may see errors for a few
+   seconds.
+2. **Domains not moved yet** stay with Coolify: Caddy holds their
+   certificates and forwards them to `coolify-proxy` over HTTPS on the
+   `coolify` network, with the Host and `X-Forwarded-*` headers set. List
+   them by hand or through the Coolify import.
+3. **Serve from Roolify** moves one domain once an App deployed in Roolify
+   answers on it; **Send back to Coolify** undoes it.
+4. **Restore Coolify's proxy** gives the ports back and creates
+   `coolify-proxy` again exactly as saved.
+
+The page warns when `coolify-proxy` publishes ports 80 or 443 again (a
+Coolify update re-created it) or is gone: Restore, then hand over again.
+Coolify domains served over plain HTTP only are not forwarded.
+
 ## Import from Coolify
 
 Settings > Import > Import from Coolify (Admins only) moves a Coolify

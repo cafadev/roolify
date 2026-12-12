@@ -26,6 +26,7 @@ mod members;
 mod ops;
 mod previews;
 mod projects;
+mod proxy_handoff;
 mod public_port;
 mod registries;
 mod repo_import;

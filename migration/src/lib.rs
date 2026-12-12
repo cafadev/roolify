@@ -43,6 +43,7 @@ mod m20261214_000003_restore_drills_skips;
 mod m20261214_000006_audit_log;
 mod m20261214_000006_scoped_access;
 mod m20261221_000001_import_origins;
+mod m20261228_000001_proxy_handoff;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -90,6 +91,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261214_000006_audit_log::Migration),
             Box::new(m20261214_000006_scoped_access::Migration),
             Box::new(m20261221_000001_import_origins::Migration),
+            Box::new(m20261228_000001_proxy_handoff::Migration),
             // inject-above (do not remove this comment)
         ]
     }
