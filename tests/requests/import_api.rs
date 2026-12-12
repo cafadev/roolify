@@ -269,6 +269,11 @@ async fn the_hub_lists_the_sources_and_the_preview_picks_a_server() {
         }
         assert!(hub.contains("<span class=\"v\">Apps, variables, domains, databases</span>"));
 
+        // The preview looks for database containers on this server.
+        ctx.shared_store
+            .insert::<std::sync::Arc<dyn roolify::backup::Dumper>>(std::sync::Arc::new(
+                super::fakes::fake_dumper::FakeDumper::default(),
+            ));
         let res = server
             .post("/settings/import/coolify")
             .form(&[

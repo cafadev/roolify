@@ -12,92 +12,10 @@ use crate::{
     models::_entities::{apps, deployments, import_origins, migration_copies},
 };
 
-// TODO(m-01, m-02): `deps` stands in for `crate::proxy::handoff`,
-// `crate::proxy::fallback` and `crate::import::copy` until they merge;
-// then this module calls those and `deps` goes, test seams included.
-pub mod deps {
-    use std::{
-        collections::HashSet,
-        sync::{Arc, Mutex},
-    };
-
-    use loco_rs::prelude::*;
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub enum HandoffStatus {
-        None,
-        Active { fallback: String, since: String },
-        Broken { why: String },
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum ServedBy {
-        Roolify,
-        Fallback,
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct SourceDb {
-        pub container: String,
-        pub engine: String,
-        pub version: String,
-        pub guess_name: String,
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct CopyReport {
-        pub bytes: u64,
-    }
-
-    /// Test seam: what the stubs answer.
-    #[derive(Clone, Default)]
-    pub struct Stub {
-        pub handoff: Option<HandoffStatus>,
-        pub sources: Vec<SourceDb>,
-        pub fallback: Arc<Mutex<HashSet<String>>>,
-        pub copy: Option<Result<u64, String>>,
-        /// How many copies ran.
-        pub copies: Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    fn stub(ctx: &AppContext) -> Stub {
-        ctx.shared_store.get::<Stub>().unwrap_or_default()
-    }
-
-    pub fn handoff_status(ctx: &AppContext) -> HandoffStatus {
-        stub(ctx).handoff.unwrap_or(HandoffStatus::None)
-    }
-
-    pub fn fallback_domains(ctx: &AppContext) -> Vec<String> {
-        stub(ctx)
-            .fallback
-            .lock()
-            .map(|d| d.iter().cloned().collect())
-            .unwrap_or_default()
-    }
-
-    pub async fn sources(ctx: &AppContext, _server: Option<i64>) -> Vec<SourceDb> {
-        stub(ctx).sources
-    }
-
-    pub async fn copy_into(
-        ctx: &AppContext,
-        _source_container: &str,
-        _target_component: i64,
-    ) -> std::result::Result<CopyReport, String> {
-        let s = stub(ctx);
-        s.copies.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        // A real copy takes a while; let a concurrent start try to claim.
-        tokio::task::yield_now().await;
-        match s.copy {
-            Some(Ok(bytes)) => Ok(CopyReport { bytes }),
-            Some(Err(why)) => Err(why),
-            None => Err("Copying data is not available in this version yet.".into()),
-        }
-    }
-}
-
-use deps::HandoffStatus;
+use crate::proxy::{
+    fallback::{self, ServedBy},
+    handoff::{self, HandoffStatus},
+};
 
 const PENDING: &str = "pending";
 const RUNNING: &str = "running";
@@ -111,7 +29,13 @@ pub async fn copyable(ctx: &AppContext, plan: &Plan) -> Vec<String> {
     if plan.source != Source::Coolify {
         return Vec::new();
     }
-    let here = deps::sources(ctx, None).await;
+    let here = match crate::import::copy::sources(ctx, None).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not list database containers to copy");
+            return Vec::new();
+        }
+    };
     plan.items
         .iter()
         .filter(|i| matches!(i.make, Make::Database { .. }))
@@ -175,6 +99,48 @@ pub async fn request(
         }
     }
     Ok(())
+}
+
+/// After a Coolify import onto this server with Roolify's proxy in front:
+/// list each made App's domains as Coolify's, so Caddy keeps forwarding
+/// them to it until each is served from Roolify. A listed domain keeps who
+/// serves it.
+pub async fn list_domains(
+    ctx: &AppContext,
+    plan: &Plan,
+    outcomes: &[Outcome],
+    server: Option<i64>,
+) {
+    if plan.source != Source::Coolify || server.is_some() {
+        return;
+    }
+    // Only the handoff record: no Docker call when there is none.
+    match handoff::current(&ctx.db).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(e) => {
+            tracing::error!(error = %e, "could not read the proxy handoff");
+            return;
+        }
+    }
+    let listed: Vec<String> = match fallback::list(&ctx.db).await {
+        Ok(l) => l.into_iter().map(|(d, _)| d).collect(),
+        Err(e) => {
+            tracing::error!(error = %e, "could not read the proxy's domains");
+            return;
+        }
+    };
+    let made = outcomes.iter().filter(|o| o.status == Made::Made);
+    let domains = made
+        .filter_map(|o| plan.items.iter().find(|i| i.key == o.key))
+        .flat_map(|i| i.domains.iter())
+        .map(|d| d.split('/').next().unwrap_or_default().to_ascii_lowercase())
+        .filter(|d| !d.is_empty() && !listed.contains(d));
+    for d in domains.collect::<std::collections::BTreeSet<_>>() {
+        if let Err(e) = fallback::set_domain_served_by(ctx, &d, ServedBy::Fallback).await {
+            tracing::warn!(error = %e, domain = d, "could not list an imported domain");
+        }
+    }
 }
 
 async fn copy_of(ctx: &AppContext, app_id: i64) -> Result<Option<migration_copies::Model>> {
@@ -299,20 +265,15 @@ pub async fn copy(ctx: &AppContext, app_id: i64, retry: bool) -> Result<()> {
     let Some(r) = copy_of(ctx, app_id).await? else {
         return Ok(());
     };
-    // The container name was checked when asked; check it is still there.
-    let still = deps::sources(ctx, None)
-        .await
-        .iter()
-        .any(|s| s.container == r.source_container);
-    let res = if still {
-        deps::copy_into(ctx, &r.source_container, r.app_id)
-            .await
-            .map(|_| ())
-    } else {
-        Err(format!(
-            "Coolify's container {} is not on this server any more.",
-            r.source_container
-        ))
+    // copy_into checks again that the container is there, the engines
+    // match and the target is empty.
+    let res = match crate::import::copy::copy_into(ctx, &r.source_container, r.app_id).await {
+        Ok(_) => Ok(()),
+        Err(Error::BadRequest(why)) => Err(why),
+        Err(e) => {
+            tracing::error!(error = %e, app_id, "migration copy failed");
+            Err(crate::controllers::api::INTERNAL.to_string())
+        }
     };
     let mut row: migration_copies::ActiveModel = r.into();
     match res {
@@ -361,31 +322,48 @@ struct Domain {
 pub async fn checklist(ctx: &AppContext, app: &apps::Model) -> Result<serde_json::Value> {
     let origin = origin(ctx, app.id).await?;
     let copy = copy_of(ctx, app.id).await?;
-    let handoff = deps::handoff_status(ctx);
-    let active = matches!(handoff, HandoffStatus::Active { .. });
-    let fallback = deps::fallback_domains(ctx);
+    let handoff = handoff::status(ctx).await.unwrap_or_else(|e| {
+        tracing::error!(error = %e, "could not read the proxy handoff");
+        HandoffStatus::Broken {
+            why: "Roolify could not check the proxy; see the panel's log.".into(),
+        }
+    });
+    let active = handoff.is_active();
+    let listed = fallback::list(&ctx.db).await?;
     let mut hosts: Vec<String> = std::iter::once(app.domain.as_deref().unwrap_or_default())
         .chain(app.domains.as_deref().unwrap_or_default().lines())
-        .map(|d| d.trim().split('/').next().unwrap_or_default().to_string())
+        .map(|d| {
+            d.trim()
+                .split('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        })
         .filter(|d| !d.is_empty())
         .collect();
     hosts.dedup();
     let domains: Vec<Domain> = hosts
         .into_iter()
         .map(|host| {
-            let served_by = if !active {
-                ""
-            } else if fallback.contains(&host) {
-                "fallback"
-            } else {
-                "roolify"
+            // Before the handoff Coolify serves everything; after it, a
+            // domain the proxy does not list reaches neither.
+            let served_by = match listed.iter().find(|(d, _)| *d == host) {
+                _ if !active => "",
+                Some((_, ServedBy::Fallback)) => "fallback",
+                Some((_, ServedBy::Roolify)) => "roolify",
+                None => "unlisted",
             };
             Domain { host, served_by }
         })
         .collect();
     let (handoff, fallback_name, since, why) = match handoff {
         HandoffStatus::None => ("none", String::new(), String::new(), String::new()),
-        HandoffStatus::Active { fallback, since } => ("active", fallback, since, String::new()),
+        HandoffStatus::Active { fallback, since } => (
+            "active",
+            fallback,
+            since.format("%Y-%m-%d").to_string(),
+            String::new(),
+        ),
         HandoffStatus::Broken { why } => ("broken", String::new(), String::new(), why),
     };
     Ok(serde_json::json!({

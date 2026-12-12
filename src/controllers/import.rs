@@ -377,6 +377,7 @@ async fn run(
     let plan = plan_of(me.id, &source, &id, true)?;
     let mut outcomes = import::apply(&ctx, &plan, &picks.pick, server).await?;
     crate::migrate::request(&ctx, &plan, &mut outcomes, &picks.copy, server).await?;
+    crate::migrate::list_domains(&ctx, &plan, &outcomes, server).await;
     format::render().view(
         &v,
         "settings/import_done.html",

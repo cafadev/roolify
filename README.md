@@ -701,8 +701,8 @@ of its own in the audit log (`import app from coolify`, with its slug).
 When Roolify runs on the server Coolify runs on, the preview offers
 **Copy the data too** for each Coolify database whose container is on
 this server (Coolify names it after the database's uuid). Ticked, the
-data is copied container to container once the new database deploys;
-Coolify's copy is only read. A copy is never offered for an import onto
+data is copied container to container once the new database deploys,
+into an empty database only; Coolify's copy is only read. A copy is never offered for an import onto
 another server.
 
 Each imported App gets a **Migration** tab (Admins only) with what is
@@ -710,7 +710,8 @@ left: imported, data copied (with **Copy the data now** or **Try again**
 once the database is deployed), deployed, and each domain with who
 serves it, Coolify or Roolify, and a button to move it either way once
 Roolify's proxy is in front of Coolify's. A banner says whether that
-handoff happened.
+handoff happened. After it, a Coolify import onto this server lists its
+Apps' domains as served by Coolify, so they keep answering until moved.
 
 ## Import from Dokku
 

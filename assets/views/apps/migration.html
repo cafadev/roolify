@@ -27,7 +27,7 @@
       {% elif copy.status == "failed" %}Failed: {{ copy.problem }}
       {% else %}Waiting: copies from <span class="mono">{{ copy.container }}</span> when the database deploys{% endif %}</td>
       <td>{% if copy and deployed and (copy.status == "pending" or copy.status == "failed") %}
-        <form method="post" action="/apps/{{ app.slug }}/migration/copy" hx-post="/apps/{{ app.slug }}/migration/copy" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Copy the data from Coolify's container {{ copy.container }} into {{ app.slug }}? Coolify's copy is only read; what is in {{ app.slug }} now is replaced.">{{ csrf_field() | safe }}<button class="btn" type="submit" data-busy="Copying…">{% if copy.status == "failed" %}Try again{% else %}Copy the data now{% endif %}</button></form>
+        <form method="post" action="/apps/{{ app.slug }}/migration/copy" hx-post="/apps/{{ app.slug }}/migration/copy" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Copy the data from Coolify's container {{ copy.container }} into {{ app.slug }}? Coolify's copy is only read. {{ app.slug }} must be empty: a database that already holds data is refused.">{{ csrf_field() | safe }}<button class="btn" type="submit" data-busy="Copying…">{% if copy.status == "failed" %}Try again{% else %}Copy the data now{% endif %}</button></form>
       {% endif %}</td></tr>
     {% endif %}
     <tr><td>Deployed</td>
@@ -41,7 +41,7 @@
     <tbody>
     {% for d in domains %}
     <tr><td class="mono">{{ d.host }}</td>
-      <td>{% if d.served_by == "roolify" %}Roolify{% elif d.served_by == "fallback" %}Coolify{% else %}Coolify, until Roolify's proxy is in front (see above){% endif %}</td>
+      <td>{% if d.served_by == "roolify" %}Roolify{% elif d.served_by == "fallback" %}Coolify{% elif d.served_by == "unlisted" %}Neither: Roolify's proxy does not list it. <a href="/settings/proxy">Add it in proxy settings</a>{% else %}Coolify, until Roolify's proxy is in front (see above){% endif %}</td>
       <td>{% if d.served_by == "fallback" %}
         <form method="post" action="/settings/proxy/domains/{{ d.host }}/serve" hx-post="/settings/proxy/domains/{{ d.host }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.host }} from Roolify? Coolify stops getting its requests; you can send it back.">{{ csrf_field() | safe }}<button class="btn" type="submit"{% if not deployed %} disabled aria-describedby="deploy-first"{% endif %}>Serve from Roolify</button></form>
       {% elif d.served_by == "roolify" %}
