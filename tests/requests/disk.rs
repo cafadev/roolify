@@ -35,11 +35,22 @@ async fn the_disk_page_shows_usage_and_cleans_up_keeping_deployed_images() {
         ctx.shared_store
             .insert::<Arc<dyn Builder>>(Arc::new(fake.clone()));
         let t = signed_in(&mut server, &ctx).await;
+        // The page answers at once; Docker is asked only by the fragment.
         let page = server.get("/settings/disk").await;
         assert_eq!(page.status_code(), 200, "{}", page.text());
         let page = page.text();
-        assert!(page.contains("Build Cache"));
-        assert!(page.contains("3.1GB"));
+        assert!(!fake.calls().contains(&"disk_usage".to_string()));
+        assert!(!page.contains("Build Cache"));
+        assert!(page.contains(r#"hx-get="/settings/disk/usage""#), "{page}");
+        assert!(page.contains(r#"aria-busy="true""#));
+        assert!(page.contains("Reading disk usage"));
+        let usage = server.get("/settings/disk/usage").await;
+        assert_eq!(usage.status_code(), 200);
+        let usage = usage.text();
+        assert!(usage.contains("Build Cache"));
+        assert!(usage.contains("3.1GB"));
+        assert!(!usage.contains("<html"));
+        assert!(fake.calls().contains(&"disk_usage".to_string()));
 
         let app = apps::ActiveModel {
             slug: Set("blog".into()),
@@ -102,6 +113,7 @@ async fn developers_and_viewers_cannot_see_or_clean_the_disk() {
             .unwrap();
             sign_in(&mut server, &ctx, m.pid.to_string()).await.unwrap();
             assert_eq!(server.get("/settings/disk").await.status_code(), 403);
+            assert_eq!(server.get("/settings/disk/usage").await.status_code(), 403);
             assert_eq!(server.post("/settings/disk/clean").await.status_code(), 403);
         })
         .await;
