@@ -131,7 +131,13 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .shell { display: flex; min-height: 100vh; }
 .rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 296px; padding: 44px 24px 40px 76px; display: flex; flex-direction: column; }
 .rail-top, .rail-end { display: grid; gap: 6px; }
-.rail-mid { flex: 1 0 auto; display: flex; margin-block: 32px; }
+.rail-mid { flex: 0 0 auto; display: flex; margin-top: 32px; }
+.rail-mid:empty { display: none; }
+/* Pinned to the bottom by its margin, not by a stretched middle, so the
+   rail only scrolls when its content really is taller than the window. */
+.rail-end { margin-top: auto; padding-top: 32px; }
+/* The brand slot: the Roolify mark goes here. */
+.rail-brand { display: flex; align-items: center; min-height: 40px; margin-bottom: 28px; font: 700 16px/1 var(--f-body); letter-spacing: .01em; color: var(--ink); }
 .rail-top a, .rail-end a, .rail-end button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 0; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); text-align: left; transition: color var(--dur-2); }
 .rail-top a:hover, .rail-end a:hover, .rail-end button:hover { color: var(--ink); }
 .rail-top a.on, .rail-end a.on { color: var(--brand-ink); }
@@ -140,12 +146,16 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 /* Settings, grouped, one click from any page. The rail scrolls when an
    app's section bar is open too. */
 .rail { overflow-y: auto; scrollbar-width: none; }
-.rail-sets { display: grid; gap: 18px; margin-top: 28px; }
-.rail-sets .g { display: grid; gap: 0; }
-.rail-sets .h { padding-bottom: 4px; font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
-.rail-sets a { padding: 6px 0; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); transition: color var(--dur-2); }
-.rail-sets a:hover { color: var(--ink); }
-.rail-sets a.on { color: var(--brand-ink); }
+.rail-sets { display: grid; gap: 24px; margin-top: 24px; }
+.rail-top { gap: 2px; }
+.rail-top .ic { display: none; }
+.rail-sets .g { display: grid; gap: 2px; }
+/* Group captions read as labels: small tracked caps over a hairline.
+   Links read as items: sentence case, larger, brighter, indented. */
+.rail-top .h, .rail-sets .h { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
+.rail-top a, .rail-sets a { padding: 6px 0 6px 12px; font: 500 13px/1.2 var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink-2); transition: color var(--dur-2); }
+.rail-top a:hover, .rail-sets a:hover { color: var(--ink); }
+.rail-top a.on, .rail-sets a.on { color: var(--brand-ink); }
 .rail-end .to-sets { display: none; }
 .brand { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--f-brand); letter-spacing: .24em; color: var(--ink); }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
@@ -190,7 +200,11 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   .rail-sets { display: none; }
   .rail-sets.here { order: 3; width: 100%; display: flex; gap: 18px; margin: 0; padding: 8px 4px 2px; overflow-x: auto; }
   .rail-sets .g { display: flex; gap: 18px; }
-  .rail-sets .h { display: none; }
+  .rail-sets .h, .rail-top .h { display: none; }
+  .rail-top .ic { display: block; }
+  .rail-top a { padding: 10px; }
+  .rail-brand { min-height: 0; margin: 0 8px 0 0; font-size: 14px; }
+  .rail-end { margin-top: 0; padding-top: 0; }
   .appbar { padding: 8px 4px 2px; flex-direction: row; justify-content: flex-start; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; overflow: visible; }
   .appbar .name { margin: 0; font-size: 18px; }
   .appbar nav { display: flex; gap: 18px; overflow-x: auto; width: 100%; }

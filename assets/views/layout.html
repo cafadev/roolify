@@ -23,7 +23,8 @@
 {% block shell %}
 <div class="shell">
   <aside class="rail">
-    <nav class="rail-top" aria-label="Main">
+    <a class="rail-brand" href="/projects" aria-label="Roolify home"><span class="rail-mark">Roolify</span></a>
+    <nav class="rail-top" aria-label="Main"><p class="h" aria-hidden="true">Workspace</p>
       <a {% block nav_projects %}{% endblock nav_projects %} href="/projects"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">Projects</span></a>
     </nav>
     <nav class="rail-sets{% if here(path="/settings") %} here{% endif %}" aria-label="Settings">
