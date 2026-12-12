@@ -21,6 +21,7 @@ fn coolify_proxy() -> Value {
             "PortBindings": {
                 "80/tcp": [{"HostIp": "", "HostPort": "80"}],
                 "443/tcp": [{"HostIp": "", "HostPort": "443"}],
+                "443/udp": [{"HostIp": "", "HostPort": "443"}],
                 "8080/tcp": [{"HostIp": "", "HostPort": "8080"}],
             },
         },

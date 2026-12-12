@@ -20,7 +20,9 @@ use crate::{
 pub const FALLBACK: &str = "coolify-proxy";
 /// The docker network Coolify puts its proxy and Apps on.
 pub const FALLBACK_NETWORK: &str = "coolify";
-const WEB_PORTS: [&str; 2] = ["80/tcp", "443/tcp"];
+/// 443/udp too: Coolify publishes HTTP/3 there, and a browser that found it
+/// would keep reaching Traefik for a domain already cut over.
+const WEB_PORTS: [&str; 3] = ["80/tcp", "443/tcp", "443/udp"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffStatus {
