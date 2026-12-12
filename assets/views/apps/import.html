@@ -22,4 +22,19 @@
     <span class="help">Up to {{ max_mb }} MB, also once unpacked.</span></label>
   {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Import dump</button><a class="btn btn-ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
 </form>
+{% if can(role="admin") and copies %}
+<form class="panel form" method="post" action="/settings/import/copy" aria-labelledby="copy-title">
+  {{ csrf_field() | safe }}
+  <h2 class="label" id="copy-title">Or copy from a container</h2>
+  <p class="help">A {{ app.kind }} container on the same server that Roolify does not manage, like one Coolify runs. Its dump is piped straight into {{ app.slug }}: no file, nothing over the network, and the container is only read.</p>
+  <input type="hidden" name="target" value="{{ app.slug }}">
+  <label class="field"><span>Container</span>
+    <select class="input mono" name="source" required>
+      {% for c in copies %}<option value="{{ c.container }}">{{ c.container }} ({{ c.engine }} {{ c.version }})</option>{% endfor %}
+    </select></label>
+  <label class="field"><span>Type {{ app.slug }} to confirm</span>
+    <input class="input" name="confirm" autocomplete="off" required></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Copy data</button></div>
+</form>
+{% endif %}
 {% endblock form %}

@@ -76,6 +76,11 @@ pub trait Dumper: Send + Sync {
     async fn sweep_drills(&self) -> Result<()>;
     /// Free disk under Docker's data and free memory on the server.
     async fn room(&self) -> Result<Room>;
+    /// The running containers without a `roolify.app` label, as (name, image).
+    async fn foreign(&self) -> Result<Vec<(String, String)>>;
+    /// Pipe the stdout of `dump` run in container `from` into `load` run in
+    /// container `to`, and stop past `cap` bytes. Returns the bytes copied.
+    async fn pipe(&self, from: &str, dump: &str, to: &str, load: &str, cap: u64) -> Result<u64>;
 }
 
 /// What a server has free, in bytes.
@@ -619,12 +624,21 @@ pub async fn forget_app<C: ConnectionTrait>(db: &C, app_id: i64) -> Result<()> {
 /// at the server's Docker. A server it cannot reach is an error, never the
 /// panel host's container of the same name.
 pub(crate) async fn dumper_for(ctx: &AppContext, app: &apps::Model) -> Result<Arc<dyn Dumper>> {
+    let server = crate::deploy::Deps::server_of(&ctx.db, app).await?;
+    dumper_on(ctx, server.as_ref()).await
+}
+
+/// The dumper for `server`, or the panel host's for `None`.
+pub(crate) async fn dumper_on(
+    ctx: &AppContext,
+    server: Option<&crate::models::servers::Model>,
+) -> Result<Arc<dyn Dumper>> {
     let local = dumper(ctx)?;
-    let Some(server) = crate::deploy::Deps::server_of(&ctx.db, app).await? else {
+    let Some(server) = server else {
         return Ok(local);
     };
     let deps = crate::deploy::Deps::from_ctx(ctx)?;
-    let r = crate::servers::remote(&deps, &server)
+    let r = crate::servers::remote(&deps, server)
         .await
         .map_err(|e| Error::string(&format!("could not reach server {}: {e}", server.name)))?;
     Ok(local.on(&r.docker_host))
@@ -983,6 +997,17 @@ pub struct CliDumper {
 }
 
 impl CliDumper {
+    /// `docker args`, aimed at this dumper's host, killed when dropped.
+    fn command(&self, args: &[&str]) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new("docker");
+        if let Some(h) = &self.docker_host {
+            cmd.env("DOCKER_HOST", h);
+        }
+        cmd.kill_on_drop(true);
+        cmd.args(args);
+        cmd
+    }
+
     async fn docker(
         &self,
         args: &[&str],
@@ -1128,6 +1153,102 @@ impl Dumper for CliDumper {
 
     async fn stop(&self, container: &str) -> Result<()> {
         self.docker(&["stop", container], None, None).await
+    }
+
+    async fn foreign(&self) -> Result<Vec<(String, String)>> {
+        let out = self
+            .command(&[
+                "ps",
+                "--format",
+                "{{.Names}}\t{{.Image}}\t{{.Label \"roolify.app\"}}",
+            ])
+            .output()
+            .await
+            .map_err(|e| Error::string(&format!("could not run docker: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(Error::string(
+                err.lines().last().unwrap_or("docker ps failed").trim(),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let (name, image) = (f.next()?, f.next()?);
+                f.next()
+                    .unwrap_or_default()
+                    .is_empty()
+                    .then(|| (name.into(), image.into()))
+            })
+            .collect())
+    }
+
+    async fn pipe(&self, from: &str, dump: &str, to: &str, load: &str, cap: u64) -> Result<u64> {
+        use std::process::Stdio;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let spawn = |args: &[&str], stdin: Stdio, stdout: Stdio| {
+            self.command(args)
+                .stdin(stdin)
+                .stdout(stdout)
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| Error::string(&format!("could not run docker: {e}")))
+        };
+        let mut src = spawn(
+            &["exec", from, "sh", "-c", dump],
+            Stdio::null(),
+            Stdio::piped(),
+        )?;
+        let mut dst = spawn(
+            &["exec", "-i", to, "sh", "-c", load],
+            Stdio::piped(),
+            Stdio::null(),
+        )?;
+        let mut out = src
+            .stdout
+            .take()
+            .ok_or_else(|| Error::string("no stdout"))?;
+        let mut inp = dst.stdin.take().ok_or_else(|| Error::string("no stdin"))?;
+        let pump = async move {
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut total = 0u64;
+            loop {
+                let n = out.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok::<_, Error>(total);
+                }
+                total += n as u64;
+                if total > cap {
+                    return Err(Error::BadRequest(format!(
+                        "The copy passed the {} MB import limit (ROOLIFY_IMPORT_MAX_MB) and stopped.",
+                        cap / (1024 * 1024)
+                    )));
+                }
+                // The restore side quitting closes the pipe: its own error says why.
+                if inp.write_all(&buf[..n]).await.is_err() {
+                    return Ok(total);
+                }
+            }
+        };
+        let (pumped, s, d) = tokio::join!(pump, src.wait_with_output(), dst.wait_with_output());
+        let why = |o: &std::process::Output, side: &str| {
+            let err = String::from_utf8_lossy(&o.stderr);
+            Error::string(&format!(
+                "{side}: {}",
+                err.lines().last().unwrap_or("failed").trim()
+            ))
+        };
+        let total = pumped?;
+        let s = s.map_err(|e| Error::string(&format!("docker: {e}")))?;
+        let d = d.map_err(|e| Error::string(&format!("docker: {e}")))?;
+        if !s.status.success() {
+            return Err(why(&s, "dump"));
+        }
+        if !d.status.success() {
+            return Err(why(&d, "restore"));
+        }
+        Ok(total)
     }
 
     async fn start(&self, container: &str) -> Result<()> {

@@ -366,3 +366,125 @@ async fn the_mcp_tool_says_what_it_would_do_until_confirmed() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn an_admin_copies_a_container_from_the_drawer_the_api_or_mcp() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (dumper, _) = db(&ctx).await;
+        *dumper.foreign.lock().unwrap() = vec![("x9k2".into(), "postgres:16".into())];
+        *dumper.piped.lock().unwrap() = 100;
+
+        let t = signed_in(&mut server, &ctx).await;
+        let page = server.get("/apps/db/import").await.text();
+        assert!(page.contains("action=\"/settings/import/copy\""));
+        assert!(page.contains("<option value=\"x9k2\">x9k2 (postgres 16)</option>"));
+        let wrong = server
+            .post("/settings/import/copy")
+            .add_header("x-csrf-token", &t)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("source", "x9k2"),
+                ("target", "db"),
+                ("confirm", "no"),
+            ])
+            .await;
+        assert_eq!(wrong.status_code(), 422);
+        assert!(wrong.text().contains("Type db to copy into it."));
+        let res = server
+            .post("/settings/import/copy")
+            .add_header("x-csrf-token", &t)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("source", "x9k2"),
+                ("target", "db"),
+                ("confirm", "db"),
+            ])
+            .await;
+        res.assert_status_see_other();
+        let row = finished(&ctx, last_id(&ctx).await).await;
+        assert_eq!(row.status, "done", "{:?}", row.error);
+        assert!(server
+            .get("/apps/db/settings")
+            .await
+            .text()
+            .contains("container x9k2"));
+
+        let admin = token(&ctx, "admin").await;
+        let res = server
+            .post("/api/import-copies")
+            .authorization_bearer(&admin)
+            .json(&json!({"source": "x9k2", "target": "db"}))
+            .await;
+        assert_eq!(res.status_code(), 202, "{}", res.text());
+        let id = res.json::<Value>()["import"]["id"].as_i64().unwrap();
+        assert_eq!(finished(&ctx, id).await.status, "done");
+        let res = server
+            .post("/api/import-copies")
+            .authorization_bearer(&admin)
+            .json(&json!({"source": "gone", "target": "db"}))
+            .await;
+        assert_eq!(res.status_code(), 400, "{}", res.text());
+
+        let dev = token(&ctx, "developer").await;
+        let res = server
+            .post("/api/import-copies")
+            .authorization_bearer(&dev)
+            .json(&json!({"source": "x9k2", "target": "db"}))
+            .await;
+        assert_eq!(res.status_code(), 403);
+
+        let call = |args: Value| {
+            rpc(
+                &server,
+                &admin,
+                "tools/call",
+                json!({"name": "import_copy", "arguments": args}),
+            )
+        };
+        let pipes = || {
+            dumper
+                .calls()
+                .iter()
+                .filter(|c| c.starts_with("pipe"))
+                .count()
+        };
+        let asked = call(json!({"source": "x9k2", "target": "db"})).await;
+        let text = asked["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("import_copy would load the data of container x9k2 into db"),
+            "{text}"
+        );
+        assert_eq!(pipes(), 2);
+        let done = call(json!({"source": "x9k2", "target": "db", "confirm": true})).await;
+        assert_eq!(done["result"]["isError"], false, "{done}");
+        let text = done["result"]["content"][0]["text"].as_str().unwrap();
+        let id = serde_json::from_str::<Value>(text).unwrap()["import"]["id"]
+            .as_i64()
+            .unwrap();
+        assert_eq!(finished(&ctx, id).await.status, "done");
+        assert_eq!(pipes(), 3);
+
+        // A developer sees no copy form and cannot post it.
+        let m = member(&ctx, "dev2@example.com", Role::Developer).await;
+        let t = as_member(&mut server, &ctx, &m).await;
+        assert!(!server
+            .get("/apps/db/import")
+            .await
+            .text()
+            .contains("/settings/import/copy"));
+        let res = server
+            .post("/settings/import/copy")
+            .add_header("x-csrf-token", &t)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("source", "x9k2"),
+                ("target", "db"),
+                ("confirm", "db"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 403);
+        assert_eq!(pipes(), 3);
+    })
+    .await;
+}

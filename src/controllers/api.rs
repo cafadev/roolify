@@ -1135,6 +1135,28 @@ pub(crate) async fn import_dump(
     Ok(import_started(id))
 }
 
+/// Copy the database in container `source` into component `target` on the
+/// same server, in the background: `202` with the import's id.
+pub(crate) async fn import_copy(
+    ctx: &AppContext,
+    role: Role,
+    source: &str,
+    target: &str,
+) -> Result<Reply> {
+    if let Some(r) = import_refusal(role) {
+        return Ok(r);
+    }
+    let app = match import_target(ctx, role, target).await? {
+        Ok(a) => a,
+        Err(r) => return Ok(r),
+    };
+    let job = crate::import::copy::begin(ctx, source, &app).await?;
+    super::audit::target(format!("{source} -> {}", app.slug));
+    let id = job.id();
+    job.spawn(ctx, Ok(()));
+    Ok(import_started(id))
+}
+
 /// What a viewer token hears when it asks for an import's log.
 const IMPORT_NEEDS_DEVELOPER: &str =
     "an import's log needs a developer token: a database's errors can quote its data";
@@ -1569,6 +1591,27 @@ async fn start_import(
     };
     Ok(send(answer(
         import_dump(&ctx, role, &slug, &i.url, &i.key).await,
+    )))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewCopy {
+    source: String,
+    target: String,
+}
+
+async fn start_copy(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(c): Body<NewCopy>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(
+        import_copy(&ctx, role, &c.source, &c.target).await,
     )))
 }
 
@@ -2098,6 +2141,20 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[],
         ok: 200,
         route: || get(get_import),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/import-copies",
+        id: "import_copy",
+        summary: "Copy the database in a container Roolify does not manage (Coolify's, say) into a database component of the same engine on the same server: the source's dump tool is piped into the target's restore tool through docker exec, with no file and nothing over the network; the source is only read. Runs in the background under the target's lock; read it at the returned URL. Needs an Admin token that reaches every project",
+        role: Some(Role::Admin),
+        query: &[],
+        body: &[
+            ("source", "string", true, "The source container's name, like Coolify's database uuid"),
+            ("target", "string", true, "The database component's slug; it must be running"),
+        ],
+        ok: 202,
+        route: || post(start_copy),
     },
     Endpoint {
         method: "post",

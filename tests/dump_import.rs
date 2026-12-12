@@ -510,3 +510,167 @@ async fn a_database_on_a_server_loads_through_its_docker() {
     assert!(row.error.unwrap().contains("could not reach server edge"));
     assert_eq!(w.dumper.calls().len(), 1);
 }
+
+// Container-to-container copy.
+
+use roolify::import::copy::{self, SourceDb};
+
+fn foreign(w: &World, list: &[(&str, &str)]) {
+    *w.dumper.foreign.lock().unwrap() = list
+        .iter()
+        .map(|(n, i)| ((*n).to_string(), (*i).to_string()))
+        .collect();
+}
+
+#[test]
+fn a_source_is_known_by_its_official_image() {
+    for (image, want) in [
+        ("postgres:16-alpine", Some(("postgres", "16-alpine"))),
+        ("docker.io/library/mongo:7", Some(("mongodb", "7"))),
+        ("mysql", Some(("mysql", "latest"))),
+        ("mariadb:11@sha256:abc", Some(("mariadb", "11"))),
+        ("redis:7.2", Some(("redis", "7.2"))),
+        ("bitnami/postgresql:16", None),
+        ("ghcr.io/coollabsio/coolify:4", None),
+        ("localhost:5000/postgres", None),
+    ] {
+        let got = copy::engine_of(image);
+        assert_eq!(got.as_ref().map(|(k, v)| (*k, v.as_str())), want, "{image}");
+    }
+    for kind in ["postgres", "mysql", "mariadb", "mongodb"] {
+        assert!(copy::scripts(kind).is_some(), "{kind}");
+    }
+    assert!(copy::scripts("redis").is_none());
+    // System schemas stay behind: the target keeps its own users.
+    assert!(copy::scripts("mysql")
+        .unwrap()
+        .0
+        .contains("grep -Ev '^(mysql|"));
+    assert!(copy::scripts("mongodb")
+        .unwrap()
+        .1
+        .contains("--nsExclude='admin.*'"));
+}
+
+#[tokio::test]
+#[serial]
+async fn sources_are_the_database_containers_roolify_does_not_manage() {
+    let w = world().await;
+    foreign(
+        &w,
+        &[
+            ("x9k2", "postgres:15"),
+            ("coolify-proxy", "traefik:v3"),
+            ("a1b2", "redis:7"),
+            ("bad;name", "postgres:15"),
+        ],
+    );
+    let found = copy::sources(&w.ctx, None).await.unwrap();
+    assert_eq!(
+        found,
+        vec![
+            SourceDb {
+                container: "a1b2".into(),
+                engine: "redis".into(),
+                version: "7".into(),
+                guess_name: "a1b2".into()
+            },
+            SourceDb {
+                container: "x9k2".into(),
+                engine: "postgres".into(),
+                version: "15".into(),
+                guess_name: "x9k2".into()
+            },
+        ]
+    );
+    assert!(copy::sources(&w.ctx, Some(999)).await.is_err());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_copy_pipes_the_source_into_the_target_under_its_claim() {
+    let w = world().await;
+    let mut db = live(&w.ctx, "db", "postgres").await;
+    db.image = "postgres:17".into();
+    foreign(&w, &[("x9k2", "postgres:16")]);
+    *w.dumper.piped.lock().unwrap() = 2048;
+
+    let job = copy::begin(&w.ctx, "x9k2", &db).await.unwrap();
+    // No restore or second copy beside it.
+    assert!(Restoring::begin(db.id).is_none());
+    assert!(copy::begin(&w.ctx, "x9k2", &db).await.is_err());
+    let row = job.run(&w.ctx, Ok(())).await.unwrap();
+    assert_eq!(row.status, "done", "{:?}", row.error);
+    assert_eq!(row.source, "container x9k2");
+    assert!(
+        row.log
+            .contains("Copying x9k2 into roolify-db-1 with pg_dump"),
+        "{}",
+        row.log
+    );
+    assert!(row.log.contains("Copied 2.0 KB."), "{}", row.log);
+    let calls = w.dumper.calls();
+    assert!(calls[0].starts_with("pipe x9k2 [pg_dump -Fc"), "{calls:?}");
+    assert!(calls[0].contains("-> roolify-db-1 [pg_restore --single-transaction"));
+    assert!(Restoring::begin(db.id).is_some());
+
+    let report = copy::copy_into(&w.ctx, "x9k2", db.id).await.unwrap();
+    assert!(report.log.contains("Done."));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_copy_is_refused_unless_engine_server_and_target_fit() {
+    let w = world().await;
+    let mut pg = live(&w.ctx, "pg", "postgres").await;
+    pg.image = "postgres:15".into();
+    let my = live(&w.ctx, "my", "mysql").await;
+    let cache = live(&w.ctx, "cache", "redis").await;
+    foreign(&w, &[("x9k2", "postgres:16"), ("m1", "mysql:8")]);
+    for (src, target, says) in [
+        ("nope", &pg, "No database container named nope"),
+        ("x;rm", &pg, "Give the name of a container"),
+        ("m1", &pg, "a copy needs the same engine"),
+        ("x9k2", &my, "a copy needs the same engine"),
+        ("x9k2", &pg, "copy into Postgres 16 or newer"),
+        ("x9k2", &cache, "Only Postgres, MySQL"),
+    ] {
+        let Err(e) = copy::begin(&w.ctx, src, target).await else {
+            panic!("{src} -> {} was let through", target.slug);
+        };
+        let why = import::message(&e);
+        assert!(why.contains(says), "{src} -> {}: {why}", target.slug);
+    }
+    assert!(dump_imports::Entity::find()
+        .all(&w.ctx.db)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!w.dumper.calls().iter().any(|c| c.starts_with("pipe")));
+
+    // A dump that is empty or fails is a failed copy that says why.
+    let row = copy::begin(&w.ctx, "m1", &my)
+        .await
+        .unwrap()
+        .run(&w.ctx, Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(row.status, "failed");
+    assert_eq!(row.error.as_deref(), Some("The dump of m1 was empty."));
+    *w.dumper.piped.lock().unwrap() = 10;
+    *w.dumper.fail.lock().unwrap() = true;
+    let err = copy::copy_into(&w.ctx, "m1", my.id).await;
+    assert!(err.is_err());
+}
+
+#[tokio::test]
+#[serial]
+async fn a_copy_past_the_limit_stops() {
+    let w = world().await;
+    cap_at_one_mib(&w.ctx);
+    let db = live(&w.ctx, "db", "mongodb").await;
+    foreign(&w, &[("mg", "mongo:7")]);
+    *w.dumper.piped.lock().unwrap() = 2 << 20;
+    let err = copy::copy_into(&w.ctx, "mg", db.id).await.unwrap_err();
+    assert!(import::message(&err).contains("past the import limit"));
+}
