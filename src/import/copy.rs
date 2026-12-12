@@ -12,12 +12,14 @@ use loco_rs::{app::AppContext, Error, Result};
 use serde::Serialize;
 
 use crate::{
-    dump_import::{Import, Source},
+    dump_import::{self, Import, Source},
     models::{_entities::apps, servers},
 };
 
 /// The longest a copy may take.
 /// ponytail: fixed; a setting if real databases need longer.
+const MIB: u64 = 1024 * 1024;
+
 pub const LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// A database container on a server that Roolify does not manage.
@@ -30,6 +32,10 @@ pub struct SourceDb {
     pub version: String,
     /// A name to give its component: the container name, for Coolify its uuid.
     pub guess_name: String,
+    /// The size of what a copy reads, as the engine reports it; 0 unknown.
+    pub bytes: u64,
+    /// Postgres: the other databases in the container, which stay behind.
+    pub others: u32,
 }
 
 /// What a finished copy left.
@@ -90,6 +96,33 @@ pub fn scripts(kind: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+const SYSTEM: &str = "('mysql','information_schema','performance_schema','sys')";
+
+/// The snippet run in a source container of `kind` that prints the bytes a
+/// copy reads (Postgres: and, after a `|`, how many other databases stay
+/// behind).
+fn size_script(kind: &str) -> Option<String> {
+    Some(match kind {
+        "postgres" => "psql -U \"${POSTGRES_USER:-postgres}\" -d \"${POSTGRES_DB:-${POSTGRES_USER:-postgres}}\" -tAc \"select pg_database_size(current_database()) || '|' || (select count(*) from pg_database where not datistemplate and datname not in (current_database(), 'postgres'))\"".into(),
+        "mysql" => format!("mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" -N -e \"select coalesce(sum(data_length+index_length),0) from information_schema.tables where table_schema not in {SYSTEM}\""),
+        "mariadb" => format!("mariadb -uroot -p\"${{MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}}\" -N -e \"select coalesce(sum(data_length+index_length),0) from information_schema.tables where table_schema not in {SYSTEM}\""),
+        "mongodb" => "mongosh --quiet -u \"$MONGO_INITDB_ROOT_USERNAME\" -p \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({listDatabases:1}).databases.filter(d=>![\"admin\",\"config\",\"local\"].includes(d.name)).reduce((a,d)=>a+d.sizeOnDisk,0)'".into(),
+        _ => return None,
+    })
+}
+
+/// The snippet run in a Roolify component of `kind` that prints how many
+/// tables (Mongo: databases) of its own data it holds.
+fn used_script(kind: &str) -> Option<String> {
+    Some(match kind {
+        "postgres" => "psql -U postgres -d postgres -tAc \"select count(*) from pg_tables where schemaname not in ('pg_catalog','information_schema')\"".into(),
+        "mysql" => format!("mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\" -N -e \"select count(*) from information_schema.tables where table_schema not in {SYSTEM}\""),
+        "mariadb" => format!("mariadb -uroot -p\"$MARIADB_ROOT_PASSWORD\" -N -e \"select count(*) from information_schema.tables where table_schema not in {SYSTEM}\""),
+        "mongodb" => "mongosh --quiet -u root -p \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({listDatabases:1}).databases.filter(d=>![\"admin\",\"config\",\"local\"].includes(d.name)).length'".into(),
+        _ => return None,
+    })
+}
+
 /// Whether `name` is a Docker container name.
 fn valid_name(name: &str) -> bool {
     let b = name.as_bytes();
@@ -114,21 +147,32 @@ async fn server(ctx: &AppContext, id: Option<i64>) -> Result<Option<servers::Mod
 
 async fn list(ctx: &AppContext, server: Option<&servers::Model>) -> Result<Vec<SourceDb>> {
     let dumper = crate::backup::dumper_on(ctx, server).await?;
-    let mut found: Vec<SourceDb> = dumper
-        .foreign()
-        .await?
-        .into_iter()
-        .filter(|(name, _)| valid_name(name))
-        .filter_map(|(name, image)| {
-            let (engine, version) = engine_of(&image)?;
-            Some(SourceDb {
-                guess_name: name.clone(),
-                container: name,
-                engine: engine.into(),
-                version,
-            })
-        })
-        .collect();
+    let mut found = Vec::new();
+    for (name, image) in dumper.foreign().await? {
+        let Some((engine, version)) = engine_of(&image).filter(|_| valid_name(&name)) else {
+            continue;
+        };
+        // ponytail: the engine's data size, not the dump's; close enough for a cap check.
+        let (bytes, others) = match size_script(engine) {
+            Some(script) => {
+                let out = dumper.probe(&name, &script).await.unwrap_or_default();
+                let mut f = out.split('|');
+                (
+                    f.next().and_then(|n| n.trim().parse().ok()).unwrap_or(0),
+                    f.next().and_then(|n| n.trim().parse().ok()).unwrap_or(0),
+                )
+            }
+            None => (0, 0),
+        };
+        found.push(SourceDb {
+            guess_name: name.clone(),
+            container: name,
+            engine: engine.into(),
+            version,
+            bytes,
+            others,
+        });
+    }
     found.sort_by(|a, b| a.container.cmp(&b.container));
     Ok(found)
 }
@@ -156,7 +200,12 @@ fn major(version: &str) -> Option<u32> {
 ///
 /// # Errors
 /// `BadRequest` with why it cannot; Docker or the database failing.
-pub async fn begin(ctx: &AppContext, source: &str, target: &apps::Model) -> Result<Import> {
+pub async fn begin(
+    ctx: &AppContext,
+    source: &str,
+    target: &apps::Model,
+    replace: bool,
+) -> Result<Import> {
     let source = source.trim();
     if !valid_name(source) {
         return Err(Error::BadRequest("Give the name of a container.".into()));
@@ -192,10 +241,43 @@ pub async fn begin(ctx: &AppContext, source: &str, target: &apps::Model) -> Resu
             }
         }
     }
+    let cap = dump_import::max_bytes(ctx);
+    if src.bytes > cap {
+        return Err(Error::BadRequest(format!(
+            "{source} holds about {} MB, past the {} MB import limit (ROOLIFY_IMPORT_MAX_MB).",
+            src.bytes / MIB,
+            cap / MIB
+        )));
+    }
+    // A migration target is a fresh database: copying over data that is
+    // there could leave it half overwritten if the copy stops early.
+    if !replace {
+        let dumper = crate::backup::dumper_for(ctx, target).await?;
+        let live = crate::backup::live_container(&ctx.db, target)
+            .await?
+            .ok_or_else(|| {
+                Error::BadRequest("The database is not running: deploy it first.".into())
+            })?;
+        let script = used_script(&target.kind).unwrap_or_default();
+        let used = dumper.probe(&live, &script).await.map_err(|e| {
+            Error::BadRequest(format!(
+                "Could not check that {} is empty: {}",
+                target.slug,
+                dump_import::message(&e)
+            ))
+        })?;
+        if used.trim() != "0" {
+            return Err(Error::BadRequest(format!(
+                "{} already holds data. Copy into an empty database, or choose to replace what is there: if the copy then stops early, {} may hold part of it.",
+                target.slug, target.slug
+            )));
+        }
+    }
     Import::begin(ctx, target, Source::Container(src.container)).await
 }
 
-/// Copy `source` into component `target` and wait for it.
+/// Copy `source` into component `target`, which must be empty, and wait
+/// for it.
 ///
 /// # Errors
 /// `NotFound` for no such component; `BadRequest` with why it cannot run or
@@ -206,7 +288,10 @@ pub async fn copy_into(ctx: &AppContext, source: &str, target: i64) -> Result<Co
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
-    let done = begin(ctx, source, &app).await?.run(ctx, Ok(())).await?;
+    let done = begin(ctx, source, &app, false)
+        .await?
+        .run(ctx, Ok(()))
+        .await?;
     match done.error {
         Some(why) if done.status != "done" => Err(Error::BadRequest(why)),
         _ => Ok(CopyReport {

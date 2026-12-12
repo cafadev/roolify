@@ -609,6 +609,13 @@ impl Import {
             .await?
             .ok_or_else(|| Error::BadRequest(NOT_RUNNING.into()))?;
         let tool = dump.split_whitespace().next().unwrap_or_default();
+        if kind == "postgres" {
+            self.step(
+                ctx,
+                &format!("Only {from}'s POSTGRES_DB database is copied; its other databases stay behind."),
+            )
+            .await?;
+        }
         self.step(
             ctx,
             &format!(
@@ -627,7 +634,19 @@ impl Import {
                     )))
                 });
         drop(held);
-        let n = copied?;
+        // Only a Postgres load is one transaction; the others keep what
+        // they ran before the stream stopped.
+        let n = copied.map_err(|e| {
+            if kind == "postgres" {
+                e
+            } else {
+                Error::BadRequest(format!(
+                    "{} {} may now hold part of the copy: restore its last backup or copy again.",
+                    message(&e),
+                    self.app.slug
+                ))
+            }
+        })?;
         if n == 0 {
             return Err(Error::BadRequest(format!("The dump of {from} was empty.")));
         }

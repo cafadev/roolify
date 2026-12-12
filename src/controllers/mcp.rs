@@ -411,7 +411,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "import_copy",
-        description: "Copy the database in a container Roolify does not manage (Coolify's, named by its uuid) into a running database component of the same engine on the same server, through a pipe between the two containers; the source is only read. Runs in the background: follow it with get_import. Needs an Admin token that reaches every project.",
+        description: "Copy the database in a container Roolify does not manage (Coolify's, named by its uuid) into a running, empty database component of the same engine on the same server, through a pipe between the two containers; the source is only read. Runs in the background: follow it with get_import. Needs an Admin token that reaches every project.",
         endpoint: ("POST", "/api/import-copies"),
         write: true,
         reads_output: false,
@@ -419,7 +419,8 @@ const TOOLS: &[Tool] = &[
         confirm_if: None,
         args: &[
             ("source", "string", "The source container's name"),
-            ("target", "string", "The database component's slug"),
+            ("target", "string", "The database component's slug; it must be empty"),
+            ("replace", "boolean", "Copy into a component that holds data; it may be left partial if the copy stops early"),
             CONFIRM,
         ],
         required: &["source", "target"],
@@ -610,7 +611,7 @@ async fn run(
         "restore_backup" => api::restore(ctx, role, id()).await,
         "import_dump" => api::import_dump(ctx, role, s("app"), s("url"), s("key")).await,
         "get_import" => api::read_import(ctx, role, id()).await,
-        "import_copy" => api::import_copy(ctx, role, s("source"), s("target")).await,
+        "import_copy" => api::import_copy(ctx, role, s("source"), s("target"), b("replace")).await,
         "import_plan" => match serde_json::from_value(a.clone()) {
             Ok(p) => api::import_plan(ctx, role, owner.ok_or(Error::NotFound)?, p).await,
             Err(e) => refused(e),

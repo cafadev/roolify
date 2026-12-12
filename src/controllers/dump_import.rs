@@ -207,6 +207,8 @@ struct CopyForm {
     target: String,
     #[serde(default)]
     confirm: String,
+    #[serde(default)]
+    replace: Option<String>,
 }
 
 /// Copy a container's database into a component, from the drawer. Admin
@@ -228,7 +230,7 @@ async fn copy(
     }
     super::audit::action("import copy");
     super::audit::target(format!("{} -> {}", f.source.trim(), app.slug));
-    match crate::import::copy::begin(&ctx, &f.source, &app).await {
+    match crate::import::copy::begin(&ctx, &f.source, &app, f.replace.is_some()).await {
         Ok(job) => {
             job.spawn(&ctx, Ok(()));
             super::navigate(&headers, &format!("/apps/{}/settings#import", app.slug))

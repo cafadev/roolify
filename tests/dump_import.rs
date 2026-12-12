@@ -565,6 +565,11 @@ async fn sources_are_the_database_containers_roolify_does_not_manage() {
             ("bad;name", "postgres:15"),
         ],
     );
+    w.dumper
+        .probes
+        .lock()
+        .unwrap()
+        .insert("x9k2".into(), "5|2".into());
     let found = copy::sources(&w.ctx, None).await.unwrap();
     assert_eq!(
         found,
@@ -573,13 +578,17 @@ async fn sources_are_the_database_containers_roolify_does_not_manage() {
                 container: "a1b2".into(),
                 engine: "redis".into(),
                 version: "7".into(),
-                guess_name: "a1b2".into()
+                guess_name: "a1b2".into(),
+                bytes: 0,
+                others: 0
             },
             SourceDb {
                 container: "x9k2".into(),
                 engine: "postgres".into(),
                 version: "15".into(),
-                guess_name: "x9k2".into()
+                guess_name: "x9k2".into(),
+                bytes: 5,
+                others: 2
             },
         ]
     );
@@ -595,10 +604,10 @@ async fn a_copy_pipes_the_source_into_the_target_under_its_claim() {
     foreign(&w, &[("x9k2", "postgres:16")]);
     *w.dumper.piped.lock().unwrap() = 2048;
 
-    let job = copy::begin(&w.ctx, "x9k2", &db).await.unwrap();
+    let job = copy::begin(&w.ctx, "x9k2", &db, false).await.unwrap();
     // No restore or second copy beside it.
     assert!(Restoring::begin(db.id).is_none());
-    assert!(copy::begin(&w.ctx, "x9k2", &db).await.is_err());
+    assert!(copy::begin(&w.ctx, "x9k2", &db, false).await.is_err());
     let row = job.run(&w.ctx, Ok(())).await.unwrap();
     assert_eq!(row.status, "done", "{:?}", row.error);
     assert_eq!(row.source, "container x9k2");
@@ -635,7 +644,7 @@ async fn a_copy_is_refused_unless_engine_server_and_target_fit() {
         ("x9k2", &pg, "copy into Postgres 16 or newer"),
         ("x9k2", &cache, "Only Postgres, MySQL"),
     ] {
-        let Err(e) = copy::begin(&w.ctx, src, target).await else {
+        let Err(e) = copy::begin(&w.ctx, src, target, false).await else {
             panic!("{src} -> {} was let through", target.slug);
         };
         let why = import::message(&e);
@@ -649,7 +658,7 @@ async fn a_copy_is_refused_unless_engine_server_and_target_fit() {
     assert!(!w.dumper.calls().iter().any(|c| c.starts_with("pipe")));
 
     // A dump that is empty or fails is a failed copy that says why.
-    let row = copy::begin(&w.ctx, "m1", &my)
+    let row = copy::begin(&w.ctx, "m1", &my, false)
         .await
         .unwrap()
         .run(&w.ctx, Ok(()))
@@ -672,5 +681,79 @@ async fn a_copy_past_the_limit_stops() {
     foreign(&w, &[("mg", "mongo:7")]);
     *w.dumper.piped.lock().unwrap() = 2 << 20;
     let err = copy::copy_into(&w.ctx, "mg", db.id).await.unwrap_err();
-    assert!(import::message(&err).contains("past the import limit"));
+    let why = import::message(&err);
+    assert!(why.contains("past the import limit"), "{why}");
+    assert!(why.contains("db may now hold part of the copy"), "{why}");
+}
+
+#[tokio::test]
+#[serial]
+async fn two_concurrent_copies_into_one_target_run_only_one() {
+    let w = world().await;
+    let db = live(&w.ctx, "db", "postgres").await;
+    foreign(&w, &[("x9k2", "postgres:16")]);
+    *w.dumper.piped.lock().unwrap() = 10;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *w.dumper.hold.lock().unwrap() = Some(gate.clone());
+    let (a, b) = (w.ctx.clone(), w.ctx.clone());
+    let first = tokio::spawn(async move { copy::copy_into(&a, "x9k2", db.id).await });
+    // Let the first copy claim the target and wait inside its pipe.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let second = copy::copy_into(&b, "x9k2", db.id).await.unwrap_err();
+    assert!(import::message(&second).contains("already running for db"));
+    gate.notify_one();
+    first.await.unwrap().unwrap();
+    let pipes = w
+        .dumper
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("pipe"))
+        .count();
+    assert_eq!(pipes, 1);
+    assert_eq!(
+        dump_imports::Entity::find()
+            .all(&w.ctx.db)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_copy_into_a_database_with_data_needs_replace_and_a_large_source_is_refused() {
+    let w = world().await;
+    cap_at_one_mib(&w.ctx);
+    let db = live(&w.ctx, "db", "mysql").await;
+    foreign(&w, &[("m1", "mysql:8"), ("big", "mysql:8")]);
+    w.dumper
+        .probes
+        .lock()
+        .unwrap()
+        .insert("roolify-db-1".into(), "3".into());
+    w.dumper
+        .probes
+        .lock()
+        .unwrap()
+        .insert("big".into(), format!("{}", 3 << 20));
+    *w.dumper.piped.lock().unwrap() = 10;
+
+    let why = import::message(&copy::begin(&w.ctx, "m1", &db, false).await.err().unwrap());
+    assert!(why.contains("db already holds data"), "{why}");
+    let why = import::message(&copy::begin(&w.ctx, "big", &db, true).await.err().unwrap());
+    assert!(why.contains("past the 1 MB import limit"), "{why}");
+    assert!(dump_imports::Entity::find()
+        .all(&w.ctx.db)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let row = copy::begin(&w.ctx, "m1", &db, true)
+        .await
+        .unwrap()
+        .run(&w.ctx, Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(row.status, "done", "{:?}", row.error);
 }

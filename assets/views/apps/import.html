@@ -30,8 +30,10 @@
   <input type="hidden" name="target" value="{{ app.slug }}">
   <label class="field"><span>Container</span>
     <select class="input mono" name="source" required>
-      {% for c in copies %}<option value="{{ c.container }}">{{ c.container }} ({{ c.engine }} {{ c.version }})</option>{% endfor %}
+      {% for c in copies %}<option value="{{ c.container }}">{{ c.container }} ({{ c.engine }} {{ c.version }}{% if c.others %}; only its main database, {{ c.others }} other{% if c.others > 1 %}s{% endif %} stay behind{% endif %})</option>{% endfor %}
     </select></label>
+  <label class="check"><input type="checkbox" name="replace" value="1" aria-describedby="replace-help"> Replace what is in {{ app.slug }} now</label>
+  <p class="help" id="replace-help">Without this, the copy runs only into an empty database. With it, if the copy stops early, {{ app.slug }} may hold part of it.</p>
   <label class="field"><span>Type {{ app.slug }} to confirm</span>
     <input class="input" name="confirm" autocomplete="off" required></label>
   <div class="form-acts"><button class="btn" type="submit" data-busy="Copying…">Copy data</button></div>

@@ -28,6 +28,8 @@ pub struct FakeDumper {
     pub room: Arc<Mutex<Option<(u64, u64)>>>,
     /// Containers Roolify does not manage, as (name, image).
     pub foreign: Arc<Mutex<Vec<(String, String)>>>,
+    /// What `probe` prints, by container; "0" when unset.
+    pub probes: Arc<Mutex<std::collections::HashMap<String, String>>>,
     /// The bytes a `pipe` copies.
     pub piped: Arc<Mutex<u64>>,
 }
@@ -139,5 +141,14 @@ impl Dumper for FakeDumper {
             return Err(Error::BadRequest("past the import limit".into()));
         }
         Ok(n)
+    }
+    async fn probe(&self, container: &str, _script: &str) -> Result<String> {
+        Ok(self
+            .probes
+            .lock()
+            .unwrap()
+            .get(container)
+            .cloned()
+            .unwrap_or_else(|| "0".into()))
     }
 }

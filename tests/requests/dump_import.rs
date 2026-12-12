@@ -375,10 +375,13 @@ async fn an_admin_copies_a_container_from_the_drawer_the_api_or_mcp() {
         *dumper.foreign.lock().unwrap() = vec![("x9k2".into(), "postgres:16".into())];
         *dumper.piped.lock().unwrap() = 100;
 
+        dumper.probes.lock().unwrap().insert("x9k2".into(), "100|1".into());
         let t = signed_in(&mut server, &ctx).await;
         let page = server.get("/apps/db/import").await.text();
         assert!(page.contains("action=\"/settings/import/copy\""));
-        assert!(page.contains("<option value=\"x9k2\">x9k2 (postgres 16)</option>"));
+        assert!(page.contains("1 other stay behind"));
+        assert!(page.contains("name=\"replace\""));
+        assert!(page.contains("<option value=\"x9k2\">x9k2 (postgres 16; only its main database, 1 other stay behind)</option>"));
         let wrong = server
             .post("/settings/import/copy")
             .add_header("x-csrf-token", &t)

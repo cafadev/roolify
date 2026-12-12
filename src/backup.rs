@@ -81,6 +81,8 @@ pub trait Dumper: Send + Sync {
     /// Pipe the stdout of `dump` run in container `from` into `load` run in
     /// container `to`, and stop past `cap` bytes. Returns the bytes copied.
     async fn pipe(&self, from: &str, dump: &str, to: &str, load: &str, cap: u64) -> Result<u64>;
+    /// Run the shell snippet `script` in `container` and return its stdout.
+    async fn probe(&self, container: &str, script: &str) -> Result<String>;
 }
 
 /// What a server has free, in bytes.
@@ -1182,6 +1184,19 @@ impl Dumper for CliDumper {
                     .then(|| (name.into(), image.into()))
             })
             .collect())
+    }
+
+    async fn probe(&self, container: &str, script: &str) -> Result<String> {
+        let out = self
+            .command(&["exec", container, "sh", "-c", script])
+            .output()
+            .await
+            .map_err(|e| Error::string(&format!("could not run docker: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(Error::string(err.lines().last().unwrap_or("failed").trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
     async fn pipe(&self, from: &str, dump: &str, to: &str, load: &str, cap: u64) -> Result<u64> {

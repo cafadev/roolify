@@ -1142,6 +1142,7 @@ pub(crate) async fn import_copy(
     role: Role,
     source: &str,
     target: &str,
+    replace: bool,
 ) -> Result<Reply> {
     if let Some(r) = import_refusal(role) {
         return Ok(r);
@@ -1150,7 +1151,7 @@ pub(crate) async fn import_copy(
         Ok(a) => a,
         Err(r) => return Ok(r),
     };
-    let job = crate::import::copy::begin(ctx, source, &app).await?;
+    let job = crate::import::copy::begin(ctx, source, &app, replace).await?;
     super::audit::target(format!("{source} -> {}", app.slug));
     let id = job.id();
     job.spawn(ctx, Ok(()));
@@ -1599,6 +1600,8 @@ async fn start_import(
 struct NewCopy {
     source: String,
     target: String,
+    #[serde(default)]
+    replace: bool,
 }
 
 async fn start_copy(
@@ -1611,7 +1614,7 @@ async fn start_copy(
         Err(r) => return Ok(r),
     };
     Ok(send(answer(
-        import_copy(&ctx, role, &c.source, &c.target).await,
+        import_copy(&ctx, role, &c.source, &c.target, c.replace).await,
     )))
 }
 
@@ -2151,7 +2154,8 @@ const ENDPOINTS: &[Endpoint] = &[
         query: &[],
         body: &[
             ("source", "string", true, "The source container's name, like Coolify's database uuid"),
-            ("target", "string", true, "The database component's slug; it must be running"),
+            ("target", "string", true, "The database component's slug; it must be running and empty"),
+            ("replace", "boolean", false, "Copy into a component that already holds data; if the copy stops early it may hold part of it"),
         ],
         ok: 202,
         route: || post(start_copy),
