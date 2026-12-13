@@ -130,11 +130,14 @@ fn handlers(s: &Site) -> Vec<Value> {
     let dial = match &s.upstream {
         Upstream::Unix(p) => format!("unix/{}", p.display()),
         Upstream::Dial(d) => d.clone(),
-        // Host is passed on as is; Caddy sets X-Forwarded-For/-Proto/-Host.
+        // Caddy sets X-Forwarded-For/-Proto/-Host, but over a TLS transport
+        // it sends the upstream's address as Host: set it back to the
+        // visitor's so Coolify's Traefik matches its router.
         Upstream::Fallback(d) => {
             return vec![json!({
                 "handler": "reverse_proxy",
                 "upstreams": [{"dial": d}],
+                "headers": {"request": {"set": {"Host": ["{http.request.host}"]}}},
                 "transport": {"protocol": "http", "tls": {
                     "insecure_skip_verify": true,
                     "server_name": "{http.request.host}",
