@@ -20,9 +20,13 @@
 /* ── Tokens: light ── */
 :root {
   --app: var(--evh-interactive-hover);
-  --surface: var(--evh-page);
-  --surface-2: #F6F5F1;           /* app-local: the card's hover plane */
-  --surface-3: var(--evh-surface-raised);
+  /* The owner asked for no pure white (2026-12-13): the sheet and cards sit
+     on a soft cream, and the design system's white surface (inputs, buttons)
+     steps down to the old card tone. */
+  --evh-surface: #faf9f7;
+  --surface: var(--evh-surface-raised);
+  --surface-2: #EFEDE8;           /* app-local: the card's hover plane */
+  --surface-3: #E9E7E1;           /* app-local: a raised tile on the card */
   --line: #D8D5CE;                /* app-local: a hairline that shows on page and card */
   --line-strong: #C2BEB5;
   --ink: var(--evh-text-heading);
