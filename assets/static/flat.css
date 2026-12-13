@@ -10,13 +10,6 @@
    button per screen, and the tile of a running deploy.
    ============================================================ */
 @font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("/static/fonts/inter-variable.woff2") format("woff2");
-}
-@font-face {
   font-family: "Montserrat";
   font-style: normal;
   font-weight: 400 700;
@@ -44,8 +37,11 @@
   --bad: var(--evh-error-strong);
   --bad-soft: color-mix(in srgb, var(--bad) 14%, var(--surface));
   --ring: 0 0 0 3px color-mix(in srgb, var(--brand) 35%, transparent);
+  /* The owner chose Montserrat for the whole panel (2026-12-13); it also
+     replaces the design system's sans so its components follow. */
+  --evh-font-sans: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --f-body: var(--evh-font-sans);
-  --f-brand: "Montserrat", var(--evh-font-sans);
+  --f-brand: var(--evh-font-sans);
   --f-mono: var(--evh-font-mono);
   /* App-local: the system's radii are too round for flat mode. */
   --r-ctl: 2px; --r-md: 3px;
@@ -149,7 +145,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail-sets .g { display: grid; gap: 2px; }
 /* Group captions read as labels: small tracked caps over a hairline.
    Links read as items: sentence case, larger, brighter, indented. */
-.rail-top .h, .rail-sets .h { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
+.rail-top .h, .rail-sets .h { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font: 600 11px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
 .rail-top a, .rail-sets a { padding: 6px 0 6px 12px; font: 500 13px/1.2 var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink-2); transition: color var(--dur-2); }
 .rail-top a:hover, .rail-sets a:hover { color: var(--ink); }
 .rail-top a.on, .rail-sets a.on { color: var(--brand-ink); }
