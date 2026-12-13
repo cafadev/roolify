@@ -23,6 +23,9 @@ async fn page(
 ) -> Result<Response> {
     let deps = Deps::from_ctx(ctx)?;
     let engine = deps.engine.as_ref();
+    let progress = handoff::progress();
+    let notice = notice.or_else(|| progress.as_ref().and_then(|p| p.failed.clone()));
+    let running = progress.filter(|p| p.running);
     let state = handoff::status_with(&ctx.db, engine).await?;
     let preview = if state == HandoffStatus::None {
         handoff::preview(engine).await?
@@ -54,6 +57,7 @@ async fn page(
         data!({
             "section": "proxy", "state": state, "fallback": fallback, "since": since,
             "why": why, "preview": preview, "domains": domains, "notice": notice,
+            "running": running,
         }),
     )?;
     Ok((status, html).into_response())
@@ -84,10 +88,11 @@ async fn handoff_form(
     let deps = Deps::from_ctx(&ctx)?;
     let preview = handoff::preview(deps.engine.as_ref()).await?;
     let count = fallback::domains(&ctx).await?.len();
+    let resume = handoff::current(&ctx.db).await?.is_some();
     format::render().view(
         &v,
         "settings/proxy_handoff.html",
-        data!({"preview": preview, "count": count}),
+        data!({"preview": preview, "count": count, "resume": resume}),
     )
 }
 

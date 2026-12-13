@@ -183,6 +183,21 @@ pub async fn status_with<C: ConnectionTrait>(db: &C, engine: &dyn Engine) -> Res
                 row.fallback
             ),
         },
+        Some(_)
+            if !engine
+                .network_names(&row.network)
+                .await?
+                .iter()
+                .any(|(n, _)| n == CADDY_NAME) =>
+        {
+            HandoffStatus::Broken {
+                why: format!(
+                    "Roolify's Caddy is missing or not on the {} network, so domains may get no answer. \
+                     Hand over again to finish the handoff, or Restore.",
+                    row.network
+                ),
+            }
+        }
         Some(_) => HandoffStatus::Active {
             fallback: row.fallback,
             since: row.created_at,
@@ -208,73 +223,180 @@ async fn rerun_caddy(deps: &Deps, bind: bool) -> Result<()> {
         .await
 }
 
+/// What a detached handoff or restore is doing now, for the page.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Progress {
+    pub running: bool,
+    /// "Handing over" or "Restoring".
+    pub what: String,
+    pub step: String,
+    /// Why the last run stopped, shown once.
+    pub failed: Option<String>,
+}
+
+// ponytail: in memory, one panel process. A crash loses it, but the saved
+// record stays and `status` reports Broken, so Hand over or Restore resumes.
+static PROGRESS: std::sync::Mutex<Option<Progress>> = std::sync::Mutex::new(None);
+
+fn set_step(step: &str) {
+    if let Some(p) = PROGRESS.lock().unwrap().as_mut() {
+        p.step = step.into();
+    }
+}
+
+/// The run in progress, or the last one's failure (cleared once read).
+#[must_use]
+pub fn progress() -> Option<Progress> {
+    let mut g = PROGRESS.lock().unwrap();
+    let p = g.clone();
+    if p.as_ref().is_some_and(|p| !p.running) {
+        *g = None;
+    }
+    p
+}
+
+/// Wait until no handoff or restore runs (for tests and shutdown).
+pub async fn settle() {
+    while PROGRESS.lock().unwrap().as_ref().is_some_and(|p| p.running) {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// The panel request that starts a run comes in through Caddy, which the
+/// run removes: the response leaves first, and the work goes on in a task
+/// of its own that does not die with the connection.
+const LET_RESPONSE_OUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn detach<F>(what: &str, work: F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<()>> + Send + 'static,
+{
+    {
+        let mut g = PROGRESS.lock().unwrap();
+        if g.as_ref().is_some_and(|p| p.running) {
+            return Err(Error::BadRequest(
+                "A handoff or restore is already running: wait for it to finish.".into(),
+            ));
+        }
+        *g = Some(Progress {
+            running: true,
+            what: what.into(),
+            step: "Starting".into(),
+            failed: None,
+        });
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(LET_RESPONSE_OUT).await;
+        let r = work.await;
+        if let Err(e) = &r {
+            tracing::error!(error = %e, "proxy handoff or restore failed");
+        }
+        let mut g = PROGRESS.lock().unwrap();
+        *g = r.err().map(|e| Progress {
+            failed: Some(match e {
+                Error::BadRequest(m) => m,
+                other => other.to_string(),
+            }),
+            ..Progress::default()
+        });
+    });
+    Ok(())
+}
+
 /// Take 80/443 from the other proxy: save its record, re-create it without
 /// those ports, then let Caddy publish them and reach it on its network.
+/// Checks and the record happen now; the Docker steps run detached (see
+/// [`progress`]). With a record already saved and the handoff not Active
+/// (a run cut short), it resumes: every step is safe to run again.
 /// `deps` must be the panel host's.
 ///
 /// # Errors
-/// `BadRequest` when there is nothing to hand over or it was done already;
-/// Docker, database or Caddy failure otherwise, after which Restore works.
+/// `BadRequest` when there is nothing to hand over, it is done already or
+/// a run is in progress; database failure.
 pub async fn hand_off(deps: &Deps) -> Result<()> {
     let engine = deps.engine.as_ref();
-    if current(&deps.db).await?.is_some() {
-        return Err(Error::BadRequest(
-            "The ports were already handed over. Restore first to do it again.".into(),
-        ));
-    }
-    let record = match engine.create_record(FALLBACK).await? {
-        Some(r) if publishes_web(&r) => r,
-        _ => {
-            return Err(Error::BadRequest(format!(
-            "No container {FALLBACK} publishes ports 80/443 on this server: nothing to hand over."
-        )))
+    let network = if let Some(row) = current(&deps.db).await? {
+        if status_with(&deps.db, engine).await?.is_active() {
+            return Err(Error::BadRequest(
+                "The ports were already handed over. Restore first to do it again.".into(),
+            ));
         }
+        row.network
+    } else {
+        let record = match engine.create_record(FALLBACK).await? {
+            Some(r) if publishes_web(&r) => r,
+            _ => {
+                return Err(Error::BadRequest(format!(
+                "No container {FALLBACK} publishes ports 80/443 on this server: nothing to hand over."
+            )))
+            }
+        };
+        let network = network_of(&record).ok_or_else(|| {
+            Error::BadRequest(format!(
+                "{FALLBACK} is on no docker network Caddy could reach it on."
+            ))
+        })?;
+        // Saved first: whatever fails next, Restore knows how it was.
+        proxy_handoffs::ActiveModel {
+            fallback: Set(FALLBACK.into()),
+            network: Set(network.clone()),
+            record: Set(record.to_string()),
+            ..Default::default()
+        }
+        .insert(&deps.db)
+        .await?;
+        network
     };
-    let network = network_of(&record).ok_or_else(|| {
-        Error::BadRequest(format!(
-            "{FALLBACK} is on no docker network Caddy could reach it on."
-        ))
-    })?;
-    // Saved first: whatever fails next, Restore knows how it was.
-    proxy_handoffs::ActiveModel {
-        fallback: Set(FALLBACK.into()),
-        network: Set(network.clone()),
-        record: Set(record.to_string()),
-        ..Default::default()
-    }
-    .insert(&deps.db)
-    .await?;
-    let kept = "The record is saved: Restore puts the proxy back as it was.";
-    let step = async {
-        engine.recreate(FALLBACK, &without_web(&record)).await?;
-        rerun_caddy(deps, true).await?;
-        engine.connect(CADDY_NAME, &network, &[]).await?;
-        deps.sync_proxy(&deps.db).await
-    };
-    step.await
-        .map_err(|e| Error::string(&format!("The handoff stopped halfway: {e}. {kept}")))
+    let deps = deps.clone();
+    detach("Handing over", async move {
+        let engine = deps.engine.as_ref();
+        let kept = "The record is saved: Hand over again to resume, or Restore to put the proxy back as it was.";
+        let step = async {
+            set_step(&format!("Re-creating {FALLBACK} without ports 80 and 443"));
+            if let Some(now) = engine.create_record(FALLBACK).await? {
+                if publishes_web(&now) {
+                    engine.recreate(FALLBACK, &without_web(&now)).await?;
+                }
+            }
+            set_step("Caddy takes ports 80 and 443");
+            rerun_caddy(&deps, true).await?;
+            set_step(&format!("Caddy joins the {network} network"));
+            engine.connect(CADDY_NAME, &network, &[]).await?;
+            set_step("Routing domains");
+            deps.sync_proxy(&deps.db).await
+        };
+        step.await
+            .map_err(|e| Error::string(&format!("The handoff stopped halfway: {e}. {kept}")))
+    })
 }
 
 /// Put the other proxy back: Caddy gives 80/443 up first. The proxy as it
 /// runs now keeps its settings (a Coolify update since the handoff stays)
 /// and gets its recorded ports 80/443 back; when it is gone, the record
-/// is created again whole.
+/// is created again whole. Runs detached like [`hand_off`]; safe to run
+/// again after a run cut short, since the record goes only at the end.
 ///
 /// # Errors
-/// `BadRequest` with no handoff; Docker, database or Caddy failure.
+/// `BadRequest` with no handoff or a run in progress; database failure.
 pub async fn restore(deps: &Deps) -> Result<()> {
     let Some(row) = current(&deps.db).await? else {
         return Err(Error::BadRequest("Nothing was handed over.".into()));
     };
     let saved: Value = serde_json::from_str(&row.record).map_err(Error::wrap)?;
-    let record = match deps.engine.create_record(&row.fallback).await? {
-        Some(now) => with_web(&now, &saved),
-        None => saved,
-    };
-    rerun_caddy(deps, false).await?;
-    deps.engine.recreate(&row.fallback, &record).await?;
-    row.delete(&deps.db).await?;
-    deps.sync_proxy(&deps.db).await
+    let deps = deps.clone();
+    detach("Restoring", async move {
+        set_step("Caddy gives ports 80 and 443 up");
+        rerun_caddy(&deps, false).await?;
+        set_step(&format!("Re-creating {} with its ports", row.fallback));
+        let record = match deps.engine.create_record(&row.fallback).await? {
+            Some(now) => with_web(&now, &saved),
+            None => saved,
+        };
+        deps.engine.recreate(&row.fallback, &record).await?;
+        row.delete(&deps.db).await?;
+        set_step("Routing domains");
+        deps.sync_proxy(&deps.db).await
+    })
 }
 
 #[cfg(test)]

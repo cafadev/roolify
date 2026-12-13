@@ -45,20 +45,24 @@ fn form<'a>(token: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a 
     f
 }
 
-/// The dials Caddy's last config sends `host` to.
-fn dial_of(proxy: &FakeProxy, host: &str) -> Option<String> {
+/// The route Caddy's last config has for `host`.
+fn route_of(proxy: &FakeProxy, host: &str) -> Option<Value> {
     let cfg = proxy.configs().pop()?;
     cfg["apps"]["http"]["servers"]
         .as_object()?
         .values()
         .flat_map(|s| s["routes"].as_array().cloned().unwrap_or_default())
         .find(|r| r["match"][0]["host"][0] == host)
-        .map(|r| {
-            r["handle"][0]["upstreams"][0]["dial"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string()
-        })
+}
+
+/// The dials Caddy's last config sends `host` to.
+fn dial_of(proxy: &FakeProxy, host: &str) -> Option<String> {
+    route_of(proxy, host).map(|r| {
+        r["handle"][0]["upstreams"][0]["dial"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    })
 }
 
 #[tokio::test]
@@ -95,6 +99,19 @@ async fn an_admin_hands_over_moves_a_domain_and_restores() {
             .form(&form(&t, &[]))
             .await
             .assert_status_see_other();
+        // The response leaves before Caddy, which carries it, is touched.
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("remove roolify-caddy")),
+            "{:?}",
+            engine.calls()
+        );
+        let page = server.get("/settings/proxy").await.text();
+        assert!(page.contains("Handing over: "), "{page}");
+        assert!(page.contains("http-equiv=\"refresh\""), "{page}");
+        roolify::proxy::handoff::settle().await;
         let moved = engine.record_of("coolify-proxy").unwrap();
         let ports = moved["HostConfig"]["PortBindings"].as_object().unwrap();
         assert_eq!(ports.keys().collect::<Vec<_>>(), ["8080/tcp"]);
@@ -117,6 +134,13 @@ async fn an_admin_hands_over_moves_a_domain_and_restores() {
         assert_eq!(
             dial_of(&proxy, "shop.example.com").as_deref(),
             Some("coolify-proxy:443")
+        );
+        // Over TLS Caddy would send Host: coolify-proxy:443; Traefik needs
+        // the visitor's.
+        assert_eq!(
+            route_of(&proxy, "shop.example.com").unwrap()["handle"][0]["headers"]["request"]["set"]
+                ["Host"],
+            json!(["{http.request.host}"])
         );
         assert!(roolify::proxy::handoff::status(&ctx)
             .await
@@ -147,6 +171,7 @@ async fn an_admin_hands_over_moves_a_domain_and_restores() {
             .form(&form(&t, &[]))
             .await
             .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
         assert_eq!(engine.record_of("coolify-proxy").unwrap(), coolify_proxy());
         assert!(engine.container("roolify-caddy").unwrap().ports.is_empty());
         assert_eq!(dial_of(&proxy, "shop.example.com"), None);
@@ -160,22 +185,20 @@ async fn an_admin_hands_over_moves_a_domain_and_restores() {
 
 #[tokio::test]
 #[serial]
-async fn a_failed_recreate_leaves_coolify_serving_and_restore_ready() {
+async fn a_failed_recreate_leaves_coolify_serving_and_resumes() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let (engine, _) = fakes(&ctx);
         engine.set_record("coolify-proxy", coolify_proxy());
         engine.fail_run("conflict: network coolify");
-        let res = server
+        server
             .post("/settings/proxy/handoff")
             .form(&form(&t, &[]))
-            .await;
-        res.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(
-            res.text().contains("Restore puts the proxy back"),
-            "{}",
-            res.text()
-        );
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+        let page = server.get("/settings/proxy").await.text();
+        assert!(page.contains("Hand over again to resume"), "{page}");
         // Coolify's proxy is as it was, with its ports.
         assert_eq!(engine.record_of("coolify-proxy").unwrap(), coolify_proxy());
         assert!(engine.container("roolify-caddy").is_none());
@@ -183,6 +206,62 @@ async fn a_failed_recreate_leaves_coolify_serving_and_restore_ready() {
             .await
             .unwrap()
             .is_some());
+
+        // Docker works again: the same button finishes from the record.
+        engine.clear_fail_run();
+        let drawer = server.get("/settings/proxy/handoff").await.text();
+        assert!(drawer.contains("Finish the handoff"), "{drawer}");
+        server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[]))
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+        assert!(roolify::proxy::handoff::status(&ctx)
+            .await
+            .unwrap()
+            .is_active());
+        assert_eq!(engine.container("roolify-caddy").unwrap().ports, [80, 443]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn caddy_gone_after_a_handoff_is_broken_not_active() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (engine, _) = fakes(&ctx);
+        engine.set_record("coolify-proxy", coolify_proxy());
+        server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[]))
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+        Engine::remove(&engine, "roolify-caddy").await.unwrap();
+        let page = server.get("/settings/proxy").await.text();
+        assert!(
+            page.contains("Caddy is missing or not on the coolify network"),
+            "{page}"
+        );
+        assert!(!roolify::proxy::handoff::status(&ctx)
+            .await
+            .unwrap()
+            .is_active());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_preview_warns_when_no_domain_is_listed() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let _ = signed_in(&mut server, &ctx).await;
+        let (engine, _) = fakes(&ctx);
+        engine.set_record("coolify-proxy", coolify_proxy());
+        let drawer = server.get("/settings/proxy/handoff").await.text();
+        assert!(drawer.contains("No domains are listed"), "{drawer}");
     })
     .await;
 }
@@ -207,6 +286,7 @@ async fn a_plain_http_domain_goes_to_coolifys_http_side() {
             .form(&form(&t, &[]))
             .await
             .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
         assert_eq!(
             dial_of(&proxy, "old.example.com").as_deref(),
             Some("coolify-proxy:80")

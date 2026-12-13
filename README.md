@@ -618,11 +618,16 @@ Settings > Proxy (Admins only):
    confirm Roolify saves how `coolify-proxy` was created, creates it again
    without ports 80 and 443 (every other setting kept), and Caddy takes the
    ports and joins the `coolify` network. Visitors may see errors for a few
-   seconds.
+   seconds. The work runs in the background, since the panel request
+   itself passes through Caddy: the page shows each step and refreshes
+   until it is done. Listing no domain first is warned about, because
+   every unlisted domain stops answering.
 2. **Domains not moved yet** stay with Coolify: Caddy holds their
    certificates and forwards them to `coolify-proxy` over HTTPS on the
-   `coolify` network, with the Host and `X-Forwarded-*` headers set. List
-   them by hand or through the Coolify import. A domain Coolify serves on
+   `coolify` network, with the visitor's Host and `X-Forwarded-*` headers
+   set. List them by hand or through the Coolify import, which lists them
+   (Coolify's sslip.io names for this server included) before or after the
+   handoff. A domain Coolify serves on
    plain HTTP only (tick "plain HTTP only") is forwarded to its HTTP side
    instead, with no certificate.
 3. **Serve from Roolify** moves one domain once an App deployed in Roolify
@@ -637,7 +642,9 @@ again if the new one fails, so a failed handoff or restore leaves Coolify
 serving.
 
 The page warns when `coolify-proxy` publishes ports 80 or 443 again (a
-Coolify update re-created it) or is gone: Restore, then hand over again.
+Coolify update re-created it) or is gone, or when Caddy is missing or off
+the `coolify` network: hand over again to finish (every step is safe to
+repeat), or Restore. A handoff cut short resumes from the saved record.
 
 ## Import from Coolify
 

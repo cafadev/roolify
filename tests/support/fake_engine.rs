@@ -176,6 +176,9 @@ impl FakeEngine {
     pub fn fail_run(&self, msg: &str) {
         self.0.lock().unwrap().fail_run = Some(msg.into());
     }
+    pub fn clear_fail_run(&self) {
+        self.0.lock().unwrap().fail_run = None;
+    }
     /// Make `is_running` hang, like a wedged Docker daemon.
     pub fn slow_inspect(&self, d: std::time::Duration) {
         self.0.lock().unwrap().slow_inspect = Some(d);
@@ -483,6 +486,9 @@ impl Engine for FakeEngine {
     }
     async fn connect(&self, name: &str, network: &str, aliases: &[String]) -> Result<()> {
         self.record(format!("connect {name} {network} {}", aliases.join(",")));
+        if let Some(c) = self.0.lock().unwrap().containers.get_mut(name) {
+            c.extra_networks.push((network.into(), aliases.to_vec()));
+        }
         Ok(())
     }
     async fn stop_graceful(&self, name: &str, grace: std::time::Duration) -> Result<()> {
