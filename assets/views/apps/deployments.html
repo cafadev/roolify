@@ -2,7 +2,6 @@
 {% block title %}Deployments · {{ app.slug }} · Roolify{% endblock title %}
 {% block body %}
 {% include "apps/_head.html" %}
-{% include "apps/_bar.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if running %}
 <p class="label">Deploy #{{ running }} in progress · <a href="/deployments/{{ running }}">watch the live log</a></p>

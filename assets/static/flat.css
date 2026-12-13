@@ -3,7 +3,7 @@
    Ported from the Evoheim CRM's flat layer (static/css/crm.css) under the same
    class names, so it can later move into the design system unchanged.
    Color planes instead of outlines: no shadows, no gradients, no blur, 1px
-   hairlines, 2–3px radii. Short names are aliases of --evh-* tokens; a system
+   hairlines, square corners. Short names are aliases of --evh-* tokens; a system
    token is consumed, never redefined. Values the system has no token for are
    app-local and say so.
    Gold (--brand) is a seal: the logo, the active menu item, the one primary
@@ -43,8 +43,8 @@
   --f-body: var(--evh-font-sans);
   --f-brand: var(--evh-font-sans);
   --f-mono: var(--evh-font-mono);
-  /* App-local: the system's radii are too round for flat mode. */
-  --r-ctl: 2px; --r-md: 3px;
+  /* App-local: flat mode is square. */
+  --r-ctl: 0; --r-md: 0;
   --dur-1: 120ms; --dur-2: 220ms;
   --fill: var(--surface-3);
   /* Metro: tiles sit one step above the page. */
@@ -563,3 +563,49 @@ td .bar { min-width: 110px; }
 .target:has(option[value="s3"]:checked) :is(.k-sftp, .k-webdav):not(.k-s3),
 .target:has(option[value="sftp"]:checked) :is(.k-s3, .k-webdav):not(.k-sftp),
 .target:has(option[value="webdav"]:checked) :is(.k-s3, .k-sftp):not(.k-webdav) { display: none; }
+
+/* ============================================================
+   Flat sheet components (VHM-128): square, bordered, no shadows.
+   Everything inside the sheet has 1px hairlines and no radius. Amber is
+   kept for the primary button, the active tab, focus and running states.
+   ============================================================ */
+.mtile, .panel, .evh-card, .alert, .live, .notice, .chips span, .pill, .chiprow a, .seg, .seg a,
+.btn, .evh-btn, .input, .evh-input, .logo, .qr svg, .dot, dialog.confirm, .bar i, .bar i::after { border-radius: 0; }
+.mtile, .panel, .evh-card { border: 1px solid var(--line); box-shadow: none; }
+.mtile--run, .mtile--down, .mtile--ok { border-color: var(--line); }
+.alert, .live, .notice { border: 1px solid var(--line); }
+/* Tables run the full width of their panel, a hairline under every row. */
+.data { border-collapse: collapse; }
+.data tbody tr:last-child td { border-bottom: 1px solid var(--line); }
+.data th { font: 500 12px/1.2 var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink-3); height: 40px; }
+.data td { height: 44px; }
+/* Page header: the title, then the tabs and the controls. */
+.page-title { font: 600 24px/1.2 var(--f-body); letter-spacing: -.01em; }
+.page-h { align-items: center; }
+/* With tabs, the title takes its own row; tabs and controls share the next. */
+.page-h:has(> .tabs) > :first-child { flex: 1 0 100%; }
+.page-h > .tabs { margin: 0; }
+.page-h > .tabs + .page-actions { margin-left: auto; }
+/* Tabs: one bordered strip, the current one underlined in amber. */
+.tabs { gap: 0; margin: 0 0 12px; border: 1px solid var(--line); width: max-content; max-width: 100%; }
+.tabs a { padding: 7px 14px; border-bottom: 0; border-right: 1px solid var(--line); color: var(--ink-3); }
+.tabs a:last-child { border-right: 0; }
+.tabs a.on { color: var(--brand-ink); box-shadow: inset 0 -2px 0 var(--brand-ink); }
+.seg { border: 1px solid var(--line); background: transparent; }
+.seg a { border-right: 1px solid var(--line); }
+.seg a:last-child { border-right: 0; }
+/* Controls: bordered squares; the primary button is the only amber fill. */
+.btn, .evh-btn { height: 34px; border-color: var(--line); background: var(--surface); }
+.btn-ghost, .evh-btn--ghost { border-color: transparent; background: transparent; }
+.btn-danger, .evh-btn--danger { border-color: var(--line); }
+.btn-primary, .evh-btn--primary { background: var(--brand); border-color: var(--brand); }
+.btn-danger, .evh-btn--danger { background: var(--bad-soft); }
+.btn:active, .evh-btn:active { transform: none; }
+.input, .evh-input { border-color: var(--line); background-color: var(--surface); }
+.chips span, .pill, .chiprow a { border: 1px solid var(--line); background: transparent; }
+/* Amber stays off chips and tags: the current one reads by its ink. */
+.pill--pub { color: var(--ink); border-color: var(--line-strong); }
+.chiprow a.on { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+.tone-cpu { --c: var(--ink); color: var(--ink); }
+dialog.confirm, dialog.drawer { box-shadow: none; }
+.spark polyline { stroke: var(--ink-2); }
