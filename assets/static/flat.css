@@ -153,6 +153,11 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail-top a, .rail-sets a { padding: 6px 0 6px 12px; font: 500 13px/1.2 var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink-2); transition: color var(--dur-2); }
 .rail-top a:hover, .rail-sets a:hover { color: var(--ink); }
 .rail-top a.on, .rail-sets a.on { color: var(--brand-ink); }
+/* Dashboard sits flush left with its icon, apart from the indented project list. */
+@media (min-width: 761px) {
+  .rail-top > a:first-child { padding-left: 0; gap: 10px; }
+  .rail-top > a:first-child .ic { display: block; width: 16px; height: 16px; }
+}
 .rail-end .to-sets { display: none; }
 .brand { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--f-brand); letter-spacing: .24em; color: var(--ink); }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
