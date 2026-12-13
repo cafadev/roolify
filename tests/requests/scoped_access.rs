@@ -404,7 +404,7 @@ async fn the_sidebar_lists_only_the_members_projects_and_marks_the_current_one()
         let page = rail(&server.get("/apps").await.text());
         assert!(page.contains("href=\"/projects/shop\""), "{page}");
         assert!(!page.contains("/projects/blog"), "{page}");
-        assert!(page.contains(">Dashboard</span>"), "Dashboard link");
+        assert!(page.contains(">Dashboard</a>"), "Dashboard link");
         assert!(!page.contains("aria-current=\"page\" href=\"/projects/shop\""));
         for (path, current) in [("/projects/shop", "page"), ("/apps/shop-web", "true")] {
             let page = rail(&server.get(path).await.text());

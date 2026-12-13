@@ -120,41 +120,53 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 }
 
 /* ============================================================
-   Shell: one sidebar on the page's own plane, in three parts. Top:
-   Projects. Middle: the settings, grouped. Bottom: the rest. The active item is marked by its text.
+   Shell (VHM-127): a dark frame holds an icon rail, a section menu and a
+   floating sheet. The frame and sidebar keep the dark palette in both
+   themes; the sheet takes the card color. Square, no shadows inside.
+   Amber marks only the logo letter, the current App and focus.
    ============================================================ */
-.shell { display: flex; min-height: 100vh; }
-.rail { position: sticky; top: 0; z-index: 10; height: 100vh; flex: none; width: 296px; padding: 44px 24px 40px 76px; display: flex; flex-direction: column; }
-.rail-top, .rail-end { display: grid; gap: 6px; }
-/* Pinned to the bottom by its margin, not by a stretched middle, so the
-   rail only scrolls when its content really is taller than the window. */
-.rail-end { margin-top: auto; padding-top: 32px; }
-/* The brand slot: the Roolify mark goes here. */
-.rail-brand { display: flex; align-items: center; min-height: 40px; margin-bottom: 28px; font: 700 16px/1 var(--f-body); letter-spacing: .01em; color: var(--ink); }
-.rail-top a, .rail-end a, .rail-end button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 0; border: 0; background: none; font: 600 11px/1 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); text-align: left; transition: color var(--dur-2); }
-.rail-top a:hover, .rail-end a:hover, .rail-end button:hover { color: var(--ink); }
-.rail-top a.on, .rail-end a.on { color: var(--brand-ink); }
-.rail .ic { width: 18px; height: 18px; }
-.rail .out { margin: 0; }
-/* Settings, grouped, one click from any page. The rail scrolls when the
-   window is short. */
-.rail { overflow-y: auto; scrollbar-width: none; }
-.rail-sets { display: grid; gap: 24px; margin-top: 24px; }
-.rail-top { gap: 2px; }
-.rail-top .ic { display: none; }
-.rail-sets .g { display: grid; gap: 2px; }
-/* Group captions read as labels: small tracked caps over a hairline.
-   Links read as items: sentence case, larger, brighter, indented. */
-.rail-top .h, .rail-sets .h { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font: 600 11px/1.2 var(--f-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-3); }
-.rail-top a, .rail-sets a { padding: 6px 0 6px 12px; font: 500 13px/1.2 var(--f-body); letter-spacing: 0; text-transform: none; color: var(--ink-2); transition: color var(--dur-2); }
-.rail-top a:hover, .rail-sets a:hover { color: var(--ink); }
-.rail-top a.on, .rail-sets a.on { color: var(--brand-ink); }
-/* Dashboard sits flush left with its icon, apart from the indented project list. */
-@media (min-width: 761px) {
-  .rail-top > a:first-child { padding-left: 0; gap: 10px; margin-bottom: 28px; }
-  .rail-top > a:first-child .ic { display: block; width: 16px; height: 16px; }
+.shell {
+  --frame: #141416;   /* app-local: the dark frame, both themes */
+  --s-line: #262626;  /* app-local: sidebar hairline and active plane */
+  --s-text: #a3a3a3;  /* app-local: sidebar text */
+  --s-hi: #cfcfcf;    /* app-local: sidebar text, hovered or current */
+  display: grid; grid-template-columns: 64px 240px minmax(0, 1fr); min-height: 100vh; background: var(--frame);
 }
-.rail-end .to-sets { display: none; }
+.rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; border-right: 1px solid var(--s-line); }
+.rail-brand { width: 32px; height: 32px; display: grid; place-items: center; margin-bottom: 14px; background: var(--s-line); color: var(--brand); font: 700 15px/1 var(--f-brand); }
+.rail > a, .rail-end a, .rail-end button { width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; background: none; color: var(--s-text); transition: color var(--dur-2); }
+.rail > a:hover, .rail-end a:hover, .rail-end button:hover { color: var(--s-hi); }
+.rail a.on { color: var(--s-hi); background: var(--s-line); border-color: #3a3a3a; }
+.rail .ic { width: 18px; height: 18px; }
+.rail .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.rail-end { margin-top: auto; display: grid; gap: 6px; }
+.rail .out { margin: 0; }
+
+.menu { position: sticky; top: 0; height: 100vh; overflow-y: auto; scrollbar-width: none; color: var(--s-text); }
+.menu-h { padding: 18px 20px; border-bottom: 1px solid var(--s-line); font: 600 17px/1.3 var(--f-body); color: var(--s-hi); }
+.rail-top, .rail-sets { display: grid; padding: 10px 0; }
+.rail-sets { gap: 4px; }
+.rail-sets .g { display: grid; }
+.menu .h { padding: 14px 20px 6px; font: 600 11px/1.2 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: #666; }
+.menu a { display: block; padding: 9px 20px; font: 500 14px/1.3 var(--f-body); color: var(--s-text); overflow-wrap: anywhere; }
+.menu a:hover { color: var(--s-hi); }
+.menu a.on { color: var(--s-hi); }
+.menu summary { display: flex; align-items: center; list-style: none; cursor: pointer; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary a { flex: 1; }
+.menu summary::after { content: "\2304"; padding-right: 20px; color: var(--s-text); }
+.menu details[open] > summary::after { content: "\2303"; }
+.menu details[open] > summary { background: var(--s-line); border-left: 2px solid var(--brand); }
+.menu details[open] > summary a { padding-left: 18px; color: var(--s-hi); }
+.menu a.app { padding-left: 40px; font-weight: 400; font-size: 13px; }
+.menu a.app.on { margin-left: 20px; padding-left: 18px; border-left: 2px solid var(--brand); color: var(--brand); }
+
+/* The sheet floats on the frame, inset 10px, full height. */
+.sheet { min-width: 0; margin: 10px 10px 10px 0; display: flex; flex-direction: column; background: var(--tile); border: 1px solid #2f2f2f; box-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 32px rgba(0, 0, 0, .45); }
+.crumb { flex: none; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 24px; border-bottom: 1px solid var(--line); color: var(--ink-3); }
+.crumb a:hover { color: var(--ink); }
+.crumb b { font-weight: 600; color: var(--ink); }
+
 .brand { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--f-brand); letter-spacing: .24em; color: var(--ink); }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--tile-2); color: var(--brand); font: 700 15px/1 var(--f-brand); border-radius: var(--r-ctl); }
 /* A context's sections (an app, a project): tabs under its title,
@@ -170,34 +182,29 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .seg a:hover { color: var(--ink); }
 .seg a[aria-current="true"] { background: color-mix(in srgb, var(--ink) 16%, var(--tile-2)); color: var(--ink); }
 
-.page { flex: 1; min-width: 0; max-width: 1280px; margin-inline: auto; padding: 44px 44px 64px 24px; display: grid; gap: 12px; align-content: start; }
+
+.page { flex: 1; min-width: 0; padding: 20px 24px 64px; display: grid; gap: 12px; align-content: start; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .page-h .label a:hover { color: var(--ink); }
 .page-title { font: 300 30px/1.1 var(--f-body); letter-spacing: -.02em; margin-top: 6px; }
 .page-sub { margin-top: 6px; color: var(--ink-2); max-width: 72ch; }
 .page-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
-/* Phone: the sidebar becomes a top bar of icons, the settings row below on a settings page. */
+
+/* Phone: the rail becomes a top bar, the menu folds away, the sheet fills the width. */
 @media (max-width: 760px) {
-  .shell { flex-direction: column; }
-  .rail { position: static; width: auto; height: auto; padding: 10px 12px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-  .rail-top, .rail-end { display: flex; }
-  .rail-end { margin-left: auto; }
-  .rail-top a, .rail-end a, .rail-end button { padding: 10px; }
-  .rail .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  /* Settings fold into the gear; on a settings page they are a row below. */
-  .rail { overflow: visible; }
-  .rail-end .to-sets { display: flex; }
-  .rail-end .to-sets.on { color: var(--brand-ink); }
-  .rail-sets { display: none; }
-  .rail-sets.here { order: 3; width: 100%; display: flex; gap: 18px; margin: 0; padding: 8px 4px 2px; overflow-x: auto; }
-  .rail-sets .g { display: flex; gap: 18px; }
-  .rail-sets .h, .rail-top .h { display: none; }
-  .rail-top a:not(:first-child) { display: none; }
-  .rail-top .ic { display: block; }
-  .rail-top a { padding: 10px; }
-  .rail-brand { min-height: 0; margin: 0 8px 0 0; font-size: 14px; }
-  .rail-end { margin-top: 0; padding-top: 0; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--s-line); }
+  .rail-brand { margin: 0 8px 0 0; }
+  .rail-end { margin: 0 0 0 auto; display: flex; }
+  .menu { display: none; }
+  /* On a settings page its sections stay one swipe away, in a row. */
+  .shell.in-sets .menu { display: block; position: static; height: auto; }
+  .shell.in-sets .menu-h { display: none; }
+  .shell.in-sets .rail-sets, .shell.in-sets .rail-sets .g { display: flex; overflow-x: auto; padding: 0; }
+  .shell.in-sets .menu .h { display: none; }
+  .sheet { margin: 0; border: 0; box-shadow: none; }
+  .crumb { height: 44px; padding: 0 16px; }
   .page { padding: 16px 16px 48px; }
 }
 
