@@ -333,7 +333,7 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .btn-ghost, .evh-btn--ghost { background: transparent; color: var(--ink-2); }
 .btn-ghost:hover, .evh-btn--ghost:hover { background: var(--fill); color: var(--ink); }
 .btn-danger, .evh-btn--danger { background: var(--bad-soft); color: var(--bad); }
-.btn-danger:hover, .evh-btn--danger:hover { background: var(--bad-fill); color: var(--surface); }
+.btn-danger:hover, .evh-btn--danger:hover { background: var(--bad); color: var(--surface); }
 /* A button whose action is on its way (busy.js): disabled, a small ring,
    and a label that says what is happening. */
 .btn.is-loading, .btn[aria-busy="true"] { cursor: progress; pointer-events: none; }
