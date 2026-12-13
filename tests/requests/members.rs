@@ -884,7 +884,7 @@ async fn stack_pages(server: &TestServer) -> String {
     for page in [
         "/apps/stack/environment",
         "/apps/stack/settings",
-        "/groups/stack",
+        "/groups/stack?view=app",
     ] {
         let res = server.get(page).await;
         res.assert_status_ok();

@@ -300,7 +300,7 @@ async fn an_app_picks_its_server_before_its_first_deploy() {
             .unwrap()
             .unwrap();
         assert_eq!(after.server_id, Some(s.id));
-        let page = server.get("/groups/shop").await.text();
+        let page = server.get("/groups/shop?view=app").await.text();
         assert!(page.contains("Runs on <strong>edge</strong>"), "{page}");
 
         assert_eq!(move_to("999".into()).await.status_code(), 422);
@@ -323,7 +323,7 @@ async fn an_app_picks_its_server_before_its_first_deploy() {
         assert!(refused
             .text()
             .contains("moves only before its first deploy"));
-        let page = server.get("/groups/shop").await.text();
+        let page = server.get("/groups/shop?view=app").await.text();
         assert!(
             page.contains("Deployed Apps stay on their server"),
             "{page}"

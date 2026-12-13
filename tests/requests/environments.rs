@@ -103,7 +103,7 @@ async fn every_app_lands_in_production_and_one_environment_looks_like_before() {
         assert!(html.contains(">shop<"));
         assert!(!html.contains("aria-label=\"Environment\""));
         assert!(!html.contains("production"));
-        let page = server.get("/groups/shop").await.text();
+        let page = server.get("/groups/shop?view=app").await.text();
         assert!(!page.contains("Clone into another environment"));
     })
     .await;
@@ -326,12 +326,12 @@ async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
         let after = server.get("/projects/default").await.text();
         assert_eq!(after.matches("Redeploy to apply").count(), 1, "{after}");
         assert!(server
-            .get("/groups/shop")
+            .get("/groups/shop?view=app")
             .await
             .text()
             .contains("Deploy all to apply them"));
         assert!(!server
-            .get("/groups/fresh")
+            .get("/groups/fresh?view=app")
             .await
             .text()
             .contains("Deploy all to apply them"));
@@ -436,7 +436,7 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .unwrap();
         }
 
-        let app_page = server.get("/groups/shop").await.text();
+        let app_page = server.get("/groups/shop?view=app").await.text();
         assert!(app_page.contains("href=\"/groups/shop/clone\" data-drawer"));
         let page = server.get("/groups/shop/clone").await.text();
         assert!(page.contains("Clone into another environment"));
@@ -451,7 +451,7 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .await;
         res.assert_status_see_other();
         // The report lives with the copy, not in the URL.
-        assert_eq!(res.header("location"), "/groups/shop-staging");
+        assert_eq!(res.header("location"), "/groups/shop-staging?view=app");
 
         let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
             .await
@@ -1142,7 +1142,7 @@ async fn a_clone_maps_container_names_and_drops_its_own_public_bare_service_name
                 "http://roolify-shop-staging-3:80".to_string()
             )]
         );
-        assert_eq!(to, "/groups/shop-staging");
+        assert_eq!(to, "/groups/shop-staging?view=app");
         let page = server.get(&to).await.text();
         assert!(page.contains("Set these for the new environment") && page.contains("CACHE_HOST"));
         // It stays across reloads until dismissed.
@@ -1195,7 +1195,7 @@ async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
         sign_in(&mut server, &ctx, dev.pid.to_string())
             .await
             .unwrap();
-        let html = server.get("/groups/shop").await.text();
+        let html = server.get("/groups/shop?view=app").await.text();
         let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
         let dt = html[start..].split('"').next().unwrap().to_string();
         let res = server

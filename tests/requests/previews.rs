@@ -286,7 +286,7 @@ async fn a_fourth_preview_waits_until_one_closes() {
         }
         let fourth = group(&ctx, "web-pr-4").await.unwrap();
         assert_eq!(runs(&ctx, fourth.id).await, 0);
-        let page = server.get("/groups/web").await.text();
+        let page = server.get("/groups/web?view=app").await.text();
         assert!(page.contains("#4"), "{page}");
         assert!(page.contains("3 previews already run"), "{page}");
         // New commits on a waiting preview do not jump the line.
@@ -383,7 +383,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
         let (engine, _) = fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
         let app = web(&ctx, false).await;
-        let page = server.get("/groups/web").await.text();
+        let page = server.get("/groups/web?view=app").await.text();
         assert!(page.contains("name=\"previews\""), "{page}");
         // Previews run the pull request's code with the App's variables.
         assert!(page.contains("DATABASE_URL"), "{page}");
@@ -414,7 +414,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
         }
         assert_eq!(hook(&server, pr("opened", 12), "s3cret").await.0, 202);
         assert_eq!(hook(&server, pr("opened", 13), "s3cret").await.0, 202);
-        let page = server.get("/groups/web").await.text();
+        let page = server.get("/groups/web?view=app").await.text();
         assert!(page.contains("DATABASE_URL"), "the warning stays: {page}");
         assert!(page.contains("#12"), "{page}");
         assert!(page.contains("feature/login"), "{page}");
@@ -424,7 +424,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
             "{page}"
         );
         // The preview's own page says what it is and can be removed.
-        let p = server.get("/groups/web-pr-12").await.text();
+        let p = server.get("/groups/web-pr-12?view=app").await.text();
         assert!(p.contains("Preview of"), "{p}");
         finish_runs(&ctx).await;
         let res = server
@@ -432,7 +432,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
             .form(&[("authenticity_token", t.as_str())])
             .await;
         res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/groups/web");
+        assert_eq!(res.header("location"), "/groups/web?view=app");
         assert!(group(&ctx, "web-pr-12").await.is_none());
         // Only a preview goes this way.
         let res = server
@@ -442,7 +442,7 @@ async fn the_app_page_turns_previews_on_lists_them_and_removes_them() {
         assert_eq!(res.status_code(), 422);
 
         // Turning previews off removes the ones left, behind a confirmation.
-        let page = server.get("/groups/web").await.text();
+        let page = server.get("/groups/web?view=app").await.text();
         assert!(page.contains("hx-confirm"), "{page}");
         engine.add(ContainerSpec {
             name: "roolify-web-pr-13-9".into(),
@@ -658,7 +658,7 @@ async fn previews_of_an_admins_compose_file_need_an_admin() {
         sign_in(&mut server, &ctx, dev.pid.to_string())
             .await
             .unwrap();
-        let html = server.get("/groups/web").await.text();
+        let html = server.get("/groups/web?view=app").await.text();
         let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
         let t = html[start..].split('"').next().unwrap().to_string();
         let res = server

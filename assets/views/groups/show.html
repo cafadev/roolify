@@ -6,6 +6,7 @@
     <p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}{% if environment %}<a href="/projects/{{ project.slug }}?env={{ environment.name }}">{{ environment.name }}</a> / {% endif %}App</p>
     <h1 class="page-title">{{ group.name }}</h1>
   </div>
+  <nav class="tabs" aria-label="App sections"><a class="on" aria-current="page" href="/groups/{{ group.slug }}">Components</a></nav>
   <div class="page-actions">
     {% if clone_targets and can(role="developer") %}<a class="btn btn-ghost" href="/groups/{{ group.slug }}/clone" data-drawer>Clone</a>{% endif %}
     {% if can(role="developer") %}<a class="btn" href="/groups/{{ group.slug }}/components/new" data-drawer>Add component</a>{% endif %}
