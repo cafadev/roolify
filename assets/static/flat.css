@@ -181,6 +181,13 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .seg a[aria-current="true"] { background: color-mix(in srgb, var(--ink) 16%, var(--tile-2)); color: var(--ink); }
 
 
+/* The shell is exactly the window: the sheet never grows past it, so the
+   frame shows on all four sides. The page scrolls inside the sheet, its
+   header with it; the menu scrolls on its own. */
+.shell { height: 100vh; height: 100dvh; overflow: hidden; }
+.sheet { min-height: 0; overflow: hidden; }
+.page { overflow-y: auto; min-height: 0; scrollbar-width: none; }
+.page::-webkit-scrollbar { display: none; }
 .page { flex: 1; min-width: 0; padding: 20px 24px 64px; display: grid; gap: 12px; align-content: start; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .page-h .label a:hover { color: var(--ink); }
@@ -203,7 +210,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   .shell.in-sets .menu-h { display: none; }
   .shell.in-sets .rail-sets, .shell.in-sets .rail-sets .g { display: flex; overflow-x: auto; padding: 0; }
   .shell.in-sets .menu .h { display: none; }
-  .sheet { margin: 0; border: 0; box-shadow: none; }
+  .shell { height: auto; overflow: visible; }
+  .sheet { margin: 0; border: 0; box-shadow: none; overflow: visible; }
+  .page { overflow: visible; }
     .page { padding: 16px 16px 48px; }
 }
 
