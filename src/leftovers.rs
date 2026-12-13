@@ -14,7 +14,7 @@ use sha2::Digest;
 
 use crate::{
     boot::CADDY_NAME,
-    models::_entities::{backup_jobs, servers},
+    models::_entities::{apps, backup_jobs, servers},
     proxy::handoff::{self, FALLBACK, FALLBACK_NETWORK},
     servers::Shell,
 };
@@ -301,12 +301,24 @@ pub async fn check(shell: &dyn Shell, known: &Known) -> Report {
     r
 }
 
-/// Containers adopted by Roolify: `(server_id, container, app_id)`.
-// ponytail: stub until r7-02 merges; then call crate::adopt::adopted(db).
+/// `(container, app_id)` of every container Roolify adopted on `server`,
+/// read from `apps.adopted_server_id` (NULL: the panel host).
 async fn adopted(
-    _db: &DatabaseConnection,
-) -> Result<Vec<(Option<i64>, String, i64)>, sea_orm::DbErr> {
-    Ok(Vec::new())
+    db: &DatabaseConnection,
+    server: Option<i64>,
+) -> Result<Vec<(String, i64)>, sea_orm::DbErr> {
+    let on = match server {
+        Some(id) => apps::Column::AdoptedServerId.eq(id),
+        None => apps::Column::AdoptedServerId.is_null(),
+    };
+    Ok(apps::Entity::find()
+        .filter(apps::Column::AdoptedContainer.is_not_null())
+        .filter(on)
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|a| Some((a.adopted_container?, a.id)))
+        .collect())
 }
 
 /// Whether the handoff on `server` is active.
@@ -349,12 +361,7 @@ pub async fn report(
         backups,
         ..Known::default()
     };
-    for (_, container, app) in adopted(&ctx.db)
-        .await
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|(s, _, _)| *s == server)
-    {
+    for (container, app) in adopted(&ctx.db, server).await.map_err(|e| e.to_string())? {
         let backed = backup_jobs::Entity::find()
             .filter(backup_jobs::Column::AppId.eq(app))
             .filter(backup_jobs::Column::Enabled.eq(true))

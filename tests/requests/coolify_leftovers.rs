@@ -182,3 +182,65 @@ async fn the_api_and_mcp_read_it_for_admins_only() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn an_adopted_database_with_a_roolify_schedule_is_in_use_and_not_warned() {
+    use roolify::models::_entities::{apps, backup_jobs, projects};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        on_panel_host(&ctx);
+        let base = fake_coolify().await;
+        let t = signed_in(&mut server, &ctx).await;
+        let project = projects::Entity::find()
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let app = apps::ActiveModel {
+            slug: Set("shop-db".into()),
+            kind: Set("postgres".into()),
+            image: Set("postgres:16-alpine".into()),
+            port: Set(5432),
+            role: Set("internal".into()),
+            project_id: Set(project.id),
+            adopted_container: Set(Some("d0shopdb0000000000000001".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        backup_jobs::ActiveModel {
+            app_id: Set(Some(app.id)),
+            hour: Set(3),
+            minute: Set(0),
+            keep: Set(7),
+            enabled: Set(true),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let admin = token(&server, &t, "admin").await;
+        let res = server
+            .post("/api/coolify-leftovers")
+            .authorization_bearer(&admin)
+            .json(&json!({"url": base, "token": TOKEN}))
+            .await;
+        assert_eq!(res.status_code(), 200, "{}", res.text());
+        let r: Value = res.json();
+        assert_eq!(r["warnings"], json!([]), "{r}");
+        let items = r["items"].as_array().unwrap();
+        let db = items
+            .iter()
+            .find(|i| i["name"] == "d0shopdb0000000000000001")
+            .unwrap();
+        assert_eq!(db["verdict"], "in_use");
+        // It is on the coolify network, so Roolify uses the network too.
+        let net = items.iter().find(|i| i["kind"] == "network").unwrap();
+        assert_eq!(net["verdict"], "in_use");
+        let backup = items.iter().find(|i| i["kind"] == "backups").unwrap();
+        assert_eq!(backup["verdict"], "safe");
+    })
+    .await;
+}
