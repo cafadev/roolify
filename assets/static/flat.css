@@ -20,18 +20,18 @@
 /* ── Tokens: light ── */
 :root {
   --app: var(--evh-interactive-hover);
-  /* The owner asked for no pure white (2026-12-13): the sheet and cards sit
-     on a soft cream, and the design system's white surface (inputs, buttons)
-     steps down to the old card tone. */
-  --evh-surface: #faf9f7;
-  --surface: var(--evh-surface-raised);
-  --surface-2: #EFEDE8;           /* app-local: the card's hover plane */
-  --surface-3: #E9E7E1;           /* app-local: a raised tile on the card */
-  --line: #D8D5CE;                /* app-local: a hairline that shows on page and card */
-  --line-strong: #C2BEB5;
+  /* The owner asked for no pure white (2026-12-13) and picked a neutral
+     pearl grey: the sheet and cards sit on #EEEEEC, and the design system's
+     white surface (inputs, buttons) steps down to #F6F6F4. */
+  --evh-surface: #F6F6F4;
+  --surface: #EEEEEC;
+  --surface-2: #E6E6E3;           /* app-local: the card's hover plane */
+  --surface-3: #DFDFDB;           /* app-local: a raised tile on the card */
+  --line: #D2D2CE;                /* app-local: a hairline that shows on page and card */
+  --line-strong: #BDBDB8;
   --ink: var(--evh-text-heading);
   --ink-2: var(--evh-text-body);
-  --ink-3: #666666;               /* app-local: subtle text keeps AA (4.5:1) on the cream planes */
+  --ink-3: #5f5f5f;               /* app-local: subtle text keeps AA (4.5:1) on the grey planes, 4.8 at worst */
   --brand: var(--evh-accent);
   /* The active item is marked by its text alone; on a light page the gold
      darkens to stay readable at 11px. */
