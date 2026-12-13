@@ -551,7 +551,10 @@ runs on the panel host, as before.
    resolved; add a machine under one name only.
 3. Click Check. The panel logs in, asks Docker for its version, starts
    the `roolify` network and a Caddy container on the server (ports 80
-   and 443), and records the result and the time. The host key the server
+   and 443), and records the result and the time. When Coolify's proxy
+   (`coolify-proxy`) holds 80 and 443 there, Caddy starts without host
+   ports and the page says so, until Settings > Proxy hands them over
+   (see [Move from Coolify on a managed server](#move-from-coolify-on-a-managed-server)). The host key the server
    showed on that first login is trusted from then on and shown on the
    page; after rebuilding a server, Forget host key and Check again.
 4. Pick the server when you create an App, or on the App page before its
@@ -645,6 +648,20 @@ The page warns when `coolify-proxy` publishes ports 80 or 443 again (a
 Coolify update re-created it) or is gone, or when Caddy is missing or off
 the `coolify` network: hand over again to finish (every step is safe to
 repeat), or Restore. A handoff cut short resumes from the saved record.
+
+### Move from Coolify on a managed server
+
+Roolify can also run on a server of its own and take over a Coolify app
+server it manages over SSH, with no DNS change: the Apps stay on that
+server. Add the server and Check it (Caddy starts there without ports 80
+and 443 while `coolify-proxy` holds them). Then pick the server at the
+top of Settings > Proxy: Hand over, Restore, the domain list, Serve from
+Roolify and Send back to Coolify work as above, through that server's
+Docker and its Caddy, one run per server at a time. Each server keeps its
+own handoff and its own domains. In Import > Coolify, pick the server
+Coolify's Apps run on: their sslip.io names for that server's address
+come over and are listed on its proxy, and the preview makes the Apps
+there. An App's Migration tab follows the server it runs on.
 
 ## Import from Coolify
 

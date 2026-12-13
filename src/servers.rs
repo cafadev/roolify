@@ -671,20 +671,19 @@ impl AsyncWrite for ChildStream {
 }
 
 /// Connect afresh, ask Docker its version, then start the network and
-/// Caddy and load its routes. Returns the Docker version.
+/// Caddy and load its routes. Returns a note for the server page, such as
+/// who holds ports 80/443 there.
 ///
 /// # Errors
 /// What failed, in words for the server page.
-pub async fn check(deps: &Deps, server: &servers::Model) -> Result<String> {
+pub async fn check(deps: &Deps, server: &servers::Model) -> Result<Option<String>> {
     deps.connector.forget(server.id).await;
     let on = deps.on(Some(server.clone())).await?;
-    let version = on
-        .engine
+    on.engine
         .version()
         .await
         .map_err(|e| Error::string(&format!("Docker did not answer: {e}")))?;
-    crate::boot::ensure_remote_runtime(&on).await?;
-    Ok(version)
+    crate::boot::ensure_remote_runtime(&on).await
 }
 
 /// How `known_hosts` names the server: `host`, or `[host]:port` off 22.

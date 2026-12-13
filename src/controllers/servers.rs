@@ -197,7 +197,6 @@ async fn check(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Res
     let deps = Deps::from_ctx(&ctx)?;
     let outcome = crate::servers::check(&deps, &s)
         .await
-        .map(|_| ())
         .map_err(|e| e.to_string());
     servers::record_check(&ctx.db, id, outcome).await?;
     format::redirect("/settings/servers")
@@ -223,6 +222,18 @@ async fn remove(
             "{} cannot be deleted: {} use it. Move or delete them first.",
             s.name,
             users.join(", ")
+        );
+        return page(&ctx, &v, Some(&msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
+    // Its Caddy holds 80/443 for Coolify's proxy there: removing it would
+    // leave every Coolify site down with nothing to Restore from.
+    if crate::proxy::handoff::current(&ctx.db, Some(id))
+        .await?
+        .is_some()
+    {
+        let msg = format!(
+            "{} cannot be deleted while Roolify holds its ports 80 and 443: restore its proxy first in Settings > Proxy.",
+            s.name
         );
         return page(&ctx, &v, Some(&msg), StatusCode::UNPROCESSABLE_ENTITY).await;
     }

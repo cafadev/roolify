@@ -16,7 +16,7 @@
     <span class="foot">
       {% if s.status == "ok" %}Reachable{% elif s.status == "error" %}Failed{% else %}Not checked yet{% endif %}{% if s.checked %} · checked {{ s.checked }}{% endif %}
     </span>
-    {% if s.status == "error" and s.last_error %}<p class="notice" role="status">{{ s.last_error }}</p>{% endif %}
+    {% if s.status == "error" and s.last_error %}<p class="notice" role="status">{{ s.last_error }}</p>{% elif s.last_error %}<p class="help" role="status">{{ s.last_error }}</p>{% endif %}
     <label class="field"><span>Public key</span><input class="input mono" readonly value="{{ s.public_key }}" onclick="this.select()"></label>
     <span class="foot">Host key: {% if s.host_key %}<code>{{ s.host_key }}</code>, trusted on first use{% else %}recorded on the first connection{% endif %}</span>
     <span class="foot">Base domain: {% if s.base_domain %}<code>{{ s.base_domain }}</code>, components answer on <code>&lt;name&gt;.{{ s.base_domain }}</code>{% else %}none, components answer on sslip.io or their own domain{% endif %}</span>
