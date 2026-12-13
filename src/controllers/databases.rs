@@ -360,9 +360,156 @@ async fn close_public_port(
     super::navigate(&headers, &format!("/apps/{slug}"))
 }
 
+#[derive(Deserialize, Default)]
+struct AdoptQuery {
+    /// A server's id; empty: this server.
+    #[serde(default)]
+    server: String,
+}
+
+#[derive(Deserialize, Default)]
+struct AdoptForm {
+    #[serde(default)]
+    server: String,
+    #[serde(default)]
+    container: String,
+    #[serde(default)]
+    slug: String,
+}
+
+fn server_id(s: &str) -> Result<Option<i64>> {
+    match s.trim() {
+        "" => Ok(None),
+        id => id
+            .parse()
+            .map(Some)
+            .map_err(|_| Error::BadRequest("server".into())),
+    }
+}
+
+async fn adopt_view(
+    ctx: &AppContext,
+    v: &Views,
+    project: &projects::Model,
+    server: Option<i64>,
+    error: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let servers: Vec<_> = crate::models::servers::Entity::find()
+        .order_by_asc(crate::models::servers::Column::Name)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "selected": Some(s.id) == server}))
+        .collect();
+    let (candidates, unreachable) = match crate::adopt::candidates(ctx, server).await {
+        Ok(c) => (c, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    let html = format::render().view(
+        v,
+        "databases/adopt.html",
+        data!({"project": project, "section": "apps", "servers": servers, "server": server,
+            "candidates": candidates, "unreachable": unreachable, "error": error}),
+    )?;
+    Ok((status, html).into_response())
+}
+
+/// The running PostgreSQL and Redis containers of a server Roolify does not
+/// manage, to adopt in place. Admins only.
+async fn adopt_page(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    member: Member,
+    Path(slug): Path<String>,
+    Query(q): Query<AdoptQuery>,
+) -> Result<Response> {
+    if let Err(r) = member.require(Role::Admin) {
+        return Ok(r);
+    }
+    let p = projects::Model::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    adopt_view(&ctx, &v, &p, server_id(&q.server)?, None, StatusCode::OK).await
+}
+
+async fn adopt(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    member: Member,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<AdoptForm>,
+) -> Result<Response> {
+    if let Err(r) = member.require(Role::Admin) {
+        return Ok(r);
+    }
+    let p = projects::Model::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let server = server_id(&form.server)?;
+    match crate::adopt::adopt(&ctx, server, form.container.trim(), p.id, &form.slug).await? {
+        Ok(app) => {
+            super::audit::target(format!("{} -> {}", form.container.trim(), app.slug));
+            super::navigate(&headers, &format!("/apps/{}", app.slug))
+        }
+        Err(why) => {
+            adopt_view(
+                &ctx,
+                &v,
+                &p,
+                server,
+                Some(&why),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ReleaseForm {
+    /// The warning's checkbox; present only when ticked.
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+/// Let Roolify recreate an adopted database's container on its next deploy,
+/// once the warning is ticked.
+async fn release(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    member: Member,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<ReleaseForm>,
+) -> Result<Response> {
+    let app = match admin_database(&ctx, &member, &slug).await? {
+        Ok(app) => app,
+        Err(forbidden) => return Ok(forbidden),
+    };
+    if form.confirm.is_none() {
+        return refused(
+            &ctx,
+            &v,
+            &slug,
+            "",
+            "Tick the warning to release the container.",
+        )
+        .await;
+    }
+    crate::adopt::release(&ctx.db, app).await?;
+    super::navigate(&headers, &format!("/apps/{slug}"))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/projects/{slug}/databases/new", get(new))
+        .add(
+            "/projects/{slug}/databases/adopt",
+            get(adopt_page).post(adopt),
+        )
+        .add("/apps/{slug}/adopted/release", post(release))
         .add("/databases", post(create))
         .add("/apps/{slug}/public-port", post(open_public_port))
         .add("/apps/{slug}/public-port/close", post(close_public_port))

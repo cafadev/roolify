@@ -33,5 +33,6 @@
   </label>
   <p class="help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
   {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Create database</button>{% endif %}
+  {% if project and can(role="admin") %}<p class="help">Already running in a container, Coolify's say? <a href="/projects/{{ project.slug }}/databases/adopt">Adopt it in place</a>.</p>{% endif %}
 </form>
 {% endblock body %}
