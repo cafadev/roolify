@@ -40,6 +40,10 @@
   --info: var(--evh-info);
   --bad: color-mix(in srgb, var(--evh-error-strong) 50%, var(--ink));
   --bad-soft: color-mix(in srgb, var(--bad) 14%, var(--surface));
+  /* Fills (tints, dots, marks, borders) keep the bright tones: darkened,
+     an up tile is as grey as the card. Text uses --ok and --bad. */
+  --ok-fill: var(--evh-success-strong);
+  --bad-fill: var(--evh-error-strong);
   --ring: 0 0 0 3px color-mix(in srgb, var(--brand) 35%, transparent);
   /* The owner chose Montserrat for the whole panel (2026-12-13); it also
      replaces the design system's sans so its components follow. */
@@ -74,6 +78,8 @@
     --ink-2: #919191;
     --ok: var(--evh-success);
     --bad: var(--evh-error);
+    --ok-fill: var(--evh-success);
+    --bad-fill: var(--evh-error);
     color-scheme: dark;
     --brand-ink: var(--brand);
   }
@@ -91,6 +97,8 @@
   --ink-2: #919191;
   --ok: var(--evh-success);
   --bad: var(--evh-error);
+  --ok-fill: var(--evh-success);
+  --bad-fill: var(--evh-error);
   color-scheme: dark;
   --brand-ink: var(--brand);
 }
@@ -272,22 +280,22 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 /* Accent tiles appear only when something important happens: the hue is mixed
    at 12% into the tile so it does not tire the eye; its text takes the hue. */
 .mtile--run { background: color-mix(in srgb, var(--brand) 12%, var(--tile)); }
-.mtile--down { background: color-mix(in srgb, var(--bad) 12%, var(--tile)); }
+.mtile--down { background: color-mix(in srgb, var(--bad-fill) 12%, var(--tile)); }
 .mtile--run .k { color: color-mix(in srgb, var(--brand) 70%, var(--ink-3)); }
 .mtile--down .k { color: color-mix(in srgb, var(--bad) 70%, var(--ink-3)); }
 .mtile--run .v, .mtile--run .name, .mtile--run .cap { color: var(--brand); }
 .mtile--down .v, .mtile--down .name, .mtile--down .cap { color: var(--bad); }
 .spark { width: 100%; height: 32px; margin-top: auto; overflow: visible; }
 .spark polyline { fill: none; stroke: var(--brand); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.mtile--ok { background: color-mix(in srgb, var(--ok) 12%, var(--tile)); }
+.mtile--ok { background: color-mix(in srgb, var(--ok-fill) 12%, var(--tile)); }
 .mtile--ok .k { color: color-mix(in srgb, var(--ok) 70%, var(--ink-3)); }
 .mtile--ok .v, .mtile--ok .name, .mtile--ok .cap { color: var(--ok); }
 /* An alert row says what, where, why and what to do. */
 .alert { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border-radius: var(--r-ctl); }
-.alert--down { background: color-mix(in srgb, var(--bad) 12%, var(--tile)); }
+.alert--down { background: color-mix(in srgb, var(--bad-fill) 12%, var(--tile)); }
 .alert--run { background: color-mix(in srgb, var(--brand) 12%, var(--tile)); }
 .alert .mark { width: 10px; height: 10px; border-radius: 1px; }
-.alert--down .mark { background: var(--bad); }
+.alert--down .mark { background: var(--bad-fill); }
 .alert--run .mark { background: var(--brand); }
 .alert b { display: block; font-weight: 500; color: var(--ink); }
 .alert small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -304,8 +312,8 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .status-deploying, .status-running, .status-queued { --c: var(--brand); }
 .dotrow { display: inline-flex; gap: 5px; align-items: center; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3, var(--ink-2)); }
-.dot-up { background: var(--ok); }
-.dot-down { background: var(--bad); }
+.dot-up { background: var(--ok-fill); }
+.dot-down { background: var(--bad-fill); }
 .dot-deploying { background: var(--brand); }
 .status-not-deployed, .status-unknown, .status-skipped, .status-idle { --c: var(--ink-3); }
 
@@ -325,7 +333,7 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .btn-ghost, .evh-btn--ghost { background: transparent; color: var(--ink-2); }
 .btn-ghost:hover, .evh-btn--ghost:hover { background: var(--fill); color: var(--ink); }
 .btn-danger, .evh-btn--danger { background: var(--bad-soft); color: var(--bad); }
-.btn-danger:hover, .evh-btn--danger:hover { background: var(--bad); color: var(--surface); }
+.btn-danger:hover, .evh-btn--danger:hover { background: var(--bad-fill); color: var(--surface); }
 /* A button whose action is on its way (busy.js): disabled, a small ring,
    and a label that says what is happening. */
 .btn.is-loading, .btn[aria-busy="true"] { cursor: progress; pointer-events: none; }
@@ -361,7 +369,7 @@ select.input:hover { background-color: color-mix(in srgb, var(--fill) 80%, var(-
 select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 .input::placeholder, .evh-input::placeholder { color: var(--ink-3); }
 .input:focus, .evh-input:focus { outline: none; border-color: var(--brand); background-color: var(--surface); box-shadow: var(--ring); }
-.input[aria-invalid="true"], .evh-input[aria-invalid="true"] { border-color: var(--bad); }
+.input[aria-invalid="true"], .evh-input[aria-invalid="true"] { border-color: var(--bad-fill); }
 .field, .evh-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > span:first-child, .evh-field__label { font-size: 12px; font-weight: 500; color: var(--ink-2); }
 .help { font-size: 11.5px; color: var(--ink-3); }
@@ -433,7 +441,7 @@ select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 fieldset.field { border: 0; padding: 0; margin: 0; }
 fieldset.field > legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
 fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
-.notice--ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); color: var(--ink); overflow-wrap: anywhere; }
+.notice--ok { background: color-mix(in srgb, var(--ok-fill) 12%, var(--surface)); color: var(--ink); overflow-wrap: anywhere; }
 .row-acts { text-align: right; white-space: nowrap; }
 .row-acts form { margin: 0; }
 .sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
