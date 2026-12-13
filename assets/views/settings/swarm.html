@@ -2,7 +2,7 @@
 {% block title %}Swarm · {{ server.name }} · Settings · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label">Settings · Servers · {{ server.name }}</p><h1 class="page-title">Swarm</h1>
+  <div><p class="label">Servers · {{ server.name }}</p><h1 class="page-title">Swarm</h1>
   <p class="page-sub">With Swarm on, this server is a Swarm manager. Image components of its Apps run as Swarm services, with as many replicas as their Settings ask for, spread over every node that joined. Everything else runs as a container on this server.</p></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}

@@ -103,8 +103,53 @@ async fn sidebar_lists_projects_with_their_apps_and_marks_the_current_app() {
         assert!(!page.contains("chat-api-pr-5"), "previews stay out: {page}");
         // Elsewhere the project is listed, closed, with its Apps.
         let dash = menu(&server.get("/projects").await.text());
-        assert!(dash.contains("<details><summary>"), "{dash}");
+        assert!(dash.contains("aria-expanded=\"false\""), "{dash}");
+        assert!(dash.contains("id=\"apps-evoheim\" hidden"), "{dash}");
         assert!(!dash.contains("class=\"app on\""), "{dash}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn sidebar_lists_an_app_once_from_the_first_environment() {
+    use roolify::models::_entities::{app_groups, environments};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let pid = roolify::models::projects::DEFAULT_ID;
+        let first = roolify::models::environments::default_for(&ctx.db, pid)
+            .await
+            .unwrap();
+        let staging = environments::ActiveModel {
+            project_id: Set(pid),
+            name: Set("staging".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // Staging's copy is inserted first, so only the ordering picks prod.
+        for (slug, env) in [("web-staging", staging.id), ("web", first.id)] {
+            app_groups::ActiveModel {
+                project_id: Set(pid),
+                name: Set("web".into()),
+                slug: Set(slug.into()),
+                environment_id: Set(Some(env)),
+                previews: Set(false),
+                preview_closing: Set(false),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        let html = server.get("/projects").await.text();
+        let s = html.find("class=\"menu\"").unwrap();
+        let menu = &html[s..s + html[s..].find("</aside>").unwrap()];
+        assert_eq!(menu.matches(">web</a>").count(), 1, "{menu}");
+        assert!(menu.contains("href=\"/groups/web\""), "{menu}");
+        assert!(!menu.contains("/groups/web-staging"), "{menu}");
     })
     .await;
 }

@@ -509,8 +509,9 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     .await
 }
 
-/// The member's first projects by name, each with its Apps by name
-/// (previews left out); empty when the query fails, so a page still renders.
+/// The member's first projects by name, each with its Apps by name, once
+/// per name: the copy in the project's first environment (lowest id), with
+/// previews left out. Empty when the query fails, so a page still renders.
 async fn sidebar_projects(ctx: &AppContext) -> Vec<SideProject> {
     use crate::models::_entities::{app_groups, projects};
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
@@ -523,13 +524,22 @@ async fn sidebar_projects(ctx: &AppContext) -> Vec<SideProject> {
     else {
         return Vec::new();
     };
-    let groups = app_groups::Entity::find()
+    let mut groups = app_groups::Entity::find()
         .filter(app_groups::Column::ProjectId.is_in(list.iter().map(|p| p.id)))
         .filter(app_groups::Column::PreviewOf.is_null())
         .order_by_asc(app_groups::Column::Name)
         .all(&ctx.db)
         .await
         .unwrap_or_default();
+    // An App with no environment predates them and sits in the default one.
+    groups.sort_by_key(|g| {
+        (
+            g.project_id,
+            g.name.clone(),
+            g.environment_id.unwrap_or(i64::MIN),
+        )
+    });
+    groups.dedup_by(|b, a| a.project_id == b.project_id && a.name == b.name);
     list.into_iter()
         .map(|p| {
             let apps = groups
