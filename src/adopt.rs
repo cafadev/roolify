@@ -120,6 +120,30 @@ fn volumes_networks(record: &serde_json::Value) -> (Vec<String>, Vec<String>) {
     (volumes, networks)
 }
 
+/// The named volume an inspect record mounts at `path`, if any (a bind of
+/// a host directory is not one).
+#[must_use]
+pub fn data_volume(record: &serde_json::Value, path: &str) -> Option<String> {
+    let binds = record["HostConfig"]["Binds"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    for b in binds.filter_map(|b| b.as_str()) {
+        let mut f = b.split(':');
+        if let (Some(src), Some(dst)) = (f.next(), f.next()) {
+            if dst == path && !src.starts_with('/') {
+                return Some(src.to_string());
+            }
+        }
+    }
+    record["HostConfig"]["Mounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["Target"] == path && m["Type"] == "volume")
+        .and_then(|m| m["Source"].as_str().map(String::from))
+}
+
 /// The kept variables of an inspect record's `Env`, as (name, value).
 fn kept_env(record: &serde_json::Value) -> Vec<(String, String)> {
     record["Env"]
@@ -423,6 +447,12 @@ mod tests {
             "HostConfig": {"Binds": ["pgdata:/var/lib/postgresql/data"], "Mounts": [{"Source": "/srv/conf"}]},
             "NetworkingConfig": {"EndpointsConfig": {"coolify": {}, "bridge": {}}}
         });
+        assert_eq!(
+            data_volume(&r, "/var/lib/postgresql/data").as_deref(),
+            Some("pgdata")
+        );
+        let m = serde_json::json!({"HostConfig": {"Mounts": [{"Type": "volume", "Source": "redis-data", "Target": "/data"}]}});
+        assert_eq!(data_volume(&m, "/data").as_deref(), Some("redis-data"));
         let (v, n) = volumes_networks(&r);
         assert_eq!(v, ["pgdata", "/srv/conf"]);
         assert_eq!(n, ["bridge", "coolify"]);

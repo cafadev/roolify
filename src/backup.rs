@@ -566,18 +566,41 @@ async fn dump(
         return Ok(vec![("dump".into(), file)]);
     }
     let mut files = Vec::new();
-    for v in app_volumes::for_app(&ctx.db, app.id).await? {
-        let name = format!("volume-{}.tar.gz", v.name);
+    for (v, docker) in volumes_of(ctx, app).await? {
+        let name = format!("volume-{v}.tar.gz");
         let file = dir.join(&name);
-        dumper
-            .dump_volume(&app_volumes::docker_name(&app.slug, &v.name), &file)
-            .await?;
+        dumper.dump_volume(&docker, &file).await?;
         files.push((name, file));
     }
     if files.is_empty() {
         return Err(Error::string("nothing to back up: the app has no volumes"));
     }
     Ok(files)
+}
+
+/// An app's volumes as (name in the bucket, Docker volume). An adopted
+/// container's is the volume mounted at its engine's data path.
+async fn volumes_of(ctx: &AppContext, app: &apps::Model) -> Result<Vec<(String, String)>> {
+    if let Some(c) = &app.adopted_container {
+        let deps = crate::deploy::Deps::from_ctx(ctx)?.for_app(app).await?;
+        let record = deps
+            .engine
+            .create_record(c)
+            .await?
+            .ok_or_else(|| Error::string("the adopted container is gone"))?;
+        let path = crate::models::databases::find(&app.kind).map_or("/data", |k| k.data_path);
+        return Ok(crate::adopt::data_volume(&record, path)
+            .map(|v| vec![("data".to_string(), v)])
+            .unwrap_or_default());
+    }
+    Ok(app_volumes::for_app(&ctx.db, app.id)
+        .await?
+        .into_iter()
+        .map(|v| {
+            let docker = app_volumes::docker_name(&app.slug, &v.name);
+            (v.name, docker)
+        })
+        .collect())
 }
 
 pub(crate) fn dumper(ctx: &AppContext) -> Result<Arc<dyn Dumper>> {
@@ -878,14 +901,12 @@ pub async fn restore(ctx: &AppContext, id: i64) -> Result<()> {
                 })?;
         }
         let mut result = Ok(());
-        for v in app_volumes::for_app(&ctx.db, app.id).await? {
-            let name = format!("volume-{}.tar.gz", v.name);
+        for (v, docker) in volumes_of(ctx, &app).await? {
+            let name = format!("volume-{v}.tar.gz");
             let file = dir.join(&name);
             result = async {
                 download(&op, &format!("{}{name}", b.prefix), &file, seal).await?;
-                dumper
-                    .restore_volume(&app_volumes::docker_name(&app.slug, &v.name), &file)
-                    .await
+                dumper.restore_volume(&docker, &file).await
             }
             .await;
             if result.is_err() {
