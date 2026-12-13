@@ -382,7 +382,7 @@ pub async fn free_slug(
 }
 
 /// The component an earlier import of this item made, if it still exists.
-async fn origin(
+pub(crate) async fn origin(
     db: &DatabaseConnection,
     plan: &Plan,
     item: &Item,
@@ -401,7 +401,7 @@ async fn origin(
 }
 
 /// Record that `item` became component `target_id`.
-async fn remember(
+pub(crate) async fn remember(
     db: &DatabaseConnection,
     plan: &Plan,
     item: &Item,
@@ -814,7 +814,7 @@ async fn finish(
 }
 
 /// The project named like the platform's, made when missing.
-async fn project(
+pub(crate) async fn project(
     ctx: &AppContext,
     item: &Item,
 ) -> Result<std::result::Result<projects::Model, String>> {

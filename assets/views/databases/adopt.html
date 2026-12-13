@@ -1,0 +1,42 @@
+{% extends "layout.html" %}
+{% block title %}Adopt a database · Roolify{% endblock title %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /</p><h1 class="page-title">Adopt a database</h1></div>
+</header>
+{% include "projects/_bar.html" %}
+<form class="panel form" method="get" action="/projects/{{ project.slug }}/databases/adopt">
+  <label class="field"><span>Server</span>
+    <select class="input" name="server" onchange="this.form.submit()">
+      <option value="">This server</option>
+      {% for s in servers %}<option value="{{ s.id }}"{% if s.selected %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+    <span class="help">Running PostgreSQL and Redis containers there that Roolify does not manage. Adopting one binds a database component to it as it is: nothing restarts, no data moves, it keeps its networks.</span>
+  </label>
+  <noscript><button class="btn btn-sm" type="submit">List</button></noscript>
+</form>
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+{% if unreachable %}<p class="notice" role="alert">Could not list its containers: {{ unreachable }}</p>{% endif %}
+<div class="mtile mtile--full scroll"><table class="data">
+  <thead><tr><th>Container</th><th>Engine</th><th>Volumes</th><th>Networks</th><th></th></tr></thead>
+  <tbody>
+  {% for c in candidates %}
+  <tr>
+    <td class="mono">{{ c.container }}</td>
+    <td>{{ c.engine }} {{ c.version }}</td>
+    <td class="mono">{% for x in c.volumes %}{{ x }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
+    <td class="mono">{% for x in c.networks %}{{ x }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
+    <td><form method="post" action="/projects/{{ project.slug }}/databases/adopt">
+      {{ csrf_field() | safe }}
+      <input type="hidden" name="server" value="{{ server | default(value='') }}">
+      <input type="hidden" name="container" value="{{ c.container }}">
+      <button class="btn btn-sm" type="submit" data-busy="Adopting…">Adopt</button>
+    </form></td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5">No unmanaged PostgreSQL or Redis container runs there.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="help">Its password is read from the container once and stored encrypted. If Coolify created it, switch Coolify off rather than deleting the resource there: deleting it in Coolify deletes the container and its volume.</p>
+{% endblock body %}

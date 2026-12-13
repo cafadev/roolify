@@ -482,21 +482,33 @@ pub(crate) async fn connection(
     let Some(kind) = crate::models::databases::find(&app.kind) else {
         return Ok(None);
     };
-    let password = if reveal {
-        let key = ctx
-            .shared_store
-            .get::<SecretKey>()
-            .ok_or_else(|| Error::string("secret key missing"))?;
-        env_vars::for_app(&ctx.db, app.id)
-            .await?
-            .into_iter()
-            .find(|e| e.key == kind.password_var)
+    let key = ctx
+        .shared_store
+        .get::<SecretKey>()
+        .ok_or_else(|| Error::string("secret key missing"))?;
+    let vars = env_vars::for_app(&ctx.db, app.id).await?;
+    let var = |name: &str| {
+        vars.iter()
+            .find(|e| e.key == name)
             .and_then(|e| key.open(&e.value_sealed).ok())
-            .unwrap_or_default()
+    };
+    let password = if reveal {
+        var(kind.password_var).unwrap_or_default()
     } else {
         "••••".to_string()
     };
-    Ok(Some(kind.url(&app.slug, &password)))
+    let url = kind.url(&app.slug, &password);
+    // An adopted Postgres keeps its own user and database.
+    if kind.kind != "postgres" {
+        return Ok(Some(url));
+    }
+    let user = var("POSTGRES_USER").unwrap_or_else(|| "postgres".into());
+    let db = var("POSTGRES_DB").unwrap_or_else(|| user.clone());
+    let port = kind.port;
+    Ok(Some(format!(
+        "postgres://{user}:{password}@{}:{port}/{db}",
+        app.slug
+    )))
 }
 
 /// An app's Overview; with a notice, it says why an action did not happen.

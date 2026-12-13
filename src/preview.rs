@@ -239,6 +239,12 @@ async fn copy(
     slug: &str,
 ) -> Result<groups::Model> {
     let mut members = groups::components(&ctx.db, app.id).await?;
+    if let Some(c) = members.iter().find(|c| c.adopted_container.is_some()) {
+        return Err(loco_rs::Error::BadRequest(format!(
+            "{} runs in an adopted container, which a preview cannot copy: release it on its Overview first, or move the database out of this App.",
+            c.slug
+        )));
+    }
     // A component that runs another one's image needs that one's copy first.
     members.sort_by_key(|c| c.image_from.is_some());
     // Read everything first: SQLite holds the write lock until the commit.

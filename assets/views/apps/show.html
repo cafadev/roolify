@@ -18,6 +18,18 @@
       {% if app.health_path %}<dt>Health check</dt><dd><code>{{ app.health_path }}</code></dd>{% endif %}
     </dl>
   </div>
+  {% if app.adopted_container %}
+  <div class="mtile mtile--full">
+    <span class="k">Adopted container</span>
+    <p class="help">Roolify runs this database in the container <code>{{ app.adopted_container }}</code> it adopted as it was. Status, logs, the terminal and backups use it; deploys are refused, since a deploy would recreate it from Roolify's own empty volume.</p>
+    <p class="help">If Coolify created it, switch Coolify off rather than deleting the resource there: deleting it in Coolify deletes the container and its volume.</p>
+    {% if can(role="admin") %}<form class="form" method="post" action="/apps/{{ app.slug }}/adopted/release">
+      {{ csrf_field() | safe }}
+      <label class="check"><input type="checkbox" name="confirm" value="1" required> I understand the next deploy recreates the container from a new, empty volume, and the adopted data stays behind.</label>
+      <button class="btn btn-sm" type="submit">Release the container</button>
+    </form>{% endif %}
+  </div>
+  {% endif %}
   {% if connection %}
   <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/reveal">
     <span class="k">Connection</span>

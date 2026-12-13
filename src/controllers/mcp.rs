@@ -410,6 +410,34 @@ const TOOLS: &[Tool] = &[
         required: &["id"],
     },
     Tool {
+        name: "adopt_candidates",
+        description: "The running PostgreSQL and Redis containers on a server that Roolify does not manage (Coolify's, say), with engine, version, volumes and networks. Needs an Admin token that reaches every project.",
+        endpoint: ("GET", "/api/adopt-candidates"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[("server", "integer", "A server's id; this server without it")],
+        required: &[],
+    },
+    Tool {
+        name: "adopt_database",
+        description: "Adopt a running PostgreSQL or Redis container in place as a database component: nothing restarts, no data moves, it keeps its networks; credentials are read from its environment once and stored sealed. Deploys of it are refused until an Admin releases it.",
+        endpoint: ("POST", "/api/adoptions"),
+        write: true,
+        reads_output: false,
+        confirm: Some("adopt_database would bind a new database component of project {project} to the running container {container}. Nothing restarts. If Coolify created it, switch Coolify off rather than deleting the resource there: that deletes the container and its volume."),
+        confirm_if: None,
+        args: &[
+            ("server", "integer", "A server's id; this server without it"),
+            ("container", "string", "The container's name, from adopt_candidates"),
+            ("project", "string", "The project's slug"),
+            ("slug", "string", "The component's slug; after the container without it"),
+            CONFIRM,
+        ],
+        required: &["container", "project"],
+    },
+    Tool {
         name: "import_copy",
         description: "Copy the database in a container Roolify does not manage (Coolify's, named by its uuid) into a running, empty database component of the same engine on the same server, through a pipe between the two containers; the source is only read. Runs in the background: follow it with get_import. Needs an Admin token that reaches every project.",
         endpoint: ("POST", "/api/import-copies"),
@@ -611,6 +639,13 @@ async fn run(
         "restore_backup" => api::restore(ctx, role, id()).await,
         "import_dump" => api::import_dump(ctx, role, s("app"), s("url"), s("key")).await,
         "get_import" => api::read_import(ctx, role, id()).await,
+        "adopt_candidates" => {
+            api::adopt_candidates(ctx, role, a.get("server").and_then(Value::as_i64)).await
+        }
+        "adopt_database" => {
+            let server = a.get("server").and_then(Value::as_i64);
+            api::adopt_database(ctx, role, server, s("container"), s("project"), s("slug")).await
+        }
         "import_copy" => api::import_copy(ctx, role, s("source"), s("target"), b("replace")).await,
         "import_plan" => match serde_json::from_value(a.clone()) {
             Ok(p) => api::import_plan(ctx, role, owner.ok_or(Error::NotFound)?, p).await,

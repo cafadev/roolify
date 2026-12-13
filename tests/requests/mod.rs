@@ -1,3 +1,4 @@
+mod adopt;
 mod agent_api;
 mod agent_links;
 mod api;

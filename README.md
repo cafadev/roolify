@@ -737,6 +737,41 @@ Roolify's proxy is in front of Coolify's. A banner says whether that
 handoff happened. After it, a Coolify import onto this server lists its
 Apps' domains as served by Coolify, so they keep answering until moved.
 
+### Adopting a database in place
+
+When a PostgreSQL or Redis database should stay where it runs (a primary
+with a streaming standby, say), an Admin adopts its container instead of
+copying it: New database > **Adopt it in place**, `GET /api/adopt-candidates`
+and `POST /api/adoptions`, or the MCP tools `adopt_candidates` and
+`adopt_database` (confirm). The page lists, per server (this one or one
+Roolify manages), the running Postgres and Redis containers Roolify does not
+manage, known by their official image, with their volumes and networks.
+
+Adopting makes a database component bound to that container as it is:
+nothing restarts, no data moves, and it keeps its networks, so a standby on
+another server keeps replicating. It also joins Roolify's network under the
+component's name, so Apps reach it like any database. Its password (and
+Postgres's `POSTGRES_USER` and `POSTGRES_DB`) are read from the container's
+environment once and stored encrypted; the connection URL uses them. Status,
+logs, the terminal, start, stop, restart and scheduled backups work on it
+(Postgres with `pg_dump`, Redis as a tarball of the volume mounted at its
+data path).
+
+A deploy would recreate the container from Roolify's own empty volume, so
+deploys of an adopted database are refused, an App deploy skips it, and a
+pull request preview of its App is refused. **Release the container** on its
+Overview, after ticking the warning, makes it an ordinary database whose next
+deploy starts fresh. Deleting the component in Roolify leaves the container
+running.
+
+If Coolify created the container, switch Coolify off rather than deleting the
+resource there: deleting it in Coolify deletes the container and its volume.
+
+A Coolify import offers **Adopt** for each database whose container (named
+after its uuid) runs on this server or on one Roolify manages, ticked by
+default on a managed server. An adopted database is not made again, and is
+not copied.
+
 ## Import from Dokku
 
 Settings > Import > Import from Dokku (Admins only) reads a Dokku server.

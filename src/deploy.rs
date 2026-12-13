@@ -178,6 +178,9 @@ pub async fn enqueue(ctx: &AppContext, app_id: i64, commit: Option<String>) -> R
         .one(&ctx.db)
         .await?
         .ok_or(Error::NotFound)?;
+    if let Some(c) = &app.adopted_container {
+        return Err(Error::BadRequest(crate::adopt::refusal(c)));
+    }
     if app.role() == Role::Job {
         return Err(Error::BadRequest(
             "A job runs when the component whose image it uses deploys.".into(),
@@ -351,7 +354,8 @@ pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<
         groups::components(&ctx.db, group_id)
             .await?
             .into_iter()
-            .filter(|a| a.role() != Role::Job)
+            // An adopted database keeps running as it is.
+            .filter(|a| a.role() != Role::Job && a.adopted_container.is_none())
             .collect(),
         |a| a,
     );
