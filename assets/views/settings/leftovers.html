@@ -1,0 +1,37 @@
+{% extends "layout.html" %}
+{% block title %}Coolify leftovers · Servers · Roolify{% endblock title %}
+{% block body %}
+<header class="page-h">
+  <div><p class="label"><a href="/settings/servers">Servers</a></p><h1 class="page-title">Coolify leftovers on {{ name }}</h1>
+  <p class="page-sub">What Coolify leaves here once Roolify has taken over, and whether Roolify still uses it. This page only reads: it removes nothing.</p></div>
+</header>
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+{% if report %}
+{% for w in report.warnings %}<p class="notice" role="alert">{{ w }}</p>{% endfor %}
+<div class="mtile mtile--full scroll"><table class="data">
+  <caption class="visually-hidden">Coolify leftovers on {{ name }}</caption>
+  <thead><tr><th scope="col">What</th><th scope="col">Name</th><th scope="col">Verdict</th><th scope="col">Why</th></tr></thead>
+  <tbody>
+  {% for i in report.items %}
+    <tr>
+      <td>{{ i.kind }}</td>
+      <td class="mono">{{ i.name }}</td>
+      <td>{% if i.verdict == "in_use" %}<span class="status status-up">In use by Roolify</span>{% elif i.verdict == "safe" %}<span class="status status-skipped">Safe to remove</span>{% else %}<span class="status status-deploying">Check by hand</span>{% endif %}</td>
+      <td>{{ i.why }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4">Nothing from Coolify found here.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="help">Roolify removes nothing. Remove a "Safe to remove" item on that machine once Coolify is switched off: a container with <code>docker rm -f &lt;name&gt;</code>, the network with <code>docker network rm coolify</code>, a key by deleting its line from <code>authorized_keys</code>.</p>
+{% endif %}
+<form class="panel form" method="post" action="/settings/servers/coolify-leftovers">
+  {{ csrf_field() | safe }}
+  {% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}
+  <p class="help">To list Coolify's scheduled backups, give its address and an API token. The token is used for this read only and is not stored.</p>
+  <label class="field"><span>Coolify address</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://coolify.example.com" required></label>
+  <label class="field"><span>API token</span><input class="input" type="password" name="token" autocomplete="off" required></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading Coolify…">List backups too</button></div>
+</form>
+{% endblock body %}
