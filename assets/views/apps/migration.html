@@ -2,7 +2,6 @@
 {% block title %}Migration · {{ app.slug }} · Roolify{% endblock title %}
 {% block body %}
 {% set heading = "Migration" %}{% include "apps/_head.html" %}
-{% include "apps/_bar.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if handoff == "active" %}
 <p class="help" role="status">Roolify's proxy is in front. {{ fallback }} keeps serving every domain not moved yet (since {{ since }}). <a href="/settings/proxy{{ proxy_q }}">Proxy settings</a></p>

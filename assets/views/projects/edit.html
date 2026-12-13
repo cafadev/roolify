@@ -3,8 +3,8 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/settings">Settings</a> /</p><h1 class="page-title">Edit project</h1></div>
-</header>
 {% include "projects/_bar.html" %}
+</header>
 <form class="panel form" method="post" action="/projects/{{ project.slug }}">
   {{ csrf_field() | safe }}
   {% include "projects/_fields.html" %}
