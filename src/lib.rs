@@ -1,3 +1,4 @@
+pub mod adopt;
 pub mod advanced;
 pub mod alerts;
 pub mod app;

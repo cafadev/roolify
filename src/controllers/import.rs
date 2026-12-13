@@ -332,6 +332,13 @@ async fn preview(
 ) -> Result<Response> {
     let plan = plan_of(me.id, &source, &id, false)?;
     let copyable = crate::migrate::copyable(&ctx, &plan).await;
+    // Checked by default when the container runs on a server Roolify manages.
+    let adoptable: serde_json::Map<String, serde_json::Value> =
+        crate::adopt::adoptable(&ctx, &plan)
+            .await
+            .into_iter()
+            .map(|(k, s)| (k, serde_json::json!({"remote": s.is_some()})))
+            .collect();
     let servers: Vec<_> = crate::models::servers::all(&ctx.db)
         .await?
         .into_iter()
@@ -343,7 +350,7 @@ async fn preview(
         data!({
             "section": "import", "id": id, "source": source, "label": plan.source.label(),
             "host": plan.host, "items": plan.items, "skipped": plan.skipped, "servers": servers,
-            "copyable": copyable,
+            "copyable": copyable, "adoptable": adoptable,
         }),
     )
 }
@@ -358,6 +365,9 @@ struct Picks {
     /// Databases whose data to copy from Coolify's container, by key.
     #[serde(default)]
     copy: Vec<String>,
+    /// Databases to adopt in place instead of making, by key.
+    #[serde(default)]
+    adopt: Vec<String>,
 }
 
 async fn run(
@@ -375,8 +385,24 @@ async fn run(
         ),
     };
     let plan = plan_of(me.id, &source, &id, true)?;
-    let mut outcomes = import::apply(&ctx, &plan, &picks.pick, server).await?;
-    crate::migrate::request(&ctx, &plan, &mut outcomes, &picks.copy, server).await?;
+    // An adopted database is not made: its container becomes the component.
+    let adopted = crate::adopt::import_items(&ctx, &plan, &picks.adopt).await?;
+    let pick: Vec<String> = picks
+        .pick
+        .iter()
+        .filter(|k| !adopted.iter().any(|o| &o.key == *k))
+        .cloned()
+        .collect();
+    let mut outcomes = import::apply(&ctx, &plan, &pick, server).await?;
+    let adopted_keys: Vec<String> = adopted.iter().map(|o| o.key.clone()).collect();
+    outcomes.extend(adopted);
+    let copy: Vec<String> = picks
+        .copy
+        .iter()
+        .filter(|k| !adopted_keys.contains(k))
+        .cloned()
+        .collect();
+    crate::migrate::request(&ctx, &plan, &mut outcomes, &copy, server).await?;
     crate::migrate::list_domains(&ctx, &plan, &outcomes, server).await;
     format::render().view(
         &v,

@@ -20,6 +20,8 @@
         <td class="mono">{% for d in i.domains %}{{ d }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
         <td>{{ i.vars }}</td>
       </tr>
+      {% if adoptable[i.key] %}<tr><td></td><td colspan="5"><label class="check"><input type="checkbox" name="adopt" value="{{ i.key }}"{% if adoptable[i.key].remote %} checked{% endif %}> Adopt</label>
+        <span class="help">Coolify's container <span class="mono">{{ i.key }}</span> runs on a server Roolify manages: adopt it as it is instead of making a new database. Nothing restarts, no data moves, a standby keeps replicating. Afterwards switch Coolify off rather than deleting the resource there: deleting it in Coolify deletes the container and its volume.</span></td></tr>{% endif %}
       {% if i.key in copyable %}<tr><td></td><td colspan="5"><label class="check"><input type="checkbox" name="copy" value="{{ i.key }}" checked> Copy the data too</label>
         <span class="help">Coolify's container <span class="mono">{{ i.key }}</span> runs on this server: its data is copied into the new database when it deploys. Coolify's copy is only read. Only when making them on this server.</span></td></tr>{% endif %}
       {% if i.notes | length > 0 %}<tr><td></td><td colspan="5"><ul class="help">{% for n in i.notes %}<li>{{ n }}</li>{% endfor %}</ul></td></tr>{% endif %}

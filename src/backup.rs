@@ -1060,7 +1060,8 @@ impl CliDumper {
 /// the container's own environment, never from the panel's argv.
 fn dump_script(kind: &str) -> &'static str {
     match kind {
-        "postgres" => "pg_dump -Fc -U postgres postgres",
+        // An adopted container keeps its own user and database.
+        "postgres" => "pg_dump -Fc -U \"${POSTGRES_USER:-postgres}\" \"${POSTGRES_DB:-${POSTGRES_USER:-postgres}}\"",
         "mysql" => "mysqldump -uroot -p\"$MYSQL_ROOT_PASSWORD\" --single-transaction --all-databases",
         "mariadb" => "mariadb-dump -uroot -p\"$MARIADB_ROOT_PASSWORD\" --single-transaction --all-databases",
         _ => "mongodump --username root --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --archive",
@@ -1069,7 +1070,7 @@ fn dump_script(kind: &str) -> &'static str {
 
 fn restore_script(kind: &str) -> &'static str {
     match kind {
-        "postgres" => "pg_restore --clean --if-exists -U postgres -d postgres",
+        "postgres" => "pg_restore --clean --if-exists -U \"${POSTGRES_USER:-postgres}\" -d \"${POSTGRES_DB:-${POSTGRES_USER:-postgres}}\"",
         "mysql" => "mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\"",
         "mariadb" => "mariadb -uroot -p\"$MARIADB_ROOT_PASSWORD\"",
         _ => "mongorestore --username root --password \"$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --archive --drop",

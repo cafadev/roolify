@@ -105,6 +105,8 @@ pub struct Model {
     /// More routes, one `host` or `host/path` per line; see `crate::routing`.
     #[sea_orm(column_type = "Text", nullable)]
     pub domains: Option<String>,
+    /// The container an adopted database runs in; see `crate::adopt`.
+    pub adopted_container: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1618,6 +1618,92 @@ async fn start_copy(
     )))
 }
 
+/// The PostgreSQL and Redis containers on `server` (this one for `None`)
+/// that Roolify does not manage, to adopt in place.
+pub(crate) async fn adopt_candidates(
+    ctx: &AppContext,
+    role: Role,
+    server: Option<i64>,
+) -> Result<Reply> {
+    if let Some(r) = import_refusal(role) {
+        return Ok(r);
+    }
+    match crate::adopt::candidates(ctx, server).await {
+        Ok(c) => Ok((StatusCode::OK, json!({"candidates": c}))),
+        Err(e) => Ok(fail(StatusCode::BAD_GATEWAY, e.to_string())),
+    }
+}
+
+/// Adopt `container` on `server` as a database component of `project`.
+pub(crate) async fn adopt_database(
+    ctx: &AppContext,
+    role: Role,
+    server: Option<i64>,
+    container: &str,
+    project: &str,
+    slug: &str,
+) -> Result<Reply> {
+    if let Some(r) = import_refusal(role) {
+        return Ok(r);
+    }
+    let Some(p) = crate::models::projects::Model::find_by_slug(&ctx.db, project).await? else {
+        return Ok(fail(StatusCode::NOT_FOUND, "no such project"));
+    };
+    Ok(
+        match crate::adopt::adopt(ctx, server, container, p.id, slug).await? {
+            Ok(app) => {
+                super::audit::target(format!("{container} -> {}", app.slug));
+                (
+                    StatusCode::CREATED,
+                    json!({"app": {"slug": app.slug, "id": app.id}}),
+                )
+            }
+            Err(why) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
+        },
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct ServerQuery {
+    server: Option<i64>,
+}
+
+async fn list_adopt_candidates(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Query(q): Query<ServerQuery>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, false).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(adopt_candidates(&ctx, role, q.server).await)))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAdoption {
+    server: Option<i64>,
+    container: String,
+    project: String,
+    #[serde(default)]
+    slug: String,
+}
+
+async fn start_adoption(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(a): Body<NewAdoption>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    Ok(send(answer(
+        adopt_database(&ctx, role, a.server, &a.container, &a.project, &a.slug).await,
+    )))
+}
+
 /// The request body is the dump: it streams to disk, never past the limit.
 async fn upload_import(
     State(ctx): State<AppContext>,
@@ -2144,6 +2230,33 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[],
         ok: 200,
         route: || get(get_import),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/adopt-candidates",
+        id: "adopt_candidates",
+        summary: "The running PostgreSQL and Redis containers on a server that Roolify does not manage (Coolify's, say): container, engine, version, volumes and networks. Needs an Admin token that reaches every project",
+        role: Some(Role::Admin),
+        query: &[("server", "integer", false, "A server's id; this server without it")],
+        body: &[],
+        ok: 200,
+        route: || get(list_adopt_candidates),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/adoptions",
+        id: "adopt_database",
+        summary: "Adopt a running PostgreSQL or Redis container in place as a database component: nothing restarts, no data moves, it keeps its networks. Its credentials are read from its environment once and stored sealed. Deploys of it are refused until released on its Overview. Needs an Admin token that reaches every project",
+        role: Some(Role::Admin),
+        query: &[],
+        body: &[
+            ("server", "integer", false, "A server's id; this server without it"),
+            ("container", "string", true, "The container's name, from adopt_candidates"),
+            ("project", "string", true, "The project's slug"),
+            ("slug", "string", false, "The component's slug; after the container without it"),
+        ],
+        ok: 201,
+        route: || post(start_adoption),
     },
     Endpoint {
         method: "post",
