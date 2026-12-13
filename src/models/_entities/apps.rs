@@ -107,6 +107,8 @@ pub struct Model {
     pub domains: Option<String>,
     /// The container an adopted database runs in; see `crate::adopt`.
     pub adopted_container: Option<String>,
+    /// The server of the adopted container; `None`: the panel host.
+    pub adopted_server_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

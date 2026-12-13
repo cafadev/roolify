@@ -116,6 +116,19 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
         assert!(overview.contains(&format!("postgres://shop:••••@{}:5432/shop", app.slug)));
         assert!(!overview.contains("s3cret"));
 
+        // Bound once: the database refuses a second binding on this server.
+        let twice = apps::ActiveModel {
+            slug: sea_orm::ActiveValue::Set("pg-twice".into()),
+            kind: sea_orm::ActiveValue::Set("postgres".into()),
+            image: sea_orm::ActiveValue::Set("postgres:16-alpine".into()),
+            project_id: sea_orm::ActiveValue::Set(app.project_id),
+            adopted_container: sea_orm::ActiveValue::Set(Some(PG.into())),
+            ..Default::default()
+        };
+        assert!(sea_orm::ActiveModelTrait::insert(twice, &ctx.db)
+            .await
+            .is_err());
+
         // Listed no more.
         let html = server.get("/projects/default/databases/adopt").await.text();
         assert!(html.contains("No unmanaged PostgreSQL or Redis container"));

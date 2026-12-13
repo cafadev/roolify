@@ -15,9 +15,9 @@
   </label>
   <noscript><button class="btn btn-sm" type="submit">List</button></noscript>
 </form>
-{% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
-{% if unreachable %}<p class="err" role="alert">Could not list its containers: {{ unreachable }}</p>{% endif %}
-<div class="panel"><table class="table">
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+{% if unreachable %}<p class="notice" role="alert">Could not list its containers: {{ unreachable }}</p>{% endif %}
+<div class="mtile mtile--full scroll"><table class="data">
   <thead><tr><th>Container</th><th>Engine</th><th>Volumes</th><th>Networks</th><th></th></tr></thead>
   <tbody>
   {% for c in candidates %}
@@ -26,11 +26,11 @@
     <td>{{ c.engine }} {{ c.version }}</td>
     <td class="mono">{% for x in c.volumes %}{{ x }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
     <td class="mono">{% for x in c.networks %}{{ x }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
-    <td><form method="post" action="/projects/{{ project.slug }}/databases/adopt" data-busy="Adopting…">
+    <td><form method="post" action="/projects/{{ project.slug }}/databases/adopt">
       {{ csrf_field() | safe }}
       <input type="hidden" name="server" value="{{ server | default(value='') }}">
       <input type="hidden" name="container" value="{{ c.container }}">
-      <button class="btn btn-sm" type="submit">Adopt</button>
+      <button class="btn btn-sm" type="submit" data-busy="Adopting…">Adopt</button>
     </form></td>
   </tr>
   {% else %}

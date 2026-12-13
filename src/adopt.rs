@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use loco_rs::{app::AppContext, Error, Result};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    TransactionTrait,
 };
 use serde::Serialize;
 
@@ -205,6 +206,8 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
 }
 
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Bind a new database component of project `project_id`, named `slug`
 /// (empty: after the container), to the running `container` on `server_id`.
 /// Its credentials are read from the container's environment once and
@@ -221,6 +224,8 @@ pub async fn adopt(
     project_id: i64,
     slug: &str,
 ) -> Result<std::result::Result<apps::Model, String>> {
+    // One adoption at a time, so two cannot bind the same container.
+    let _turn = TURN.lock().await;
     let found = candidates(ctx, server_id).await?;
     let Some(c) = found.iter().find(|c| c.container == container) else {
         return Ok(Err(format!(
@@ -269,6 +274,8 @@ pub async fn adopt(
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
+    // All or nothing: a refused placement leaves no half-adopted component.
+    let txn = ctx.db.begin().await?;
     let app = apps::ActiveModel {
         slug: Set(slug.clone()),
         name: Set(Some(slug.clone())),
@@ -277,9 +284,10 @@ pub async fn adopt(
         port: Set(i64::from(kind.port)),
         project_id: Set(project.id),
         adopted_container: Set(Some(container.to_string())),
+        adopted_server_id: Set(server_id),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert(&txn)
     .await?;
     for (k, value) in kept_env(&record) {
         env_vars::ActiveModel {
@@ -288,18 +296,19 @@ pub async fn adopt(
             value_sealed: Set(key.seal(&value)),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert(&txn)
         .await?;
     }
     let app = apps::Entity::find_by_id(app.id)
-        .one(&ctx.db)
+        .one(&txn)
         .await?
         .ok_or(Error::NotFound)?;
     if let Some(g) = app_groups::Entity::find_by_id(app.group_id.unwrap_or_default())
-        .one(&ctx.db)
+        .one(&txn)
         .await?
     {
-        if let Err(why) = servers::place_app(&ctx.db, &g, server_id).await? {
+        if let Err(why) = servers::place_app(&txn, &g, server_id).await? {
+            txn.rollback().await?;
             return Ok(Err(why));
         }
     }
@@ -313,11 +322,12 @@ pub async fn adopt(
         finished_at: Set(Some(now.into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert(&txn)
     .await?;
     let mut row: apps::ActiveModel = app.into();
     row.current_deployment_id = Set(Some(d.id));
-    let app = row.update(&ctx.db).await?;
+    let app = row.update(&txn).await?;
+    txn.commit().await?;
     // Reachable by name from Apps; connecting does not restart it.
     if let Err(e) = async {
         deps.engine.ensure_network(NETWORK).await?;
@@ -340,6 +350,7 @@ pub async fn adopt(
 pub async fn release(db: &DatabaseConnection, app: apps::Model) -> Result<apps::Model> {
     let mut row: apps::ActiveModel = app.into();
     row.adopted_container = Set(None);
+    row.adopted_server_id = Set(None);
     Ok(row.update(db).await?)
 }
 
