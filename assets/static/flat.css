@@ -582,6 +582,10 @@ td .bar { min-width: 110px; }
 /* Page header: the title, then the tabs and the controls. */
 .page-title { font: 600 24px/1.2 var(--f-body); letter-spacing: -.01em; }
 .page-h { align-items: center; }
+/* With tabs, the title takes its own row; tabs and controls share the next. */
+.page-h:has(> .tabs) > :first-child { flex: 1 0 100%; }
+.page-h > .tabs { margin: 0; }
+.page-h > .tabs + .page-actions { margin-left: auto; }
 /* Tabs: one bordered strip, the current one underlined in amber. */
 .tabs { gap: 0; margin: 0 0 12px; border: 1px solid var(--line); width: max-content; max-width: 100%; }
 .tabs a { padding: 7px 14px; border-bottom: 0; border-right: 1px solid var(--line); color: var(--ink-3); }
@@ -594,6 +598,8 @@ td .bar { min-width: 110px; }
 .btn, .evh-btn { height: 34px; border-color: var(--line); background: var(--surface); }
 .btn-ghost, .evh-btn--ghost { border-color: transparent; background: transparent; }
 .btn-danger, .evh-btn--danger { border-color: var(--line); }
+.btn-primary, .evh-btn--primary { background: var(--brand); border-color: var(--brand); }
+.btn-danger, .evh-btn--danger { background: var(--bad-soft); }
 .btn:active, .evh-btn:active { transform: none; }
 .input, .evh-input { border-color: var(--line); background-color: var(--surface); }
 .chips span, .pill, .chiprow a { border: 1px solid var(--line); background: transparent; }
