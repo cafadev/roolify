@@ -158,12 +158,8 @@ pub struct Inventory {
     host: String,
 }
 
-/// Read Coolify's projects, environments, applications (with their
-/// variables) and databases with `token`, used for these requests only.
-///
-/// # Errors
-/// What went wrong, in words for the form.
-pub async fn read(base: Url, token: &str) -> Result<Inventory, String> {
+/// A client for `base` with `token`, used for these requests only.
+fn client(base: Url, token: &str) -> Result<Coolify, String> {
     let token = token.trim();
     if token.is_empty() {
         return Err("Paste an API token from Coolify.".into());
@@ -175,12 +171,54 @@ pub async fn read(base: Url, token: &str) -> Result<Inventory, String> {
         .user_agent(concat!("roolify/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("HTTPS client: {}", e.without_url()))?;
-    let host = base.host_str().unwrap_or_default().to_string();
-    let c = Coolify {
+    Ok(Coolify {
         http,
         base,
         token: token.to_string(),
-    };
+    })
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ScheduledBackup {
+    enabled: bool,
+    frequency: String,
+}
+
+/// Every enabled scheduled backup of Coolify's databases, read with
+/// `token` once.
+///
+/// # Errors
+/// What went wrong, in words for the form.
+pub async fn backups(
+    base: Url,
+    token: &str,
+) -> Result<Vec<crate::leftovers::CoolifyBackup>, String> {
+    let c = client(base, token)?;
+    let mut out = Vec::new();
+    for d in c.get::<Vec<Database>>("databases").await? {
+        let list: Vec<ScheduledBackup> = c
+            .get(&format!("databases/{}/backups", segment(&d.uuid)?))
+            .await?;
+        out.extend(list.into_iter().filter(|b| b.enabled).map(|b| {
+            crate::leftovers::CoolifyBackup {
+                database: d.uuid.clone(),
+                name: d.name.clone(),
+                frequency: b.frequency,
+            }
+        }));
+    }
+    Ok(out)
+}
+
+/// Read Coolify's projects, environments, applications (with their
+/// variables) and databases with `token`, used for these requests only.
+///
+/// # Errors
+/// What went wrong, in words for the form.
+pub async fn read(base: Url, token: &str) -> Result<Inventory, String> {
+    let c = client(base, token)?;
+    let host = c.base.host_str().unwrap_or_default().to_string();
     let mut projects = Vec::new();
     for p in c.get::<Vec<Project>>("projects").await? {
         let envs = c

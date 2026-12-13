@@ -663,6 +663,10 @@ Coolify's Apps run on: their sslip.io names for that server's address
 come over and are listed on its proxy, and the preview makes the Apps
 there. An App's Migration tab follows the server it runs on.
 
+### Coolify leftovers
+
+Before switching Coolify off, open Settings > Servers > Coolify leftovers (one link for this server, one per server). It reads the machine and lists Coolify's containers (the panel, its proxy, Apps and databases), the `coolify` network, `/data/coolify`, Coolify's key in root's `authorized_keys` (its comment and SHA256 fingerprint, never the key) and, with Coolify's address and an API token, its scheduled database backups. Each item is In use by Roolify (an adopted database, the network Caddy or an adopted database is on, the proxy while a handoff serves domains not yet moved), Safe to remove, or Check by hand. A database Coolify backs up and Roolify has no backup schedule for is warned about first: its backups stop with Coolify. The page removes nothing; the token is used for that read only. Agents use `POST /api/coolify-leftovers` or the MCP tool `coolify_leftovers` with an Admin token.
+
 ## Import from Coolify
 
 Settings > Import > Import from Coolify (Admins only) moves a Coolify

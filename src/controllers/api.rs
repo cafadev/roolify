@@ -1703,6 +1703,61 @@ fn import_refusal(role: Role) -> Option<Reply> {
     })
 }
 
+/// What to read, for `POST /api/coolify-leftovers`.
+#[derive(serde::Deserialize, Default)]
+pub(crate) struct LeftoversQuery {
+    #[serde(default)]
+    pub(crate) server: Option<i64>,
+    #[serde(default)]
+    pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) token: String,
+}
+
+/// What Coolify leaves on a machine; reads only. The token, when given,
+/// lists Coolify's scheduled backups for this call only.
+pub(crate) async fn coolify_leftovers(
+    ctx: &AppContext,
+    role: Role,
+    q: LeftoversQuery,
+) -> Result<Reply> {
+    if let Some(r) = import_refusal(role) {
+        return Ok(r);
+    }
+    let backups = if q.token.trim().is_empty() {
+        None
+    } else {
+        let read = match crate::import::coolify::base_url(&q.url) {
+            Ok(base) => crate::import::coolify::backups(base, &q.token).await,
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok(b) => Some(b),
+            Err(e) => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e)),
+        }
+    };
+    Ok(
+        match crate::leftovers::report(ctx, q.server, backups).await {
+            Ok(r) => (StatusCode::OK, json!(r)),
+            Err(e) => fail(StatusCode::UNPROCESSABLE_ENTITY, e),
+        },
+    )
+}
+
+async fn read_leftovers(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(q): Body<LeftoversQuery>,
+) -> Result<Response> {
+    let role = match authorized(&ctx, &headers, true).await {
+        Ok(role) => role,
+        Err(r) => return Ok(r),
+    };
+    // Reads only; changes nothing.
+    super::audit::skip();
+    Ok(send(answer(coolify_leftovers(&ctx, role, q).await)))
+}
+
 /// What to read, for `POST /api/import-plans`.
 #[derive(serde::Deserialize)]
 pub(crate) struct NewPlan {
@@ -2159,6 +2214,21 @@ const ENDPOINTS: &[Endpoint] = &[
         ],
         ok: 202,
         route: || post(start_copy),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/coolify-leftovers",
+        id: "coolify_leftovers",
+        summary: "What Coolify leaves on the panel host or a server: its containers, the coolify network, /data/coolify, its key in root's authorized_keys (comment and fingerprint only) and its scheduled backups. Each item is in_use (Roolify still uses it), safe or by_hand; `warnings` lists databases Coolify backs up that Roolify does not. Removes nothing. Needs an Admin token that reaches every project. A token sent here is used for this read only",
+        role: Some(Role::Admin),
+        query: &[],
+        body: &[
+            ("server", "integer", false, "The server to read, from list_servers; this server when left out"),
+            ("url", "string", false, "Coolify's address, to list its scheduled backups"),
+            ("token", "string", false, "Coolify's API token; without it its backups are unknown"),
+        ],
+        ok: 200,
+        route: || post(read_leftovers),
     },
     Endpoint {
         method: "post",
