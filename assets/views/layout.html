@@ -25,7 +25,7 @@
 <div class="shell{% if here(path="/settings") %} in-sets{% endif %}">
   <nav class="rail" aria-label="Sections">
     <a class="rail-brand" href="/projects" aria-label="Roolify home"><span class="rail-mark">R</span></a>
-    <a {% if not here(path="/settings") %}class="on" aria-current="true" {% endif %}href="/projects" title="Projects" data-menu-toggle aria-controls="menu"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">Projects</span></a>
+    <a {% if not here(path="/settings") %}class="on" aria-current="true" {% endif %}href="/projects" title="Projects" data-menu-toggle aria-controls="menu" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">Projects</span></a>
     {% if can(role="admin") %}<a {% if here(path="/settings/servers") %}class="on" aria-current="true" {% endif %}href="/settings/servers" title="Servers"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6"/><rect x="3" y="14" width="18" height="6"/></svg><span class="t">Servers</span></a>
     <a {% if here(path="/settings/proxy") %}class="on" aria-current="true" {% endif %}href="/settings/proxy" title="Proxy"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span class="t">Proxy</span></a>
     <a href="/settings#bucket" title="Backups" data-backups><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg><span class="t">Backups</span></a>
@@ -70,7 +70,7 @@
       <p class="h" aria-hidden="true">Projects</p>
       {% for p in sidebar_projects() %}{% set cur = project is defined and project and project.slug == p[0] %}<div class="proj{% if cur %} open{% endif %}"><a {% if cur %}class="on" aria-current="{% if here(path="/projects/" ~ p[0]) %}page{% else %}true{% endif %}" {% endif %}href="/projects/{{ p[0] }}">{{ p[1] }}</a>{% if p[2] %}<button class="tog" type="button" data-apps-toggle aria-controls="apps-{{ p[0] }}" aria-expanded="{% if cur %}true{% else %}false{% endif %}" aria-label="Apps of {{ p[1] }}"></button>{% endif %}</div>
       {% if p[2] %}<div class="apps" id="apps-{{ p[0] }}"{% if not cur %} hidden{% endif %}>
-        {% for a in p[2] %}<a class="app{% if group is defined and group and group.slug == a[0] %} on" aria-current="{% if here(path="/groups/" ~ a[0]) %}page{% else %}true{% endif %}{% endif %}" href="/groups/{{ a[0] }}">{{ a[1] }}</a>
+        {% for a in p[2] %}<a class="app{% if cur and group is defined and group and group.name == a[1] %} on" aria-current="{% if here(path="/groups/" ~ group.slug) %}page{% else %}true{% endif %}{% endif %}" href="/groups/{{ a[0] }}">{{ a[1] }}</a>
         {% endfor %}</div>{% endif %}
       {% endfor %}</nav>
     {% endif %}

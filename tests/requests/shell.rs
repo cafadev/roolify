@@ -155,6 +155,14 @@ async fn sidebar_lists_an_app_once_from_the_first_environment() {
         assert_eq!(menu.matches(">web</a>").count(), 1, "{menu}");
         assert!(menu.contains("href=\"/groups/web\""), "{menu}");
         assert!(!menu.contains("/groups/web-staging"), "{menu}");
+        // Staging's copy is the same App: its one link reads as current.
+        let html = server.get("/groups/web-staging").await.text();
+        let s = html.find("class=\"menu\"").unwrap();
+        let menu = &html[s..s + html[s..].find("</aside>").unwrap()];
+        assert!(
+            menu.contains("class=\"app on\" aria-current=\"page\" href=\"/groups/web\""),
+            "{menu}"
+        );
     })
     .await;
 }
