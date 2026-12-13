@@ -197,7 +197,6 @@ async fn check(State(ctx): State<AppContext>, Path(id): Path<i64>) -> Result<Res
     let deps = Deps::from_ctx(&ctx)?;
     let outcome = crate::servers::check(&deps, &s)
         .await
-        .map(|_| ())
         .map_err(|e| e.to_string());
     servers::record_check(&ctx.db, id, outcome).await?;
     format::redirect("/settings/servers")

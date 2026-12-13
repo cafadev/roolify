@@ -5,11 +5,11 @@
 {% include "apps/_bar.html" %}
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if handoff == "active" %}
-<p class="help" role="status">Roolify's proxy is in front. {{ fallback }} keeps serving every domain not moved yet (since {{ since }}). <a href="/settings/proxy">Proxy settings</a></p>
+<p class="help" role="status">Roolify's proxy is in front. {{ fallback }} keeps serving every domain not moved yet (since {{ since }}). <a href="/settings/proxy{{ proxy_q }}">Proxy settings</a></p>
 {% elif handoff == "broken" %}
-<p class="notice" role="alert">The proxy handoff needs a look: {{ broken }} <a href="/settings/proxy">Open proxy settings</a></p>
+<p class="notice" role="alert">The proxy handoff needs a look: {{ broken }} <a href="/settings/proxy{{ proxy_q }}">Open proxy settings</a></p>
 {% else %}
-<p class="help" role="status">Coolify's proxy still holds ports 80 and 443, so every domain is still served by Coolify. To move domains one at a time, <a href="/settings/proxy/handoff">put Roolify's proxy in front</a> first.</p>
+<p class="help" role="status">Coolify's proxy still holds ports 80 and 443, so every domain is still served by Coolify. To move domains one at a time, <a href="/settings/proxy/handoff{{ proxy_q }}">put Roolify's proxy in front</a> first.</p>
 {% endif %}
 <div class="grid">
   <div class="mtile mtile--full"><table class="data">
@@ -40,11 +40,11 @@
     <tbody>
     {% for d in domains %}
     <tr><td class="mono">{{ d.host }}</td>
-      <td>{% if d.served_by == "roolify" %}Roolify{% elif d.served_by == "fallback" %}Coolify{% elif d.served_by == "unlisted" %}Neither: Roolify's proxy does not list it. <a href="/settings/proxy">Add it in proxy settings</a>{% else %}Coolify, until Roolify's proxy is in front (see above){% endif %}</td>
+      <td>{% if d.served_by == "roolify" %}Roolify{% elif d.served_by == "fallback" %}Coolify{% elif d.served_by == "unlisted" %}Neither: Roolify's proxy does not list it. <a href="/settings/proxy{{ proxy_q }}">Add it in proxy settings</a>{% else %}Coolify, until Roolify's proxy is in front (see above){% endif %}</td>
       <td>{% if d.served_by == "fallback" %}
-        <form method="post" action="/settings/proxy/domains/{{ d.host }}/serve" hx-post="/settings/proxy/domains/{{ d.host }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.host }} from Roolify? Coolify stops getting its requests; you can send it back.">{{ csrf_field() | safe }}<input type="hidden" name="back" value="/apps/{{ app.slug }}/migration"><button class="btn" type="submit"{% if not deployed %} disabled aria-describedby="deploy-first"{% endif %}>Serve from Roolify</button></form>
+        <form method="post" action="/settings/proxy/domains/{{ d.host }}/serve" hx-post="/settings/proxy/domains/{{ d.host }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.host }} from Roolify? Coolify stops getting its requests; you can send it back.">{{ csrf_field() | safe }}<input type="hidden" name="back" value="/apps/{{ app.slug }}/migration">{% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}<button class="btn" type="submit"{% if not deployed %} disabled aria-describedby="deploy-first"{% endif %}>Serve from Roolify</button></form>
       {% elif d.served_by == "roolify" %}
-        <form method="post" action="/settings/proxy/domains/{{ d.host }}/fallback" hx-post="/settings/proxy/domains/{{ d.host }}/fallback" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Send {{ d.host }} back to Coolify? Coolify answers its requests again; the App in Roolify keeps running.">{{ csrf_field() | safe }}<input type="hidden" name="back" value="/apps/{{ app.slug }}/migration"><button class="btn btn-ghost" type="submit">Send back to Coolify</button></form>
+        <form method="post" action="/settings/proxy/domains/{{ d.host }}/fallback" hx-post="/settings/proxy/domains/{{ d.host }}/fallback" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Send {{ d.host }} back to Coolify? Coolify answers its requests again; the App in Roolify keeps running.">{{ csrf_field() | safe }}<input type="hidden" name="back" value="/apps/{{ app.slug }}/migration">{% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}<button class="btn btn-ghost" type="submit">Send back to Coolify</button></form>
       {% endif %}</td></tr>
     {% endfor %}
     </tbody>

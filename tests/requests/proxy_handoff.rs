@@ -202,7 +202,7 @@ async fn a_failed_recreate_leaves_coolify_serving_and_resumes() {
         // Coolify's proxy is as it was, with its ports.
         assert_eq!(engine.record_of("coolify-proxy").unwrap(), coolify_proxy());
         assert!(engine.container("roolify-caddy").is_none());
-        assert!(roolify::proxy::handoff::current(&ctx.db)
+        assert!(roolify::proxy::handoff::current(&ctx.db, None)
             .await
             .unwrap()
             .is_some());
@@ -316,6 +316,189 @@ async fn a_server_without_coolify_has_nothing_to_hand_over() {
         res.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
         assert!(res.text().contains("nothing to hand over"));
         assert!(engine.calls().is_empty(), "{:?}", engine.calls());
+    })
+    .await;
+}
+
+/// A managed server whose Docker and Caddy are fakes.
+async fn managed(
+    ctx: &AppContext,
+) -> (
+    super::fakes::fake_connector::FakeConnector,
+    roolify::models::servers::Model,
+) {
+    let connector = super::fakes::fake_connector::FakeConnector::default();
+    ctx.shared_store
+        .insert::<Arc<dyn roolify::servers::Connector>>(Arc::new(connector.clone()));
+    let key: roolify::secrets::SecretKey = ctx.shared_store.get().unwrap();
+    let s = roolify::models::servers::create(
+        &ctx.db,
+        &key,
+        &roolify::models::servers::NewServer {
+            name: "apps".into(),
+            host: "198.51.100.9".into(),
+            port: 22,
+            user: "root".into(),
+        },
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n",
+        "ssh-ed25519 AAAA",
+    )
+    .await
+    .unwrap();
+    (connector, s)
+}
+
+#[tokio::test]
+#[serial]
+async fn check_on_a_coolify_server_starts_caddy_without_ports_and_says_why() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let _ = fakes(&ctx);
+        let (connector, s) = managed(&ctx).await;
+        connector
+            .engine(s.id)
+            .set_record("coolify-proxy", coolify_proxy());
+        server
+            .post(&format!("/settings/servers/{}/check", s.id))
+            .form(&form(&t, &[]))
+            .await
+            .assert_status_see_other();
+        let caddy = connector.engine(s.id).container("roolify-caddy").unwrap();
+        assert!(caddy.ports.is_empty(), "{:?}", caddy.ports);
+        let page = server.get("/settings/servers").await.text();
+        assert!(page.contains("Reachable"), "{page}");
+        assert!(
+            page.contains("Ports 80 and 443 are held by coolify-proxy"),
+            "{page}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_managed_server_hands_over_serves_a_domain_and_restores() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (panel, panel_proxy) = fakes(&ctx);
+        let (connector, s) = managed(&ctx).await;
+        let id = s.id.to_string();
+        let remote = connector.engine(s.id);
+        let remote_proxy = connector.proxy(s.id);
+        remote.set_record("coolify-proxy", coolify_proxy());
+
+        let page = server
+            .get(&format!("/settings/proxy?server={id}"))
+            .await
+            .text();
+        assert!(page.contains("on apps"), "{page}");
+        assert!(
+            page.contains(&format!(
+                "href=\"/settings/proxy/handoff?server={id}\" data-drawer"
+            )),
+            "{page}"
+        );
+        let drawer = server
+            .get(&format!("/settings/proxy/handoff?server={id}"))
+            .await
+            .text();
+        assert!(drawer.contains("traefik:v3.1"), "{drawer}");
+
+        server
+            .post("/settings/proxy/domains")
+            .form(&form(
+                &t,
+                &[("domain", "shop.example.com"), ("server", &id)],
+            ))
+            .await
+            .assert_status_see_other();
+        server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[("server", &id)]))
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+
+        // Everything happened on that server's Docker, nothing on the panel's.
+        assert!(panel.calls().is_empty(), "{:?}", panel.calls());
+        let moved = remote.record_of("coolify-proxy").unwrap();
+        let ports = moved["HostConfig"]["PortBindings"].as_object().unwrap();
+        assert_eq!(ports.keys().collect::<Vec<_>>(), ["8080/tcp"]);
+        let caddy = remote.container("roolify-caddy").unwrap();
+        assert_eq!(caddy.ports, [80, 443]);
+        assert!(caddy
+            .env
+            .iter()
+            .any(|(k, _)| k == "ROOLIFY_CADDY_BOOTSTRAP"));
+        assert!(remote
+            .calls()
+            .contains(&"connect roolify-caddy coolify ".to_string()));
+        // That server's Caddy forwards the domain with the visitor's Host;
+        // the panel's does not route it.
+        assert_eq!(
+            dial_of(&remote_proxy, "shop.example.com").as_deref(),
+            Some("coolify-proxy:443")
+        );
+        assert_eq!(
+            route_of(&remote_proxy, "shop.example.com").unwrap()["handle"][0]["headers"]["request"]
+                ["set"]["Host"],
+            json!(["{http.request.host}"])
+        );
+        assert_eq!(dial_of(&panel_proxy, "shop.example.com"), None);
+        assert!(roolify::proxy::handoff::status_for(&ctx, Some(s.id))
+            .await
+            .unwrap()
+            .is_active());
+        assert_eq!(
+            roolify::proxy::handoff::status_for(&ctx, None)
+                .await
+                .unwrap(),
+            roolify::proxy::handoff::HandoffStatus::None
+        );
+        let page = server
+            .get(&format!("/settings/proxy?server={id}"))
+            .await
+            .text();
+        assert!(page.contains("Handed over from coolify-proxy"), "{page}");
+        // The panel host's page is its own.
+        let here = server.get("/settings/proxy").await.text();
+        assert!(!here.contains("shop.example.com"), "{here}");
+
+        // Serving needs an App deployed on that server.
+        let res = server
+            .post("/settings/proxy/domains/shop.example.com/serve")
+            .form(&form(&t, &[]))
+            .await;
+        res.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(res
+            .text()
+            .contains("No App deployed in Roolify answers on shop.example.com"));
+
+        // A second run on the same server is refused while one runs; done
+        // here, so a second handoff is refused as already done.
+        let again = server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[("server", &id)]))
+            .await;
+        again.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+
+        server
+            .post("/settings/proxy/handoff/restore")
+            .form(&form(&t, &[("server", &id)]))
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+        assert_eq!(
+            remote.record_of("coolify-proxy").unwrap()["HostConfig"]["PortBindings"],
+            coolify_proxy()["HostConfig"]["PortBindings"]
+        );
+        assert!(remote.container("roolify-caddy").unwrap().ports.is_empty());
+        assert_eq!(dial_of(&remote_proxy, "shop.example.com"), None);
+        assert!(roolify::proxy::handoff::current(&ctx.db, Some(s.id))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(panel.calls().is_empty(), "{:?}", panel.calls());
     })
     .await;
 }

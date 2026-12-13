@@ -10,6 +10,8 @@
   <label class="field"><span>Coolify address</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://coolify.example.com" required>
     <span class="help">The address you open Coolify on, such as http://203.0.113.10:8000. Over http:// the token crosses the network in clear.</span></label>
   <label class="field"><span>API token</span><input class="input" type="password" name="token" autocomplete="off" required></label>
+  {% if servers | length > 0 %}<label class="field"><span>Coolify's Apps run on</span><select class="input" name="server"><option value="">This server</option>{% for s in servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }})</option>{% endfor %}</select>
+    <span class="help">Their sslip.io names for that server's address come over, so its proxy keeps serving them during the move.</span></label>{% endif %}
   <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading Coolify…">Read Coolify</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
 </form>
 {% endblock form %}

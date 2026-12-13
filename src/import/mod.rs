@@ -164,12 +164,17 @@ pub async fn read(
     let read = match source {
         Source::Coolify => match coolify::base_url(&fields.url) {
             Ok(base) => {
-                // This server's address, when the import lands here.
-                let here = fields
-                    .server
-                    .is_none()
-                    .then(|| crate::settings::Settings::from_ctx(ctx).ok()?.public_ip)
-                    .flatten();
+                // The address of the server the import lands on: Coolify's
+                // sslip.io names for it are really served there.
+                let here = match fields.server {
+                    None => crate::settings::Settings::from_ctx(ctx)
+                        .ok()
+                        .and_then(|s| s.public_ip),
+                    Some(id) => crate::models::servers::Entity::find_by_id(id)
+                        .one(&ctx.db)
+                        .await?
+                        .and_then(|s| s.ipv4()),
+                };
                 coolify::read(base, &fields.token)
                     .await
                     .map(|inv| coolify::plan_on(inv, here))
