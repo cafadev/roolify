@@ -27,7 +27,7 @@
     {% endif %}
     <div class="acts">
       {% if running %}{% elif preview or state == "broken" %}<a class="btn btn-sm btn-primary" href="/settings/proxy/handoff{{ q }}" data-drawer>Hand over ports 80 and 443</a>{% endif %}
-      {% if state != "none" and not running %}<form method="post" action="/settings/proxy/handoff/restore" hx-post="/settings/proxy/handoff/restore" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Give ports 80 and 443 back to Coolify's proxy, as it was before? Every domain, moved or not, is served by Coolify again.">{{ csrf_field() | safe }}{% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}<button class="btn btn-sm btn-danger" type="submit" data-busy="Restoring…">Restore Coolify's proxy</button></form>{% endif %}
+      {% if state != "none" and not running %}<form method="post" action="/settings/proxy/handoff/restore" hx-post="/settings/proxy/handoff/restore" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Give ports 80 and 443{% if server_name %} on {{ server_name }}{% endif %} back to Coolify's proxy, as it was before? Every domain, moved or not, is served by Coolify again.">{{ csrf_field() | safe }}{% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}<button class="btn btn-sm btn-danger" type="submit" data-busy="Restoring…">Restore Coolify's proxy</button></form>{% endif %}
     </div>
   </div>
   <div class="mtile mtile--full scroll">
@@ -44,9 +44,9 @@
         <td class="acts">
           {% if state != "active" %}
           {% elif d.by == "roolify" %}
-          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/fallback" hx-post="/settings/proxy/domains/{{ d.domain }}/fallback" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Send {{ d.domain }} back to Coolify? Its visitors reach the Coolify App again.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send back to Coolify</button></form>
+          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/fallback" hx-post="/settings/proxy/domains/{{ d.domain }}/fallback" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Send {{ d.domain }} back to Coolify{% if server_name %} on {{ server_name }}{% endif %}? Its visitors reach the Coolify App again.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send back to Coolify</button></form>
           {% else %}
-          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/serve" hx-post="/settings/proxy/domains/{{ d.domain }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.domain }} from Roolify? Its visitors reach the Roolify App from now on.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Serve from Roolify</button></form>
+          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/serve" hx-post="/settings/proxy/domains/{{ d.domain }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.domain }} from Roolify{% if server_name %} on {{ server_name }}{% endif %}? Its visitors reach the Roolify App from now on.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Serve from Roolify</button></form>
           {% endif %}
           <form method="post" action="/settings/proxy/domains/{{ d.domain }}/remove" hx-post="/settings/proxy/domains/{{ d.domain }}/remove" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Take {{ d.domain }} off the list? Caddy stops answering it unless a Roolify App does.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-ghost" type="submit">Remove</button></form>
         </td>

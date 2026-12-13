@@ -225,6 +225,18 @@ async fn remove(
         );
         return page(&ctx, &v, Some(&msg), StatusCode::UNPROCESSABLE_ENTITY).await;
     }
+    // Its Caddy holds 80/443 for Coolify's proxy there: removing it would
+    // leave every Coolify site down with nothing to Restore from.
+    if crate::proxy::handoff::current(&ctx.db, Some(id))
+        .await?
+        .is_some()
+    {
+        let msg = format!(
+            "{} cannot be deleted while Roolify holds its ports 80 and 443: restore its proxy first in Settings > Proxy.",
+            s.name
+        );
+        return page(&ctx, &v, Some(&msg), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
     let deps = Deps::from_ctx(&ctx)?;
     // Best effort: Roolify's Caddy and network leave the machine too. A
     // server that cannot be reached is deleted all the same.

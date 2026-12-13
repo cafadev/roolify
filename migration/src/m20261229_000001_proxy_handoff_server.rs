@@ -12,7 +12,7 @@ const UP: &[&str] = &[
         created_at timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at timestamp_with_timezone_text NOT NULL DEFAULT CURRENT_TIMESTAMP,
         id integer NOT NULL PRIMARY KEY AUTOINCREMENT,
-        server_id bigint NULL REFERENCES servers(id) ON DELETE CASCADE,
+        server_id bigint NULL REFERENCES servers(id) ON DELETE RESTRICT,
         fallback varchar NOT NULL,
         network varchar NOT NULL,
         record text NOT NULL

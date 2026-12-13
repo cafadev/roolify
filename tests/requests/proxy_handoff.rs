@@ -502,3 +502,38 @@ async fn a_managed_server_hands_over_serves_a_domain_and_restores() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn a_server_with_a_handoff_cannot_be_deleted() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let _ = fakes(&ctx);
+        let (connector, s) = managed(&ctx).await;
+        let id = s.id.to_string();
+        let remote = connector.engine(s.id);
+        remote.set_record("coolify-proxy", coolify_proxy());
+        server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[("server", &id)]))
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+        let refused = server
+            .post(&format!("/settings/servers/{id}/delete"))
+            .form(&form(&t, &[]))
+            .await;
+        refused.assert_status(axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            refused.text().contains("restore its proxy first"),
+            "{}",
+            refused.text()
+        );
+        assert!(remote.container("roolify-caddy").is_some());
+        assert!(roolify::proxy::handoff::current(&ctx.db, Some(s.id))
+            .await
+            .unwrap()
+            .is_some());
+    })
+    .await;
+}
