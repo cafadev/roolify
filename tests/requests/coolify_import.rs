@@ -51,6 +51,12 @@ pub(super) async fn fake_coolify() -> String {
             "envs-a0whoami0000000000000003" => {
                 include_str!("../fixtures/coolify/envs-a0whoami0000000000000003.json")
             }
+            "backups-d0shopdb0000000000000001" => {
+                include_str!("../fixtures/coolify/backups-d0shopdb0000000000000001.json")
+            }
+            "backups-d0cache00000000000000002"
+            | "backups-d0local00000000000000003"
+            | "backups-d0oddimg00000000000000004" => "[]",
             _ => return None,
         })
     }
@@ -77,6 +83,12 @@ pub(super) async fn fake_coolify() -> String {
                 "/api/v1/projects/{uuid}/environments",
                 get(|h: HeaderMap, Path(u): Path<String>| async move {
                     answer(&h, &format!("environments-{u}"))
+                }),
+            )
+            .route(
+                "/api/v1/databases/{uuid}/backups",
+                get(|h: HeaderMap, Path(u): Path<String>| async move {
+                    answer(&h, &format!("backups-{u}"))
                 }),
             )
             .route(

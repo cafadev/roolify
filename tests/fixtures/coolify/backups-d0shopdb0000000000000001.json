@@ -1,0 +1,4 @@
+[
+  {"uuid": "b0shop00000000000000001", "enabled": true, "frequency": "0 3 * * *", "save_s3": false, "number_of_backups_locally": 7},
+  {"uuid": "b0shop00000000000000002", "enabled": false, "frequency": "weekly", "save_s3": false}
+]
