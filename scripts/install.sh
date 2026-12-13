@@ -269,7 +269,16 @@ if [ -n "${ROOLIFY_PANEL_DOMAIN:-}" ]; then
 else
   url=http://$(echo "$ROOLIFY_PUBLIC_IP" | tr . -).sslip.io
 fi
-say "Roolify is up: $url"
+# Next to another platform's proxy (Coolify's), Caddy waits off 80/443 and
+# the panel answers only through an SSH tunnel: the URL above is not ours.
+other=$(docker ps --filter publish=80 --format '{{.Names}}' 2>/dev/null | grep -vx roolify-caddy | head -1 || true)
+if [ -n "$other" ]; then
+  say "Roolify is up behind an SSH tunnel: $other holds ports 80 and 443"
+  echo "From your computer run: ssh -L 8880:127.0.0.1:8880 root@${ROOLIFY_PUBLIC_IP:-<this-server>}"
+  echo "then open http://localhost:8880. Settings > Proxy hands the ports over when you are ready."
+else
+  say "Roolify is up: $url"
+fi
 if [ "$mem_kib" -lt $((900 * 1024)) ] || [ "$disk_gib" -lt 20 ]; then
   echo
   echo "Note: this server has $((mem_kib / 1024)) MB of memory and ${disk_gib} GB of disk. Apps,"
