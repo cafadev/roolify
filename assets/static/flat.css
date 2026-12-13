@@ -33,12 +33,12 @@
   --ink-2: #474747;               /* app-local: body text, 5.6:1 on raised tiles */
   --ink-3: #525252;               /* app-local: subtle text keeps AA (4.5:1) on the grey planes, 4.75 at worst */
   --brand: var(--evh-accent);
-  /* The active item is marked by its text alone; on a light page the gold
-     darkens to stay readable at 11px. */
-  --brand-ink: color-mix(in srgb, var(--evh-accent-strong) 75%, var(--ink));
-  --ok: var(--evh-success-strong);
+  /* Accent and status colours are also text, so on the stone grey they mix
+     half with --ink to keep 4.5:1 (4.7 at worst, on raised tiles). */
+  --brand-ink: color-mix(in srgb, var(--evh-accent-strong) 50%, var(--ink));
+  --ok: color-mix(in srgb, var(--evh-success-strong) 50%, var(--ink));
   --info: var(--evh-info);
-  --bad: var(--evh-error-strong);
+  --bad: color-mix(in srgb, var(--evh-error-strong) 50%, var(--ink));
   --bad-soft: color-mix(in srgb, var(--bad) 14%, var(--surface));
   --ring: 0 0 0 3px color-mix(in srgb, var(--brand) 35%, transparent);
   /* The owner chose Montserrat for the whole panel (2026-12-13); it also
