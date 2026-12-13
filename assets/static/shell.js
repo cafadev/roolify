@@ -1,7 +1,9 @@
 // The shell's three small behaviours:
 // - a project's chevron shows or hides its Apps (the name stays a plain link);
 // - the Backups icon is current when the page opened at the backup storage;
-// - on a phone the Projects icon opens the project menu instead of leaving.
+// - on a phone the Projects icon opens the project menu instead of leaving;
+// - an htmx swap of the page on the same URL keeps its scroll position,
+//   since the page, not the window, is the scroller.
 (() => {
   const phone = window.matchMedia('(max-width: 760px)');
   document.addEventListener('click', (e) => {
@@ -26,6 +28,16 @@
     b.classList.toggle('on', here);
     if (here) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
   };
+  let kept = null;
+  document.addEventListener('htmx:before:swap', () => {
+    const page = document.getElementById('page');
+    kept = page ? { path: location.pathname, top: page.scrollTop } : null;
+  });
+  document.addEventListener('htmx:after:swap', () => {
+    const page = document.getElementById('page');
+    if (page && kept && kept.path === location.pathname) page.scrollTop = kept.top;
+    kept = null;
+  });
   document.addEventListener('DOMContentLoaded', mark);
   window.addEventListener('hashchange', mark);
 })();

@@ -183,11 +183,11 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 
 /* The shell is exactly the window: the sheet never grows past it, so the
    frame shows on all four sides. The page scrolls inside the sheet, its
-   header with it; the menu scrolls on its own. */
+   header with it; the menu scrolls on its own. The page keeps a thin
+   scrollbar so it can be dragged. */
 .shell { height: 100vh; height: 100dvh; overflow: hidden; }
 .sheet { min-height: 0; overflow: hidden; }
-.page { overflow-y: auto; min-height: 0; scrollbar-width: none; }
-.page::-webkit-scrollbar { display: none; }
+.page { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .page { flex: 1; min-width: 0; padding: 20px 24px 64px; display: grid; gap: 12px; align-content: start; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .page-h .label a:hover { color: var(--ink); }
