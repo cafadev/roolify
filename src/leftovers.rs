@@ -309,10 +309,11 @@ async fn adopted(
     Ok(Vec::new())
 }
 
-/// Where the handoff stands on `server`.
-// ponytail: stub until r7-01 merges; then handoff::status_for(ctx, server).
+/// Whether the handoff on `server` is active.
 async fn handoff_active(ctx: &AppContext, server: Option<i64>) -> bool {
-    server.is_none() && handoff::status(ctx).await.is_ok_and(|s| s.is_active())
+    handoff::status_for(ctx, server)
+        .await
+        .is_ok_and(|s| s.is_active())
 }
 
 /// The report for the panel host (`None`) or a server, with Coolify's
