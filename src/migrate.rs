@@ -101,8 +101,8 @@ pub async fn request(
     Ok(())
 }
 
-/// After a Coolify import onto this server with Roolify's proxy in front:
-/// list each made App's domains as Coolify's, so Caddy keeps forwarding
+/// After a Coolify import onto the server Coolify runs on (its proxy here,
+/// handed over or not): list each made App's domains as Coolify's, so Caddy keeps forwarding
 /// them to it until each is served from Roolify. A listed domain keeps who
 /// serves it.
 pub async fn list_domains(
@@ -114,14 +114,21 @@ pub async fn list_domains(
     if plan.source != Source::Coolify || server.is_some() {
         return;
     }
-    // Only the handoff record: no Docker call when there is none.
-    match handoff::current(&ctx.db).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return,
+    // Coolify runs here: handed over already, or its proxy is on this host
+    // (listed before the handoff, so the handoff does not cut them off).
+    let here = match handoff::current(&ctx.db).await {
+        Ok(Some(_)) => true,
+        Ok(None) => match crate::deploy::Deps::from_ctx(ctx) {
+            Ok(d) => matches!(d.engine.create_record(handoff::FALLBACK).await, Ok(Some(_))),
+            Err(_) => false,
+        },
         Err(e) => {
             tracing::error!(error = %e, "could not read the proxy handoff");
-            return;
+            false
         }
+    };
+    if !here {
+        return;
     }
     let listed: Vec<String> = match fallback::list(&ctx.db).await {
         Ok(l) => l.into_iter().map(|(d, _)| d).collect(),

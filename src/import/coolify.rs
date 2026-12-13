@@ -228,10 +228,26 @@ fn segment(uuid: &str) -> Result<String, String> {
         .collect())
 }
 
+/// Whether an sslip.io or nip.io name resolves to `ip`, dotted
+/// (`a.1.2.3.4.sslip.io`) or dashed (`a-1-2-3-4.sslip.io`).
+fn points_at(host: &str, ip: std::net::Ipv4Addr) -> bool {
+    let dotted = ip.to_string();
+    let dashed = dotted.replace('.', "-");
+    ["sslip.io", "nip.io"].iter().any(|zone| {
+        [&dotted, &dashed].iter().any(|a| {
+            let name = format!("{a}.{zone}");
+            host == name
+                || host.ends_with(&format!(".{name}"))
+                || host.ends_with(&format!("-{name}"))
+        })
+    })
+}
+
 /// Coolify's comma-separated URLs as Roolify routes: `host` or
-/// `host/path`. Its generated sslip.io and nip.io names point at the old
-/// server and are dropped; Roolify gives every App its own.
-fn routes(fqdn: &str) -> (Vec<String>, bool) {
+/// `host/path`. Its generated sslip.io and nip.io names are dropped
+/// (Roolify gives every App its own) unless they resolve to `here`, the
+/// server Coolify and Roolify share: Coolify really serves those there.
+fn routes(fqdn: &str, here: Option<std::net::Ipv4Addr>) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut dropped = false;
     for raw in fqdn.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -239,7 +255,9 @@ fn routes(fqdn: &str) -> (Vec<String>, bool) {
             continue;
         };
         let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
-        if host.ends_with(".sslip.io") || host.ends_with(".nip.io") {
+        if (host.ends_with(".sslip.io") || host.ends_with(".nip.io"))
+            && !here.is_some_and(|ip| points_at(&host, ip))
+        {
             dropped = true;
             continue;
         }
@@ -328,6 +346,13 @@ impl Application {
 /// Turn what was read into items and skips.
 #[must_use]
 pub fn plan(inv: Inventory) -> Plan {
+    plan_on(inv, None)
+}
+
+/// [`plan`] for an import onto the server at `here`, the one Coolify runs
+/// on: its sslip.io names for `here` stay with their Apps.
+#[must_use]
+pub fn plan_on(inv: Inventory, here: Option<std::net::Ipv4Addr>) -> Plan {
     // Coolify's environment id to (project name, project slug, env slug).
     let mut places: HashMap<i64, (String, String, String)> = HashMap::new();
     for (p, envs) in &inv.projects {
@@ -364,7 +389,7 @@ pub fn plan(inv: Inventory) -> Plan {
         let (project_name, project, environment) = place(a.environment_id);
         let slug = slugify(&a.name, 29);
         let mut notes = Vec::new();
-        let (domains, dropped) = routes(a.fqdn.as_deref().unwrap_or_default());
+        let (domains, dropped) = routes(a.fqdn.as_deref().unwrap_or_default(), here);
         if dropped {
             notes.push("Its sslip.io address stays behind; Roolify gives it a new one.".into());
         }
@@ -536,7 +561,27 @@ fn coolify_variables(envs: Vec<EnvVar>) -> (Vec<(String, String)>, Vec<String>) 
 
 #[cfg(test)]
 mod tests {
-    use super::segment;
+    use super::{routes, segment};
+
+    #[test]
+    fn sslip_names_for_this_server_stay() {
+        let fqdn = "https://whoami.143.198.20.37.sslip.io,http://a-10-0-0-9.nip.io,https://shop.example.com";
+        let here = Some("143.198.20.37".parse().unwrap());
+        assert_eq!(
+            routes(fqdn, here),
+            (
+                vec![
+                    "whoami.143.198.20.37.sslip.io".to_string(),
+                    "shop.example.com".to_string()
+                ],
+                true
+            )
+        );
+        // Another address, or none known: dropped as before.
+        assert_eq!(routes(fqdn, None).0, ["shop.example.com"]);
+        let other = Some("143.198.20.3".parse().unwrap());
+        assert_eq!(routes(fqdn, other).0, ["shop.example.com"]);
+    }
 
     #[test]
     fn a_coolify_id_is_one_safe_path_segment() {

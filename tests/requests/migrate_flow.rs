@@ -48,6 +48,16 @@ async fn handed_off(ctx: &AppContext, engine: &FakeEngine) {
         "coolify-proxy",
         serde_json::json!({"Image": "traefik:v3.1", "HostConfig": {"PortBindings": {}}}),
     );
+    roolify::engine::Engine::run(
+        engine,
+        &roolify::engine::ContainerSpec {
+            name: "roolify-caddy".into(),
+            network: "coolify".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     proxy_handoffs::ActiveModel {
         fallback: Set("coolify-proxy".into()),
         network: Set("coolify".into()),

@@ -163,7 +163,17 @@ pub async fn read(
     // One arm per reader.
     let read = match source {
         Source::Coolify => match coolify::base_url(&fields.url) {
-            Ok(base) => coolify::read(base, &fields.token).await.map(coolify::plan),
+            Ok(base) => {
+                // This server's address, when the import lands here.
+                let here = fields
+                    .server
+                    .is_none()
+                    .then(|| crate::settings::Settings::from_ctx(ctx).ok()?.public_ip)
+                    .flatten();
+                coolify::read(base, &fields.token)
+                    .await
+                    .map(|inv| coolify::plan_on(inv, here))
+            }
             Err(why) => Err(why),
         },
         Source::Dokploy => match dokploy::base_url(&fields.url) {

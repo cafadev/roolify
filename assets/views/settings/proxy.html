@@ -6,7 +6,9 @@
   <p class="page-sub">Move from Coolify on this server one domain at a time. Roolify's Caddy takes ports 80 and 443, Coolify's proxy keeps answering every domain not moved yet, and each domain can go back.</p></div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
-{% if state == "broken" %}<p class="notice" role="alert">{{ why }}</p>{% endif %}
+{% if running %}<meta http-equiv="refresh" content="2">
+<p class="notice" role="status">{{ running.what }}: {{ running.step }}… This page refreshes until it is done. The panel may not answer for a few seconds while Caddy restarts.</p>
+{% elif state == "broken" %}<p class="notice" role="alert">{{ why }}</p>{% endif %}
 <div class="grid">
   <div class="mtile mtile--full">
     <span class="k">Ports 80 and 443</span>
@@ -23,8 +25,8 @@
     <span class="foot">No other proxy on this server holds them.</span>
     {% endif %}
     <div class="acts">
-      {% if preview %}<a class="btn btn-sm btn-primary" href="/settings/proxy/handoff" data-drawer>Hand over ports 80 and 443</a>{% endif %}
-      {% if state != "none" %}<form method="post" action="/settings/proxy/handoff/restore" hx-post="/settings/proxy/handoff/restore" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Give ports 80 and 443 back to Coolify's proxy, as it was before? Every domain, moved or not, is served by Coolify again.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit" data-busy="Restoring…">Restore Coolify's proxy</button></form>{% endif %}
+      {% if running %}{% elif preview or state == "broken" %}<a class="btn btn-sm btn-primary" href="/settings/proxy/handoff" data-drawer>Hand over ports 80 and 443</a>{% endif %}
+      {% if state != "none" and not running %}<form method="post" action="/settings/proxy/handoff/restore" hx-post="/settings/proxy/handoff/restore" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Give ports 80 and 443 back to Coolify's proxy, as it was before? Every domain, moved or not, is served by Coolify again.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit" data-busy="Restoring…">Restore Coolify's proxy</button></form>{% endif %}
     </div>
   </div>
   <div class="mtile mtile--full scroll">

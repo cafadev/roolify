@@ -5,7 +5,13 @@
 {% block heading %}Hand over ports 80 and 443{% endblock heading %}
 {% block sub %}<p class="page-sub">Visitors may see errors for a few seconds while the two proxies swap.</p>{% endblock sub %}
 {% block form %}
-{% if preview %}
+{% if resume %}
+<form class="panel form" method="post" action="/settings/proxy/handoff" data-hold>
+  {{ csrf_field() | safe }}
+  <p class="help">A handoff started but did not finish. Roolify runs its steps again from the saved record: Coolify's proxy without ports 80 and 443, Caddy on them and on its network. Steps already done are skipped.</p>
+  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Handing over…">Finish the handoff</button><a class="btn btn-ghost" href="/settings/proxy" data-close>Cancel</a></div>
+</form>
+{% elif preview %}
 <form class="panel form" method="post" action="/settings/proxy/handoff" data-hold>
   {{ csrf_field() | safe }}
   <p class="help">What happens, in order:</p>
@@ -15,6 +21,7 @@
     <li>Caddy takes ports 80 and 443 and joins the <code>{{ preview.network }}</code> network to reach it.</li>
     <li>{{ count }} listed domain{{ count | pluralize }} still go to Coolify until you serve them from Roolify.</li>
   </ol>
+  {% if count == 0 %}<p class="notice" role="alert">No domains are listed. Every domain Coolify serves stops answering once Caddy takes the ports. List them on the Proxy page first.</p>{% endif %}
   <p class="help">Restore on the Proxy page puts <code>{{ preview.fallback }}</code> back exactly as saved.</p>
   <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Handing over…">Hand over</button><a class="btn btn-ghost" href="/settings/proxy" data-close>Cancel</a></div>
 </form>
