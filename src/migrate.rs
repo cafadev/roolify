@@ -101,9 +101,10 @@ pub async fn request(
     Ok(())
 }
 
-/// After a Coolify import onto the server Coolify runs on (its proxy here,
-/// handed over or not): list each made App's domains as Coolify's, so Caddy keeps forwarding
-/// them to it until each is served from Roolify. A listed domain keeps who
+/// After a Coolify import onto a server Coolify's proxy runs on (the panel
+/// host or a managed server, handed over or not): list each made App's
+/// domains as Coolify's on that server, so its Caddy keeps forwarding them
+/// to it until each is served from Roolify. A listed domain keeps who
 /// serves it.
 pub async fn list_domains(
     ctx: &AppContext,
@@ -111,14 +112,14 @@ pub async fn list_domains(
     outcomes: &[Outcome],
     server: Option<i64>,
 ) {
-    if plan.source != Source::Coolify || server.is_some() {
+    if plan.source != Source::Coolify {
         return;
     }
-    // Coolify runs here: handed over already, or its proxy is on this host
-    // (listed before the handoff, so the handoff does not cut them off).
-    let here = match handoff::current(&ctx.db).await {
+    // Coolify runs there: handed over already, or its proxy is on that
+    // host (listed before the handoff, so the handoff does not cut them off).
+    let here = match handoff::current(&ctx.db, server).await {
         Ok(Some(_)) => true,
-        Ok(None) => match crate::deploy::Deps::from_ctx(ctx) {
+        Ok(None) => match handoff::deps_for(ctx, server).await {
             Ok(d) => matches!(d.engine.create_record(handoff::FALLBACK).await, Ok(Some(_))),
             Err(_) => false,
         },
@@ -130,7 +131,7 @@ pub async fn list_domains(
     if !here {
         return;
     }
-    let listed: Vec<String> = match fallback::list(&ctx.db).await {
+    let listed: Vec<String> = match fallback::list(&ctx.db, server).await {
         Ok(l) => l.into_iter().map(|(d, _)| d).collect(),
         Err(e) => {
             tracing::error!(error = %e, "could not read the proxy's domains");
@@ -144,7 +145,7 @@ pub async fn list_domains(
         .map(|d| d.split('/').next().unwrap_or_default().to_ascii_lowercase())
         .filter(|d| !d.is_empty() && !listed.contains(d));
     for d in domains.collect::<std::collections::BTreeSet<_>>() {
-        if let Err(e) = fallback::set_domain_served_by(ctx, &d, ServedBy::Fallback).await {
+        if let Err(e) = fallback::set_domain_served_by(ctx, server, &d, ServedBy::Fallback).await {
             tracing::warn!(error = %e, domain = d, "could not list an imported domain");
         }
     }
@@ -347,14 +348,17 @@ pub fn hosts(app: &apps::Model) -> Vec<String> {
 pub async fn checklist(ctx: &AppContext, app: &apps::Model) -> Result<serde_json::Value> {
     let origin = origin(ctx, app.id).await?;
     let copy = copy_of(ctx, app.id).await?;
-    let handoff = handoff::status(ctx).await.unwrap_or_else(|e| {
+    let server = crate::deploy::Deps::server_of(&ctx.db, app)
+        .await?
+        .map(|s| s.id);
+    let handoff = handoff::status_for(ctx, server).await.unwrap_or_else(|e| {
         tracing::error!(error = %e, "could not read the proxy handoff");
         HandoffStatus::Broken {
             why: "Roolify could not check the proxy; see the panel's log.".into(),
         }
     });
     let active = handoff.is_active();
-    let listed = fallback::list(&ctx.db).await?;
+    let listed = fallback::list(&ctx.db, server).await?;
     let hosts = hosts(app);
     let domains: Vec<Domain> = hosts
         .into_iter()
@@ -392,5 +396,6 @@ pub async fn checklist(ctx: &AppContext, app: &apps::Model) -> Result<serde_json
         "is_database": crate::backup::DUMPED.contains(&app.kind.as_str()),
         "domains": domains,
         "handoff": handoff, "fallback": fallback_name, "since": since, "broken": why,
+        "server": server, "proxy_q": server.map(|id| format!("?server={id}")).unwrap_or_default(),
     }))
 }

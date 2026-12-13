@@ -66,10 +66,12 @@ pub async fn ensure_runtime(engine: &dyn Engine, settings: &Settings) -> Result<
 /// The network and Caddy on the server `deps` are aimed at, then that
 /// Caddy's routes. Caddy's bootstrap config comes in through the
 /// environment: nothing on the panel's disk is bound. Safe to run again.
+/// While another platform's proxy holds 80/443 there, Caddy runs without
+/// host ports and the returned note says who holds them.
 ///
 /// # Errors
 /// Docker failure, or Caddy not taking its routes within 20 s.
-pub async fn ensure_remote_runtime(deps: &crate::deploy::Deps) -> Result<()> {
+pub async fn ensure_remote_runtime(deps: &crate::deploy::Deps) -> Result<Option<String>> {
     let engine = deps.engine.as_ref();
     engine.ensure_network(NETWORK).await?;
     match engine.image_of(CADDY_NAME).await? {
@@ -81,7 +83,23 @@ pub async fn ensure_remote_runtime(deps: &crate::deploy::Deps) -> Result<()> {
             engine.pull(CADDY_IMAGE, None, &|_| {}).await?;
         }
     }
-    engine.run(&remote_caddy_spec()).await?;
+    let bind = crate::proxy::handoff::caddy_binds_web(engine).await?;
+    engine.run(&remote_caddy_spec(bind)).await?;
+    sync_when_ready(deps).await?;
+    Ok((!bind).then(|| {
+        format!(
+            "Ports 80 and 443 are held by {}: Roolify's Caddy runs without them until Settings > Proxy hands them over.",
+            crate::proxy::handoff::FALLBACK
+        )
+    }))
+}
+
+/// Load the routes of the Caddy `deps` reach, retrying for 20 s while it
+/// starts.
+///
+/// # Errors
+/// Caddy not taking its routes within 20 s.
+pub async fn sync_when_ready(deps: &crate::deploy::Deps) -> Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         match deps.sync_proxy(&deps.db).await {
@@ -98,14 +116,15 @@ pub async fn ensure_remote_runtime(deps: &crate::deploy::Deps) -> Result<()> {
 }
 
 /// Caddy on a server: the bootstrap config from an env var, written inside
-/// the container, and its admin socket in the server's own run dir.
+/// the container, and its admin socket in the server's own run dir. It
+/// publishes 80/443 when `bind`, else no host port.
 #[must_use]
-pub fn remote_caddy_spec() -> ContainerSpec {
+pub fn remote_caddy_spec(bind: bool) -> ContainerSpec {
     ContainerSpec {
         name: CADDY_NAME.into(),
         image: CADDY_IMAGE.into(),
         network: NETWORK.into(),
-        ports: vec![80, 443],
+        ports: if bind { vec![80, 443] } else { Vec::new() },
         env: vec![("ROOLIFY_CADDY_BOOTSTRAP".into(), BOOTSTRAP.into())],
         binds: vec![
             "roolify-caddy-data:/data".into(),

@@ -10,7 +10,8 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(primary_key)]
     pub id: i64,
-    #[sea_orm(unique)]
+    /// `None`: the panel host.
+    pub server_id: Option<i64>,
     pub fallback: String,
     pub network: String,
     #[sea_orm(column_type = "Text")]

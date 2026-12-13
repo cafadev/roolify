@@ -27,19 +27,30 @@ async fn page(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
     )
 }
 
-fn form_view(v: &Views, url: &str, notice: Option<&str>, status: StatusCode) -> Result<Response> {
+async fn form_view(
+    ctx: &AppContext,
+    v: &Views,
+    url: &str,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let servers: Vec<_> = servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
+        .collect();
     super::settings::form_page(
         v,
         "settings/coolify.html",
         "import",
-        serde_json::json!({"url": url}),
+        serde_json::json!({"url": url, "servers": servers}),
         notice,
         status,
     )
 }
 
-async fn form(ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    form_view(&v, "", None, StatusCode::OK)
+async fn form(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    form_view(&ctx, &v, "", None, StatusCode::OK).await
 }
 
 #[derive(Deserialize)]
@@ -48,6 +59,10 @@ struct ReadForm {
     url: String,
     #[serde(default)]
     token: String,
+    /// The server Coolify's Apps run on, for the Coolify read: its sslip.io
+    /// names stay.
+    #[serde(default)]
+    server: String,
 }
 
 async fn read(
@@ -59,24 +74,29 @@ async fn read(
 ) -> Result<Response> {
     // Changes nothing: no audit row.
     super::audit::skip();
+    let server: Option<i64> = f.server.trim().parse().ok();
     let fields = import::Fields {
         url: f.url,
         token: f.token,
+        server,
         ..import::Fields::default()
     };
     let plan = match import::read(&ctx, Source::Coolify, &fields).await? {
         Ok(p) => p,
         Err(why) => {
             return form_view(
+                &ctx,
                 &v,
                 &fields.url,
                 Some(&why),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
+            .await
         }
     };
     let id = import::keep(me.id, plan);
-    super::navigate(&headers, &format!("/settings/import/coolify/{id}"))
+    let q = server.map(|s| format!("?server={s}")).unwrap_or_default();
+    super::navigate(&headers, &format!("/settings/import/coolify/{id}{q}"))
 }
 
 fn dokploy_view(
@@ -329,8 +349,11 @@ async fn preview(
     ViewEngine(v): ViewEngine<Views>,
     Member(me): Member,
     Path((source, id)): Path<(String, String)>,
+    Query(at): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response> {
     let plan = plan_of(me.id, &source, &id, false)?;
+    // The server picked when reading, picked again here.
+    let picked: Option<i64> = at.get("server").and_then(|s| s.parse().ok());
     let copyable = crate::migrate::copyable(&ctx, &plan).await;
     // Checked by default when the container runs on a server Roolify manages.
     let adoptable: serde_json::Map<String, serde_json::Value> =
@@ -350,7 +373,7 @@ async fn preview(
         data!({
             "section": "import", "id": id, "source": source, "label": plan.source.label(),
             "host": plan.host, "items": plan.items, "skipped": plan.skipped, "servers": servers,
-            "copyable": copyable, "adoptable": adoptable,
+            "copyable": copyable, "adoptable": adoptable, "picked": picked,
         }),
     )
 }

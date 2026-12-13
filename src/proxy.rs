@@ -287,7 +287,8 @@ pub fn public_ip(settings: &Settings, server: Option<&servers::Model>) -> Option
 
 /// The sites one Caddy should serve: on the panel host (`server` None),
 /// the panel, every App with no server and, after a handoff, the domains
-/// the other platform's proxy still answers; on a server, its own Apps.
+/// the other platform's proxy still answers; on a server, its own Apps
+/// and, after a handoff there, the domains its other proxy still answers.
 /// Only components with a live deployment are routed.
 ///
 /// # Errors
@@ -298,11 +299,12 @@ pub async fn sites<C: ConnectionTrait>(
     server: Option<&servers::Model>,
 ) -> Result<Vec<Site>> {
     let mut sites = routed(db, settings, server).await?;
-    let Some(h) = handoff::current(db).await?.filter(|_| server.is_none()) else {
+    let id = server.map(|s| s.id);
+    let Some(h) = handoff::current(db, id).await? else {
         return Ok(sites);
     };
-    let plain: HashSet<String> = fallback::plain_http(db).await?.into_iter().collect();
-    let back: HashSet<String> = fallback::list(db)
+    let plain: HashSet<String> = fallback::plain_http(db, id).await?.into_iter().collect();
+    let back: HashSet<String> = fallback::list(db, id)
         .await?
         .into_iter()
         .filter(|(_, by)| *by == fallback::ServedBy::Fallback)
@@ -332,12 +334,17 @@ pub async fn sites<C: ConnectionTrait>(
     Ok(sites)
 }
 
-/// The panel host's own sites, without the other proxy's domains.
+/// The own sites of `server` (`None`: the panel host), without the other
+/// proxy's domains.
 ///
 /// # Errors
 /// Database failure.
-pub async fn own_sites<C: ConnectionTrait>(db: &C, settings: &Settings) -> Result<Vec<Site>> {
-    routed(db, settings, None).await
+pub async fn own_sites<C: ConnectionTrait>(
+    db: &C,
+    settings: &Settings,
+    server: Option<&servers::Model>,
+) -> Result<Vec<Site>> {
+    routed(db, settings, server).await
 }
 
 async fn routed<C: ConnectionTrait>(
