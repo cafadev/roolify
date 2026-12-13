@@ -15,6 +15,8 @@ pub struct Model {
     /// `fallback` or `roolify`.
     pub served_by: String,
     pub plain_http: bool,
+    /// The server whose Caddy forwards it; `None`: the panel host.
+    pub server_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -137,10 +137,11 @@ pub async fn users_of<C: ConnectionTrait>(db: &C, id: i64) -> Result<Vec<String>
 pub async fn record_check<C: ConnectionTrait>(
     db: &C,
     id: i64,
-    outcome: Result<(), String>,
+    outcome: Result<Option<String>, String>,
 ) -> Result<(), DbErr> {
+    // `last_error` carries a note when the check passed.
     let (status, error) = match outcome {
-        Ok(()) => ("ok", None),
+        Ok(note) => ("ok", note),
         Err(e) => ("error", Some(e)),
     };
     ActiveModel {
