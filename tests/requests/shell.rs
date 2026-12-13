@@ -89,7 +89,12 @@ async fn sidebar_lists_projects_with_their_apps_and_marks_the_current_app() {
         };
         let page = menu(&server.get("/apps/chat-api-web").await.text());
         assert!(
-            page.contains("<details open><summary><a class=\"on\""),
+            page.contains("<div class=\"proj open\"><a class=\"on\""),
+            "{page}"
+        );
+        // The name only navigates; a separate button only toggles.
+        assert!(
+            page.contains("data-apps-toggle aria-controls=\"apps-evoheim\" aria-expanded=\"true\""),
             "{page}"
         );
         assert!(
