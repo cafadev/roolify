@@ -155,7 +155,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail-top a.on, .rail-sets a.on { color: var(--brand-ink); }
 /* Dashboard sits flush left with its icon, apart from the indented project list. */
 @media (min-width: 761px) {
-  .rail-top > a:first-child { padding-left: 0; gap: 10px; }
+  .rail-top > a:first-child { padding-left: 0; gap: 10px; margin-bottom: 28px; }
   .rail-top > a:first-child .ic { display: block; width: 16px; height: 16px; }
 }
 .rail-end .to-sets { display: none; }
