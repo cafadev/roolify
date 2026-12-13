@@ -31,7 +31,7 @@
   --line-strong: #C2BEB5;
   --ink: var(--evh-text-heading);
   --ink-2: var(--evh-text-body);
-  --ink-3: var(--evh-text-subtle);
+  --ink-3: #666666;               /* app-local: subtle text keeps AA (4.5:1) on the cream planes */
   --brand: var(--evh-accent);
   /* The active item is marked by its text alone; on a light page the gold
      darkens to stay readable at 11px. */
