@@ -61,6 +61,9 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --app: var(--evh-page);
+    /* The light-only cream overrides must not reach dark mode. */
+    --evh-surface: #171717;
+    --ink-3: var(--evh-text-subtle);
     --surface: var(--evh-surface-raised);
     --surface-2: #2B2B2B;
     --surface-3: #313131;
@@ -77,6 +80,8 @@
 }
 :root[data-theme="dark"] {
   --app: var(--evh-page);
+  --evh-surface: #171717;
+  --ink-3: var(--evh-text-subtle);
   --surface: var(--evh-surface-raised);
   --surface-2: #2B2B2B;
   --surface-3: #313131;
