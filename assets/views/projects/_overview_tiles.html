@@ -1,5 +1,4 @@
 <div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  {% include "projects/_alerts.html" %}
   <div class="stats stats--plain mtile--full">
     <div class="stat"><div class="num"><b>{{ summary.apps_up }}<small>/ {{ summary.apps_total }}</small></b><span>Apps<br>up</span></div></div>
     <div class="stat{% if summary.apps_down > 0 %} tone-down{% endif %}"><div class="num"><b>{{ summary.apps_down }}</b><span>Apps<br>down</span></div></div>
@@ -8,6 +7,7 @@
   </div>
   <p class="label mtile--full">Server</p>
   {% set gauges_of = "Server" %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
+  {% include "projects/_alerts.html" %}
   <p class="label mtile--full">Projects</p>
   {% for row in projects %}
   <a class="mtile" href="/projects/{{ row.project.slug }}">

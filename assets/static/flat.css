@@ -23,11 +23,14 @@
   /* The owner asked for no pure white (2026-12-13) and picked a neutral
      stone grey (#EEEEEC still read as white beside the dark frame): the
      sheet and cards sit on #D9D9D4, inputs and buttons on #E3E3DF. */
-  --evh-surface: #E3E3DF;
+  --evh-surface: #F0F0ED;
   --surface: #D9D9D4;
   --surface-2: #D1D1CC;           /* app-local: the card's hover plane */
   --surface-3: #CACAC4;           /* app-local: a raised tile on the card */
-  --panel: var(--surface-2);      /* app-local: filled containers sit one step below the sheet */
+  /* App-local elevation: the higher a plane sits, the lighter it is.
+     Sheet, then cards, then a card inside a card, then inputs on top. */
+  --panel: #E2E2DE;
+  --panel-2: #EAEAE7;
   --line: #BCBCB6;                /* app-local: a hairline that shows on page and card */
   --line-strong: #A3A39D;
   --ink: var(--evh-text-heading);
@@ -69,7 +72,8 @@
     /* The light-only cream overrides must not reach dark mode. */
     --evh-surface: #171717;
     --ink-3: #999999;              /* app-local: 5:1 on sheet and panels; the DS grey was 3:1 */
-    --panel: #1C1C1C;              /* app-local: containers recess below the sheet */
+    --panel: #2C2C2C;              /* app-local: cards rise one step above the sheet */
+    --panel-2: #313131;
     --surface: var(--evh-surface-raised);
     --surface-2: #2B2B2B;
     --surface-3: #313131;
@@ -90,7 +94,8 @@
   --app: var(--evh-page);
   --evh-surface: #171717;
   --ink-3: #999999;
-  --panel: #1C1C1C;
+  --panel: #2C2C2C;
+  --panel-2: #313131;
   --surface: var(--evh-surface-raised);
   --surface-2: #2B2B2B;
   --surface-3: #313131;
@@ -282,15 +287,15 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .mtile .cap { margin-top: auto; font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; }
 /* Accent tiles appear only when something important happens: the hue is mixed
    at 12% into the tile so it does not tire the eye; its text takes the hue. */
-.mtile--run { background: color-mix(in srgb, var(--brand) 12%, var(--tile)); }
-.mtile--down { background: color-mix(in srgb, var(--bad-fill) 12%, var(--tile)); }
+.mtile--run { background: color-mix(in srgb, var(--brand) 12%, var(--panel)); }
+.mtile--down { background: color-mix(in srgb, var(--bad-fill) 12%, var(--panel)); }
 .mtile--run .k { color: color-mix(in srgb, var(--brand) 70%, var(--ink-3)); }
 .mtile--down .k { color: color-mix(in srgb, var(--bad) 70%, var(--ink-3)); }
 .mtile--run .v, .mtile--run .name, .mtile--run .cap { color: var(--brand); }
 .mtile--down .v, .mtile--down .name, .mtile--down .cap { color: var(--bad); }
 .spark { width: 100%; height: 32px; margin-top: auto; overflow: visible; }
 .spark polyline { fill: none; stroke: var(--brand); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.mtile--ok { background: color-mix(in srgb, var(--ok-fill) 12%, var(--tile)); }
+.mtile--ok { background: color-mix(in srgb, var(--ok-fill) 12%, var(--panel)); }
 .mtile--ok .k { color: color-mix(in srgb, var(--ok) 70%, var(--ink-3)); }
 .mtile--ok .v, .mtile--ok .name, .mtile--ok .cap { color: var(--ok); }
 /* An alert row says what, where, why and what to do. */
@@ -394,7 +399,7 @@ select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 .data th { text-align: left; padding: 0 14px; height: 36px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
 .data td { padding: 0 14px; height: 52px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
 .data tbody tr:last-child td { border-bottom: 0; }
-.data tbody tr:hover td { background: var(--surface-3); }
+.data tbody tr:hover td { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .table-scroll { overflow-x: auto; }
 .notice { padding: 12px 14px; border-radius: var(--r-ctl); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
 
@@ -510,7 +515,7 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 .page-title { font-weight: 200; font-size: 34px; }
 .btn, .evh-btn, .input, .evh-input { border-radius: 6px; }
 .btn { background: transparent; border-color: var(--line); }
-.btn:hover { background: var(--surface-3); border-color: var(--line-strong); }
+.btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); border-color: var(--line-strong); }
 .btn-primary { border-color: var(--brand); }
 .btn-ghost { border-color: transparent; }
 .btn-danger { border-color: transparent; }
@@ -554,7 +559,7 @@ dialog.confirm .form-acts { justify-content: flex-end; }
 .btn-primary { background: var(--brand); color: var(--evh-neutral-950); }
 .btn-primary:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); }
 .btn-danger { background: var(--bad-soft); }
-.pill { font: 600 10px/1 var(--f-body); letter-spacing: .12em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px; background: var(--surface-3); color: var(--ink-3); }
+.pill { font: 600 10px/1 var(--f-body); letter-spacing: .12em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink-3); }
 .pill--pub { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
 td .bar { min-width: 110px; }
 .stats--plain .num b { font-size: 40px; }
@@ -613,6 +618,7 @@ td .bar { min-width: 110px; }
    Open layouts (the dashboard stats) stay on the sheet with no container. */
 .mtile, .panel, .evh-card { border: 0; box-shadow: none; }
 .mtile:not(.mtile--run, .mtile--down, .mtile--ok), .panel, .evh-card { background: var(--panel); }
+:is(.panel, .evh-card, .mtile) :is(.mtile:not(.mtile--run, .mtile--down, .mtile--ok), .panel, .evh-card) { background: var(--panel-2); }
 .mtile--run, .mtile--down, .mtile--ok { border-color: var(--line); }
 .alert, .live, .notice { border: 1px solid var(--line); }
 /* Tables run the full width of their panel, a hairline under every row. */
@@ -647,7 +653,7 @@ td .bar { min-width: 110px; }
 .chips span, .pill, .chiprow a { border: 1px solid var(--line); background: transparent; }
 /* Amber stays off chips and tags: the current one reads by its ink. */
 .pill--pub { color: var(--ink); border-color: var(--line-strong); }
-.chiprow a.on { background: var(--surface-3); color: var(--ink); border-color: var(--line-strong); }
+.chiprow a.on { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); border-color: var(--line-strong); }
 .tone-cpu { --c: var(--ink); color: var(--ink); }
 dialog.confirm, dialog.drawer { box-shadow: none; }
 .spark polyline { stroke: var(--ink-2); }
