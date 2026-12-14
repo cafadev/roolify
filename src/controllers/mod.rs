@@ -10,6 +10,7 @@ pub mod dump_import;
 pub mod groups;
 pub mod hooks;
 pub mod import;
+pub mod leftovers;
 pub mod log_drains;
 pub mod mcp;
 pub mod members;

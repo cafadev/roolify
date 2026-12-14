@@ -2,7 +2,7 @@
 {% block title %}Proxy · Settings · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label">Settings</p><h1 class="page-title">Proxy</h1>
+  <div><h1 class="page-title">Proxy</h1>
   <p class="page-sub">Move from Coolify {% if server_name %}on {{ server_name }}{% else %}on this server{% endif %} one domain at a time. Roolify's Caddy takes ports 80 and 443, Coolify's proxy keeps answering every domain not moved yet, and each domain can go back.</p></div>
   <div class="page-actions">{% if servers %}<nav class="seg" aria-label="Server"><a {% if not server %}aria-current="true" {% endif %}href="/settings/proxy">This server</a>{% for s in servers %}<a {% if server == s.id %}aria-current="true" {% endif %}href="/settings/proxy?server={{ s.id }}">{{ s.name }}</a>{% endfor %}</nav>{% endif %}</div>
 </header>

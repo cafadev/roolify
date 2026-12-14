@@ -61,29 +61,26 @@ pub fn refusal(container: &str) -> String {
 }
 
 /// `(server id, container, component id)` of every adopted container; the
-/// server is the component's App's (`None`: this server).
+/// server is the one it was adopted on (`None`: this server).
 ///
 /// # Errors
 /// Database failure.
 pub async fn adopted(
     db: &DatabaseConnection,
 ) -> std::result::Result<Vec<(Option<i64>, String, i64)>, sea_orm::DbErr> {
-    let mut out = Vec::new();
-    for a in apps::Entity::find()
+    Ok(apps::Entity::find()
         .filter(apps::Column::AdoptedContainer.is_not_null())
         .all(db)
         .await?
-    {
-        let server = match a.group_id {
-            Some(g) => app_groups::Entity::find_by_id(g)
-                .one(db)
-                .await?
-                .and_then(|g| g.server_id),
-            None => None,
-        };
-        out.push((server, a.adopted_container.unwrap_or_default(), a.id));
-    }
-    Ok(out)
+        .into_iter()
+        .map(|a| {
+            (
+                a.adopted_server_id,
+                a.adopted_container.unwrap_or_default(),
+                a.id,
+            )
+        })
+        .collect())
 }
 
 async fn server(ctx: &AppContext, id: Option<i64>) -> Result<Option<servers::Model>> {

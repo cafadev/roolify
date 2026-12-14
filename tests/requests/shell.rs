@@ -16,7 +16,8 @@ async fn side_menu_marks_the_active_section() {
         for part in ["rail-top", "rail-end"] {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
-        for name in ["Dashboard", "Settings", "Theme", "Sign out"] {
+        assert!(page.contains(">Dashboard</a>"), "no Dashboard link");
+        for name in ["Projects", "Settings", "Theme", "Sign out"] {
             assert!(page.contains(&format!(">{name}</span>")), "no {name} label");
         }
         assert!(
@@ -36,6 +37,132 @@ async fn side_menu_marks_the_active_section() {
         assert!(page.contains("data-theme=\"dark\""));
         let login = server.get("/login").await.text();
         assert!(!login.contains("class=\"rail\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn sidebar_lists_projects_with_their_apps_and_marks_the_current_app() {
+    use roolify::models::_entities::{app_groups, apps, projects};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let p = projects::ActiveModel {
+            name: Set("Evoheim".into()),
+            slug: Set("evoheim".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let group = |slug: &str, preview_of: Option<i64>| app_groups::ActiveModel {
+            project_id: Set(p.id),
+            name: Set(slug.into()),
+            slug: Set(slug.into()),
+            previews: Set(false),
+            preview_of: Set(preview_of),
+            preview_number: Set(preview_of.map(|_| 5)),
+            preview_closing: Set(false),
+            ..Default::default()
+        };
+        let chat = group("chat-api", None).insert(&ctx.db).await.unwrap();
+        group("crm", None).insert(&ctx.db).await.unwrap();
+        group("chat-api-pr-5", Some(chat.id))
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        apps::ActiveModel {
+            slug: Set("chat-api-web".into()),
+            image: Set("img:1".into()),
+            port: Set(80),
+            project_id: Set(p.id),
+            group_id: Set(Some(chat.id)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let menu = |html: &str| {
+            let s = html.find("class=\"menu\"").unwrap();
+            html[s..s + html[s..].find("</aside>").unwrap()].to_string()
+        };
+        let page = menu(&server.get("/apps/chat-api-web").await.text());
+        assert!(
+            page.contains("<div class=\"proj open\"><a class=\"on\""),
+            "{page}"
+        );
+        // The name only navigates; a separate button only toggles.
+        assert!(
+            page.contains("data-apps-toggle aria-controls=\"apps-evoheim\" aria-expanded=\"true\""),
+            "{page}"
+        );
+        assert!(
+            page.contains("class=\"app on\" aria-current=\"true\" href=\"/groups/chat-api\""),
+            "{page}"
+        );
+        assert!(
+            page.contains("class=\"app\" href=\"/groups/crm\""),
+            "{page}"
+        );
+        assert!(!page.contains("chat-api-pr-5"), "previews stay out: {page}");
+        // Elsewhere the project is listed, closed, with its Apps.
+        let dash = menu(&server.get("/projects").await.text());
+        assert!(dash.contains("aria-expanded=\"false\""), "{dash}");
+        assert!(dash.contains("id=\"apps-evoheim\" hidden"), "{dash}");
+        assert!(!dash.contains("class=\"app on\""), "{dash}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn sidebar_lists_an_app_once_from_the_first_environment() {
+    use roolify::models::_entities::{app_groups, environments};
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let pid = roolify::models::projects::DEFAULT_ID;
+        let first = roolify::models::environments::default_for(&ctx.db, pid)
+            .await
+            .unwrap();
+        let staging = environments::ActiveModel {
+            project_id: Set(pid),
+            name: Set("staging".into()),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // Staging's copy is inserted first, so only the ordering picks prod.
+        for (slug, env) in [("web-staging", staging.id), ("web", first.id)] {
+            app_groups::ActiveModel {
+                project_id: Set(pid),
+                name: Set("web".into()),
+                slug: Set(slug.into()),
+                environment_id: Set(Some(env)),
+                previews: Set(false),
+                preview_closing: Set(false),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        let html = server.get("/projects").await.text();
+        let s = html.find("class=\"menu\"").unwrap();
+        let menu = &html[s..s + html[s..].find("</aside>").unwrap()];
+        assert_eq!(menu.matches(">web</a>").count(), 1, "{menu}");
+        assert!(menu.contains("href=\"/groups/web\""), "{menu}");
+        assert!(!menu.contains("/groups/web-staging"), "{menu}");
+        // Staging's copy is the same App: its one link reads as current.
+        let html = server.get("/groups/web-staging").await.text();
+        let s = html.find("class=\"menu\"").unwrap();
+        let menu = &html[s..s + html[s..].find("</aside>").unwrap()];
+        assert!(
+            menu.contains("class=\"app on\" aria-current=\"page\" href=\"/groups/web\""),
+            "{menu}"
+        );
     })
     .await;
 }

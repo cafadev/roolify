@@ -289,7 +289,11 @@ async fn the_project_page_lists_apps_with_a_dot_per_component() {
         let html = server.get("/projects/default").await.text();
         assert!(html.contains("href=\"/groups/shop\""), "{html}");
         assert!(html.contains("href=\"/apps/solo\""), "{html}");
+        // The sidebar links the App too; the row is in the page.
         let shop_row = html
+            .split("<main")
+            .nth(1)
+            .unwrap()
             .split("/groups/shop")
             .nth(1)
             .unwrap()

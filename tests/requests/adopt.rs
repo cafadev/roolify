@@ -129,6 +129,26 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
             .await
             .is_err());
 
+        // Its server is the one it was adopted on, whatever its App says.
+        assert_eq!(
+            roolify::adopt::adopted(&ctx.db).await.unwrap(),
+            vec![(None, PG.to_string(), app.id)]
+        );
+        let mut moved: apps::ActiveModel = app.clone().into();
+        moved.adopted_server_id = sea_orm::ActiveValue::Set(Some(7));
+        sea_orm::ActiveModelTrait::update(moved, &ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(
+            roolify::adopt::adopted(&ctx.db).await.unwrap(),
+            vec![(Some(7), PG.to_string(), app.id)]
+        );
+        let mut back: apps::ActiveModel = app.clone().into();
+        back.adopted_server_id = sea_orm::ActiveValue::Set(None);
+        sea_orm::ActiveModelTrait::update(back, &ctx.db)
+            .await
+            .unwrap();
+
         // Listed no more.
         let html = server.get("/projects/default/databases/adopt").await.text();
         assert!(html.contains("No unmanaged PostgreSQL or Redis container"));

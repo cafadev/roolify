@@ -454,6 +454,21 @@ const TOOLS: &[Tool] = &[
         required: &["source", "target"],
     },
     Tool {
+        name: "coolify_leftovers",
+        description: "List what Coolify leaves on this server or another: containers, the coolify network, /data/coolify, its SSH key (comment and fingerprint only) and its scheduled backups, each in_use, safe or by_hand, with warnings for databases Coolify backs up and Roolify does not. Removes nothing. A token passed here is used for this read only. Needs an Admin token that reaches every project.",
+        endpoint: ("POST", "/api/coolify-leftovers"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("server", "integer", "The server to read, from list_servers; this server when left out"),
+            ("url", "string", "Coolify's address, to list its scheduled backups"),
+            ("token", "string", "Coolify's API token; without it its backups are unknown"),
+        ],
+        required: &[],
+    },
+    Tool {
         name: "import_plan",
         description: "Read Coolify, Dokploy, CapRover, Dokku or a repository's PaaS files and plan what Roolify would make: items to pick by key, and what is skipped and why. Makes nothing. A credential passed here is used for this read only. Needs an Admin token that reaches every project.",
         endpoint: ("POST", "/api/import-plans"),
@@ -647,6 +662,10 @@ async fn run(
             api::adopt_database(ctx, role, server, s("container"), s("project"), s("slug")).await
         }
         "import_copy" => api::import_copy(ctx, role, s("source"), s("target"), b("replace")).await,
+        "coolify_leftovers" => match serde_json::from_value(a.clone()) {
+            Ok(q) => api::coolify_leftovers(ctx, role, q).await,
+            Err(e) => refused(e),
+        },
         "import_plan" => match serde_json::from_value(a.clone()) {
             Ok(p) => api::import_plan(ctx, role, owner.ok_or(Error::NotFound)?, p).await,
             Err(e) => refused(e),

@@ -149,12 +149,14 @@ async fn the_project_page_switches_between_environments() {
         let cart = component(&ctx, "cart").await;
         put_in(&ctx, &cart, &staging(&ctx).await).await;
 
-        let prod = server.get("/projects/default").await.text();
+        // The sidebar lists every App; the page lists the environment's.
+        let main = |h: String| h.split("<main").nth(1).unwrap().to_string();
+        let prod = main(server.get("/projects/default").await.text());
         assert!(prod.contains("aria-label=\"Environment\""));
         assert!(prod.contains("href=\"?env=staging\""));
         assert!(prod.contains(">shop<") && !prod.contains(">cart<"));
 
-        let stage = server.get("/projects/default?env=staging").await.text();
+        let stage = main(server.get("/projects/default?env=staging").await.text());
         assert!(stage.contains(">cart<") && !stage.contains(">shop<"));
         // New apps from the staging view land in staging.
         assert!(stage.contains("/projects/default/apps/new?env=staging"));

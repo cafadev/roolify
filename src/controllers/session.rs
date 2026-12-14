@@ -328,11 +328,14 @@ tokio::task_local! {
     /// The path of the member's request, for `here()` in a template.
     static PATH: String;
     /// The first projects the member can see, by name, for the sidebar.
-    static PROJECTS: Vec<(String, String)>;
+    static PROJECTS: Vec<SideProject>;
 }
 
 /// How many projects the sidebar lists before "All projects".
 const SIDEBAR_PROJECTS: u64 = 8;
+
+/// A sidebar project: `(slug, name, Apps as (slug, name))`.
+type SideProject = (String, String, Vec<(String, String)>);
 
 /// `here(path="/settings/alerts")` says whether the request is that page
 /// or one under it (`exact=true`: only that page), to mark the sidebar.
@@ -359,8 +362,18 @@ pub fn register_template_functions(tera: &mut tera::Tera) {
             let list = PROJECTS.try_with(Clone::clone).unwrap_or_default();
             Ok(tera::Value::from(
                 list.into_iter()
-                    .map(|(slug, name)| {
-                        tera::Value::from(vec![tera::Value::from(slug), tera::Value::from(name)])
+                    .map(|(slug, name, apps)| {
+                        let apps = apps
+                            .into_iter()
+                            .map(|(s, n)| {
+                                tera::Value::from(vec![tera::Value::from(s), tera::Value::from(n)])
+                            })
+                            .collect::<Vec<_>>();
+                        tera::Value::from(vec![
+                            tera::Value::from(slug),
+                            tera::Value::from(name),
+                            tera::Value::from(apps),
+                        ])
                     })
                     .collect::<Vec<_>>(),
             ))
@@ -496,19 +509,47 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     .await
 }
 
-/// The member's first projects by name, as `(slug, name)`; empty when
-/// the query fails, so a page still renders.
-async fn sidebar_projects(ctx: &AppContext) -> Vec<(String, String)> {
-    use crate::models::_entities::projects;
-    use sea_orm::{EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-    projects::Entity::find()
+/// The member's first projects by name, each with its Apps by name, once
+/// per name: the copy in the project's first environment (lowest id), with
+/// previews left out. Empty when the query fails, so a page still renders.
+async fn sidebar_projects(ctx: &AppContext) -> Vec<SideProject> {
+    use crate::models::_entities::{app_groups, projects};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+    let Ok(list) = projects::Entity::find()
         .filter(crate::scope::filter(projects::Column::Id))
         .order_by_asc(projects::Column::Name)
         .limit(SIDEBAR_PROJECTS)
         .all(&ctx.db)
         .await
-        .map(|l| l.into_iter().map(|p| (p.slug, p.name)).collect())
-        .unwrap_or_default()
+    else {
+        return Vec::new();
+    };
+    let mut groups = app_groups::Entity::find()
+        .filter(app_groups::Column::ProjectId.is_in(list.iter().map(|p| p.id)))
+        .filter(app_groups::Column::PreviewOf.is_null())
+        .order_by_asc(app_groups::Column::Name)
+        .all(&ctx.db)
+        .await
+        .unwrap_or_default();
+    // An App with no environment predates them and sits in the default one.
+    groups.sort_by_key(|g| {
+        (
+            g.project_id,
+            g.name.clone(),
+            g.environment_id.unwrap_or(i64::MIN),
+        )
+    });
+    groups.dedup_by(|b, a| a.project_id == b.project_id && a.name == b.name);
+    list.into_iter()
+        .map(|p| {
+            let apps = groups
+                .iter()
+                .filter(|g| g.project_id == p.id)
+                .map(|g| (g.slug.clone(), g.name.clone()))
+                .collect();
+            (p.slug, p.name, apps)
+        })
+        .collect()
 }
 
 /// False for a session signed in before the member's 2FA was reset or

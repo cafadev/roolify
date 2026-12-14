@@ -225,10 +225,14 @@ fn sidebar(page: &str) -> &str {
 
 #[tokio::test]
 #[serial]
-async fn an_admin_reaches_every_setting_from_any_page() {
+async fn an_admin_reaches_every_setting_from_the_settings_menu() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
-        let page = server.get("/projects").await.text();
+        // Outside Settings the menu lists projects; the gear opens Settings.
+        let projects = server.get("/projects").await.text();
+        assert!(!projects.contains("aria-label=\"Settings\""));
+        assert!(projects.contains("class=\"to-sets\" href=\"/settings\""));
+        let page = server.get("/settings/update").await.text();
         let nav = sidebar(&page);
         for href in SECTIONS {
             assert!(nav.contains(&format!("href=\"{href}\"")), "{href} missing");
@@ -236,10 +240,6 @@ async fn an_admin_reaches_every_setting_from_any_page() {
         for heading in ["Infrastructure", "Access", "Operations", "System"] {
             assert!(nav.contains(heading), "{heading} missing");
         }
-        assert!(
-            !nav.contains("aria-current"),
-            "no setting is current on /projects"
-        );
     })
     .await;
 }
@@ -278,7 +278,7 @@ async fn members_below_admin_see_only_security() {
         ] {
             let m = super::members::member(&ctx, email, role).await;
             super::members::as_member(&mut server, &ctx, &m).await;
-            let page = server.get("/projects").await.text();
+            let page = server.get("/settings/security").await.text();
             let nav = sidebar(&page);
             assert!(nav.contains("href=\"/settings/security\""));
             for href in SECTIONS.iter().filter(|h| **h != "/settings/security") {
