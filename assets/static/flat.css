@@ -65,15 +65,15 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --app: var(--evh-page);
-    /* Dark mode: a black-blue sheet on the near-black frame (owner, 2026-12-13).
-       Text is navy-tinted grey; subtle text keeps 4.5:1 on every plane (5.6 at worst). */
-    --evh-surface: #0B111C;
+    /* Dark mode: a deep navy sheet (#000042, owner pick) on the near-black frame (owner, 2026-12-13).
+       Text is navy-tinted grey; subtle text keeps 4.5:1 on every plane (5.7 at worst). */
+    --evh-surface: #000033;
     --ink-3: #8E98AC;
-    --surface: #0F1623;
-    --surface-2: #141C2B;
-    --surface-3: #182131;
-    --line: #222C3E;
-    --line-strong: #2E3A50;
+    --surface: #000042;
+    --surface-2: #0A0A52;
+    --surface-3: #12125C;
+    --line: #1F1F6B;
+    --line-strong: #2C2C7A;
     /* App-local: the system heading and body glare in long sessions. */
     --ink: #B8BFCC;
     --ink-2: #9DA6B8;
@@ -87,13 +87,13 @@
 }
 :root[data-theme="dark"] {
   --app: var(--evh-page);
-  --evh-surface: #0B111C;
+  --evh-surface: #000033;
   --ink-3: #8E98AC;
-  --surface: #0F1623;
-  --surface-2: #141C2B;
-  --surface-3: #182131;
-  --line: #222C3E;
-  --line-strong: #2E3A50;
+  --surface: #000042;
+  --surface-2: #0A0A52;
+  --surface-3: #12125C;
+  --line: #1F1F6B;
+  --line-strong: #2C2C7A;
   --ink: #B8BFCC;
   --ink-2: #9DA6B8;
   --ok: var(--evh-success);
