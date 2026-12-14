@@ -591,6 +591,7 @@ pub async fn overview_typed(
     }
     data["address"] = serde_json::json!(address);
     data["status"] = serde_json::json!(status);
+    data["down_by_cause"] = serde_json::json!(crate::status::down_by_cause(&accents));
     data["accents"] = serde_json::json!(accents);
     let now = chrono::Utc::now().timestamp();
     let mut gauges = crate::metrics::gauges(&ctx.db, Some(app.id), now, None).await?;
