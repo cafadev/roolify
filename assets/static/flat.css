@@ -622,8 +622,10 @@ td .bar { min-width: 110px; }
 .page-h:has(> .tabs) > :first-child { flex: 1 1 auto; }
 .page-h > .tabs { order: 2; flex: 1 0 100%; margin: 0; }
 /* Tabs: plain text, the current one in ink over an amber bar. */
-.tabs { gap: 28px; margin: 0 0 12px; border: 0; border-bottom: 1px solid var(--line); }
-.tabs a { padding: 8px 0 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--ink-2); }
+/* .tabs scrolls sideways, which clips overflow: the hairline is an inset
+   shadow so the current tab's bar can cover it without poking out. */
+.tabs { gap: 28px; margin: 0 0 12px; border: 0; box-shadow: inset 0 -1px 0 var(--line); }
+.tabs a { padding: 8px 0 10px; border-bottom: 2px solid transparent; color: var(--ink-2); }
 .tabs a.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--brand); }
 .seg { border: 1px solid var(--line); background: transparent; }
 .seg a { border-right: 1px solid var(--line); }
