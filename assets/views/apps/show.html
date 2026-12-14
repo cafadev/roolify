@@ -5,6 +5,7 @@
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if runtime_failure %}<p class="notice" role="alert">{{ runtime_failure }}</p>{% endif %}
 <div class="grid">
+  {% set gauges_of = "Usage" %}{% set gauges_when = "the app starts" %}{% include "metrics/_gauges.html" %}
   {% include "projects/_alerts.html" %}
   <div class="mtile mtile--wide">
     <span class="k">App</span>
@@ -78,7 +79,6 @@
     <span class="foot">Runs only when {{ job.source | default(value="its source") }} deploys.</span>{% endif %}
   </div>
   {% endif %}
-  {% set gauges_of = "Usage" %}{% set gauges_when = "the app starts" %}{% include "metrics/_gauges.html" %}
 </div>
 {% if job and job.runs | length > 0 and job.runs[0].status in ["queued", "running"] %}<p class="live" role="status" data-live>Running #{{ job.runs[0].id }}… this page updates by itself. <a href="/deployments/{{ job.runs[0].id }}">Watch the live log</a></p>{% endif %}
 {% if job %}<h2 class="label">Last 50 runs</h2>{% set deployments = job.runs %}{% include "apps/_history.html" %}{% endif %}
