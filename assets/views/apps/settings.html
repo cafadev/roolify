@@ -42,6 +42,13 @@
   </div>
   {% endif %}
   {% if app.kind != "compose" %}
+  {% if group and group_size == 1 %}
+  <section class="mtile mtile--full" id="app">
+    <span class="k">App</span>
+    <p class="muted">This App has one component, so it opens here. Deploy all, App variables, Add component, Clone, previews, its server and the App's deploys live on the App page.</p>
+    <p><a class="btn" href="/groups/{{ group.slug }}?view=app">App settings</a></p>
+  </section>
+  {% endif %}
   <section class="mtile mtile--wide" id="storage">
     <span class="k">Storage</span>
     <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>

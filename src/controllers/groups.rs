@@ -92,8 +92,16 @@ async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    // An App of one component opens on that component; its App-level
+    // actions stay at ?view=app, linked from the component's Settings.
+    if q.get("view").map(String::as_str) != Some("app") {
+        if let [only] = groups::components(&ctx.db, g.id).await?.as_slice() {
+            return format::redirect(&format!("/apps/{}", only.slug));
+        }
+    }
     show_view(&ctx, &v, &g, StatusCode::OK).await
 }
 
@@ -109,7 +117,7 @@ async fn dismiss_clone_report(
     }
     .update(&ctx.db)
     .await?;
-    format::redirect(&format!("/groups/{}", g.slug))
+    format::redirect(&format!("/groups/{}?view=app", g.slug))
 }
 
 /// The clone form on a page of its own, which the App page opens in the
@@ -692,7 +700,7 @@ async fn clone_app(
         .await?;
     }
     txn.commit().await?;
-    super::navigate(&headers, &format!("/groups/{}", copy.slug))
+    super::navigate(&headers, &format!("/groups/{}?view=app", copy.slug))
 }
 
 /// The value of a catalog-generated variable named `k`, fresh, or `None`
@@ -947,7 +955,7 @@ async fn deploy_all(
         return Ok(r);
     }
     deploy::enqueue_group(&ctx, g.id).await?;
-    format::redirect(&format!("/groups/{}", g.slug))
+    format::redirect(&format!("/groups/{}?view=app", g.slug))
 }
 
 #[derive(serde::Deserialize)]
@@ -978,7 +986,7 @@ async fn set_server(
         id => Some(id.parse().unwrap_or(0)),
     };
     match crate::models::servers::place_app(&ctx.db, &g, server).await? {
-        Ok(()) => super::navigate(&headers, &format!("/groups/{}", g.slug)),
+        Ok(()) => super::navigate(&headers, &format!("/groups/{}?view=app", g.slug)),
         Err(why) => {
             let data = serde_json::json!({"server_error": why});
             show_view_with(&ctx, &v, &g, StatusCode::UNPROCESSABLE_ENTITY, data).await
@@ -1020,7 +1028,7 @@ async fn set_previews(
             preview::retire(&ctx, &p).await?;
         }
     }
-    super::navigate(&headers, &format!("/groups/{}", g.slug))
+    super::navigate(&headers, &format!("/groups/{}?view=app", g.slug))
 }
 
 /// Remove a preview by hand, then let a waiting one start.
@@ -1043,7 +1051,7 @@ async fn delete_preview(
         .await?
         .map_or_else(
             || "/projects".to_string(),
-            |p| format!("/groups/{}", p.slug),
+            |p| format!("/groups/{}?view=app", p.slug),
         );
     super::navigate(&headers, &to)
 }

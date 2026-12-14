@@ -1,5 +1,5 @@
 <nav class="tabs" aria-label="App sections">
-  {% if group %}<a href="/groups/{{ group.slug }}">App</a>{% endif %}
+  {% if group and group_size > 1 %}<a href="/groups/{{ group.slug }}">Components</a>{% endif %}
   <a {% if section == "overview" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}">Overview</a>
   <a {% if section == "deployments" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/deployments">Deployments</a>
   <a {% if section == "environment" %}class="on" aria-current="page" {% endif %}href="/apps/{{ app.slug }}/environment">Environment</a>

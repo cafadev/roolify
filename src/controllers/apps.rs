@@ -416,8 +416,15 @@ pub async fn frame(
         None => None,
     };
     let migrating = crate::migrate::origin(ctx, app.id).await?.is_some();
+    let group_size = match &group {
+        Some(g) => crate::models::groups::components(&ctx.db, g.id)
+            .await?
+            .len(),
+        None => 0,
+    };
     Ok(serde_json::json!({
         "app": app, "project": project, "group": group, "section": section,
+        "group_size": group_size,
         "migrating": migrating,
     }))
 }

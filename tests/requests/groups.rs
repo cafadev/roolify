@@ -96,7 +96,7 @@ async fn deploy_all_queues_every_component() {
         assert!(rows.iter().all(|d| d.group_deployment_id == Some(g[0].id)));
         // The App page says the deploy is under way and keeps itself fresh.
         fakes(&ctx);
-        let page = server.get("/groups/shop").await.text();
+        let page = server.get("/groups/shop?view=app").await.text();
         assert!(
             page.contains("class=\"live\" role=\"status\" data-live"),
             "{page}"
@@ -234,7 +234,7 @@ async fn app_env_vars_are_sealed_and_never_shown() {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].group_id, shop.group_id.unwrap());
         assert!(!String::from_utf8_lossy(&rows[0].value_sealed).contains("s3cret"));
-        let page = server.get("/groups/shop").await;
+        let page = server.get("/groups/shop?view=app").await;
         page.assert_status_ok();
         let html = page.text();
         assert!(html.contains("API_KEY") && !html.contains("s3cret"));
@@ -459,8 +459,8 @@ async fn a_component_page_links_to_its_app() {
         fakes(&ctx);
         signed_in(&mut server, &ctx).await;
         shop(&ctx).await;
-        let html = server.get("/apps/shop").await.text();
-        assert!(html.contains("href=\"/groups/shop\""), "{html}");
+        let html = server.get("/apps/shop/settings").await.text();
+        assert!(html.contains("href=\"/groups/shop?view=app\""), "{html}");
     })
     .await;
 }
@@ -523,7 +523,7 @@ async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
             );
             server.get(href).await.assert_status_ok();
         }
-        let app = server.get("/groups/shop").await.text();
+        let app = server.get("/groups/shop?view=app").await.text();
         assert!(app.contains("href=\"/groups/shop/components/new\" data-drawer"));
         let home = server.get("/projects").await.text();
         assert!(home.contains("href=\"/projects/new\" data-drawer"));
@@ -780,7 +780,7 @@ async fn a_job_that_ran_reads_as_idle_and_names_the_image_it_runs() {
             shop.image
         );
         assert!(page.contains(&image_of), "{page}");
-        let group = server.get("/groups/shop").await.text();
+        let group = server.get("/groups/shop?view=app").await.text();
         assert!(group.contains("last run succeeded"), "{group}");
     })
     .await;
@@ -839,6 +839,74 @@ async fn run_now_explains_why_a_job_did_not_start() {
         res.assert_status_see_other();
         let page = server.get("/apps/shop-nightly").await.text();
         assert!(page.contains("Deploy shop first"), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_of_one_component_opens_on_that_component() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        shop(&ctx).await;
+        let res = server.get("/groups/shop").await;
+        assert_eq!(res.status_code(), 303);
+        assert_eq!(res.header("location"), "/apps/shop");
+        let page = server.get("/apps/shop").await.text();
+        // The sidebar may still link the App page; the tab strip must not.
+        let tabs = page
+            .split("<nav class=\"tabs\"")
+            .nth(1)
+            .and_then(|t| t.split("</nav>").next())
+            .unwrap_or_else(|| panic!("no tab strip: {page}"));
+        assert!(!tabs.contains("/groups/shop"), "{tabs}");
+        assert!(!tabs.contains(">Components</a>"), "{tabs}");
+        // The App-level actions stay one link away, from Settings.
+        let settings = server.get("/apps/shop/settings").await.text();
+        assert!(
+            settings.contains("href=\"/groups/shop?view=app\""),
+            "{settings}"
+        );
+        let app = server.get("/groups/shop?view=app").await;
+        app.assert_status_ok();
+        let app = app.text();
+        for action in [
+            "/groups/shop/deploy",
+            "/groups/shop/components/new",
+            "/groups/shop/env",
+        ] {
+            assert!(app.contains(action), "{action}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_app_of_several_components_shares_one_tab_strip() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        signed_in(&mut server, &ctx).await;
+        let s = shop(&ctx).await;
+        runs_shop(&ctx, &s, "worker").await;
+        let group = server.get("/groups/shop").await;
+        group.assert_status_ok();
+        let group = group.text();
+        assert!(
+            group.contains(
+                "class=\"on\" aria-current=\"page\" href=\"/groups/shop\">Components</a>"
+            ),
+            "{group}"
+        );
+        assert!(!group.contains("href=\"/apps/shop/deployments\""));
+        assert!(group.contains("href=\"/apps/shop-worker\""));
+        let page = server.get("/apps/shop-worker").await.text();
+        assert!(
+            page.contains("<a href=\"/groups/shop\">Components</a>"),
+            "{page}"
+        );
+        assert!(page.contains("aria-current=\"page\" href=\"/apps/shop-worker\">Overview"));
     })
     .await;
 }
