@@ -82,7 +82,7 @@
     /* App-local: the system heading and body glare in long sessions. */
     --ink: #BDBDBD;
     --ink-2: #B3B3B3;
-    --ok: var(--evh-success);
+    --ok: #7FCDB0;
     --bad: #DC95A3;
     --ok-fill: var(--evh-success);
     --bad-fill: var(--evh-error);
@@ -103,7 +103,7 @@
   --line-strong: var(--evh-neutral-700);
   --ink: #BDBDBD;
   --ink-2: #B3B3B3;
-  --ok: var(--evh-success);
+  --ok: #7FCDB0;
   --bad: #DC95A3;
   --ok-fill: var(--evh-success);
   --bad-fill: var(--evh-error);
