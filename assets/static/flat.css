@@ -394,7 +394,7 @@ select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 .data th { text-align: left; padding: 0 14px; height: 36px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
 .data td { padding: 0 14px; height: 52px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
 .data tbody tr:last-child td { border-bottom: 0; }
-.data tbody tr:hover td { background: var(--surface-2); }
+.data tbody tr:hover td { background: var(--surface-3); }
 .table-scroll { overflow-x: auto; }
 .notice { padding: 12px 14px; border-radius: var(--r-ctl); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
 
@@ -510,7 +510,7 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 .page-title { font-weight: 200; font-size: 34px; }
 .btn, .evh-btn, .input, .evh-input { border-radius: 6px; }
 .btn { background: transparent; border-color: var(--line); }
-.btn:hover { background: var(--surface-2); border-color: var(--line-strong); }
+.btn:hover { background: var(--surface-3); border-color: var(--line-strong); }
 .btn-primary { border-color: var(--brand); }
 .btn-ghost { border-color: transparent; }
 .btn-danger { border-color: transparent; }
@@ -554,7 +554,7 @@ dialog.confirm .form-acts { justify-content: flex-end; }
 .btn-primary { background: var(--brand); color: var(--evh-neutral-950); }
 .btn-primary:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); }
 .btn-danger { background: var(--bad-soft); }
-.pill { font: 600 10px/1 var(--f-body); letter-spacing: .12em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px; background: var(--surface-2); color: var(--ink-3); }
+.pill { font: 600 10px/1 var(--f-body); letter-spacing: .12em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px; background: var(--surface-3); color: var(--ink-3); }
 .pill--pub { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
 td .bar { min-width: 110px; }
 .stats--plain .num b { font-size: 40px; }
@@ -647,7 +647,7 @@ td .bar { min-width: 110px; }
 .chips span, .pill, .chiprow a { border: 1px solid var(--line); background: transparent; }
 /* Amber stays off chips and tags: the current one reads by its ink. */
 .pill--pub { color: var(--ink); border-color: var(--line-strong); }
-.chiprow a.on { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+.chiprow a.on { background: var(--surface-3); color: var(--ink); border-color: var(--line-strong); }
 .tone-cpu { --c: var(--ink); color: var(--ink); }
 dialog.confirm, dialog.drawer { box-shadow: none; }
 .spark polyline { stroke: var(--ink-2); }
