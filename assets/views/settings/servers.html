@@ -2,7 +2,7 @@
 {% block title %}Servers · Settings · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label">Settings</p><h1 class="page-title">Servers</h1>
+  <div><h1 class="page-title">Servers</h1>
   <p class="page-sub">Other machines Apps can run on. The panel reaches each one over SSH with a key it makes; paste the public key into the user's <code>~/.ssh/authorized_keys</code>, then Check. The server needs Docker installed, and the user must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code> (root does). An App with no server runs on this one.</p></div>
   <div class="page-actions"><a class="btn btn-primary" href="/settings/servers/new" data-drawer>Add a server</a></div>
 </header>

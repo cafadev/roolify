@@ -2,7 +2,7 @@
 {% block title %}Disk · Settings · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label">Settings</p><h1 class="page-title">Disk</h1>
+  <div><h1 class="page-title">Disk</h1>
   <p class="page-sub">What Docker keeps on a server. Clean up removes the build cache and every image no deployment names. Images of past deployments stay, so Roll back keeps working, and Docker refuses to remove an image a container uses. Volumes and stopped containers are never touched.</p></div>
   <div class="page-actions">
     {% if servers | length > 0 %}<nav class="seg" aria-label="Server"><a {% if selected == 0 %}aria-current="true" {% endif %}href="/settings/disk">This server</a>{% for s in servers %}<a {% if selected == s.id %}aria-current="true" {% endif %}href="/settings/disk?server={{ s.id }}">{{ s.name }}</a>{% endfor %}</nav>{% endif %}
