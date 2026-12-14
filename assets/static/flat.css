@@ -617,15 +617,14 @@ td .bar { min-width: 110px; }
 /* Page header: the title, then the tabs and the controls. */
 .page-title { font: 600 24px/1.2 var(--f-body); letter-spacing: -.01em; }
 .page-h { align-items: center; }
-/* With tabs, the title takes its own row; tabs and controls share the next. */
-.page-h:has(> .tabs) > :first-child { flex: 1 0 100%; }
-.page-h > .tabs { margin: 0; }
-.page-h > .tabs + .page-actions { margin-left: auto; }
-/* Tabs: one bordered strip, the current one underlined in amber. */
-.tabs { gap: 0; margin: 0 0 12px; border: 1px solid var(--line); width: max-content; max-width: 100%; }
-.tabs a { padding: 7px 14px; border-bottom: 0; border-right: 1px solid var(--line); color: var(--ink-3); }
-.tabs a:last-child { border-right: 0; }
-.tabs a.on { color: var(--brand-ink); box-shadow: inset 0 -2px 0 var(--brand-ink); }
+/* With tabs: the title and the controls share the first row; the tabs take
+   the full width of the next, over a hairline (owner's pick, option A). */
+.page-h:has(> .tabs) > :first-child { flex: 1 1 auto; }
+.page-h > .tabs { order: 2; flex: 1 0 100%; margin: 0; }
+/* Tabs: plain text, the current one in ink over an amber bar. */
+.tabs { gap: 28px; margin: 0 0 12px; border: 0; border-bottom: 1px solid var(--line); }
+.tabs a { padding: 8px 0 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--ink-2); }
+.tabs a.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--brand); }
 .seg { border: 1px solid var(--line); background: transparent; }
 .seg a { border-right: 1px solid var(--line); }
 .seg a:last-child { border-right: 0; }
