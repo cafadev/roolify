@@ -575,14 +575,6 @@ td .bar { min-width: 110px; }
   .stats--plain .stat:nth-child(odd):last-child { grid-column: 1 / -1; }
 }
 
-/* The theme switch shows the mode it moves to; the icons turn and swap. */
-.rail .sw { position: relative; flex: none; width: 18px; height: 18px; overflow: hidden; }
-.rail .sw .ic { position: absolute; inset: 0; transition: transform 420ms cubic-bezier(.2,.8,.2,1), opacity 260ms; }
-:root[data-theme="dark"] .theme .moon, :root[data-theme="light"] .theme .sun { opacity: 0; transform: rotate(-90deg) scale(.4); }
-/* The page swaps as one picture; theme.js grows the new one as a circle. */
-::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-::view-transition-new(root) { z-index: 2; }
-@media (prefers-reduced-motion: reduce) { .rail .sw .ic { transition: none; } }
 
 /* The service catalog: category chips, one section per category. */
 .chiprow { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 8px; }

@@ -17,7 +17,7 @@ async fn side_menu_marks_the_active_section() {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
         assert!(page.contains(">Dashboard</a>"), "no Dashboard link");
-        for name in ["Projects", "Settings", "Theme", "Sign out"] {
+        for name in ["Projects", "Settings", "Sign out"] {
             assert!(page.contains(&format!(">{name}</span>")), "no {name} label");
         }
         assert!(
@@ -35,6 +35,10 @@ async fn side_menu_marks_the_active_section() {
         );
         assert!(page.contains("/static/vendor/evoheim-1.1.0.css"));
         assert!(page.contains("data-theme=\"dark\""));
+        assert!(
+            !page.contains(">Theme</span>"),
+            "dark only: no theme switch"
+        );
         let login = server.get("/login").await.text();
         assert!(!login.contains("class=\"rail\""));
     })
