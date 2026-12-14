@@ -854,8 +854,14 @@ async fn an_app_of_one_component_opens_on_that_component() {
         assert_eq!(res.status_code(), 303);
         assert_eq!(res.header("location"), "/apps/shop");
         let page = server.get("/apps/shop").await.text();
-        assert!(!page.contains("href=\"/groups/shop\""), "{page}");
-        assert!(!page.contains(">Components</a>"), "{page}");
+        // The sidebar may still link the App page; the tab strip must not.
+        let tabs = page
+            .split("<nav class=\"tabs\"")
+            .nth(1)
+            .and_then(|t| t.split("</nav>").next())
+            .unwrap_or_else(|| panic!("no tab strip: {page}"));
+        assert!(!tabs.contains("/groups/shop"), "{tabs}");
+        assert!(!tabs.contains(">Components</a>"), "{tabs}");
         // The App-level actions stay one link away, from Settings.
         let settings = server.get("/apps/shop/settings").await.text();
         assert!(
