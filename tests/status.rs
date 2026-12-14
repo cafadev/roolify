@@ -163,23 +163,25 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         assert_eq!(busy.matches("alert--run").count(), 1);
         assert_eq!(busy.matches("alert--down").count(), 1);
         assert!(busy.contains("1<small>/ 2</small>"));
-        // Alerts lead; the four counts fill one row; projects follow.
+        // The counts lead, then the alerts; projects follow.
         let (alert, stats, projects) = (
             busy.find("alert--down").unwrap(),
             busy.find("Apps<br>up").unwrap(),
             busy.find("class=\"label mtile--full\">Projects").unwrap(),
         );
-        assert!(alert < stats && stats < projects);
+        assert!(stats < alert && alert < projects);
         assert!(busy.contains("<b>1</b><span>Apps<br>down</span>"), "{busy}");
-        assert!(busy.contains("gone is down: nothing is serving."));
-        assert!(busy.contains("Project Default · Its container stopped."));
+        assert!(busy.contains("gone is down</b>"), "{busy}");
+        assert!(busy.contains("Its container stopped"));
         assert!(busy.contains("Deploying up #"));
         assert!(busy.contains("the previous version is still serving"));
         let project = server.get("/projects/default/tiles").await.text();
         assert!(project.contains("alert--down") && project.contains("alert--run"));
         // The app's own page carries its alert too.
         let page = server.get("/apps/gone").await.text();
-        assert!(page.contains("gone is down: nothing is serving."));
+        assert!(page.contains("gone is down</b>"));
+        // No link from the App's own page back to itself.
+        assert!(!page.contains("class=\"alert-apps\""));
     })
     .await;
 }

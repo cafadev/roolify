@@ -45,6 +45,9 @@ pub struct AppStatus {
     pub why: Option<String>,
     /// The failed deploy behind `why`, to open from the alert.
     pub failed_deploy: Option<i64>,
+    /// `why` without the deploy, to group alerts by; set when down and not
+    /// waiting on a first deploy in progress (that one shows instead).
+    pub cause: Option<Cause>,
     pub latest: Option<Latest>,
 }
 
@@ -63,36 +66,91 @@ fn step_label(step: Option<&str>) -> Option<&'static str> {
     step.and_then(Step::parse).map(Step::label)
 }
 
-/// "Deploy #4 failed at Pull: <first line of the error>", or "Run #4
-/// failed: ..." for a run of a job on its own.
-fn failure(d: &deployments::Model) -> String {
-    if crate::deploy::RUN_SOURCES.contains(&d.source.as_str()) {
-        let mut why = format!("Run #{} failed", d.id);
-        push_reason(&mut why, d);
-        return why;
-    }
-    let mut why = format!("Deploy #{} failed", d.id);
-    if let Some(step) = step_label(d.step.as_deref()) {
-        why.push_str(" at ");
-        why.push_str(step);
-    }
-    push_reason(&mut why, d);
-    why
+/// What took an App down, without the deploy that did: Apps down for the
+/// same cause share one alert.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Cause {
+    /// "deploy", "run" (a job's run) or "stopped" (its container).
+    pub kind: &'static str,
+    /// The step the deploy failed at, as shown ("Start").
+    pub step: Option<&'static str>,
+    /// The first line of the error.
+    pub error: Option<String>,
 }
 
-/// ": <first line of the error>", or "." with none.
-fn push_reason(why: &mut String, d: &deployments::Model) {
-    let first = d
-        .error
-        .as_deref()
-        .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()));
-    match first {
-        Some(line) => {
-            why.push_str(": ");
-            why.extend(line.chars().take(WHY_MAX));
+impl Cause {
+    const STOPPED: Self = Self {
+        kind: "stopped",
+        step: None,
+        error: None,
+    };
+
+    fn of(d: &deployments::Model) -> Self {
+        let run = crate::deploy::RUN_SOURCES.contains(&d.source.as_str());
+        Self {
+            kind: if run { "run" } else { "deploy" },
+            step: if run {
+                None
+            } else {
+                step_label(d.step.as_deref())
+            },
+            error: d
+                .error
+                .as_deref()
+                .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()))
+                .map(|l| l.chars().take(WHY_MAX).collect()),
         }
-        None => why.push('.'),
     }
+
+    /// "Deploy #4 failed at Pull: <first line of the error>", or "Run #4
+    /// failed: ..." for a run of a job on its own.
+    fn why(&self, id: Option<i64>) -> String {
+        let Some(id) = id.filter(|_| self.kind != "stopped") else {
+            return "Its container stopped.".to_string();
+        };
+        let what = if self.kind == "run" { "Run" } else { "Deploy" };
+        let mut why = format!("{what} #{id} failed");
+        if let Some(step) = self.step {
+            why.push_str(" at ");
+            why.push_str(step);
+        }
+        match &self.error {
+            Some(line) => {
+                why.push_str(": ");
+                why.push_str(line);
+            }
+            None => why.push('.'),
+        }
+        why
+    }
+}
+
+/// Alert rows (`{"app", "status", ...}`) whose App is down, one group per
+/// cause in the order the causes first appear: `{"cause", "apps", "latest"}`,
+/// `latest` the newest failed deploy among them.
+#[must_use]
+pub fn down_by_cause(accents: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut groups: Vec<(&serde_json::Value, Vec<&serde_json::Value>)> = Vec::new();
+    for a in accents {
+        let cause = &a["status"]["cause"];
+        if cause.is_null() {
+            continue;
+        }
+        match groups.iter_mut().find(|(c, _)| *c == cause) {
+            Some((_, apps)) => apps.push(a),
+            None => groups.push((cause, vec![a])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(cause, apps)| {
+            let latest = apps
+                .iter()
+                .filter_map(|a| a["status"]["failed_deploy"].as_i64())
+                .max();
+            serde_json::json!({"cause": cause, "apps": apps, "latest": latest})
+        })
+        .collect()
 }
 
 /// # Errors
@@ -216,10 +274,10 @@ async fn check(
             at: d.created_at.format("%Y-%m-%d %H:%M").to_string(),
         });
         async move {
-            let (state, why, failed_deploy) = match (job, current) {
+            let (state, cause, failed_deploy) = match (job, current) {
                 (true, _) => match last_run {
                     Some(d) if d.status == Status::Failed.as_str() => {
-                        (AppState::Down, Some(failure(d)), Some(d.id))
+                        (AppState::Down, Some(Cause::of(d)), Some(d.id))
                     }
                     Some(_) => (AppState::Up, None, None),
                     None => (AppState::NotDeployed, None, None),
@@ -227,11 +285,7 @@ async fn check(
                 (false, Some(name)) => match engine.map(|e| e.is_running(&name)) {
                     Some(running) => match tokio::time::timeout(INSPECT_TIMEOUT, running).await {
                         Ok(Ok(true)) => (AppState::Up, None, None),
-                        Ok(Ok(false)) => (
-                            AppState::Down,
-                            Some("Its container stopped.".to_string()),
-                            None,
-                        ),
+                        Ok(Ok(false)) => (AppState::Down, Some(Cause::STOPPED), None),
                         Ok(Err(_)) | Err(_) => (AppState::Unknown, None, None),
                     },
                     // Its server could not be reached.
@@ -239,10 +293,11 @@ async fn check(
                 },
                 // Nothing was ever switched in: down once a deploy has failed.
                 (false, None) => match last_failed {
-                    Some(d) => (AppState::Down, Some(failure(d)), Some(d.id)),
+                    Some(d) => (AppState::Down, Some(Cause::of(d)), Some(d.id)),
                     None => (AppState::NotDeployed, None, None),
                 },
             };
+            let why = cause.as_ref().map(|c| c.why(failed_deploy));
             let status = AppStatus {
                 state,
                 deploying,
@@ -250,6 +305,7 @@ async fn check(
                 serving,
                 why,
                 failed_deploy,
+                cause: cause.filter(|_| serving || deploying.is_none()),
                 latest,
             };
             (app.id, status)

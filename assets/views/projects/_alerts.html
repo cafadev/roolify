@@ -1,6 +1,5 @@
 {% for m in metric_alerts | default(value=[]) %}
   <div class="alert alert--down" role="status">
-    <span class="mark" aria-hidden="true"></span>
     <div><b>{{ m.title }}</b><small>{% if m.threshold %}Threshold {{ m.threshold }} · {% endif %}since {{ m.since }} UTC</small></div>
     <div class="acts">
       {% if m.slug and m.action != "Open app" and not here | default(value=false) %}<a class="btn btn-sm" href="/apps/{{ m.slug }}">Open app</a>{% endif %}
@@ -8,20 +7,25 @@
     </div>
   </div>
 {% endfor %}
-{% for a in accents %}
-  {% if a.status.state == "down" and (a.status.serving or not a.status.deploying) %}
+{# Down Apps fold by cause: one card names the failure once and lists them. #}
+{% for d in down_by_cause | default(value=[]) %}
+  {% set c = d.cause %}{% set g = d.apps %}{% set one = g | first %}{% set n = g | length %}{% set latest = d.latest %}
+  {% if c.kind == "run" %}{% set word = "run" %}{% else %}{% set word = "deploy" %}{% endif %}
   <div class="alert alert--down" role="status">
-    <span class="mark" aria-hidden="true"></span>
-    <div><b>{{ a.app.slug }} is down: nothing is serving.</b><small>Project {{ a.project }} · {{ a.status.why }}</small></div>
+    <div>
+      <b>{% if n > 1 %}{{ n }} Apps are down{% else %}{{ one.app.slug }} is down{% endif %}</b>
+      <small>{% if c.kind == "stopped" %}{% if n > 1 %}Their containers stopped{% else %}Its container stopped{% endif %}{% elif c.kind == "run" %}{% if n > 1 %}Same failed run{% else %}Run failed{% endif %}{% else %}{% if n > 1 %}Same failure{% else %}Failed{% endif %}{% if c.step %} at {{ c.step }}{% endif %}{% endif %}</small>
+      {% if c.error %}<code class="why">{{ c.error }}</code>{% endif %}
+      {% if not one.here | default(value=false) %}<div class="alert-apps">{% for a in g %}<a href="/apps/{{ a.app.slug }}"><span class="dot dot-down" aria-hidden="true"></span>{{ a.app.slug }}</a>{% endfor %}</div>{% endif %}
+    </div>
     <div class="acts">
-      {% if a.status.failed_deploy %}<a class="btn btn-sm" href="/deployments/{{ a.status.failed_deploy }}">Open {% if a.app.role == "job" %}run{% else %}deploy{% endif %} #{{ a.status.failed_deploy }}</a>{% endif %}
-      {% if not a.here | default(value=false) %}<a class="btn btn-sm" href="/apps/{{ a.app.slug }}">Open app</a>{% endif %}
+      {% if latest %}<a class="btn btn-sm" href="/deployments/{{ latest }}">{% if n > 1 %}Open the latest {{ word }}{% else %}Open {{ word }} #{{ latest }}{% endif %}</a>{% endif %}
     </div>
   </div>
-  {% endif %}
+{% endfor %}
+{% for a in accents %}
   {% if a.status.deploying %}
   <div class="alert alert--run" role="status" data-live>
-    <span class="mark" aria-hidden="true"></span>
     <div><b>Deploying {{ a.app.slug }} #{{ a.status.deploying }}{% if a.status.step %} · step {{ a.status.step }}{% endif %}</b><small>Project {{ a.project }} · {% if a.status.serving %}the previous version is still serving{% else %}first deploy{% endif %}</small></div>
     <div class="acts"><a class="btn btn-sm" href="/deployments/{{ a.status.deploying }}">Watch the live log</a></div>
   </div>

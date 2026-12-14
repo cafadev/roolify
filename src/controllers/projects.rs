@@ -224,6 +224,7 @@ async fn tiles(
         "app_groups": group_rows,
         "gauges": gauges,
         "metric_alerts": metric_alerts,
+        "down_by_cause": status::down_by_cause(&accents),
         "accents": accents,
         "projects": projects,
         "apps": here.iter().map(row).collect::<Vec<_>>(),

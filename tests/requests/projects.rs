@@ -367,3 +367,55 @@ async fn a_project_has_its_own_bar() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn down_apps_with_the_same_failure_share_one_alert() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let mut last = 0;
+        for (slug, error) in [
+            ("api", "address pools are fully subnetted\nmore detail"),
+            ("web", "address pools are fully subnetted"),
+            ("docs", "port 80 is taken"),
+        ] {
+            let a = apps::ActiveModel {
+                slug: Set(slug.into()),
+                image: Set("img".into()),
+                port: Set(80),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            last = deployments::ActiveModel {
+                app_id: Set(a.id),
+                status: Set("failed".into()),
+                image: Set("img".into()),
+                step: Set(Some("start".into())),
+                error: Set(Some(error.into())),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap()
+            .id;
+        }
+        let page = server.get("/projects").await.text();
+        // Two causes, two cards: the shared one names its error once.
+        assert_eq!(page.matches("alert--down").count(), 2, "{page}");
+        assert!(page.contains("2 Apps are down"), "{page}");
+        assert!(page.contains("Same failure at Start"), "{page}");
+        assert_eq!(page.matches("address pools are fully subnetted").count(), 1);
+        assert!(page.contains("href=\"/apps/api\"") && page.contains("href=\"/apps/web\""));
+        assert!(page.contains("docs is down"), "{page}");
+        assert!(page.contains("port 80 is taken"));
+        // The lone failure opens its own deploy.
+        assert!(page.contains(&format!("Open deploy #{last}")), "{page}");
+        assert!(page.contains(&format!(
+            "href=\"/deployments/{}\">Open the latest deploy",
+            last - 1
+        )));
+    })
+    .await;
+}
