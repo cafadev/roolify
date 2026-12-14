@@ -78,7 +78,7 @@
     --ink: #B8BFCC;
     --ink-2: #9DA6B8;
     --ok: var(--evh-success);
-    --bad: var(--evh-error);
+    --bad: color-mix(in srgb, var(--evh-error) 80%, var(--ink));  /* text: 4.7+ on navy */
     --ok-fill: var(--evh-success);
     --bad-fill: var(--evh-error);
     color-scheme: dark;
@@ -97,7 +97,7 @@
   --ink: #B8BFCC;
   --ink-2: #9DA6B8;
   --ok: var(--evh-success);
-  --bad: var(--evh-error);
+  --bad: color-mix(in srgb, var(--evh-error) 80%, var(--ink));
   --ok-fill: var(--evh-success);
   --bad-fill: var(--evh-error);
   color-scheme: dark;
