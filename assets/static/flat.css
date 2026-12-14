@@ -65,17 +65,18 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --app: var(--evh-page);
-    /* The light-only cream overrides must not reach dark mode. */
-    --evh-surface: #171717;
-    --ink-3: var(--evh-text-subtle);
-    --surface: var(--evh-surface-raised);
-    --surface-2: #2B2B2B;
-    --surface-3: #313131;
-    --line: #333333;
-    --line-strong: var(--evh-neutral-700);
+    /* Dark mode: a dark navy sheet on the near-black frame (owner, 2026-12-13).
+       Text is navy-tinted grey; subtle text keeps 4.5:1 on every plane. */
+    --evh-surface: #121B2E;
+    --ink-3: #8E98AC;
+    --surface: #18233A;
+    --surface-2: #1E2A44;
+    --surface-3: #22304B;
+    --line: #2C3A57;
+    --line-strong: #3A4A6B;
     /* App-local: the system heading and body glare in long sessions. */
-    --ink: #ADADAD;
-    --ink-2: #919191;
+    --ink: #B8BFCC;
+    --ink-2: #9DA6B8;
     --ok: var(--evh-success);
     --bad: var(--evh-error);
     --ok-fill: var(--evh-success);
@@ -86,15 +87,15 @@
 }
 :root[data-theme="dark"] {
   --app: var(--evh-page);
-  --evh-surface: #171717;
-  --ink-3: var(--evh-text-subtle);
-  --surface: var(--evh-surface-raised);
-  --surface-2: #2B2B2B;
-  --surface-3: #313131;
-  --line: #333333;
-  --line-strong: var(--evh-neutral-700);
-  --ink: #ADADAD;
-  --ink-2: #919191;
+  --evh-surface: #121B2E;
+  --ink-3: #8E98AC;
+  --surface: #18233A;
+  --surface-2: #1E2A44;
+  --surface-3: #22304B;
+  --line: #2C3A57;
+  --line-strong: #3A4A6B;
+  --ink: #B8BFCC;
+  --ink-2: #9DA6B8;
   --ok: var(--evh-success);
   --bad: var(--evh-error);
   --ok-fill: var(--evh-success);
