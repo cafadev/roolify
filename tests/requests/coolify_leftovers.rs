@@ -244,3 +244,90 @@ async fn an_adopted_database_with_a_roolify_schedule_is_in_use_and_not_warned() 
     })
     .await;
 }
+
+/// A second made-up key blob: the one the panel logs in with.
+const OWN: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIGb8ZzPq9sO4Qbq9rJ1p1qzQyv0pYzKkC5m0c3a4b5d7";
+
+/// The host as the VHM-136 rehearsal left it: a server named
+/// `coolify-apps`, a database port proxy and the proxy's error pages.
+fn rehearsal_host() -> FakeShell {
+    let s = coolify_host();
+    let ps = [
+        r#"{"Names":"d0shopdb0000000000000001","Labels":"coolify.managed=true,coolify.type=database"}"#,
+        r#"{"Names":"d0shopdb0000000000000001-proxy","Labels":"com.docker.compose.project=proxy,coolify.databaseProxyConfigVersion=3"}"#,
+        r#"{"Names":"coolify-proxy","Labels":"coolify.managed=true,coolify.proxy=true"}"#,
+        r#"{"Names":"coolify-proxy-error-pages","Labels":"coolify.managed=true"}"#,
+    ]
+    .join("\n");
+    s.answer("docker ps --all --format json", 0, &ps);
+    s.answer(
+        "cat /root/.ssh/authorized_keys",
+        0,
+        &format!("ssh-ed25519 {KEY} coolify\nssh-ed25519 {OWN} roolify-coolify-apps\n"),
+    );
+    s
+}
+
+fn named<'a>(r: &'a roolify::leftovers::Report, name: &str) -> &'a roolify::leftovers::Item {
+    r.items
+        .iter()
+        .find(|i| i.name == name || i.name.starts_with(&format!("{name} (")))
+        .unwrap_or_else(|| panic!("no item {name}: {:?}", r.items))
+}
+
+#[tokio::test]
+async fn the_panels_own_key_is_in_use_whatever_its_server_is_called() {
+    use roolify::leftovers::{check, Known, Verdict};
+    let known = Known {
+        own_keys: [OWN.to_string()].into(),
+        ..Known::default()
+    };
+    let r = check(&rehearsal_host(), &known).await;
+    let own = named(&r, "roolify-coolify-apps");
+    assert_eq!(own.verdict, Verdict::InUse);
+    assert!(!own.why.contains("Coolify log in"), "{}", own.why);
+    assert_eq!(named(&r, "coolify").verdict, Verdict::Safe);
+
+    // A key named like the panel's that no server here uses is never "safe".
+    let r = check(&rehearsal_host(), &Known::default()).await;
+    assert_eq!(named(&r, "roolify-coolify-apps").verdict, Verdict::ByHand);
+}
+
+#[tokio::test]
+async fn a_database_port_proxy_is_listed_to_check_by_hand() {
+    use roolify::leftovers::{check, Known, Verdict};
+    let r = check(&rehearsal_host(), &Known::default()).await;
+    let proxy = named(&r, "d0shopdb0000000000000001-proxy");
+    assert_eq!(proxy.verdict, Verdict::ByHand);
+    assert!(proxy.why.contains("standby"), "{}", proxy.why);
+    assert!(!proxy.why.contains("adopted"), "{}", proxy.why);
+
+    let known = Known {
+        adopted: [("d0shopdb0000000000000001".to_string(), false)].into(),
+        ..Known::default()
+    };
+    let r = check(&rehearsal_host(), &known).await;
+    let proxy = named(&r, "d0shopdb0000000000000001-proxy");
+    assert_eq!(proxy.verdict, Verdict::ByHand);
+    assert!(proxy.why.contains("adopted"), "{}", proxy.why);
+}
+
+#[tokio::test]
+async fn the_proxy_error_pages_go_with_coolifys_proxy() {
+    use roolify::leftovers::{check, Known, Verdict};
+    let r = check(&rehearsal_host(), &Known::default()).await;
+    let pages = named(&r, "coolify-proxy-error-pages");
+    assert_eq!(pages.verdict, Verdict::ByHand);
+    assert!(!pages.why.contains("Roolify copy"), "{}", pages.why);
+    assert!(pages.why.contains("coolify-proxy"), "{}", pages.why);
+
+    let known = Known {
+        handoff_active: true,
+        ..Known::default()
+    };
+    let r = check(&rehearsal_host(), &known).await;
+    assert_eq!(
+        named(&r, "coolify-proxy-error-pages").verdict,
+        Verdict::InUse
+    );
+}

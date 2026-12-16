@@ -2332,7 +2332,7 @@ const ENDPOINTS: &[Endpoint] = &[
         method: "post",
         path: "/api/coolify-leftovers",
         id: "coolify_leftovers",
-        summary: "What Coolify leaves on the panel host or a server: its containers, the coolify network, /data/coolify, its key in root's authorized_keys (comment and fingerprint only) and its scheduled backups. Each item is in_use (Roolify still uses it), safe or by_hand; `warnings` lists databases Coolify backs up that Roolify does not. Removes nothing. Needs an Admin token that reaches every project. A token sent here is used for this read only",
+        summary: "What Coolify leaves on the panel host or a server: its containers, the coolify network, /data/coolify, its key in root's authorized_keys (comment and fingerprint only) and its scheduled backups. The panel's own key is listed as in_use; a database's port proxy (<uuid>-proxy) is by_hand. Each item is in_use (Roolify still uses it), safe or by_hand; `warnings` lists databases Coolify backs up that Roolify does not. Removes nothing. Needs an Admin token that reaches every project. A token sent here is used for this read only",
         role: Some(Role::Admin),
         query: &[],
         body: &[
