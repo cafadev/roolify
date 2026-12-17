@@ -27,6 +27,10 @@ const PANEL: [&str; 5] = [
     "coolify-realtime",
     "coolify-sentinel",
 ];
+/// Serves the proxy's error pages: it lives and goes with [`FALLBACK`].
+const ERROR_PAGES: &str = "coolify-proxy-error-pages";
+/// On the nginx container that publishes a Coolify database's port.
+const DB_PROXY_LABEL: &str = "coolify.databaseProxyConfigVersion";
 const DATA_DIR: &str = "/data/coolify";
 const AUTHORIZED_KEYS: &str = "/root/.ssh/authorized_keys";
 
@@ -76,6 +80,9 @@ pub struct Known {
     pub handoff_active: bool,
     /// `None`: no token given, so Coolify's backups are unknown.
     pub backups: Option<Vec<CoolifyBackup>>,
+    /// The key blob of every server's own key (`servers.ssh_key_pub`): the
+    /// panel logs in with these.
+    pub own_keys: HashSet<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -116,23 +123,32 @@ fn network_members(out: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `(comment, SHA256 fingerprint)` of each key in `authorized_keys` whose
-/// comment names Coolify. The key itself is never kept.
-fn coolify_keys(out: &str) -> Vec<(String, String)> {
+/// The keys in `authorized_keys` worth a line: every key in `own` (the
+/// panel logs in with it), and each key whose comment names Coolify. A key
+/// shows as its comment and SHA256 fingerprint; the key itself is never kept.
+fn keys(out: &str, own: &HashSet<String>) -> Vec<Item> {
     out.lines()
         .filter_map(|l| {
             let mut f = l.split_whitespace();
             let (_, blob) = (f.next()?, f.next()?);
             let comment = f.collect::<Vec<_>>().join(" ");
-            if !comment.to_ascii_lowercase().contains("coolify") {
+            // Who made the key comes from the key first: a server may be
+            // called anything, "coolify-apps" included.
+            let (verdict, why) = if own.contains(blob) {
+                (Verdict::InUse, "Roolify's own key: the panel logs in to this server with it. Removing this line cuts Roolify off.")
+            } else if !comment.to_ascii_lowercase().contains("coolify") {
                 return None;
-            }
+            } else if comment.starts_with("roolify-") {
+                (Verdict::ByHand, "Named like a key a Roolify panel made, but no server in this panel uses it. Make sure no other panel does before removing this line.")
+            } else {
+                (Verdict::Safe, "Lets Coolify log in as root. Roolify connects with its own key; remove this line once Coolify is off.")
+            };
             let raw = base64::engine::general_purpose::STANDARD
                 .decode(blob)
                 .ok()?;
             let fp =
                 base64::engine::general_purpose::STANDARD_NO_PAD.encode(sha2::Sha256::digest(&raw));
-            Some((comment, format!("SHA256:{fp}")))
+            Some(item("ssh key", format!("{comment} (SHA256:{fp})"), verdict, why))
         })
         .collect()
 }
@@ -188,6 +204,27 @@ pub async fn check(shell: &dyn Shell, known: &Known) -> Report {
                     "Coolify's proxy. Remove it only after Roolify's Caddy serves every domain.",
                 )
             }
+        } else if name == ERROR_PAGES {
+            if known.handoff_active {
+                item("container", name, Verdict::InUse, "Part of Coolify's proxy, which still answers for the domains not yet moved. It goes with coolify-proxy.")
+            } else {
+                item(
+                    "container",
+                    name,
+                    Verdict::ByHand,
+                    "Part of Coolify's proxy: remove it together with coolify-proxy.",
+                )
+            }
+        } else if let Some(db) = name
+            .strip_suffix("-proxy")
+            .filter(|_| labels.contains_key(DB_PROXY_LABEL))
+        {
+            let why = if known.adopted.contains_key(db) {
+                "Publishes the port of a database Roolify adopted. A standby or an outside client may connect through it: check before removing it."
+            } else {
+                "Publishes a Coolify database's port outside the server. A standby or an outside client may connect through it: check before removing it."
+            };
+            item("container", name, Verdict::ByHand, why)
         } else if let Some(&backed) = known.adopted.get(name) {
             let why = if backed {
                 "Adopted by Roolify: Roolify runs this database now. Switch it off in Coolify, never delete it there (that deletes the container and its volume)."
@@ -245,21 +282,12 @@ pub async fn check(shell: &dyn Shell, known: &Known) -> Report {
         .await
         .filter(|k| k.code == Some(0))
     {
-        Some(k) => {
-            for (comment, fp) in coolify_keys(&k.stdout) {
-                r.items.push(item(
-                    "ssh key",
-                    format!("{comment} ({fp})"),
-                    Verdict::Safe,
-                    "Lets Coolify log in as root. Roolify connects with its own key; remove this line once Coolify is off.",
-                ));
-            }
-        }
+        Some(k) => r.items.extend(keys(&k.stdout, &known.own_keys)),
         None => r.items.push(item(
             "ssh key",
             AUTHORIZED_KEYS,
             Verdict::ByHand,
-            "Could not read it. Look for a line whose comment names coolify.",
+            "Could not read it. Look for a line whose comment names coolify, and keep the line ending in roolify-<server name>.",
         )),
     }
 
@@ -356,9 +384,18 @@ pub async fn report(
                 .shell
         }
     };
+    // Every server's key, not only this one's: no panel key is a leftover.
+    let own_keys = servers::Entity::find()
+        .all(&ctx.db)
+        .await
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter_map(|s| s.ssh_key_pub.split_whitespace().nth(1).map(String::from))
+        .collect();
     let mut known = Known {
         handoff_active: handoff_active(ctx, server).await,
         backups,
+        own_keys,
         ..Known::default()
     };
     for (container, app) in adopted(&ctx.db, server).await.map_err(|e| e.to_string())? {
@@ -382,12 +419,12 @@ mod tests {
     fn a_coolify_key_shows_its_comment_and_fingerprint_only() {
         // A made-up ed25519 key.
         let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIGb8ZzPq9sO4Qbq9rJ1p1qzQyv0pYzKkC5m0c3a4b5c6";
-        let keys = coolify_keys(&format!(
-            "ssh-ed25519 {blob} root@coolify\nssh-ed25519 {blob} roolify-web\n"
-        ));
+        let keys = keys(
+            &format!("ssh-ed25519 {blob} root@coolify\nssh-ed25519 {blob} roolify-web\n"),
+            &HashSet::new(),
+        );
         assert_eq!(keys.len(), 1);
-        assert_eq!(keys[0].0, "root@coolify");
-        assert!(keys[0].1.starts_with("SHA256:"));
-        assert!(!keys[0].1.contains(blob));
+        assert!(keys[0].name.starts_with("root@coolify (SHA256:"));
+        assert!(!keys[0].name.contains(blob));
     }
 }
