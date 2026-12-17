@@ -251,3 +251,84 @@ async fn the_coolify_import_adopts_a_ticked_database_instead_of_making_it() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn the_api_plan_offers_adopt_and_apply_adopts_instead_of_making() {
+    use serde_json::{json, Value};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let engine = fakes(&ctx, &[SHOP_DB]);
+        let t = signed_in(&mut server, &ctx).await;
+        let admin = super::api::token(&server, &t, "admin").await;
+        let base = fake_coolify().await;
+        let res = server
+            .post("/api/import-plans")
+            .authorization_bearer(&admin)
+            .json(&json!({"source": "coolify", "url": base, "token": TOKEN}))
+            .await;
+        assert_eq!(res.status_code(), 200, "{}", res.text());
+        let plan: Value = res.json();
+        // On the panel host: no server id.
+        assert_eq!(
+            plan["adoptable"],
+            json!([{"key": SHOP_DB, "server": null}]),
+            "{plan}"
+        );
+        let res = server
+            .post(&format!(
+                "/api/import-plans/{}/apply",
+                plan["id"].as_str().unwrap()
+            ))
+            .authorization_bearer(&admin)
+            .json(&json!({"keys": [SHOP_DB], "adopt": [SHOP_DB]}))
+            .await;
+        assert_eq!(res.status_code(), 200, "{}", res.text());
+        let out: Value = res.json();
+        assert_eq!(out["outcomes"][0]["status"], "made", "{out}");
+        let app = adopted(&ctx).await;
+        assert_eq!(app.adopted_container.as_deref(), Some(SHOP_DB));
+        assert_eq!(
+            apps::Entity::find()
+                .filter(apps::Column::Kind.eq("postgres"))
+                .count(&ctx.db)
+                .await
+                .unwrap(),
+            1,
+            "made once, as the adopted one"
+        );
+        untouched(&engine);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_done_page_does_not_call_an_adopted_database_empty() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx, &[SHOP_DB]);
+        let t = signed_in(&mut server, &ctx).await;
+        let base = fake_coolify().await;
+        let res = server
+            .post("/settings/import/coolify")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("url", base.as_str()),
+                ("token", TOKEN),
+            ])
+            .await;
+        let preview = res.header("location").to_str().unwrap().to_string();
+        let res = server
+            .post(&preview)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("pick", SHOP_DB),
+                ("adopt", SHOP_DB),
+            ])
+            .await;
+        res.assert_status_ok();
+        let html = res.text();
+        assert!(!html.contains("database starts empty"), "{html}");
+        assert!(html.contains("An adopted database keeps its data"));
+    })
+    .await;
+}

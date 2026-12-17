@@ -1880,12 +1880,17 @@ pub(crate) async fn import_plan(
         Ok(plan) => plan,
         Err(why) => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, why)),
     };
-    let body = json!({
+    // The databases apply can adopt in place, and on which server.
+    let adoptable: Vec<Value> = crate::adopt::adoptable(ctx, &plan)
+        .await
+        .into_iter()
+        .map(|(key, server)| json!({"key": key, "server": server}))
+        .collect();
+    let mut body = json!({
         "source": plan.source, "host": plan.host, "items": plan.items, "skipped": plan.skipped,
+        "adoptable": adoptable,
     });
-    let id = crate::import::keep(owner, plan);
-    let mut body = body;
-    body["id"] = json!(id);
+    body["id"] = json!(crate::import::keep(owner, plan));
     Ok((StatusCode::OK, body))
 }
 
@@ -1896,6 +1901,9 @@ pub(crate) struct ApplyPlan {
     pub(crate) keys: Vec<String>,
     #[serde(default)]
     pub(crate) server: Option<i64>,
+    /// Keys of the plan's `adoptable` databases to adopt instead of making.
+    #[serde(default)]
+    pub(crate) adopt: Vec<String>,
 }
 
 pub(crate) async fn import_apply(
@@ -1923,7 +1931,9 @@ pub(crate) async fn import_apply(
             "no such plan: a plan runs once and waits 30 minutes",
         ));
     };
-    let outcomes = crate::import::apply(ctx, &plan, &a.keys, a.server).await?;
+    let (outcomes, _) = super::import::make(ctx, &plan, &a.keys, &a.adopt, a.server).await?;
+    // As the panel does: Coolify keeps serving each App's domains until moved.
+    crate::migrate::list_domains(ctx, &plan, &outcomes, a.server).await;
     Ok((StatusCode::OK, json!({"outcomes": outcomes})))
 }
 
@@ -2347,7 +2357,7 @@ const ENDPOINTS: &[Endpoint] = &[
         method: "post",
         path: "/api/import-plans",
         id: "import_plan",
-        summary: "Read another platform and plan what Roolify would make of it: `items` to pick by `key`, and what is `skipped` and why. Makes nothing; the plan waits 30 minutes for one apply. Needs an Admin token that reaches every project. A credential sent here is used for this read only",
+        summary: "Read another platform and plan what Roolify would make of it: `items` to pick by `key`, what is `skipped` and why, and for Coolify the `adoptable` databases (key and server) whose container runs on a server Roolify reaches. Makes nothing; the plan waits 30 minutes for one apply. Needs an Admin token that reaches every project. A credential sent here is used for this read only",
         role: Some(Role::Admin),
         query: &[],
         body: &[
@@ -2356,7 +2366,7 @@ const ENDPOINTS: &[Endpoint] = &[
             ("token", "string", false, "Coolify's API token or Dokploy's API key"),
             ("password", "string", false, "CapRover's panel password"),
             ("otp", "string", false, "CapRover's one-time code, when its two-factor is on"),
-            ("server", "integer", false, "Dokku: the server to read, from list_servers; this server when left out"),
+            ("server", "integer", false, "Dokku: the server to read. Coolify: the server its Apps run on, so their sslip.io names for it stay as domains. From list_servers; this server when left out"),
             ("branch", "string", false, "repo: the branch; main when left out"),
         ],
         ok: 200,
@@ -2372,6 +2382,7 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[
             ("keys", "array", true, "The `key` of each item to make"),
             ("server", "integer", false, "Where new Apps run, from list_servers; this server when left out"),
+            ("adopt", "array", false, "Keys from the plan's `adoptable` to adopt in place instead of making: the running container becomes the database, untouched"),
         ],
         ok: 200,
         route: || post(apply_import_plan),

@@ -1383,8 +1383,8 @@ is not Admin, as in the panel.
 | `POST` | `/api/apps/{slug}/import` | Import a dump into a database component from `{"url"}` (https, public addresses only) or `{"key"}` (a file in the backup storage); answers `202` with the import's id and URL |
 | `POST` | `/api/apps/{slug}/import/upload` | The same, with the dump as the request body |
 | `GET` | `/api/imports/{id}` | An import's status, error and log. Needs a Developer token |
-| `POST` | `/api/import-plans` | Read another platform from `{"source", ...}` (see [Moving to Roolify](#moving-to-roolify)) and answer the plan: its `id`, the `items` to pick by `key` (an earlier import's are marked `imported`) and what is `skipped` and why. Makes nothing. Needs an Admin token that reaches every project |
-| `POST` | `/api/import-plans/{plan}/apply` | Make the plan's items named in `{"keys": [...]}`, on `"server"` (an id) or this server, once: each outcome is `made`, `already` or `failed` with its `problem`. Only the token owner that read the plan applies it, within 30 minutes |
+| `POST` | `/api/import-plans` | Read another platform from `{"source", ...}` (see [Moving to Roolify](#moving-to-roolify)) and answer the plan: its `id`, the `items` to pick by `key` (an earlier import's are marked `imported`), what is `skipped` and why, and for Coolify the `adoptable` databases (`key`, `server`). With `"server"` (an id) a Coolify read keeps the Apps' sslip.io names for that server as domains. Makes nothing. Needs an Admin token that reaches every project |
+| `POST` | `/api/import-plans/{plan}/apply` | Make the plan's items named in `{"keys": [...]}`, on `"server"` (an id) or this server, once; keys also listed in `"adopt"` are adopted in place instead of made: each outcome is `made`, `already` or `failed` with its `problem`. Only the token owner that read the plan applies it, within 30 minutes |
 | `POST` | `/api/mcp` | The MCP server, below |
 | `GET` | `/api/openapi.json` | This API as an OpenAPI 3.1 document, built from the same table that routes the calls. Needs no token |
 

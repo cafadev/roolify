@@ -393,6 +393,31 @@ struct Picks {
     adopt: Vec<String>,
 }
 
+/// Adopt the databases of `plan` named in `adopt`, then make the other
+/// items named in `pick` on `server`: the outcomes, and the keys adopted.
+/// An adopted database is not made: its container becomes the component.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn make(
+    ctx: &AppContext,
+    plan: &Plan,
+    pick: &[String],
+    adopt: &[String],
+    server: Option<i64>,
+) -> Result<(Vec<import::Outcome>, Vec<String>)> {
+    let adopted = crate::adopt::import_items(ctx, plan, adopt).await?;
+    let adopted_keys: Vec<String> = adopted.iter().map(|o| o.key.clone()).collect();
+    let pick: Vec<String> = pick
+        .iter()
+        .filter(|k| !adopted_keys.contains(k))
+        .cloned()
+        .collect();
+    let mut outcomes = import::apply(ctx, plan, &pick, server).await?;
+    outcomes.extend(adopted);
+    Ok((outcomes, adopted_keys))
+}
+
 async fn run(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -408,17 +433,13 @@ async fn run(
         ),
     };
     let plan = plan_of(me.id, &source, &id, true)?;
-    // An adopted database is not made: its container becomes the component.
-    let adopted = crate::adopt::import_items(&ctx, &plan, &picks.adopt).await?;
-    let pick: Vec<String> = picks
-        .pick
-        .iter()
-        .filter(|k| !adopted.iter().any(|o| &o.key == *k))
-        .cloned()
-        .collect();
-    let mut outcomes = import::apply(&ctx, &plan, &pick, server).await?;
-    let adopted_keys: Vec<String> = adopted.iter().map(|o| o.key.clone()).collect();
-    outcomes.extend(adopted);
+    let (mut outcomes, adopted_keys) = make(&ctx, &plan, &picks.pick, &picks.adopt, server).await?;
+    // A picked database that was made, not adopted: it starts empty.
+    let new_db = plan.items.iter().any(|i| {
+        matches!(i.make, import::Make::Database { .. })
+            && picks.pick.contains(&i.key)
+            && !adopted_keys.contains(&i.key)
+    });
     let copy: Vec<String> = picks
         .copy
         .iter()
@@ -433,6 +454,7 @@ async fn run(
         data!({
             "section": "import", "label": plan.source.label(), "outcomes": outcomes,
             "copied": !picks.copy.is_empty() && server.is_none(),
+            "new_db": new_db, "adopted": !adopted_keys.is_empty(),
         }),
     )
 }
