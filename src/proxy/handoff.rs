@@ -66,13 +66,56 @@ pub fn publishes_web(record: &Value) -> bool {
     })
 }
 
-/// `record` with host ports 80 and 443 taken out; everything else kept.
-#[must_use]
-pub fn without_web(record: &Value) -> Value {
+/// The private ranges Docker networks use. Once the proxy publishes no web
+/// port, every peer of its web entrypoints is a container on its networks.
+// ponytail: any container on those networks can set the visitor address;
+// narrow to Caddy's address if that ever matters.
+const TRUSTED: &str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7";
+const TRUST_FLAG: &str = ".forwardedheaders.trustedips=";
+
+/// The Traefik entrypoints `cmd` declares, as `--entrypoints.<name>.address`.
+fn entrypoints(cmd: &[Value]) -> Vec<String> {
+    cmd.iter()
+        .filter_map(Value::as_str)
+        .filter_map(|a| {
+            let a = a.to_ascii_lowercase();
+            let name = a.strip_prefix("--entrypoints.")?.split_once(".address=")?.0;
+            Some(name.to_string())
+        })
+        .collect()
+}
+
+/// `record` with the host ports 80 and 443 taken out and nothing else: the
+/// ports go, and so do the trust flags a handoff added.
+fn bare(record: &Value) -> Value {
     let mut r = record.clone();
     if let Some(b) = r["HostConfig"]["PortBindings"].as_object_mut() {
         for p in WEB_PORTS {
             b.remove(p);
+        }
+    }
+    if let Some(cmd) = r.get_mut("Cmd").and_then(Value::as_array_mut) {
+        cmd.retain(|a| {
+            !a.as_str().is_some_and(|a| {
+                a.ends_with(TRUSTED) && a.to_ascii_lowercase().contains(TRUST_FLAG)
+            })
+        });
+    }
+    r
+}
+
+/// `record` as the handed-over proxy runs: host ports 80 and 443 taken
+/// out, and each Traefik entrypoint told to trust the forwarded headers of
+/// its peers, so an App behind it still sees the visitor's address that
+/// Caddy sends in `X-Forwarded-For`. Everything else is kept.
+#[must_use]
+pub fn without_web(record: &Value) -> Value {
+    let mut r = bare(record);
+    if let Some(cmd) = r.get_mut("Cmd").and_then(Value::as_array_mut) {
+        for name in entrypoints(cmd) {
+            cmd.push(Value::String(format!(
+                "--entrypoints.{name}{TRUST_FLAG}{TRUSTED}"
+            )));
         }
     }
     r
@@ -82,7 +125,7 @@ pub fn without_web(record: &Value) -> Value {
 /// update) with `saved`'s ports 80/443 put back.
 #[must_use]
 pub fn with_web(current: &Value, saved: &Value) -> Value {
-    let mut r = without_web(current);
+    let mut r = bare(current);
     if !r["HostConfig"]["PortBindings"].is_object() {
         r["HostConfig"]["PortBindings"] = serde_json::json!({});
     }
@@ -485,6 +528,7 @@ mod tests {
     fn coolify() -> Value {
         json!({
             "Image": "traefik:v3.1",
+            "Cmd": ["--ping=true", "--entrypoints.http.address=:80", "--entryPoints.https.address=:443"],
             "HostConfig": {"PortBindings": {
                 "80/tcp": [{"HostIp": "", "HostPort": "80"}],
                 "443/tcp": [{"HostIp": "", "HostPort": "443"}],
@@ -512,5 +556,28 @@ mod tests {
             back["HostConfig"]["PortBindings"],
             r["HostConfig"]["PortBindings"]
         );
+    }
+
+    #[test]
+    fn the_handed_over_proxy_trusts_forwarded_headers_until_restored() {
+        let r = coolify();
+        let w = without_web(&r);
+        let cmd: Vec<&str> = w["Cmd"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for ep in ["http", "https"] {
+            assert!(
+                cmd.contains(&format!("--entrypoints.{ep}{TRUST_FLAG}{TRUSTED}").as_str()),
+                "{cmd:?}"
+            );
+        }
+        // Handing over twice adds nothing, and Restore gives the command back.
+        assert_eq!(without_web(&w), w);
+        assert_eq!(with_web(&w, &r)["Cmd"], r["Cmd"]);
+        // A proxy with no command (not Traefik) is left as it is.
+        assert!(without_web(&json!({"Image": "nginx"}))["Cmd"].is_null());
     }
 }
