@@ -58,6 +58,7 @@
       {{ csrf_field() | safe }}{% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}
       <label class="field"><span>Add a domain Coolify serves</span><input class="input mono" name="domain" placeholder="app.example.com" required autocomplete="off"></label>
       <label class="check"><input type="checkbox" name="plain_http" value="1"> Coolify serves it on plain HTTP only (no certificate)</label>
+      <p class="foot">Tick it for a domain behind a Cloudflare Tunnel or another proxy that ends TLS. It stays on plain HTTP when Roolify serves it: no redirect to HTTPS and no certificate.</p>
       <div class="form-acts"><button class="btn btn-sm" type="submit">Add</button></div>
     </form>
   </div>

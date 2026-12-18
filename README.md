@@ -637,7 +637,10 @@ Settings > Proxy (Admins only):
    (Coolify's sslip.io names for this server included) before or after the
    handoff. A domain Coolify serves on
    plain HTTP only (tick "plain HTTP only") is forwarded to its HTTP side
-   instead, with no certificate.
+   instead, with no certificate. Tick it for a domain behind a Cloudflare
+   Tunnel on the host or another proxy that ends TLS: it stays on plain
+   HTTP once Roolify serves it, with no redirect to HTTPS and no
+   certificate request.
 3. **Serve from Roolify** moves one domain once an App deployed in Roolify
    answers on it; **Send back to Coolify** undoes it.
 4. **Restore Coolify's proxy** gives the ports back. `coolify-proxy` keeps

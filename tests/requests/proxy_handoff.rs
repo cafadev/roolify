@@ -300,6 +300,116 @@ async fn a_plain_http_domain_goes_to_coolifys_http_side() {
 
 #[tokio::test]
 #[serial]
+async fn a_plain_http_domain_stays_plain_when_roolify_serves_it() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        use roolify::models::_entities::{apps, deployments};
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+        let t = signed_in(&mut server, &ctx).await;
+        let (engine, proxy) = fakes(&ctx);
+        engine.set_record("coolify-proxy", coolify_proxy());
+        // Two live Apps: one behind a TLS-ending tunnel, one not.
+        for (slug, domain) in [("old", "old.example.com"), ("shop", "shop.example.com")] {
+            let app = apps::ActiveModel {
+                slug: Set(slug.into()),
+                image: Set("img".into()),
+                port: Set(80),
+                domain: Set(Some(domain.into())),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            let d = deployments::ActiveModel {
+                app_id: Set(app.id),
+                status: Set("succeeded".into()),
+                image: Set("img".into()),
+                container_name: Set(Some(format!("roolify-{slug}-1"))),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            let mut a: apps::ActiveModel = app.into();
+            a.current_deployment_id = Set(Some(d.id));
+            a.update(&ctx.db).await.unwrap();
+        }
+        server
+            .post("/settings/proxy/domains")
+            .form(&form(
+                &t,
+                &[("domain", "old.example.com"), ("plain_http", "1")],
+            ))
+            .await
+            .assert_status_see_other();
+        server
+            .post("/settings/proxy/domains")
+            .form(&form(&t, &[("domain", "shop.example.com")]))
+            .await
+            .assert_status_see_other();
+        server
+            .post("/settings/proxy/handoff")
+            .form(&form(&t, &[]))
+            .await
+            .assert_status_see_other();
+        roolify::proxy::handoff::settle().await;
+        for d in ["old.example.com", "shop.example.com"] {
+            server
+                .post(&format!("/settings/proxy/domains/{d}/serve"))
+                .form(&form(&t, &[]))
+                .await
+                .assert_status_see_other();
+        }
+
+        let cfg = proxy.configs().pop().unwrap();
+        let servers = &cfg["apps"]["http"]["servers"];
+        let hosts = |name: &str| -> Vec<String> {
+            servers[name]["routes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| {
+                    r["match"][0]["host"][0]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string()
+                })
+                .collect()
+        };
+        // Port 80 answers with the App, with no redirect and no certificate.
+        assert!(
+            hosts("http").contains(&"old.example.com".to_string()),
+            "{servers}"
+        );
+        assert!(
+            !hosts("https").contains(&"old.example.com".to_string()),
+            "{servers}"
+        );
+        let skip = servers["http"]["automatic_https"]["skip"].to_string();
+        assert!(skip.contains("old.example.com"), "{skip}");
+        assert!(
+            !cfg["apps"]["tls"].to_string().contains("old.example.com"),
+            "{cfg}"
+        );
+        assert_eq!(
+            dial_of(&proxy, "old.example.com").as_deref(),
+            Some("roolify-old-1:80")
+        );
+        // A domain not marked plain keeps HTTPS.
+        assert!(
+            hosts("https").contains(&"shop.example.com".to_string()),
+            "{servers}"
+        );
+        assert!(!skip.contains("shop.example.com"), "{skip}");
+
+        let page = server.get("/settings/proxy").await.text();
+        assert!(page.contains("stays on plain HTTP"), "{page}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_server_without_coolify_has_nothing_to_hand_over() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
