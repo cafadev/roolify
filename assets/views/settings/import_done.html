@@ -3,7 +3,7 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label"><a href="/settings/import">Import</a> /</p><h1 class="page-title">Imported from {{ label }}</h1>
-  <p class="page-sub">Nothing is deployed yet. Open each one to check its settings, then deploy. A database starts empty{% if copied %}, unless you asked to copy its data: that runs when it deploys{% endif %}; load other data with a dump import. Each App's Migration page tracks what is left.</p></div>
+  <p class="page-sub">Nothing is deployed yet. Open each one to check its settings, then deploy. {% if new_db %}A new database starts empty{% if copied %}, unless you asked to copy its data: that runs when it deploys{% endif %}; load other data with a dump import. {% endif %}{% if adopted %}An adopted database keeps its data and keeps running: it needs no deploy. {% endif %} Each App's Migration page tracks what is left.</p></div>
 </header>
 <div class="grid">
   <div class="mtile mtile--full scroll"><table class="data">
