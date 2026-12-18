@@ -470,7 +470,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "import_plan",
-        description: "Read Coolify, Dokploy, CapRover, Dokku or a repository's PaaS files and plan what Roolify would make: items to pick by key, and what is skipped and why. Makes nothing. A credential passed here is used for this read only. Needs an Admin token that reaches every project.",
+        description: "Read Coolify, Dokploy, CapRover, Dokku or a repository's PaaS files and plan what Roolify would make: items to pick by key, and what is skipped and why, and for Coolify which databases are adoptable in place. Makes nothing. A credential passed here is used for this read only. Needs an Admin token that reaches every project.",
         endpoint: ("POST", "/api/import-plans"),
         write: true,
         reads_output: false,
@@ -482,7 +482,7 @@ const TOOLS: &[Tool] = &[
             ("token", "string", "Coolify's API token or Dokploy's API key"),
             ("password", "string", "CapRover's panel password"),
             ("otp", "string", "CapRover's one-time code, when its two-factor is on"),
-            ("server", "integer", "Dokku: the server to read, from list_servers; this server when left out"),
+            ("server", "integer", "Dokku: the server to read. Coolify: the server its Apps run on, so their sslip.io names for it stay as domains. From list_servers; this server when left out"),
             ("branch", "string", "repo: the branch; main when left out"),
         ],
         required: &["source"],
@@ -499,6 +499,7 @@ const TOOLS: &[Tool] = &[
             ("plan", "string", "The plan's id, from import_plan"),
             ("keys", "array", "The key of each item to make"),
             ("server", "integer", "Where new Apps run, from list_servers; this server when left out"),
+            ("adopt", "array", "Keys from the plan's adoptable to adopt in place instead of making"),
             CONFIRM,
         ],
         required: &["plan", "keys"],
@@ -672,7 +673,8 @@ async fn run(
         },
         "import_apply" => {
             let keys = a.get("keys").cloned().unwrap_or_else(|| json!([]));
-            let body = json!({"keys": keys, "server": a.get("server")});
+            let adopt = a.get("adopt").cloned().unwrap_or_else(|| json!([]));
+            let body = json!({"keys": keys, "server": a.get("server"), "adopt": adopt});
             match serde_json::from_value(body) {
                 Ok(p) => {
                     let owner = owner.ok_or(Error::NotFound)?;
