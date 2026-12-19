@@ -302,6 +302,25 @@ async fn remove(
     done(&ctx, &v, server, r).await
 }
 
+#[derive(Deserialize)]
+struct Plain {
+    #[serde(default)]
+    plain_http: Option<String>,
+}
+
+async fn plain(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(domain): Path<String>,
+    Form(f): Form<Plain>,
+) -> Result<Response> {
+    audit::action("set a listed domain's plain HTTP");
+    audit::target(domain.trim());
+    let server = server_of(&ctx, &domain, "").await?;
+    let r = fallback::set_plain_http(&ctx, &domain, f.plain_http.is_some()).await;
+    done(&ctx, &v, server, r).await
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/settings/proxy", get(show))
@@ -311,5 +330,6 @@ pub fn routes() -> Routes {
         .add("/settings/proxy/domains", post(add))
         .add("/settings/proxy/domains/{domain}/serve", post(serve))
         .add("/settings/proxy/domains/{domain}/fallback", post(send_back))
+        .add("/settings/proxy/domains/{domain}/plain", post(plain))
         .add("/settings/proxy/domains/{domain}/remove", post(remove))
 }

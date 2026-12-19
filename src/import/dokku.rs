@@ -596,5 +596,6 @@ pub fn plan(inv: Inventory) -> Plan {
         host: inv.host,
         items,
         skipped,
+        plain_http: Vec::new(),
     }
 }

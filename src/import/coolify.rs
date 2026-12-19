@@ -281,13 +281,24 @@ fn points_at(host: &str, ip: std::net::Ipv4Addr) -> bool {
     })
 }
 
+/// What [`routes`] reads from an App's `fqdn`.
+struct Routes {
+    /// `host` or `host/path`, in Coolify's order.
+    routes: Vec<String>,
+    /// The hosts Coolify serves on `http://` only.
+    plain: Vec<String>,
+    /// A generated sslip.io or nip.io name was left out.
+    dropped: bool,
+}
+
 /// Coolify's comma-separated URLs as Roolify routes: `host` or
 /// `host/path`. Its generated sslip.io and nip.io names are dropped
 /// (Roolify gives every App its own) unless they resolve to `here`, the
 /// server Coolify and Roolify share: Coolify really serves those there.
-fn routes(fqdn: &str, here: Option<std::net::Ipv4Addr>) -> (Vec<String>, bool) {
+fn routes(fqdn: &str, here: Option<std::net::Ipv4Addr>) -> Routes {
     let mut out = Vec::new();
     let mut dropped = false;
+    let (mut http, mut https) = (Vec::new(), Vec::new());
     for raw in fqdn.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Some(u) = Url::parse(raw).ok().filter(|u| u.host_str().is_some()) else {
             continue;
@@ -299,6 +310,12 @@ fn routes(fqdn: &str, here: Option<std::net::Ipv4Addr>) -> (Vec<String>, bool) {
             dropped = true;
             continue;
         }
+        let seen = if u.scheme() == "http" {
+            &mut http
+        } else {
+            &mut https
+        };
+        seen.push(host.clone());
         let path = u.path().trim_end_matches('/');
         let route = if path.is_empty() {
             host
@@ -309,7 +326,13 @@ fn routes(fqdn: &str, here: Option<std::net::Ipv4Addr>) -> (Vec<String>, bool) {
             out.push(route);
         }
     }
-    (out, dropped)
+    http.retain(|h| !https.contains(h));
+    http.dedup();
+    Routes {
+        routes: out,
+        plain: http,
+        dropped,
+    }
 }
 
 /// A Git URL Roolify clones: Coolify keeps `owner/repo` for GitHub
@@ -413,6 +436,7 @@ pub fn plan_on(inv: Inventory, here: Option<std::net::Ipv4Addr>) -> Plan {
     };
     let mut items = Vec::new();
     let mut skipped = Vec::new();
+    let mut plain_http = Vec::new();
     for (a, envs) in inv.applications {
         let source = match a.source() {
             Ok(s) => s,
@@ -427,7 +451,12 @@ pub fn plan_on(inv: Inventory, here: Option<std::net::Ipv4Addr>) -> Plan {
         let (project_name, project, environment) = place(a.environment_id);
         let slug = slugify(&a.name, 29);
         let mut notes = Vec::new();
-        let (domains, dropped) = routes(a.fqdn.as_deref().unwrap_or_default(), here);
+        let Routes {
+            routes: domains,
+            plain,
+            dropped,
+        } = routes(a.fqdn.as_deref().unwrap_or_default(), here);
+        plain_http.extend(plain);
         if dropped {
             notes.push("Its sslip.io address stays behind; Roolify gives it a new one.".into());
         }
@@ -565,6 +594,7 @@ pub fn plan_on(inv: Inventory, here: Option<std::net::Ipv4Addr>) -> Plan {
         host: inv.host,
         items,
         skipped,
+        plain_http,
     }
 }
 
@@ -605,20 +635,33 @@ mod tests {
     fn sslip_names_for_this_server_stay() {
         let fqdn = "https://whoami.143.198.20.37.sslip.io,http://a-10-0-0-9.nip.io,https://shop.example.com";
         let here = Some("143.198.20.37".parse().unwrap());
+        let r = routes(fqdn, here);
         assert_eq!(
-            routes(fqdn, here),
-            (
-                vec![
-                    "whoami.143.198.20.37.sslip.io".to_string(),
-                    "shop.example.com".to_string()
-                ],
-                true
-            )
+            r.routes,
+            ["whoami.143.198.20.37.sslip.io", "shop.example.com"]
         );
+        assert!(r.dropped);
         // Another address, or none known: dropped as before.
-        assert_eq!(routes(fqdn, None).0, ["shop.example.com"]);
+        assert_eq!(routes(fqdn, None).routes, ["shop.example.com"]);
         let other = Some("143.198.20.3".parse().unwrap());
-        assert_eq!(routes(fqdn, other).0, ["shop.example.com"]);
+        assert_eq!(routes(fqdn, other).routes, ["shop.example.com"]);
+    }
+
+    #[test]
+    fn an_http_url_is_a_plain_http_host() {
+        let fqdn = "http://old.example.com/api,https://shop.example.com,http://both.example.com,https://both.example.com/x";
+        let r = routes(fqdn, None);
+        assert_eq!(
+            r.routes,
+            [
+                "old.example.com/api",
+                "shop.example.com",
+                "both.example.com",
+                "both.example.com/x"
+            ]
+        );
+        // A host Coolify also serves on HTTPS is not plain.
+        assert_eq!(r.plain, ["old.example.com"]);
     }
 
     #[test]

@@ -3,7 +3,7 @@
     "id": 11, "uuid": "a0store00000000000000001", "name": "acme/storefront:main-a0store", "description": null,
     "build_pack": "nixpacks", "git_repository": "acme/storefront", "git_branch": "main", "git_commit_sha": "HEAD",
     "source_id": 1, "private_key_id": null, "docker_registry_image_name": null, "docker_registry_image_tag": null,
-    "fqdn": "https://shop.example.com,https://www.shop.example.com", "ports_exposes": "3000", "ports_mappings": null,
+    "fqdn": "https://shop.example.com,http://www.shop.example.com", "ports_exposes": "3000", "ports_mappings": null,
     "base_directory": "/", "dockerfile_location": "/Dockerfile", "publish_directory": null,
     "install_command": null, "build_command": "npm run build", "start_command": null,
     "health_check_enabled": true, "health_check_path": "/health", "health_check_port": null,

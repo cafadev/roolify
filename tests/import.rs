@@ -56,6 +56,7 @@ fn plan(items: Vec<Item>) -> Plan {
         host: "old.example.com".into(),
         items,
         skipped: Vec::new(),
+        plain_http: Vec::new(),
     }
 }
 

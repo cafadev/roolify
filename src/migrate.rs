@@ -104,8 +104,9 @@ pub async fn request(
 /// After a Coolify import onto a server Coolify's proxy runs on (the panel
 /// host or a managed server, handed over or not): list each made App's
 /// domains as Coolify's on that server, so its Caddy keeps forwarding them
-/// to it until each is served from Roolify. A listed domain keeps who
-/// serves it.
+/// to it until each is served from Roolify, on plain HTTP when Coolify
+/// serves it as `http://`. A listed domain keeps who serves it and its
+/// plain HTTP setting.
 pub async fn list_domains(
     ctx: &AppContext,
     plan: &Plan,
@@ -145,7 +146,11 @@ pub async fn list_domains(
         .map(|d| d.split('/').next().unwrap_or_default().to_ascii_lowercase())
         .filter(|d| !d.is_empty() && !listed.contains(d));
     for d in domains.collect::<std::collections::BTreeSet<_>>() {
-        if let Err(e) = fallback::set_domain_served_by(ctx, server, &d, ServedBy::Fallback).await {
+        let mut r = fallback::set_domain_served_by(ctx, server, &d, ServedBy::Fallback).await;
+        if r.is_ok() && plan.plain_http.contains(&d) {
+            r = fallback::set_plain_http(ctx, &d, true).await;
+        }
+        if let Err(e) = r {
             tracing::warn!(error = %e, domain = d, "could not list an imported domain");
         }
     }
