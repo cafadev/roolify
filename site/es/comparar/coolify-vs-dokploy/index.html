@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coolify vs Dokploy vs Roolify: una comparación honesta</title>
+<meta name="description" content="Coolify, Dokploy y Roolify lado a lado: requisitos del servidor, licencia, proxy, previews, MCP, varios servidores y migración, cada fila con su fuente.">
+<link rel="canonical" href="https://roolify.example/es/comparar/coolify-vs-dokploy/">
+<link rel="alternate" hreflang="en" href="https://roolify.example/en/compare/coolify-vs-dokploy/">
+<link rel="alternate" hreflang="es" href="https://roolify.example/es/comparar/coolify-vs-dokploy/">
+<link rel="alternate" hreflang="x-default" href="https://roolify.example/en/compare/coolify-vs-dokploy/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roolify">
+<meta property="og:title" content="Coolify vs Dokploy, y dónde encaja Roolify">
+<meta property="og:description" content="Coolify, Dokploy y Roolify lado a lado: requisitos del servidor, licencia, proxy, previews, MCP, varios servidores y migración, cada fila con su fuente.">
+<meta property="og:url" content="https://roolify.example/es/comparar/coolify-vs-dokploy/">
+<meta property="og:image" content="https://roolify.example/assets/og.png">
+<meta property="og:locale" content="es_ES">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Coolify vs Dokploy, y dónde encaja Roolify">
+<meta name="twitter:description" content="Coolify, Dokploy y Roolify lado a lado: requisitos del servidor, licencia, proxy, previews, MCP, varios servidores y migración, cada fila con su fuente.">
+<meta name="twitter:image" content="https://roolify.example/assets/og.png">
+<meta name="theme-color" content="#141416">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../../../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../../assets/site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Coolify vs Dokploy, y dónde encaja Roolify", "description": "Coolify, Dokploy y Roolify lado a lado: requisitos del servidor, licencia, proxy, previews, MCP, varios servidores y migración, cada fila con su fuente.", "inLanguage": "es", "url": "https://roolify.example/es/comparar/coolify-vs-dokploy/", "about": {"@type": "SoftwareApplication", "name": "Roolify", "url": "https://roolify.example/es/"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Ir al contenido</a>
+<header class="top">
+  <a class="brand" href="../../../es/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
+  <nav class="nav" aria-label="Secciones"><a href="../../../es/#move">Salir de Coolify</a><a href="../../../es/#features">Funciones</a><a href="../../../es/#agents">API y MCP</a><a href="../../../es/#server">Servidor</a><a href="../../../es/#faq">Preguntas</a></nav>
+  <div class="top-end">
+    <a class="lang" href="../../../en/compare/coolify-vs-dokploy/" hreflang="en" lang="en" aria-label="Idioma: English">English</a>
+    <a class="btn btn-sm" href="https://github.com/cafadev/roolify">GitHub</a>
+  </div>
+</header>
+<main id="main">
+  <article class="doc">
+    <p class="eyebrow">Comparación</p>
+    <h1>Coolify vs Dokploy, y dónde encaja Roolify</h1>
+    <p class="sub">Los tres son paneles open source que hacen deploy de tus apps en tu propio servidor. Esta tabla se limita a lo que cada proyecto declara en su documentación, más lo que medimos de Roolify. Roolify es nuestro, así que léela con eso en mente.</p>
+    <h2>Lado a lado</h2>
+    <div class="scroll"><table class="cmp"><thead><tr><th scope="col"></th><th scope="col">Coolify</th><th scope="col">Dokploy</th><th scope="col">Roolify</th></tr></thead><tbody><tr><th scope="row">Licencia</th><td>Apache-2.0</td><td>Apache-2.0, con un directorio propietario bajo su propia licencia</td><td>Apache-2.0</td></tr><tr><th scope="row">Servidor mínimo declarado</th><td>2 núcleos, 2 GB de memoria, 10 GB de disco</td><td>2 GB de memoria, 30 GB de disco</td><td>512 MB de memoria, 10 GB de disco; 1 GB y 25 GB para build desde Git</td></tr><tr><th scope="row">Reverse proxy</th><td>Su README no lo nombra</td><td>Traefik</td><td>Caddy</td></tr><tr><th scope="row">Sistemas soportados</th><td>Debian y Ubuntu, basados en Red Hat, SUSE, Arch, Alpine, Raspberry Pi OS</td><td>Ubuntu 18.04 a 24.04, Debian 10 a 12, Fedora 40, CentOS 8 y 9</td><td>Ubuntu 22.04 y 24.04, Debian 12</td></tr><tr><th scope="row">Previews por pull request</th><td>Sí</td><td>Sí</td><td>Sí</td></tr><tr><th scope="row">Servidor MCP para agentes de IA</th><td>Sí</td><td>Sí</td><td>Sí, dentro del panel</td></tr><tr><th scope="row">Varios servidores por SSH</th><td>Sí</td><td>Sí</td><td>Sí</td></tr><tr><th scope="row">Docker Swarm</th><td>No aparece en las páginas que leímos</td><td>Sí</td><td>Sí</td></tr><tr><th scope="row">Importar desde otra plataforma</th><td>No aparece en las páginas que leímos</td><td>De Dokploy a Dokploy</td><td>Coolify, Dokploy, CapRover, Dokku, y archivos de Heroku, Render, Fly.io o Railway</td></tr><tr><th scope="row">Plan alojado</th><td>Coolify Cloud</td><td>Dokploy Cloud</td><td>Ninguno</td></tr></tbody></table></div>
+    <p><small>Fuentes, leídas el 2026-12-19: <a href="https://coolify.io/docs/get-started/installation">Coolify docs</a>, <a href="https://github.com/coollabsio/coolify">Coolify README</a>, <a href="https://docs.dokploy.com/docs/core/installation">Dokploy docs</a>, <a href="https://github.com/Dokploy/dokploy">Dokploy README</a>, <a href="https://github.com/cafadev/roolify#resource-use">Roolify README</a>. "No aparece" significa que las páginas que leímos no lo dicen, no que la función falte.</small></p>
+    <h2>Elige Coolify cuando</h2>
+    <p>quieres la comunidad más grande, la mayor variedad de sistemas operativos o una nube gestionada que corra el panel por ti.</p>
+    <h2>Elige Dokploy cuando</h2>
+    <p>quieres Docker Swarm y varios nodos documentados desde el instalador, y Traefik como el proxy que ya conoces.</p>
+    <h2>Elige Roolify cuando</h2>
+    <p>el servidor es pequeño, o ya estás en Coolify o Dokploy y quieres mudarte sin ventana de mantenimiento. El panel ocupa entre 12 y 28 MiB en reposo en un droplet de 512 MiB, e importa desde los dos. Acepta que es joven.</p>
+    <p>Sigue con <a href="../../../es/migrar-desde-coolify/">Migra desde Coolify, dominio por dominio</a>, o con el caso completo en <a href="../../../es/alternativa-a-coolify/">Una alternativa a Coolify que le deja el servidor a tus apps</a>.</p>
+    <div class="cmd">
+        <pre id="cmd-7"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
+        <button class="btn btn-ghost" type="button" data-copy="cmd-7" data-done="Copiado">Copiar</button>
+      </div>
+  </article>
+</main>
+<footer class="foot">
+  <p>Roolify es open source con licencia Apache-2.0.</p>
+  <nav aria-label="Guías"><a href="../../../es/migrar-desde-coolify/">Migrar desde Coolify</a><a href="../../../es/alternativa-a-coolify/">Alternativa a Coolify</a><a href="../../../es/comparar/coolify-vs-dokploy/">Coolify vs Dokploy</a></nav>
+  <nav aria-label="GitHub"><a href="https://github.com/cafadev/roolify#readme">README</a><a href="https://github.com/cafadev/roolify/releases">Releases</a><a href="https://github.com/cafadev/roolify/blob/main/SECURITY.md">Seguridad</a></nav>
+</footer>
+<script src="../../../assets/site.js" defer></script>
+</body>
+</html>

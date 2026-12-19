@@ -9,6 +9,8 @@ import html
 import json
 from pathlib import Path
 
+from pages import PAGES
+
 # The public origin. The domain is not chosen yet: change it here only.
 ORIGIN = "https://roolify.example"
 REPO = "https://github.com/cafadev/roolify"
@@ -91,6 +93,7 @@ T = {
         "end_p": "One command, 96 seconds, and the panel asks for your admin password in the terminal.",
         "foot": "Roolify is open source under Apache-2.0.",
         "foot_links": [("README", REPO + "#readme"), ("Releases", REPO + "/releases"), ("Security", REPO + "/blob/main/SECURITY.md")],
+        "more_label": "Guides",
         "other": ("es", "Español"),
     },
     "es": {
@@ -164,6 +167,7 @@ T = {
         "end_p": "Un comando, 96 segundos, y el panel te pide la contraseña de admin en la terminal.",
         "foot": "Roolify es open source con licencia Apache-2.0.",
         "foot_links": [("README", REPO + "#readme"), ("Releases", REPO + "/releases"), ("Seguridad", REPO + "/blob/main/SECURITY.md")],
+        "more_label": "Guías",
         "other": ("en", "English"),
     },
 }
@@ -192,10 +196,117 @@ def track(name, key, t, mono=True):
         </div>"""
 
 
+def shell(lang, paths, title, desc, og_title, main, ld):
+    """One document. `paths` maps each language to this page's path under the origin."""
+    t = T[lang]
+    path = paths[lang]
+    pre = "../" * path.count("/")
+    url = f"{ORIGIN}/{path}"
+    other, other_name = t["other"]
+    alts = "".join(f'<link rel="alternate" hreflang="{l}" href="{ORIGIN}/{p}">\n' for l, p in paths.items())
+    nav = "".join(f'<a href="{pre}{lang}/{h}">{e(n)}</a>' for h, n in t["nav"])
+    more = "".join(f'<a href="{pre}{p["path"][lang]}">{e(p[lang]["nav"])}</a>' for p in PAGES)
+    foot = "".join(f'<a href="{h}">{e(n)}</a>' for n, h in t["foot_links"])
+    return f"""<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{e(title)}</title>
+<meta name="description" content="{e(desc)}">
+<link rel="canonical" href="{url}">
+{alts}<link rel="alternate" hreflang="x-default" href="{ORIGIN}/{paths['en']}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roolify">
+<meta property="og:title" content="{e(og_title)}">
+<meta property="og:description" content="{e(desc)}">
+<meta property="og:url" content="{url}">
+<meta property="og:image" content="{ORIGIN}/assets/og.png">
+<meta property="og:locale" content="{'en_US' if lang == 'en' else 'es_ES'}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{e(og_title)}">
+<meta name="twitter:description" content="{e(desc)}">
+<meta name="twitter:image" content="{ORIGIN}/assets/og.png">
+<meta name="theme-color" content="#141416">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="{pre}assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="{pre}assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{pre}assets/site.css">
+<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
+</head>
+<body>
+<a class="skip" href="#main">{e(t['skip'])}</a>
+<header class="top">
+  <a class="brand" href="{pre}{lang}/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
+  <nav class="nav" aria-label="{e(t['nav_label'])}">{nav}</nav>
+  <div class="top-end">
+    <a class="lang" href="{pre}{paths[other]}" hreflang="{other}" lang="{other}" aria-label="{e(t['lang_label'])}: {e(other_name)}">{e(other_name)}</a>
+    <a class="btn btn-sm" href="{REPO}">GitHub</a>
+  </div>
+</header>
+<main id="main">
+{main}</main>
+<footer class="foot">
+  <p>{e(t['foot'])}</p>
+  <nav aria-label="{e(t['more_label'])}">{more}</nav>
+  <nav aria-label="GitHub">{foot}</nav>
+</footer>
+<script src="{pre}assets/site.js" defer></script>
+</body>
+</html>
+"""
+
+
+def block(b, lang, t, n):
+    """One block of an article: a paragraph, a list, steps, a table or the install command."""
+    kind = b[0]
+    if kind == "p":
+        return f"<p>{b[1]}</p>"
+    if kind == "ul":
+        return "<ul>" + "".join(f"<li>{x}</li>" for x in b[1]) + "</ul>"
+    if kind == "steps":
+        return '<ol class="howto">' + "".join(f"<li><h3>{e(h)}</h3><p>{p}</p></li>" for h, p in b[1]) + "</ol>"
+    if kind == "pre":
+        return f"<pre><code>{e(b[1])}</code></pre>"
+    if kind == "table":
+        head = "".join(f'<th scope="col">{e(c)}</th>' for c in b[1])
+        rows = "".join(
+            f'<tr><th scope="row">{r[0]}</th>' + "".join(f"<td>{c}</td>" for c in r[1:]) + "</tr>" for r in b[2]
+        )
+        return f'<div class="scroll"><table class="cmp"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+    if kind == "install":
+        return command(lang, t, f"cmd-{n}")
+    raise ValueError(kind)
+
+
+def article(p, lang):
+    t, c = T[lang], p[lang]
+    n = 0
+    out = [f'  <article class="doc">\n    <p class="eyebrow">{e(c["eyebrow"])}</p>\n    <h1>{e(c["h1"])}</h1>\n    <p class="sub">{c["lead"]}</p>']
+    for h2, blocks in c["sections"]:
+        out.append(f"    <h2>{e(h2)}</h2>")
+        for b in blocks:
+            n += 1
+            out.append("    " + block(b, lang, t, n))
+    out.append("  </article>\n")
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "TechArticle",
+        "headline": c["h1"],
+        "description": c["desc"],
+        "inLanguage": lang,
+        "url": f"{ORIGIN}/{p['path'][lang]}",
+        "about": {"@type": "SoftwareApplication", "name": "Roolify", "url": f"{ORIGIN}/{lang}/"},
+    }
+    main = "\n".join(out)
+    pre = "../" * p["path"][lang].count("/")
+    for q in PAGES:
+        main = main.replace(f'[[{q["key"]}]]', f'<a href="{pre}{q["path"][lang]}">{e(q[lang]["h1"])}</a>')
+    return shell(lang, p["path"], c["title"], c["desc"], c["h1"], main, ld)
+
+
 def page(lang):
     t = T[lang]
-    url = f"{ORIGIN}/{lang}/"
-    other, other_name = t["other"]
     ld = [
         {
             "@context": "https://schema.org",
@@ -204,7 +315,7 @@ def page(lang):
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "Ubuntu 22.04, Ubuntu 24.04, Debian 12",
             "description": t["desc"],
-            "url": url,
+            "url": f"{ORIGIN}/{lang}/",
             "inLanguage": lang,
             "license": "https://www.apache.org/licenses/LICENSE-2.0",
             "codeRepository": REPO,
@@ -220,7 +331,6 @@ def page(lang):
             ],
         },
     ]
-    nav = "".join(f'<a href="{h}">{e(n)}</a>' for h, n in t["nav"])
     proof = "".join(
         f'<div class="fig"><span class="n">{e(n)}<small>{e(u)}</small></span><span class="l">{e(l)}</span></div>'
         for n, u, l in t["proof"]
@@ -239,49 +349,9 @@ def page(lang):
     rows = "".join(f"<tr><th scope=\"row\">{e(a)}</th><td>{e(b)}</td><td>{e(c)}</td></tr>" for a, b, c in t["server_rows"])
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a)}</p></details>" for q, a in t["faq"])
     tools = "".join(f"<li><code>{x}</code></li>" for x in TOOLS)
-    foot = "".join(f'<a href="{h}">{e(n)}</a>' for n, h in t["foot_links"])
     c1, c2, c3 = t["server_cols"]
-    return f"""<!doctype html>
-<html lang="{lang}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{e(t['title'])}</title>
-<meta name="description" content="{e(t['desc'])}">
-<link rel="canonical" href="{url}">
-<link rel="alternate" hreflang="en" href="{ORIGIN}/en/">
-<link rel="alternate" hreflang="es" href="{ORIGIN}/es/">
-<link rel="alternate" hreflang="x-default" href="{ORIGIN}/en/">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Roolify">
-<meta property="og:title" content="{e(t['h1'])}">
-<meta property="og:description" content="{e(t['desc'])}">
-<meta property="og:url" content="{url}">
-<meta property="og:image" content="{ORIGIN}/assets/og.png">
-<meta property="og:locale" content="{'en_US' if lang == 'en' else 'es_ES'}">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="{e(t['h1'])}">
-<meta name="twitter:description" content="{e(t['desc'])}">
-<meta name="twitter:image" content="{ORIGIN}/assets/og.png">
-<meta name="theme-color" content="#141416">
-<meta name="color-scheme" content="dark">
-<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../assets/site.css">
-<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
-</head>
-<body>
-<a class="skip" href="#main">{e(t['skip'])}</a>
-<header class="top">
-  <a class="brand" href="./" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
-  <nav class="nav" aria-label="{e(t['nav_label'])}">{nav}</nav>
-  <div class="top-end">
-    <a class="lang" href="../{other}/" hreflang="{other}" lang="{other}" aria-label="{e(t['lang_label'])}: {e(other_name)}">{e(other_name)}</a>
-    <a class="btn btn-sm" href="{REPO}">GitHub</a>
-  </div>
-</header>
-<main id="main">
-  <section class="hero">
+    pre = "../"
+    main = f"""  <section class="hero">
     <p class="eyebrow">{e(t['eyebrow'])}</p>
     <h1>{e(t['h1'])}</h1>
     <p class="sub">{e(t['sub'])}</p>
@@ -294,7 +364,7 @@ def page(lang):
       <a class="btn" href="{REPO}">{e(t['cta2'])}</a>
     </div>
     <figure class="shot">
-      <img src="../assets/projects_rehearsal.webp" width="2400" height="1120" alt="{e(t['shot_alt'])}" fetchpriority="high">
+      <img src="{pre}assets/projects_rehearsal.webp" width="2400" height="1120" alt="{e(t['shot_alt'])}" fetchpriority="high">
       <figcaption>{e(t['shot_cap'])}</figcaption>
     </figure>
   </section>
@@ -328,7 +398,7 @@ def page(lang):
         </div>
       </div>
     </div>
-    <p class="note">{e(t['move_also'])} <a href="{REPO}#moving-to-roolify">{e(t['move_link'])}</a></p>
+    <p class="note">{e(t['move_also'])} <a href="{pre}{PAGES[0]['path'][lang]}">{e(t['move_link'])}</a></p>
   </section>
 
   <section id="features" aria-labelledby="feat-h">
@@ -372,15 +442,8 @@ def page(lang):
     {command(lang, t, 'cmd-end')}
     <div class="ctas"><a class="btn" href="{REPO}">{e(t['cta2'])}</a></div>
   </section>
-</main>
-<footer class="foot">
-  <p>{e(t['foot'])}</p>
-  <nav aria-label="GitHub">{foot}</nav>
-</footer>
-<script src="../assets/site.js" defer></script>
-</body>
-</html>
 """
+    return shell(lang, {l: l + "/" for l in T}, t["title"], t["desc"], t["h1"], main, ld)
 
 
 ROOT = """<!doctype html>
@@ -422,15 +485,20 @@ Install, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server, as root:
 
 
 def main():
+    every = [{l: l + "/" for l in T}] + [p["path"] for p in PAGES]
     for lang in T:
-        out = HERE / lang
-        out.mkdir(exist_ok=True)
-        (out / "index.html").write_text(page(lang), encoding="utf-8")
+        (HERE / lang).mkdir(exist_ok=True)
+        (HERE / lang / "index.html").write_text(page(lang), encoding="utf-8")
+        for p in PAGES:
+            out = HERE / p["path"][lang]
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "index.html").write_text(article(p, lang), encoding="utf-8")
     (HERE / "index.html").write_text(ROOT.format(origin=ORIGIN), encoding="utf-8")
     urls = "".join(
-        f"<url><loc>{ORIGIN}/{lang}/</loc>"
-        + "".join(f'<xhtml:link rel="alternate" hreflang="{h}" href="{ORIGIN}/{h}/"/>' for h in T)
+        f"<url><loc>{ORIGIN}/{paths[lang]}</loc>"
+        + "".join(f'<xhtml:link rel="alternate" hreflang="{h}" href="{ORIGIN}/{u}"/>' for h, u in paths.items())
         + "</url>"
+        for paths in every
         for lang in T
     )
     (HERE / "sitemap.xml").write_text(

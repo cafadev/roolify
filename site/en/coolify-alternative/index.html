@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coolify alternative for small servers | Roolify</title>
+<meta name="description" content="Roolify is an open-source Coolify alternative in one Rust binary. See when it fits, when Coolify is the better choice, and how to try it without leaving Coolify.">
+<link rel="canonical" href="https://roolify.example/en/coolify-alternative/">
+<link rel="alternate" hreflang="en" href="https://roolify.example/en/coolify-alternative/">
+<link rel="alternate" hreflang="es" href="https://roolify.example/es/alternativa-a-coolify/">
+<link rel="alternate" hreflang="x-default" href="https://roolify.example/en/coolify-alternative/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roolify">
+<meta property="og:title" content="A Coolify alternative that leaves the server to your apps">
+<meta property="og:description" content="Roolify is an open-source Coolify alternative in one Rust binary. See when it fits, when Coolify is the better choice, and how to try it without leaving Coolify.">
+<meta property="og:url" content="https://roolify.example/en/coolify-alternative/">
+<meta property="og:image" content="https://roolify.example/assets/og.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="A Coolify alternative that leaves the server to your apps">
+<meta name="twitter:description" content="Roolify is an open-source Coolify alternative in one Rust binary. See when it fits, when Coolify is the better choice, and how to try it without leaving Coolify.">
+<meta name="twitter:image" content="https://roolify.example/assets/og.png">
+<meta name="theme-color" content="#141416">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../assets/site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "A Coolify alternative that leaves the server to your apps", "description": "Roolify is an open-source Coolify alternative in one Rust binary. See when it fits, when Coolify is the better choice, and how to try it without leaving Coolify.", "inLanguage": "en", "url": "https://roolify.example/en/coolify-alternative/", "about": {"@type": "SoftwareApplication", "name": "Roolify", "url": "https://roolify.example/en/"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../../en/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
+  <nav class="nav" aria-label="Sections"><a href="../../en/#move">Move from Coolify</a><a href="../../en/#features">Features</a><a href="../../en/#agents">API and MCP</a><a href="../../en/#server">Server size</a><a href="../../en/#faq">FAQ</a></nav>
+  <div class="top-end">
+    <a class="lang" href="../../es/alternativa-a-coolify/" hreflang="es" lang="es" aria-label="Language: Español">Español</a>
+    <a class="btn btn-sm" href="https://github.com/cafadev/roolify">GitHub</a>
+  </div>
+</header>
+<main id="main">
+  <article class="doc">
+    <p class="eyebrow">Coolify alternative</p>
+    <h1>A Coolify alternative that leaves the server to your apps</h1>
+    <p class="sub">Roolify covers the features most people use from Coolify, in a single Rust binary with SQLite. It is younger and smaller. This page says where that helps and where it does not.</p>
+    <h2>Roolify fits when the server is small</h2>
+    <p>Coolify's docs ask for 2 CPU cores, 2 GB of memory and 10 GB of disk. They add that it can run on 512 MB, "but this is not recommended". Roolify's panel idles at about 12 to 28 MiB, measured on a 512 MiB droplet, and that size is a supported one.</p>
+    <div class="scroll"><table class="cmp"><thead><tr><th scope="col"></th><th scope="col">Coolify</th><th scope="col">Roolify</th></tr></thead><tbody><tr><th scope="row">Stated minimum memory</th><td>2 GB</td><td>512 MB to run images; 1 GB to build from Git</td></tr><tr><th scope="row">Stated minimum disk</th><td>10 GB</td><td>10 GB; 25 GB to build from Git</td></tr><tr><th scope="row">Panel memory at rest</th><td>Not measured by us</td><td>About 12 to 28 MiB</td></tr><tr><th scope="row">License</th><td>Apache-2.0</td><td>Apache-2.0</td></tr></tbody></table></div>
+    <p><small>Sources, read on 2026-12-19: <a href="https://coolify.io/docs/get-started/installation">Coolify docs</a>, <a href="https://github.com/coollabsio/coolify">Coolify README</a>, <a href="https://docs.dokploy.com/docs/core/installation">Dokploy docs</a>, <a href="https://github.com/Dokploy/dokploy">Dokploy README</a>, <a href="https://github.com/cafadev/roolify#resource-use">Roolify README</a>. Roolify's figures were measured on a DigitalOcean $4 droplet.</small></p>
+    <h2>It also fits when you want a way back</h2>
+    <p>Roolify imports your Apps and databases from Coolify and takes over a live server one domain at a time. Any domain goes back to Coolify with one click. See <a href="../../en/migrate-from-coolify/">Migrate from Coolify, one domain at a time</a>.</p>
+    <h2>Coolify is the better choice when</h2>
+    <ul><li><strong>You want a mature project.</strong> Roolify's first release was in December 2026 and it has not reached 1.0. Coolify has years of use behind it and a much larger community.</li><li><strong>Your server does not run Ubuntu or Debian.</strong> Coolify supports Red Hat based systems, SUSE, Arch, Alpine and Raspberry Pi OS. Roolify supports Ubuntu 22.04, Ubuntu 24.04 and Debian 12.</li><li><strong>You want someone else to host the panel.</strong> Coolify offers a managed Coolify Cloud. Roolify has no hosted plan.</li><li><strong>You rely on services that need the host.</strong> Of Coolify's 359 templates, 324 install in Roolify. The other 35 need privileged access, the host network or the Docker socket.</li></ul>
+    <h2>Try it without leaving Coolify</h2>
+    <p>Install Roolify on the same server, import one App and serve one domain. If you do not like it, Restore gives the ports back to Coolify. For a third option, read <a href="../../en/compare/coolify-vs-dokploy/">Coolify vs Dokploy, and where Roolify fits</a>.</p>
+    <div class="cmd">
+        <pre id="cmd-7"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
+        <button class="btn btn-ghost" type="button" data-copy="cmd-7" data-done="Copied">Copy</button>
+      </div>
+  </article>
+</main>
+<footer class="foot">
+  <p>Roolify is open source under Apache-2.0.</p>
+  <nav aria-label="Guides"><a href="../../en/migrate-from-coolify/">Migrate from Coolify</a><a href="../../en/coolify-alternative/">Coolify alternative</a><a href="../../en/compare/coolify-vs-dokploy/">Coolify vs Dokploy</a></nav>
+  <nav aria-label="GitHub"><a href="https://github.com/cafadev/roolify#readme">README</a><a href="https://github.com/cafadev/roolify/releases">Releases</a><a href="https://github.com/cafadev/roolify/blob/main/SECURITY.md">Security</a></nav>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>

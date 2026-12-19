@@ -159,6 +159,30 @@ summary::after { content: "+"; position: absolute; right: 4px; top: 14px; font-s
 details[open] summary::after { content: "−"; }
 details p { padding: 0 0 20px; max-width: 68ch; }
 
+/* Guide pages: one column of prose. */
+.doc { max-width: 860px; padding: clamp(48px, 8vw, 96px) 0 clamp(56px, 9vw, 104px); }
+.doc h1 { max-width: 20ch; font-size: clamp(32px, 5vw, 54px); }
+.doc .eyebrow { margin-bottom: 22px; color: var(--brand); }
+.doc h2 { margin: 56px 0 16px; font-size: clamp(22px, 2.8vw, 30px); max-width: none; }
+.doc > p, .doc > ul { margin-top: 14px; max-width: 70ch; }
+.doc ul { display: grid; gap: 10px; padding-left: 20px; list-style: square; }
+.doc ul ::marker { color: var(--brand); }
+.doc strong { color: var(--head); font-weight: 600; }
+.doc small { font-size: 13px; color: var(--dim); }
+.doc code { color: var(--head); }
+.doc > pre { margin-top: 16px; padding: 14px 16px; background: var(--sheet); border: 1px solid var(--line); overflow-x: auto; color: var(--head); }
+.doc .cmd { margin-top: 20px; }
+.doc .scroll { margin-top: 20px; }
+.howto { counter-reset: s; display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); }
+.howto li { counter-increment: s; background: var(--sheet); padding: 20px 20px 20px 64px; position: relative; }
+.howto li::before { content: counter(s); position: absolute; left: 20px; top: 18px; width: 28px; height: 28px; display: grid; place-items: center; background: var(--brand); color: #17140c; font-weight: 700; font-size: 14px; }
+.howto p { margin-top: 6px; font-size: 15px; }
+.cmp td { white-space: normal; min-width: 9rem; font-size: 15px; }
+.cmp th { font-size: 15px; }
+.cmp thead th { font-size: 12px; }
+.cmp td:last-child { background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.foot nav { flex-wrap: wrap; }
+
 .end { padding-bottom: clamp(56px, 9vw, 104px); }
 .end .cmd { margin-top: 28px; }
 .foot { border-top: 1px solid var(--line); padding: 28px var(--pad); display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; font-size: 14px; color: var(--dim); }
