@@ -300,10 +300,17 @@ pub async fn sites<C: ConnectionTrait>(
 ) -> Result<Vec<Site>> {
     let mut sites = routed(db, settings, server).await?;
     let id = server.map(|s| s.id);
+    let plain: HashSet<String> = fallback::plain_http(db, id).await?.into_iter().collect();
+    // Something in front ends TLS and sends plain HTTP (a tunnel on the
+    // host, a load balancer): a redirect to HTTPS would loop there, and
+    // no certificate could be issued.
+    for s in sites.iter_mut().filter(|s| plain.contains(&s.host)) {
+        s.tls = false;
+        s.cert = None;
+    }
     let Some(h) = handoff::current(db, id).await? else {
         return Ok(sites);
     };
-    let plain: HashSet<String> = fallback::plain_http(db, id).await?.into_iter().collect();
     let back: HashSet<String> = fallback::list(db, id)
         .await?
         .into_iter()
