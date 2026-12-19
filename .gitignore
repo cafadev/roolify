@@ -21,3 +21,4 @@ target/
 /.worktrees/
 /.superpowers/
 /.data/
+__pycache__/
