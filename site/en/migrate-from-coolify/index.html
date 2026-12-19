@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrate from Coolify to Roolify, one domain at a time</title>
+<meta name="description" content="Move a live Coolify server to Roolify without a maintenance window: import your Apps, hand over ports 80 and 443, serve one domain, and send it back if needed.">
+<link rel="canonical" href="https://roolify.example/en/migrate-from-coolify/">
+<link rel="alternate" hreflang="en" href="https://roolify.example/en/migrate-from-coolify/">
+<link rel="alternate" hreflang="es" href="https://roolify.example/es/migrar-desde-coolify/">
+<link rel="alternate" hreflang="x-default" href="https://roolify.example/en/migrate-from-coolify/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roolify">
+<meta property="og:title" content="Migrate from Coolify, one domain at a time">
+<meta property="og:description" content="Move a live Coolify server to Roolify without a maintenance window: import your Apps, hand over ports 80 and 443, serve one domain, and send it back if needed.">
+<meta property="og:url" content="https://roolify.example/en/migrate-from-coolify/">
+<meta property="og:image" content="https://roolify.example/assets/og.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Migrate from Coolify, one domain at a time">
+<meta name="twitter:description" content="Move a live Coolify server to Roolify without a maintenance window: import your Apps, hand over ports 80 and 443, serve one domain, and send it back if needed.">
+<meta name="twitter:image" content="https://roolify.example/assets/og.png">
+<meta name="theme-color" content="#141416">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../assets/site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Migrate from Coolify, one domain at a time", "description": "Move a live Coolify server to Roolify without a maintenance window: import your Apps, hand over ports 80 and 443, serve one domain, and send it back if needed.", "inLanguage": "en", "url": "https://roolify.example/en/migrate-from-coolify/", "about": {"@type": "SoftwareApplication", "name": "Roolify", "url": "https://roolify.example/en/"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../../en/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
+  <nav class="nav" aria-label="Sections"><a href="../../en/#move">Move from Coolify</a><a href="../../en/#features">Features</a><a href="../../en/#agents">API and MCP</a><a href="../../en/#server">Server size</a><a href="../../en/#faq">FAQ</a></nav>
+  <div class="top-end">
+    <a class="lang" href="../../es/migrar-desde-coolify/" hreflang="es" lang="es" aria-label="Language: Español">Español</a>
+    <a class="btn btn-sm" href="https://github.com/cafadev/roolify">GitHub</a>
+  </div>
+</header>
+<main id="main">
+  <article class="doc">
+    <p class="eyebrow">Guide</p>
+    <h1>Migrate from Coolify, one domain at a time</h1>
+    <p class="sub">Roolify installs next to Coolify, on the same server. It takes ports 80 and 443 and keeps sending every domain to Coolify until you move it. Each step can be undone.</p>
+    <h2>What you need</h2>
+    <ul><li>A server running Coolify 4, with root access over SSH.</li><li>A Coolify API token that can read its applications and databases.</li><li>A few minutes in which visitors may see errors for some seconds, during the handover.</li></ul>
+    <h2>The six steps</h2>
+    <ol class="howto"><li><h3>Install Roolify next to Coolify</h3><p>Run the install command on the Coolify server. Coolify's proxy still holds ports 80 and 443, so the panel answers only on <code>127.0.0.1:8880</code>. Open it through an SSH tunnel, <code>ssh -L 8880:127.0.0.1:8880 root@your-server</code>, then visit <code>http://localhost:8880</code>.</p></li><li><h3>Import your Apps</h3><p>In Settings &gt; Import &gt; Coolify, give Coolify's address and the token. Roolify shows a preview and creates only what you tick. Nothing deploys yet, and the token is used for that read and never stored.</p></li><li><h3>Hand over ports 80 and 443</h3><p>In Settings &gt; Proxy, the preview says what will change. Roolify's Caddy takes the ports and forwards every listed domain to Coolify's proxy. If the handover fails, Coolify keeps serving.</p></li><li><h3>Deploy one App and serve its domain</h3><p>Deploy the App in Roolify, then press Serve from Roolify on its domain. Every other domain stays on Coolify.</p></li><li><h3>Check it, and send it back if something is off</h3><p>Send back to Coolify returns that domain with one click. Restore Coolify's proxy gives the ports back for every domain.</p></li><li><h3>Read the leftovers before you switch Coolify off</h3><p>Settings &gt; Servers &gt; Coolify leftovers lists what Coolify leaves on the server and marks each item as in use, safe to remove, or to check by hand. It removes nothing.</p></li></ol>
+    <h2>What comes over, and what does not</h2>
+    <ul><li><strong>Comes over:</strong> applications built with Nixpacks, Railpack, a Dockerfile or as static sites, standalone databases, domains and variables.</li><li><strong>Databases:</strong> adopt a running database in place, with no dump, or copy its data into a new one.</li><li><strong>Does not come over:</strong> Docker Compose applications and Coolify's one-click services. Paste the compose file into a new Compose App, or install the service from Roolify's catalog.</li><li><strong>Scheduled backups</strong> stop with Coolify. Set a backup schedule in Roolify before you switch it off; the leftovers page warns about each database without one.</li></ul>
+    <h2>If your domains sit behind a Cloudflare Tunnel</h2>
+    <p>Coolify then has them as <code>http://</code>. The import lists those domains as plain HTTP, so Roolify serves them with no redirect to HTTPS and no certificate request. You can switch a listed domain between plain HTTP and HTTPS on the Proxy page.</p>
+    <h2>Coolify on another server</h2>
+    <p>Roolify can also run on a server of its own and take over a Coolify server it manages over SSH. The Apps stay where they are and no DNS record changes. The steps are the same, with that server picked at the top of the Proxy page.</p>
+    <h2>Start</h2>
+    <div class="cmd">
+        <pre id="cmd-6"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
+        <button class="btn btn-ghost" type="button" data-copy="cmd-6" data-done="Copied">Copy</button>
+      </div>
+    <p>The full reference is in the <a href="https://github.com/cafadev/roolify#move-from-coolify-on-the-same-server">README</a>. Not sure Roolify fits? Read <a href="../../en/coolify-alternative/">A Coolify alternative that leaves the server to your apps</a>.</p>
+  </article>
+</main>
+<footer class="foot">
+  <p>Roolify is open source under Apache-2.0.</p>
+  <nav aria-label="Guides"><a href="../../en/migrate-from-coolify/">Migrate from Coolify</a><a href="../../en/coolify-alternative/">Coolify alternative</a><a href="../../en/compare/coolify-vs-dokploy/">Coolify vs Dokploy</a></nav>
+  <nav aria-label="GitHub"><a href="https://github.com/cafadev/roolify#readme">README</a><a href="https://github.com/cafadev/roolify/releases">Releases</a><a href="https://github.com/cafadev/roolify/blob/main/SECURITY.md">Security</a></nav>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>
