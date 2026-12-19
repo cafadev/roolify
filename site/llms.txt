@@ -1,0 +1,21 @@
+# Roolify
+
+> Roolify is an open-source (Apache-2.0) self-hosted PaaS: one Rust binary with SQLite that deploys Git repos, Docker images, Compose files and databases on a small server, with HTTPS and backups. It imports from Coolify, Dokploy, CapRover and Dokku, and can take over a live Coolify server one domain at a time, with rollback.
+
+Measured on a DigitalOcean $4 droplet (512 MiB, 1 vCPU, Ubuntu 24.04): panel memory about 12 to 28 MiB, install in 96 s, an image deploy in 2 s.
+
+Install, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server, as root:
+
+    curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash
+
+## Pages
+
+- [Home, English](https://roolify.example/en/)
+- [Inicio, español](https://roolify.example/es/)
+
+## Source and docs
+
+- [Repository](https://github.com/cafadev/roolify)
+- [README: features, install, API, MCP and CLI](https://github.com/cafadev/roolify#readme)
+- [Moving from Coolify](https://github.com/cafadev/roolify#moving-to-roolify)
+- [Resource use and server size](https://github.com/cafadev/roolify#resource-use)
