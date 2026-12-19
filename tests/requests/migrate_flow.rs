@@ -404,6 +404,78 @@ async fn imported_domains_stay_on_coolify_until_served_from_roolify() {
 
 #[tokio::test]
 #[serial]
+async fn an_http_domain_is_listed_as_plain_http_and_can_be_switched() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (_, engine) = fakes(&ctx);
+        let t = signed_in(&mut server, &ctx).await;
+        handed_off(&ctx, &engine).await;
+        // Listed by hand before the import, as plain HTTP: it keeps that.
+        server
+            .post("/settings/proxy/domains")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("domain", "shop.example.com"),
+                ("plain_http", "1"),
+            ])
+            .await
+            .assert_status_see_other();
+        let preview = read(&server, &t).await;
+        server
+            .post(&preview)
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("pick", STORE),
+                ("pick", "a0api000000000000000002"),
+            ])
+            .await;
+        let plain = || async {
+            let mut rows: Vec<(String, bool)> = fallback_domains::Entity::find()
+                .all(&ctx.db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|d| (d.domain, d.plain_http))
+                .collect();
+            rows.sort();
+            rows
+        };
+        // Coolify has http://www.shop.example.com and https://api.example.com.
+        assert_eq!(
+            plain().await,
+            [
+                ("api.example.com".to_string(), false),
+                ("shop.example.com".to_string(), true),
+                ("www.shop.example.com".to_string(), true),
+            ]
+        );
+
+        // An Admin switches a listed domain without removing it.
+        let page = server.get("/settings/proxy").await.text();
+        assert!(page.contains("action=\"/settings/proxy/domains/www.shop.example.com/plain\""));
+        server
+            .post("/settings/proxy/domains/www.shop.example.com/plain")
+            .form(&[("authenticity_token", t.as_str())])
+            .await
+            .assert_status_see_other();
+        server
+            .post("/settings/proxy/domains/api.example.com/plain")
+            .form(&[("authenticity_token", t.as_str()), ("plain_http", "1")])
+            .await
+            .assert_status_see_other();
+        assert_eq!(
+            plain().await,
+            [
+                ("api.example.com".to_string(), true),
+                ("shop.example.com".to_string(), true),
+                ("www.shop.example.com".to_string(), false),
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_double_start_runs_one_copy() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let (dumper, _) = fakes(&ctx);

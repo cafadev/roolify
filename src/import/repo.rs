@@ -187,6 +187,7 @@ pub fn plan(url: &str, branch: &str, files: &Files) -> Result<Plan, String> {
         host: url.to_string(),
         items: out.items,
         skipped: out.skipped,
+        plain_http: Vec::new(),
     })
 }
 

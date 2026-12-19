@@ -283,6 +283,9 @@ pub struct Plan {
     pub host: String,
     pub items: Vec<Item>,
     pub skipped: Vec<Skipped>,
+    /// The hosts among the items' domains the platform serves on plain
+    /// HTTP only: something in front of it ends TLS.
+    pub plain_http: Vec<String>,
 }
 
 /// A Roolify name from another platform's: lowercase letters, digits and

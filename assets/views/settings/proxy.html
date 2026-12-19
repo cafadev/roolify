@@ -48,6 +48,7 @@
           {% else %}
           <form method="post" action="/settings/proxy/domains/{{ d.domain }}/serve" hx-post="/settings/proxy/domains/{{ d.domain }}/serve" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Serve {{ d.domain }} from Roolify{% if server_name %} on {{ server_name }}{% endif %}? Its visitors reach the Roolify App from now on.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Serve from Roolify</button></form>
           {% endif %}
+          <form method="post" action="/settings/proxy/domains/{{ d.domain }}/plain" hx-post="/settings/proxy/domains/{{ d.domain }}/plain" hx-target="main" hx-select="main" hx-swap="outerHTML">{{ csrf_field() | safe }}{% if not d.plain %}<input type="hidden" name="plain_http" value="1">{% endif %}<button class="btn btn-sm btn-ghost" type="submit">{% if d.plain %}Use HTTPS{% else %}Use plain HTTP{% endif %}</button></form>
           <form method="post" action="/settings/proxy/domains/{{ d.domain }}/remove" hx-post="/settings/proxy/domains/{{ d.domain }}/remove" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Take {{ d.domain }} off the list? Caddy stops answering it unless a Roolify App does.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-ghost" type="submit">Remove</button></form>
         </td>
       </tr>{% endfor %}
