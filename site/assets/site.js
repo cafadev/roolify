@@ -31,3 +31,25 @@ document.querySelectorAll("[data-stepper]").forEach(function (el) {
   prev.addEventListener("click", function () { show(i - 1); });
   next.addEventListener("click", function () { show(i + 1); });
 });
+
+// The service catalog: filter the cards as the reader types.
+(function () {
+  var q = document.getElementById("svc-q");
+  if (!q) return;
+  var none = document.getElementById("svc-none");
+  q.addEventListener("input", function () {
+    var v = q.value.trim().toLowerCase();
+    var shown = 0;
+    document.querySelectorAll("[data-group]").forEach(function (g) {
+      var n = 0;
+      g.querySelectorAll(".svc").forEach(function (a) {
+        var hit = a.dataset.q.indexOf(v) !== -1;
+        a.hidden = !hit;
+        if (hit) n++;
+      });
+      g.hidden = n === 0;
+      shown += n;
+    });
+    none.hidden = shown !== 0;
+  });
+})();

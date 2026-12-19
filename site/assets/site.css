@@ -183,6 +183,23 @@ details p { padding: 0 0 20px; max-width: 68ch; }
 .cmp td:last-child { background: color-mix(in srgb, var(--brand) 7%, transparent); }
 .foot nav { flex-wrap: wrap; }
 
+/* Service catalog. */
+.doc.wide { max-width: none; }
+.doc .eyebrow a { color: inherit; }
+.svc-h { display: flex; align-items: center; gap: 18px; max-width: none; flex-wrap: wrap; }
+.lg { width: 40px; height: 40px; object-fit: contain; flex: none; display: grid; place-items: center; background: var(--card-2); color: var(--head); font-weight: 700; }
+.svc-h .lg { width: 56px; height: 56px; }
+.find { display: grid; gap: 8px; margin-top: 32px; max-width: 520px; }
+.find input { height: 48px; padding: 0 14px; background: var(--sheet); border: 1px solid var(--line-2); color: var(--head); font: inherit; border-radius: 0; }
+.svcs { padding-top: 0; }
+.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.svc { display: flex; gap: 14px; align-items: flex-start; padding: 16px; background: var(--card); text-decoration: none; min-width: 0; }
+.svc:hover { background: var(--card-2); }
+.svc span { display: grid; gap: 4px; min-width: 0; }
+.svc b { color: var(--head); font-weight: 600; }
+.svc small { font-size: 13px; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+table code { overflow-wrap: anywhere; white-space: normal; }
+
 .end { padding-bottom: clamp(56px, 9vw, 104px); }
 .end .cmd { margin-top: 28px; }
 .foot { border-top: 1px solid var(--line); padding: 28px var(--pad); display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; font-size: 14px; color: var(--dim); }

@@ -1,0 +1,7022 @@
+[
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "decolua/9router:0.5.116",
+        "name": "9router",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "9router.svg",
+    "name": "9router",
+    "slogan": "Free AI coding gateway. Routes Claude Code, Codex, Cursor, Cline, Copilot requests to 40+ LLM providers with auto-fallback and token savings.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "ghcr.io/activepieces/activepieces:0.93.0",
+        "name": "activepieces",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "activepieces.png",
+    "name": "activepieces",
+    "slogan": "Open source no-code business automation.",
+    "tested": false
+  },
+  {
+    "category": "Finance",
+    "components": [
+      {
+        "image": "actualbudget/actual-server:26.11.0",
+        "name": "actual_server",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "actualbudget",
+    "slogan": "A local-first personal finance app.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/toeverything/affine:0.27.4",
+        "name": "affine",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/toeverything/affine:${AFFINE_REVISION:-0.27.4}",
+        "name": "affine_migration",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "redis:8.10.3",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgvector/pgvector:0.8.7-pg16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "affine.svg",
+    "name": "affine",
+    "slogan": "Affine is an open-source, all-in-one workspace and OS for knowledge management, a Notion/Miro alternative.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/smaug6739/alexandrie-frontend:v8.14.4",
+        "name": "frontend",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/smaug6739/alexandrie-backend:v8.14.4",
+        "name": "backend",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "mysql:8.0",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "rustfs/rustfs:1.0.0-beta.8",
+        "name": "rustfs",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "alexandrie.svg",
+    "name": "alexandrie",
+    "slogan": "A powerful Markdown workspace designed for speed, clarity, and creativity.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "ghcr.io/altcha-org/sentinel:${ALTCHA_VERSION:-1.43.0}",
+        "name": "altcha",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "altcha.svg",
+    "name": "altcha",
+    "slogan": "ALTCHA Sentinel protects websites and APIs from spam, bots, and abuse.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "nginx:1.31.8",
+        "name": "nginx",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/appflowy_web:0.20.14",
+        "name": "appflowy_web",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/appflowy_cloud:0.21.7",
+        "name": "appflowy_cloud",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/gotrue:0.20.6",
+        "name": "gotrue",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/admin_frontend:0.20.3",
+        "name": "admin_frontend",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/appflowy_ai:0.21.7",
+        "name": "ai",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/appflowy_worker:0.21.7",
+        "name": "appflowy_worker",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "appflowyinc/appflowy_search:0.21.7",
+        "name": "appflowy_search",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgvector/pgvector:0.8.7-pg16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.4.8-alpine3.22",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "appflowy.svg",
+    "name": "appflowy",
+    "slogan": "AppFlowy is the AI collaborative workspace where you achieve more without losing control of your data.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "linuxserver/apprise-api:2.1.0",
+        "name": "apprise-api",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "apprise-api",
+    "slogan": "Push Notifications API",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "index.docker.io/appsmith/appsmith-ce:v2.7.0",
+        "name": "appsmith",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "appsmith.svg",
+    "name": "appsmith",
+    "slogan": "A low-code application platform for building internal tools.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "argilla/argilla-server:v2.8.0",
+        "name": "argilla",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "argilla/argilla-server:v2.8.0",
+        "name": "worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:14",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "docker.elastic.co/elasticsearch/elasticsearch:8.12.2",
+        "name": "elasticsearch",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "argilla.png",
+    "name": "argilla",
+    "slogan": "Argilla is a collaboration tool for AI engineers and domain experts who need to build high-quality datasets for their projects.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/advplyr/audiobookshelf:2.37.2",
+        "name": "audiobookshelf",
+        "public": true,
+        "volumes": 4
+      }
+    ],
+    "logo": "audiobookshelf.svg",
+    "name": "audiobookshelf",
+    "slogan": "Self-hosted audiobook, ebook, and podcast server",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/babybuddy:2.11.0",
+        "name": "babybuddy",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "babybuddy.png",
+    "name": "babybuddy",
+    "slogan": "It helps parents track their baby's daily activities, growth, and health with ease.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/alam00000/bentopdf:v2.8.11",
+        "name": "bento-pdf",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "bento-pdf.png",
+    "name": "bento-pdf",
+    "slogan": "Process PDFs entirely in your browser. No uploads. No servers. Complete privacy.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ruimarinho/bitcoin-core:32",
+        "name": "bitcoin-core",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "bitcoin.svg",
+    "name": "bitcoin-core",
+    "slogan": "A self-hosted Bitcoin Core full node.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ghcr.io/bluesky-social/pds:0.4.5051",
+        "name": "pds",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "bluesky.svg",
+    "name": "bluesky-pds",
+    "slogan": "Bluesky PDS (Personal Data Server)",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/bookstack:26.09.3",
+        "name": "bookstack",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "lscr.io/linuxserver/mariadb:11.8.9",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "bookstack.png",
+    "name": "bookstack",
+    "slogan": "BookStack is a simple, self-hosted, easy-to-use platform for organising and storing information",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/browserless/chromium:v2.63.1",
+        "name": "browserless",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "browserless.svg",
+    "name": "browserless",
+    "slogan": "A headless Chrome browser as a service.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "budibase.docker.scarf.sh/budibase/apps:v4.0.1",
+        "name": "app-service",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "budibase.docker.scarf.sh/budibase/worker:v4.0.1",
+        "name": "worker-service",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio-service",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "budibase/proxy:v4.0.1",
+        "name": "proxy-service",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "budibase/database:2.1.0",
+        "name": "couchdb-service",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3",
+        "name": "redis-service",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "budibase.svg",
+    "name": "budibase",
+    "slogan": "Low code platform for building business apps and workflows in minutes. Supports PostgreSQL, MySQL, MSSQL, MongoDB, Rest API, Docker, K8s, and more.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "bugsink/bugsink:2",
+        "name": "web",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "bugsink.svg",
+    "name": "bugsink",
+    "slogan": "Self-hosted Error Tracking.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "ghcr.io/bulwarkmail/webmail:v1.21.2",
+        "name": "bulwark",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": null,
+    "name": "bulwark",
+    "slogan": "Modern webmail platform",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "ghcr.io/block/buzz:${BUZZ_TAG:-0.3.0}",
+        "name": "buzz",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio-init",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "buzz.svg",
+    "name": "buzz",
+    "slogan": "Self-hostable workspace where humans and AI agents collaborate on a Nostr relay you own.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/calibre-web:0.6.27",
+        "name": "calibre-web",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "calibre-web.svg",
+    "name": "calibre-web",
+    "slogan": "Calibre-web is a web app providing a clean interface for browsing, reading and downloading eBooks.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "crocodilestick/calibre-web-automated:v4.0.8",
+        "name": "calibre-web-automated",
+        "public": true,
+        "volumes": 4
+      },
+      {
+        "image": "ghcr.io/calibrain/calibre-web-automated-book-downloader:1.7.0",
+        "name": "calibre-web-downloader",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "calibre-web-automated-with-downloader.png",
+    "name": "calibre-web-automated-book-downloader",
+    "slogan": "An intuitive web interface for searching and requesting book downloads, designed to work seamlessly with Calibre-Web-Automated.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/capsoftware/cap-web:latest",
+        "name": "cap-web",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "mysql:8.0",
+        "name": "cap-db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "cap.svg",
+    "name": "cap",
+    "slogan": "Cap is the open source alternative to Loom. Lightweight, powerful, and cross-platform. Record and share in seconds.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "tiago2/cap:4.0.15",
+        "name": "cap",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:9-alpine",
+        "name": "valkey",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "cap-captcha.png",
+    "name": "cap-captcha",
+    "slogan": "The self-hosted CAPTCHA for the modern web.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "castopod/castopod:1.15.6",
+        "name": "castopod",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:12.1",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "castopod.svg",
+    "name": "castopod",
+    "slogan": "Castopod is a free & open-source hosting platform made for podcasters who want engage and interact with their audience.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ghcr.io/denoland/celld:${CELLD_VERSION:-v0.6.3}",
+        "name": "celld",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "celld",
+    "slogan": "Self-hosted, distributed Durable Objects powered by Deno.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "chatwoot/chatwoot:v4.19.1",
+        "name": "chatwoot",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "chatwoot/chatwoot:v4.19.1",
+        "name": "sidekiq",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgvector/pgvector:0.8.7-pg16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "chatwoot.svg",
+    "name": "chatwoot",
+    "slogan": "Delightful customer relationships at scale.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "ghcr.io/bluewave-labs/checkmate-backend-mono-multiarch:v3.9.2",
+        "name": "checkmate",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/bluewave-labs/checkmate-mongo:v3.9.2",
+        "name": "mongodb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "checkmate.png",
+    "name": "checkmate",
+    "slogan": "An open source server and websites monitoring application",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "chibisafe/chibisafe:v6.7.0",
+        "name": "chibisafe",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "chibisafe/chibisafe-server:v6.7.0",
+        "name": "chibisafe-server",
+        "public": false,
+        "volumes": 3
+      },
+      {
+        "image": "caddy:2-alpine",
+        "name": "caddy",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "chibisafe.svg",
+    "name": "chibisafe",
+    "slogan": "A beautiful and performant vault to save all your files in the cloud.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "chromadb/chroma:1.5.9",
+        "name": "chromadb",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "chroma.svg",
+    "name": "chroma",
+    "slogan": "Chroma is the open-source search and retrieval database for AI applications.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "classicpress/classicpress:2.7.4-php8.5-apache",
+        "name": "classicpress",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "classicpress.svg",
+    "name": "classicpress-with-mariadb",
+    "slogan": "A lightweight, stable, instantly familiar free open-source content management system, based on WordPress without the block editor (Gutenberg).",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "classicpress/classicpress:2.7.4-php8.5-apache",
+        "name": "classicpress",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mysql:8",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "classicpress.svg",
+    "name": "classicpress-with-mysql",
+    "slogan": "A lightweight, stable, instantly familiar free open-source content management system, based on WordPress without the block editor (Gutenberg).",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "classicpress/classicpress:2.7.4-php8.5-apache",
+        "name": "classicpress",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "classicpress.svg",
+    "name": "classicpress-without-database",
+    "slogan": "A lightweight, stable, instantly familiar free open-source content management system, based on WordPress without the block editor (Gutenberg).",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "dbeaver/cloudbeaver:26",
+        "name": "cloudbeaver",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "cloudbeaver.svg",
+    "name": "cloudbeaver",
+    "slogan": "CloudBeaver is a lightweight web application designed for comprehensive data management.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "cloudreve/cloudreve:4.19.1",
+        "name": "cloudreve",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "cloudreve.svg",
+    "name": "cloudreve",
+    "slogan": "A self-hosted file management and sharing system.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "cockpithq/cockpit:core-2.14.1",
+        "name": "cockpit",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "cockpit.svg",
+    "name": "cockpit",
+    "slogan": "Cockpit is a headless content platform that is lightweight, fast and ready for takeoff.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/code-server:4.145.2",
+        "name": "code-server",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "code-server.svg",
+    "name": "code-server",
+    "slogan": "Code-Server is a web-based code editor that enables remote coding and collaboration from any device, anywhere.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "nabo.codimd.dev/hackmdio/hackmd:2.6.1",
+        "name": "codimd",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "codimd.png",
+    "name": "codimd",
+    "slogan": "Realtime collaborative markdown notes on all platforms",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ghcr.io/c4illin/convertx:v0.20.0",
+        "name": "convertx",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "convertx.png",
+    "name": "convertx",
+    "slogan": "A self-hosted online file converter. Supports over a thousand different formats.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ghcr.io/convex/convex-backend:a9a760ca10399ed42e1b4bb87c78539a235488c7",
+        "name": "backend",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/convex/convex-dashboard:a9a760ca10399ed42e1b4bb87c78539a235488c7",
+        "name": "dashboard",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "convex.svg",
+    "name": "convex",
+    "slogan": "Convex is the open-source reactive database for app developers.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "cupcakearmy/cryptgeon:2.9.3",
+        "name": "app",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "cryptgeon.png",
+    "name": "cryptgeon",
+    "slogan": "Secure note / file sharing service inspired by PrivNote.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "ghcr.io/gchq/cyberchef:11.5.0",
+        "name": "cyberchef",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "cyberchef.jpeg",
+    "name": "cyberchef",
+    "slogan": "The Cyber Swiss Army Knife - a web app for encryption, encoding, compression and data analysis",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lissy93/dashy:4.9.18",
+        "name": "dashy",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "dashy.png",
+    "name": "dashy",
+    "slogan": "A self-hostable personal dashboard built for you. Includes status-checking, widgets, themes, icon packs, a UI editor and tons more!",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "databasus/databasus:v3.70.1",
+        "name": "databasus",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "databasus.svg",
+    "name": "databasus",
+    "slogan": "Databasus is a free, open source and self-hosted tool to backup PostgreSQL, MySQL, and MongoDB.",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "t8y2/dbx:${DBX_VERSION:-0.6.75}",
+        "name": "dbx",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "dbx",
+    "slogan": "Lightweight database client supporting more than 90 databases.",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "ghcr.io/denoland/denokv:0.14.0",
+        "name": "denokv",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "deno-kv.svg",
+    "name": "deno-kv",
+    "slogan": "The Denoland key-value database",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "busybox:latest",
+        "name": "init_permissions",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "langgenius/dify-api:1.19.0",
+        "name": "api",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "langgenius/dify-api:1.19.0",
+        "name": "worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "langgenius/dify-api:1.19.0",
+        "name": "worker_beat",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "langgenius/dify-web:1.19.0",
+        "name": "web",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15-alpine",
+        "name": "db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:6-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "langgenius/dify-sandbox:0.2.15",
+        "name": "sandbox",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "langgenius/dify-plugin-daemon:0.6.14-local",
+        "name": "plugin_daemon",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "langgenius/dify-agent-backend:1.19.0",
+        "name": "agent_backend",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "langgenius/dify-agent-local-sandbox:1.19.0",
+        "name": "local_sandbox",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "ubuntu/squid:latest",
+        "name": "agent_ssrf_proxy",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ubuntu/squid:latest",
+        "name": "ssrf_proxy",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "nginx:latest",
+        "name": "nginx",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "cr.weaviate.io/semitechnologies/weaviate:1.39.13",
+        "name": "weaviate",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "dify.png",
+    "name": "dify",
+    "slogan": "Dify is an open-source LLM app development platform. Dify's intuitive interface combines AI workflow, RAG pipeline, agent capabilities, model management, observability features and more, letting you quickly go from prototype to production.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "directus/directus:12",
+        "name": "directus",
+        "public": true,
+        "volumes": 4
+      }
+    ],
+    "logo": "directus.svg",
+    "name": "directus",
+    "slogan": "Directus wraps databases with a dynamic API, and provides an intuitive app for managing its content.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "directus/directus:12",
+        "name": "directus",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "postgis/postgis:16-3.4-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "directus.svg",
+    "name": "directus-with-postgresql",
+    "slogan": "Directus wraps databases with a dynamic API, and provides an intuitive app for managing its content.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "registry:3",
+        "name": "registry",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "docker-registry.png",
+    "name": "docker-registry",
+    "slogan": "The Docker Registry lets you distribute Docker images.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/docling-project/docling-serve-cpu:v1.38.2",
+        "name": "docling-serve",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": null,
+    "name": "docling",
+    "slogan": "Convert documents (PDF, DOCX, PPTX, images, HTML) to Markdown, JSON, and more using AI-powered document processing.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "docmost/docmost:0.97.0",
+        "name": "docmost",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "docmost.png",
+    "name": "docmost",
+    "slogan": "Open-source collaborative wiki and documentation software",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "documenso/documenso:v2.22.0",
+        "name": "documenso",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17",
+        "name": "database",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "documenso.png",
+    "name": "documenso",
+    "slogan": "Document signing, finally open source",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "docuseal/docuseal:3.3.6",
+        "name": "docuseal",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "docuseal.png",
+    "name": "docuseal",
+    "slogan": "Document Signing for Everyone free forever for individuals, extensible for businesses and developers. Open Source Alternative to DocuSign, PandaDoc and more.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "docuseal/docuseal:3.3.6",
+        "name": "docuseal",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "docuseal.png",
+    "name": "docuseal-with-postgres",
+    "slogan": "Document Signing for Everyone free forever for individuals, extensible for businesses and developers. Open Source Alternative to DocuSign, PandaDoc and more.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/dokuwiki:version-2026-07-14c",
+        "name": "dokuwiki",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "dokuwiki.png",
+    "name": "dokuwiki",
+    "slogan": "A lightweight and easy-to-use wiki platform for creating and managing documentation and knowledge bases.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "dolibarr/dolibarr:24.0.2",
+        "name": "dolibarr",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mariadb:13.0.2",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "dolibarr",
+    "slogan": "Dolibarr is a modern software package to manage your organization's activity (contacts, quotes, invoices, orders, stocks, agenda, hr, expense reports, accountancy, ecm, manufacturing, ...).",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/drizzle-team/gateway:1.7.0",
+        "name": "drizzle-gateway",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "drizzle.jpeg",
+    "name": "drizzle-gateway",
+    "slogan": "Free self-hosted Drizzle Studio on steroids",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "drupal:11-apache",
+        "name": "drupal",
+        "public": true,
+        "volumes": 4
+      },
+      {
+        "image": "postgres:16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "drupal.svg",
+    "name": "drupal-with-postgresql",
+    "slogan": "Drupal is a free and open-source web content management system written in PHP and distributed under the GNU General Public License.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/duplicati:v2.4.1.0_stable_2026-10-29-ls318",
+        "name": "duplicati",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "duplicati.webp",
+    "name": "duplicati",
+    "slogan": "Duplicati is a backup solution, allowing you to make scheduled backups with encryption.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "alextselegidis/easyappointments:1.6.1",
+        "name": "easyappointments",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "mysql:8",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "easyappointments.png",
+    "name": "easyappointments",
+    "slogan": "Schedule Anything. Let's start with easy! Get the best free online appointment scheduler on your server, today.",
+    "tested": false
+  },
+  {
+    "category": "Search",
+    "components": [
+      {
+        "image": "docker.elastic.co/elasticsearch/elasticsearch-wolfi:8.19.0",
+        "name": "elasticsearch",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "elasticsearch.svg",
+    "name": "elasticsearch",
+    "slogan": "Elasticsearch is free and Open Source, Distributed, RESTful Search Engine.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "elastic/elasticsearch:9.5.5",
+        "name": "elasticsearch",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "kibana:9.5.5",
+        "name": "kibana",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "alpine:3.24.4",
+        "name": "kibana-token-generator",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "elasticsearch.svg",
+    "name": "elasticsearch-with-kibana",
+    "slogan": "Elastic + Kibana is a Free and Open Source Search, Monitoring, and Visualization Stack",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "electricsql/electric:1.8.1",
+        "name": "electric",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "electricsql.svg",
+    "name": "electricsql",
+    "slogan": "Sync shape-based subsets of your Postgres data over HTTP.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/emby:4.10.2",
+        "name": "emby",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": null,
+    "name": "emby",
+    "slogan": "A media server software that allows you to organize, stream, and access your multimedia content effortlessly.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/embystat:0.2.0",
+        "name": "embystat",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "default.webp",
+    "name": "embystat",
+    "slogan": "EmbyStat is a web analytics tool, designed to provide insight into website traffic and user behavior.",
+    "tested": false
+  },
+  {
+    "category": "Networking",
+    "components": [
+      {
+        "image": "emqx/emqx-enterprise:6.3.3",
+        "name": "emqx",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "emqx-enterprise.svg",
+    "name": "emqx-enterprise",
+    "slogan": "Open-source MQTT broker for IoT, IIoT, and connected vehicles.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/gentleman-programming/engram:3.7.2",
+        "name": "engram",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "engram.png",
+    "name": "engram",
+    "slogan": "Persistent memory sync server for AI coding agents (MCP).",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/ente/server:latest",
+        "name": "museum",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/ente/web",
+        "name": "web",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/ente/web",
+        "name": "albums",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "ente-photos.svg",
+    "name": "ente-photos",
+    "slogan": "Ente Photos is a fully open source, End to End Encrypted alternative to Google Photos and Apple Photos.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/ente/server:613c6a96390d7a624cf30b946955705d632423cc",
+        "name": "museum",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/ente/web:ca03165f5e7f2a50105e6e40019c17ae6cdd934f",
+        "name": "web",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/ente/web:ca03165f5e7f2a50105e6e40019c17ae6cdd934f",
+        "name": "albums",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio-init",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "ente-photos.svg",
+    "name": "ente-photos-with-s3",
+    "slogan": "Ente Photos is a fully open source, End to End Encrypted alternative to Google Photos and Apple Photos.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "evoapicloud/evolution-api:v2.3.7",
+        "name": "api",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "evolution-api.svg",
+    "name": "evolution-api",
+    "slogan": "Multi-platform messaging (whatsapp and more) integration API",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "excalidraw/excalidraw:latest",
+        "name": "excalidraw",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "excalidraw.svg",
+    "name": "excalidraw",
+    "slogan": "Virtual whiteboard for sketching hand-drawn like diagrams",
+    "tested": true
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/rhyssullivan/executor-selfhost:${EXECUTOR_VERSION:-1.6.10}",
+        "name": "executor",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "executor",
+    "slogan": "Self-hosted AI agent integrations and code execution server.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "postgres:18.7",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "faradaysec/faraday:5.25.4",
+        "name": "faraday",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "faraday.png",
+    "name": "faraday",
+    "slogan": "Faraday is a powerful, open-source, web-based vulnerability management tool.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "getfider/fider:v0.40.0",
+        "name": "fider",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17",
+        "name": "database",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "fider.svg",
+    "name": "fider",
+    "slogan": "Fider is a feedback platform for collecting and managing user feedback.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "filebrowser/filebrowser:v2.63.23",
+        "name": "filebrowser",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "filebrowser.svg",
+    "name": "filebrowser",
+    "slogan": "FileBrowser is a web-based file manager and file explorer with a user-friendly interface.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "revenz/fileflows:26.10",
+        "name": "fileflows",
+        "public": true,
+        "volumes": 4
+      }
+    ],
+    "logo": "fileflows.svg",
+    "name": "fileflows",
+    "slogan": "FileFlows can drastically reduce your files, up to 90%, saving you space and money. No need to buy more hard drives, just shrink your files and start saving.",
+    "tested": false
+  },
+  {
+    "category": "Finance",
+    "components": [
+      {
+        "image": "fireflyiii/core:version-6.7.9",
+        "name": "firefly",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:12",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "alpine:3.24.4",
+        "name": "cron",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "firefly.svg",
+    "name": "firefly",
+    "slogan": "A personal finances manager that can help you save money.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "jlesage/firefox:v26.09.1",
+        "name": "firefox",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "firefox.svg",
+    "name": "firefox",
+    "slogan": "Fast, private, and self-hosted secure browser for browsing without limits.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/basecamp/fizzy:main",
+        "name": "fizzy",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "fizzy.png",
+    "name": "fizzy",
+    "slogan": "Kanban tracking tool for issues and ideas by 37signals",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "docker.flipt.io/flipt/flipt:v1.62.0",
+        "name": "flipt",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "flipt.svg",
+    "name": "flipt",
+    "slogan": "Flipt is a fully managed feature flag solution that enables you to keep your feature flags and remote config next to your code in Git.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "flowiseai/flowise:3.1.3",
+        "name": "flowise",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "flowise.png",
+    "name": "flowise",
+    "slogan": "Flowise is an open source low-code tool for developers to build customized LLM orchestration flows & AI agents.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "flowiseai/flowise:3.1.3",
+        "name": "flowise",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16",
+        "name": "pg-record-manager",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7",
+        "name": "redis-cache",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "qdrant/qdrant:v1.20.1",
+        "name": "qdrant",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "flowise.png",
+    "name": "flowise-with-databases",
+    "slogan": "Flowise is an open source low-code tool for developers to build customized LLM orchestration flows & AI agents. Also deploys Redis, Postgres and other services.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "codeberg.org/forgejo/forgejo:17",
+        "name": "forgejo",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "forgejo.svg",
+    "name": "forgejo",
+    "slogan": "Forgejo is a self-hosted lightweight software forge. Easy to install and low maintenance, it just does the job.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "codeberg.org/forgejo/forgejo:17",
+        "name": "forgejo",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "forgejo.svg",
+    "name": "forgejo-with-mariadb",
+    "slogan": "Forgejo is a self-hosted lightweight software forge. Easy to install and low maintenance, it just does the job.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "codeberg.org/forgejo/forgejo:17",
+        "name": "forgejo",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mysql:8",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "forgejo.svg",
+    "name": "forgejo-with-mysql",
+    "slogan": "Forgejo is a self-hosted lightweight software forge. Easy to install and low maintenance, it just does the job.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "codeberg.org/forgejo/forgejo:17",
+        "name": "forgejo",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "forgejo.svg",
+    "name": "forgejo-with-postgresql",
+    "slogan": "Forgejo is a self-hosted lightweight software forge. Easy to install and low maintenance, it just does the job.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/formbricks/formbricks:6.2.0",
+        "name": "formbricks",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/formbricks/formbricks:6.2.0",
+        "name": "formbricks-migrate",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/formbricks/formbricks:6.2.0",
+        "name": "authzed-initialize",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/formbricks/hub:0.14.3",
+        "name": "hub-migrate",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/formbricks/hub:0.14.3",
+        "name": "hub",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/formbricks/hub:0.14.3",
+        "name": "hub-worker",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/formbricks/cube:1.8.8-3",
+        "name": "cube",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "pgvector/pgvector:0.8.7-pg18",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgvector/pgvector:0.8.7-pg18",
+        "name": "authzed-db-bootstrap",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "authzed/spicedb:v1.57.0",
+        "name": "spicedb-migrate",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "authzed/spicedb:v1.57.0",
+        "name": "spicedb",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "valkey/valkey:9.1.2-alpine",
+        "name": "valkey",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio-init",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "formbricks.png",
+    "name": "formbricks",
+    "slogan": "Open Source Survey Platform",
+    "tested": false
+  },
+  {
+    "category": "Games",
+    "components": [
+      {
+        "image": "felddy/foundryvtt:14.370.0",
+        "name": "foundryvtt",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "foundryvtt.png",
+    "name": "foundryvtt",
+    "slogan": "Foundry Virtual Tabletop is a self-hosted & modern roleplaying platform",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "nfrastack/freescout:2.2.25",
+        "name": "freescout",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mariadb:13.0.2",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "freescout.png",
+    "name": "freescout",
+    "slogan": "FreeScout is the super lightweight and powerful free open source help desk and shared inbox written in PHP (Laravel framework).",
+    "tested": false
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "freshrss/freshrss:1.30.4",
+        "name": "freshrss",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "freshrss.png",
+    "name": "freshrss",
+    "slogan": "A free, self-hostable feed aggregator.",
+    "tested": true
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "freshrss/freshrss:1.30.4",
+        "name": "freshrss",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mariadb:11",
+        "name": "freshrss-db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "freshrss.png",
+    "name": "freshrss-with-mariadb",
+    "slogan": "A free, self-hostable feed aggregator.",
+    "tested": false
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "freshrss/freshrss:1.30.4",
+        "name": "freshrss",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mysql:8",
+        "name": "freshrss-db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "freshrss.png",
+    "name": "freshrss-with-mysql",
+    "slogan": "A free, self-hostable feed aggregator.",
+    "tested": false
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "freshrss/freshrss:1.30.4",
+        "name": "freshrss",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:18",
+        "name": "freshrss-db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "freshrss.png",
+    "name": "freshrss-with-postgresql",
+    "slogan": "A free, self-hostable feed aggregator.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "dxflrs/garage:v2.5.0",
+        "name": "garage",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "garage.svg",
+    "name": "garage",
+    "slogan": "Garage is an S3-compatible distributed object storage service designed for self-hosting.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "docker.getoutline.com/outlinewiki/outline:1.13.0",
+        "name": "outline",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "getoutline.jpeg",
+    "name": "getoutline",
+    "slogan": "Your team’s knowledge base",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "ghost:6",
+        "name": "ghost",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mysql:8.0",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "ghost.svg",
+    "name": "ghost",
+    "slogan": "Ghost is a content management system (CMS) and blogging platform.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "gitea/gitea:28.4.0",
+        "name": "gitea",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "gitea.svg",
+    "name": "gitea",
+    "slogan": "Gitea is a self-hosted, lightweight Git service, offering version control, collaboration, and code hosting.",
+    "tested": true
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "gitea/gitea:28.4.0",
+        "name": "gitea",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "gitea.svg",
+    "name": "gitea-with-mariadb",
+    "slogan": "Gitea is a self-hosted, lightweight Git service, offering version control, collaboration, and code hosting.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "gitea/gitea:28.4.0",
+        "name": "gitea",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mysql:8.0",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "gitea.svg",
+    "name": "gitea-with-mysql",
+    "slogan": "Gitea is a self-hosted, lightweight Git service, offering version control, collaboration, and code hosting.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "gitea/gitea:28.4.0",
+        "name": "gitea",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "gitea.svg",
+    "name": "gitea-with-postgresql",
+    "slogan": "Gitea is a self-hosted, lightweight Git service, offering version control, collaboration, and code hosting.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "gitlab/gitlab-ce:19.5.5-ce.0",
+        "name": "gitlab",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "gitlab.svg",
+    "name": "gitlab",
+    "slogan": "The all-in-one DevOps platform for seamless collaboration and continuous delivery.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "glanceapp/glance:v0.8.8",
+        "name": "glance",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "glance.png",
+    "name": "glance",
+    "slogan": "A self-hosted dashboard that puts all your feeds in one place.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "glitchtip/glitchtip:7.0",
+        "name": "web",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "glitchtip.png",
+    "name": "glitchtip",
+    "slogan": "GlitchTip is a error tracking system.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "glpi/glpi:12",
+        "name": "glpi",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mysql:8",
+        "name": "glpi-db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "glpi.svg",
+    "name": "glpi",
+    "slogan": "GLPI (Gestionnaire Libre de Parc Informatique) is a free, open-source IT Service Management (ITSM) platform used for IT asset management, helpdesk, and service desk operations.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "arp242/goatcounter:2.7",
+        "name": "goatcounter",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "goatcounter",
+    "slogan": "Lightweight web analytics platform.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "gotenberg/gotenberg:9.5.1",
+        "name": "gotenberg",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": null,
+    "name": "gotenberg",
+    "slogan": "Gotenberg is a Docker-powered stateless API for PDF files.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "gotify/server:3.1.1",
+        "name": "gotify",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "gotify.png",
+    "name": "gotify",
+    "slogan": "Gotify is an open-source self-hosted notification server.",
+    "tested": true
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "aldinokemal2104/go-whatsapp-web-multidevice:v9.9.0",
+        "name": "gowa",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "gowa",
+    "slogan": "Golang WhatsApp - Built with Go for efficient memory use",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "grafana/grafana:13.3.1",
+        "name": "grafana",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "grafana.svg",
+    "name": "grafana",
+    "slogan": "Grafana is the open source analytics & monitoring solution for every database.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "grafana/grafana:13.3.1",
+        "name": "grafana",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "grafana.svg",
+    "name": "grafana-with-postgresql",
+    "slogan": "Grafana is the open source analytics & monitoring solution for every database.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/gramps-project/grampsweb:26.11.2",
+        "name": "grampsweb",
+        "public": true,
+        "volumes": 8
+      },
+      {
+        "image": "ghcr.io/gramps-project/grampsweb:26.11.2",
+        "name": "grampsweb_celery",
+        "public": false,
+        "volumes": 8
+      },
+      {
+        "image": "docker.io/library/redis:7.2.4-alpine",
+        "name": "grampsweb_redis",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "gramps-web.svg",
+    "name": "gramps-web",
+    "slogan": "Open Source Online Genealogy System.",
+    "tested": false
+  },
+  {
+    "category": "Other",
+    "components": [
+      {
+        "image": "grimmory/grimmory:v3.5.0",
+        "name": "grimmory",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mariadb:12",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "grimmory.svg",
+    "name": "grimmory",
+    "slogan": "Grimmory is a self-hosted application for managing your entire book collection in one place. Organize, read, annotate, sync across devices, and share without relying on third-party services.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "gristlabs/grist:1.7.22",
+        "name": "grist",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "grist.svg",
+    "name": "grist",
+    "slogan": "Grist is a modern relational spreadsheet. It combines the flexibility of a spreadsheet with the robustness of a database.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/grocy:4.7.1",
+        "name": "grocy",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "grocy.svg",
+    "name": "grocy",
+    "slogan": "Grocy is a web-based household management and grocery list application.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "ghcr.io/hatchet-dev/hatchet/hatchet-dashboard:v0.120.6",
+        "name": "hatchet-dashboard",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/hatchet-dev/hatchet/hatchet-engine:v0.120.6",
+        "name": "hatchet-engine",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "rabbitmq:3-management",
+        "name": "rabbitmq",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/hatchet-dev/hatchet/hatchet-migrate:v0.120.6",
+        "name": "migration",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/hatchet-dev/hatchet/hatchet-admin:v0.120.6",
+        "name": "setup-config",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "hatchet.svg",
+    "name": "hatchet",
+    "slogan": "Hatchet allows you to run background tasks at scale with a high-throughput, low-latency computing service built on an open-source, fault-tolerant queue.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "healthchecks/healthchecks:v5.0.3",
+        "name": "healthchecks",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "healthchecks.webp",
+    "name": "healthchecks",
+    "slogan": "Healthchecks is a cron job monitoring service. It listens for HTTP requests and email messages from your cron jobs and scheduled tasks.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/heimdall:2.8.4",
+        "name": "heimdall",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "heimdall.svg",
+    "name": "heimdall",
+    "slogan": "Heimdall is a dashboard for managing and organizing your server applications.",
+    "tested": true
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "nousresearch/hermes-agent:v2026.9.24",
+        "name": "hermes-agent",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "hermes-agent.png",
+    "name": "hermes-agent",
+    "slogan": "Hermes Agent - autonomous AI agent with persistent memory, scheduling, and built-in web dashboard.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "nousresearch/hermes-agent:v2026.9.24",
+        "name": "hermes-agent",
+        "public": false,
+        "volumes": 3
+      },
+      {
+        "image": "ghcr.io/nesquena/hermes-webui:0.52.695",
+        "name": "hermes-webui",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "hermes-agent.png",
+    "name": "hermes-agent-with-webui",
+    "slogan": "Hermes Agent - autonomous AI agent with persistent memory, scheduling, and a self-hosted web chat UI.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "heyform/community-edition:v3.0.6",
+        "name": "heyform",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "percona/percona-server-mongodb:8.3.13",
+        "name": "mongo",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "eqalpha/keydb:latest",
+        "name": "keydb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "heyform.svg",
+    "name": "heyform",
+    "slogan": "Allows anyone to create engaging conversational forms for surveys, questionnaires, quizzes, and polls. No coding skills required.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "daveearley/hi.events-all-in-one:v2.2.0",
+        "name": "hi-events",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "hi-events.svg",
+    "name": "hi-events",
+    "slogan": "Open-source event management and ticketing platform.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/sysadminsmedia/homebox:0.27.1",
+        "name": "homebox",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "homebox.svg",
+    "name": "homebox",
+    "slogan": "Homebox is the inventory and organization system built for the Home User.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/gethomepage/homepage:v2.8.0",
+        "name": "homepage",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "homepage.png",
+    "name": "homepage",
+    "slogan": "A modern, fully static, fast, secure fully proxied, highly customizable application dashboard",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/plastic-labs/honcho:v3.6.1",
+        "name": "api",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/plastic-labs/honcho:v3.6.1",
+        "name": "deriver",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "pgvector/pgvector:0.8.7-pg15",
+        "name": "database",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "honcho.svg",
+    "name": "honcho",
+    "slogan": "Honcho is a developer tool to build personalized AI agents with production-ready memory, dialectic reasoning, and stateful dialogue.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "hoppscotch/hoppscotch:2026.10.1",
+        "name": "backend",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15",
+        "name": "hoppscotch-db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "hoppscotch/hoppscotch:2026.10.1",
+        "name": "db-migration",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "hoppscotch.png",
+    "name": "hoppscotch",
+    "slogan": "The Open Source API Development Platform",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "karimz1/imgcompress:1.0.0",
+        "name": "imgcompress",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "imgcompress.png",
+    "name": "imgcompress",
+    "slogan": "Offline image compression, conversion, and AI background removal for Docker homelabs.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-v3.4.1}",
+        "name": "immich",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-v3.4.1}",
+        "name": "immich-machine-learning",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:9-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0",
+        "name": "database",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "immich.svg",
+    "name": "immich",
+    "slogan": "Self-hosted photo and video management solution.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "infisical/infisical:v0.167.10",
+        "name": "backend",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "redis:7",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:14-alpine",
+        "name": "db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "infisical.png",
+    "name": "infisical",
+    "slogan": "Infisical is the open source secret management platform that developers use to centralize their application configuration and secrets like API keys and database credentials.",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "influxdb:2.9-alpine",
+        "name": "influxdb",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": null,
+    "name": "influxdb",
+    "slogan": "Open source time series database for metrics, events, and analytics.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "inngest/inngest:v1.53.0",
+        "name": "inngest",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "inngest.png",
+    "name": "inngest",
+    "slogan": "Durable workflow engine for background jobs, queues and scheduled tasks.",
+    "tested": false
+  },
+  {
+    "category": "Finance",
+    "components": [
+      {
+        "image": "invoiceninja/invoiceninja:5",
+        "name": "invoice-ninja",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "invoiceninja.png",
+    "name": "invoice-ninja",
+    "slogan": "The leading open-source invoicing platform",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "corentinth/it-tools:2024.10.22-7ca5933",
+        "name": "it-tools",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "it-tools.svg",
+    "name": "it-tools",
+    "slogan": "IT Tools is a self-hosted solution for managing various IT tasks.",
+    "tested": true
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/coollabsio/jean-server:${JEAN_VERSION:-v1.0.16}",
+        "name": "jean",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "jean.png",
+    "name": "jean",
+    "slogan": "Open-source desktop and server client for orchestrating AI coding agents.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/jellyfin:10.11.8",
+        "name": "jellyfin",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "jellyfin.svg",
+    "name": "jellyfin",
+    "slogan": "Jellyfin is a media server for hosting and streaming your media collection.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/jitsi/web:stable-11509",
+        "name": "jitsi-web",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/jitsi/prosody:stable-11509",
+        "name": "prosody",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/jitsi/jicofo:stable-11509",
+        "name": "jicofo",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/jitsi/jvb:stable-11509",
+        "name": "jvb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "jitsi.svg",
+    "name": "jitsi",
+    "slogan": "Self-hosted Jitsi Meet — open-source video conferencing platform",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "joomla:6.2.0",
+        "name": "joomla",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "joomla.svg",
+    "name": "joomla-with-mariadb",
+    "slogan": "Joomla! is the mobile-ready and user-friendly way to build your website. Choose from thousands of features and designs. Joomla! is free and open source.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "postgres:16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "joplin/server:3.7.5",
+        "name": "joplin",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "joplin.png",
+    "name": "joplin",
+    "slogan": "Self-hosted sync server for Joplin",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "quay.io/jupyter/base-notebook:2026-11-16",
+        "name": "jupyter-notebook-python",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "jupyter.svg",
+    "name": "jupyter-notebook-python",
+    "slogan": "Jupyter Notebook is an open-source web application that allows you to create and share documents that contain live code, equations, visualizations, and narrative text.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/karakeep-app/karakeep:0.35.0",
+        "name": "web",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/karakeep-app/karakeep-chrome:157.0.8103.78-r1",
+        "name": "chrome",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "getmeili/meilisearch:v1.55.0",
+        "name": "meilisearch",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "karakeep.svg",
+    "name": "karakeep",
+    "slogan": "A self-hostable bookmark-everything app (links, notes and images) with AI-based automatic tagging and full text search",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "quay.io/keycloak/keycloak:26.8",
+        "name": "keycloak",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "keycloak.svg",
+    "name": "keycloak",
+    "slogan": "Keycloak is an open-source Identity and Access Management tool.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "quay.io/keycloak/keycloak:26.8",
+        "name": "keycloak",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "keycloak.svg",
+    "name": "keycloak-with-postgres",
+    "slogan": "Keycloak is an open-source Identity and Access Management tool.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "mysql:8",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "kimai/kimai2:2.72.0",
+        "name": "kimai",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "kimai.svg",
+    "name": "kimai",
+    "slogan": "Open source time-tracking app.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "kuzzleio/elasticsearch:7",
+        "name": "elasticsearch",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "kuzzleio/kuzzle:2.61.2",
+        "name": "kuzzle",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "kuzzle.png",
+    "name": "kuzzle",
+    "slogan": "Kuzzle is a generic backend offering the basic building blocks common to every application.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "heartexlabs/label-studio:1.23.2",
+        "name": "labelstudio",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "labelstudio.png",
+    "name": "labelstudio",
+    "slogan": "Label Studio is a multi-type data labeling and annotation tool with standardized output format",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "langflowai/langflow:1.13.2",
+        "name": "langflow",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "langflow.svg",
+    "name": "langflow",
+    "slogan": "Langflow is an open-source, Python-based, customizable framework for building AI applications.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "langfuse/langfuse:4",
+        "name": "langfuse",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "langfuse/langfuse-worker:4",
+        "name": "langfuse-worker",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "clickhouse/clickhouse-server:26.10.4.207",
+        "name": "clickhouse",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "langfuse.svg",
+    "name": "langfuse",
+    "slogan": "Langfuse is an open-source LLM engineering platform that helps teams collaboratively debug, analyze, and iterate on their LLM applications.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "leantime/leantime:3.15.0",
+        "name": "leantime",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mysql:8.4",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "leantime.svg",
+    "name": "leantime",
+    "slogan": "Leantime is a goals focused project management system for non-project managers.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/danny-avila/librechat-dev-api:6ecd1b510faaa593ad954fb6276c18e5f12a8e53",
+        "name": "librechat",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "mongo:8",
+        "name": "mongodb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "getmeili/meilisearch:v1.35.1",
+        "name": "meilisearch",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ankane/pgvector:v0.5.1",
+        "name": "vectordb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/danny-avila/librechat-rag-api-dev-lite:v0.9.0",
+        "name": "rag-api",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "librechat.svg",
+    "name": "librechat",
+    "slogan": "Self-hosted, powerful, and privacy-focused chat UI for multiple AI models",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/libreoffice:25.8.7",
+        "name": "libreoffice",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "libreoffice.svg",
+    "name": "libreoffice",
+    "slogan": "LibreOffice is a free and powerful office suite.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/librespeed/speedtest:6.3.1",
+        "name": "librespeed",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "librespeed.png",
+    "name": "librespeed",
+    "slogan": "Self-hosted lightweight Speed Test.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "libretranslate/libretranslate:v1.9.6",
+        "name": "libretranslate",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "libretranslate.svg",
+    "name": "libretranslate",
+    "slogan": "Free and open-source machine translation API, entirely self-hosted.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/lidarr:3.1.0.4875-ls40",
+        "name": "lidarr",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "lidarr.svg",
+    "name": "lidarr",
+    "slogan": "Lidarr - a music collection manager for Usenet and BitTorrent users",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "adamzammit/limesurvey:7.10.0",
+        "name": "limesurvey",
+        "public": true,
+        "volumes": 4
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "limesurvey.svg",
+    "name": "limesurvey",
+    "slogan": "Simple, quick and anonymous online survey tool that's bursting with juicy insights.",
+    "tested": false
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "sissbruecker/linkding:1.47.0",
+        "name": "linkding",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "linkding.svg",
+    "name": "linkding",
+    "slogan": "A self-hosted bookmark manager designed to be minimal, fast, and easy to set up.",
+    "tested": false
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "sissbruecker/linkding:1.47.0-plus",
+        "name": "linkding-plus",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "linkding.svg",
+    "name": "linkding-plus",
+    "slogan": "A self-hosted bookmark manager designed to be minimal, fast, and easy to set up. (Includes feature for archiving websites as HTML snapshots)",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/linkwarden/linkwarden:v2.17.0",
+        "name": "linkwarden",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "getmeili/meilisearch:v1.13.3",
+        "name": "meilisearch",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "linkwarden.svg",
+    "name": "linkwarden",
+    "slogan": "A self-hostable collaborative bookmark manager to collect, organize, and preserve web pages.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "listmonk/listmonk:v6.2.0",
+        "name": "listmonk",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "listmonk/listmonk:v6.2.0",
+        "name": "listmonk-initial-database-setup",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "listmonk.svg",
+    "name": "listmonk",
+    "slogan": "Self-hosted newsletter and mailing list manager",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/berriai/litellm-database:1.109.1",
+        "name": "litellm",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "litellm.svg",
+    "name": "litellm",
+    "slogan": "Call all LLM APIs using the OpenAI format. Use Bedrock, Azure, OpenAI, Cohere, Anthropic, Ollama, Sagemaker, HuggingFace, Replicate, Groq (100+ LLMs)",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "lobehub/lobehub:2.3.3",
+        "name": "lobe-chat",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "paradedb/paradedb:0.26.7-pg17",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "rustfs/rustfs:1.0.6",
+        "name": "rustfs",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "rustfs/rc:v0.1.37",
+        "name": "rustfs-init",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": null,
+    "name": "lobe-chat",
+    "slogan": "LobeHub (formerly Lobe Chat) is an open-source AI chat and agent workspace for many model providers.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "svhd/logto:${TAG-1.46.0}",
+        "name": "logto",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "logto_dark.svg",
+    "name": "logto",
+    "slogan": "A comprehensive identity solution covering both the front and backend, complete with pre-built infrastructure and enterprise-grade solutions.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lowcoderorg/lowcoder-ce:3.0.0",
+        "name": "lowcoder",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "lowcoder.svg",
+    "name": "lowcoder",
+    "slogan": "Lowcoder (forked from OpenBlocks) is a self-hosted, open-source, low-code platform for building internal tools.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "mageai/mageai:0.9.80",
+        "name": "mage-ai",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "mage-ai.svg",
+    "name": "mage-ai",
+    "slogan": "Build, run, and manage data pipelines for integrating and transforming data.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "axllent/mailpit:v1.33.1",
+        "name": "mailpit",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "mailpit.svg",
+    "name": "mailpit",
+    "slogan": "Email & SMTP testing tool with API for developers",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/marimo-team/marimo:0.25.2-sql",
+        "name": "marimo",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "marimo.svg",
+    "name": "marimo",
+    "slogan": "An open-source reactive notebook for Python — reproducible, git-friendly, SQL built-in, executable as a script, and shareable as an app.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ghcr.io/maplibre/martin:1.16.1",
+        "name": "martin",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgis/postgis:16-3.4-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "martin",
+    "slogan": "Martin is a tile server able to generate and serve vector tiles on the fly from large PostGIS databases, PMTiles (local or remote), and MBTiles files, allowing multiple tile sources to be dynamically combined into one.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "matrixdotorg/synapse:v1.165.0",
+        "name": "synapse",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "matrix.svg",
+    "name": "matrix-synapse-with-postgresql",
+    "slogan": "Chat securely with your family, friends, community, or build great apps with Matrix!",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "matrixdotorg/synapse:v1.165.0",
+        "name": "synapse",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "matrix.svg",
+    "name": "matrix-synapse-with-sqlite",
+    "slogan": "Chat securely with your family, friends, community, or build great apps with Matrix!",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "mattermost/mattermost-team-edition:10.11.26",
+        "name": "mattermost",
+        "public": true,
+        "volumes": 6
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "mattermost.svg",
+    "name": "mattermost",
+    "slogan": "Mattermost is an open source, self-hosted Slack-alternative.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "samanhappy/mcphub:1.3.1",
+        "name": "mcphub",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "pgvector/pgvector:pg17",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "mcphub.svg",
+    "name": "mcphub",
+    "slogan": "MCPHub is a unified hub for centrally managing and dynamically orchestrating multiple MCP servers.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/mealie-recipes/mealie:v3.31.0",
+        "name": "mealie",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "mealie.png",
+    "name": "mealie",
+    "slogan": "A recipe manager and meal planner.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "mediawiki:1.46.2",
+        "name": "mediawiki",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "mediawiki.ico",
+    "name": "mediawiki",
+    "slogan": "MediaWiki is a collaboration and documentation platform brought to you by a vibrant community.",
+    "tested": false
+  },
+  {
+    "category": "Search",
+    "components": [
+      {
+        "image": "getmeili/meilisearch:v1.57.0",
+        "name": "meilisearch",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "meilisearch.svg",
+    "name": "meilisearch",
+    "slogan": "MeiliSearch is a powerful, fast, easy to use and deploy search engine.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "neosmemo/memos:26.11.0",
+        "name": "memos",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "memos.png",
+    "name": "memos",
+    "slogan": "An open-source, lightweight note-taking solution. The pain-less way to create your meaningful notes. Your Notes, Your Way.",
+    "tested": true
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "metabase/metabase:v0.65.4.4",
+        "name": "metabase",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "metabase.svg",
+    "name": "metabase",
+    "slogan": "Fast analytics with the friendly UX and integrated tooling to let your company explore data on their own.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/metatool-ai/metamcp:2.4",
+        "name": "app",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "metamcp.png",
+    "name": "metamcp",
+    "slogan": "MCP Aggregator, Orchestrator, Middleware, Gateway in one app",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/alexta69/metube:2026.11.14",
+        "name": "metube",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "default.webp",
+    "name": "metube",
+    "slogan": "A web GUI for youtube-dl with playlist support. It enables you to effortlessly download videos from YouTube and dozens of other sites.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "mindsdb/mindsdb:v26.1.0",
+        "name": "mindsdb",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "mindsdb.svg",
+    "name": "mindsdb",
+    "slogan": "MindsDB is the platform for building AI from enterprise data, enabling smarter organizations.",
+    "tested": false
+  },
+  {
+    "category": "Games",
+    "components": [
+      {
+        "image": "itzg/minecraft-server:2026.11.0",
+        "name": "mc",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "minecraft.svg",
+    "name": "minecraft",
+    "slogan": "Minecraft Server that will automatically download selected version at startup.",
+    "tested": false
+  },
+  {
+    "category": "RSS",
+    "components": [
+      {
+        "image": "ghcr.io/miniflux/miniflux:2.3.5",
+        "name": "miniflux",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "miniflux.svg",
+    "name": "miniflux",
+    "slogan": "Miniflux is a minimalist and opinionated feed reader.",
+    "tested": true
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "inovector/mixpost:v2.6.0",
+        "name": "mixpost",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mysql/mysql-server:8.0",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "mixpost.svg",
+    "name": "mixpost",
+    "slogan": "Mixpost is a robust and versatile social media management software, designed to streamline social media operations and enhance content marketing strategies.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "eclipse-mosquitto:2.1.2-alpine",
+        "name": "mosquitto",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "mosquitto.svg",
+    "name": "mosquitto",
+    "slogan": "Mosquitto is lightweight and suitable for use on all devices, from low-power single-board computers to full servers.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "n8nio/n8n:2.47.7",
+        "name": "n8n",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "n8nio/runners:2.47.7",
+        "name": "task-runners",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "n8n.png",
+    "name": "n8n",
+    "slogan": "n8n is an extendable workflow automation tool.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "n8nio/n8n:2.47.7",
+        "name": "n8n",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "n8nio/n8n:2.47.7",
+        "name": "n8n-worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:6-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "n8nio/runners:2.47.7",
+        "name": "task-runners",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "n8n.png",
+    "name": "n8n-with-postgres-and-worker",
+    "slogan": "n8n is an extendable workflow automation tool with queue mode and workers.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "n8nio/n8n:2.47.7",
+        "name": "n8n",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "n8nio/runners:2.47.7",
+        "name": "task-runners",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "n8n.png",
+    "name": "n8n-with-postgresql",
+    "slogan": "n8n is an extendable workflow automation tool.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "deluan/navidrome:0.64.2",
+        "name": "navidrome",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "navidrome.svg",
+    "name": "navidrome",
+    "slogan": "Standalone server, that allows you to browse and listen to your music collection using a web browser or any Subsonic-compatible client.",
+    "tested": true
+  },
+  {
+    "category": "Networking",
+    "components": [
+      {
+        "image": "ghcr.io/neondatabase/wsproxy:latest",
+        "name": "neon-proxy",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "neon.svg",
+    "name": "neon-ws-proxy",
+    "slogan": "The database you love, on a serverless platform designed to help you build reliable and scalable applications faster.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "calciumion/new-api:v0.9.3.0",
+        "name": "new-api",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "newapi.png",
+    "name": "newapi",
+    "slogan": "The next-generation LLM gateway and AI asset management system supports multiple languages.",
+    "tested": false
+  },
+  {
+    "category": "Networking",
+    "components": [
+      {
+        "image": "fosrl/newt:1.20.0",
+        "name": "newt",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "pangolin-logo.png",
+    "name": "newt-pangolin",
+    "slogan": "Pangolin tunnels your services to the internet so you can access anything from anywhere.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/coollabsio/next-image-transformation:0.0.3",
+        "name": "next-image-transformation",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "darthsim/imgproxy:v3.31.4",
+        "name": "imgproxy",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "coolify-logo.svg",
+    "name": "next-image-transformation",
+    "slogan": "Drop-in replacement for Vercel's Nextjs image optimization service.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/nextcloud:35.0.3",
+        "name": "nextcloud",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "nextcloud.svg",
+    "name": "nextcloud",
+    "slogan": "NextCloud is a self-hosted, open-source platform that provides file storage, collaboration, and communication tools for seamless data management.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/nextcloud:35.0.3",
+        "name": "nextcloud",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mariadb:12",
+        "name": "nextcloud-db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "nextcloud.svg",
+    "name": "nextcloud-with-mariadb",
+    "slogan": "NextCloud is a self-hosted, open-source platform that provides file storage, collaboration, and communication tools for seamless data management.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/nextcloud:35.0.3",
+        "name": "nextcloud",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mysql:8.4.2",
+        "name": "nextcloud-db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "nextcloud.svg",
+    "name": "nextcloud-with-mysql",
+    "slogan": "NextCloud is a self-hosted, open-source platform that provides file storage, collaboration, and communication tools for seamless data management.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/nextcloud:35.0.3",
+        "name": "nextcloud",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "nextcloud-db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "nextcloud.svg",
+    "name": "nextcloud-with-postgres",
+    "slogan": "NextCloud is a self-hosted, open-source platform that provides file storage, collaboration, and communication tools for seamless data management.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "sonatype/nexus3:3.98.1",
+        "name": "nexus",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "nexus.png",
+    "name": "nexus",
+    "slogan": "Open source Universal Repository Manager (x86_64 version, official), default credentials: admin/admin123",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "sonatypecommunity/nexus3:3.77.2",
+        "name": "nexus",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "nexus.png",
+    "name": "nexus-arm",
+    "slogan": "Open source Universal Repository Manager (ARM version, community edition), default credentials: admin/admin123",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "nitropage/nitropage:0.70.3-sqlite",
+        "name": "nitropage",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "nitropage.svg",
+    "name": "nitropage",
+    "slogan": "Nitropage is an extensible, visual website builder, offering a growing library of versatile building blocks, focal-point image cropping and sovereign font management.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "nitropage/nitropage:0.70.3",
+        "name": "nitropage",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "nitropage.svg",
+    "name": "nitropage-with-postgresql",
+    "slogan": "Nitropage is an extensible, visual website builder, offering a growing library of versatile building blocks, focal-point image cropping and sovereign font management.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "nocobase/nocobase:2.2.46",
+        "name": "nocobase",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "nocobase.png",
+    "name": "nocobase",
+    "slogan": "NocoBase is the most extensible AI-powered no-code/low-code platform.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "nocodb/nocodb:2026.10.1",
+        "name": "nocodb",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "nocodb.svg",
+    "name": "nocodb",
+    "slogan": "NocoDB is an open source Airtable alternative. Turns any MySQL, PostgreSQL, SQL Server, SQLite & MariaDB into a smart-spreadsheet.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "ghcr.io/nodebb/nodebb:4.16.8",
+        "name": "nodebb",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "postgres:18.7-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "nodebb.svg",
+    "name": "nodebb",
+    "slogan": "A next-generation discussion platform.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "binwiederhier/ntfy:v2.38.0",
+        "name": "ntfy",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "ntfy.svg",
+    "name": "ntfy",
+    "slogan": "ntfy is a simple HTTP-based pub-sub notification service. It allows you to send notifications to your phone or desktop via scripts from any computer, and/or using a REST API.",
+    "tested": true
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "couchdb:3.5.3",
+        "name": "couchdb",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "obsidian-livesync",
+    "slogan": "Self-hosted sync backend for Obsidian LiveSync plugin using CouchDB",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "odoo:20",
+        "name": "odoo",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "odoo.svg",
+    "name": "odoo",
+    "slogan": "Odoo is a suite of open-source business apps that cover all your company needs.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ollama/ollama:0.40.16",
+        "name": "ollama-api",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/open-webui/open-webui:v0.13.3",
+        "name": "open-webui",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "ollama.svg",
+    "name": "ollama-with-open-webui",
+    "slogan": "Ollama with Open Web UI integrates AI model deployment with a user-friendly interface.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "ghcr.io/basecamp/once-campfire:${TAG:-v1.5.10}",
+        "name": "campfire",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "once-campfire",
+    "slogan": "Super simple group chat, without a subscription.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "1dev/server:17.2.0",
+        "name": "onedev",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "onedev.svg",
+    "name": "onedev",
+    "slogan": "Git server with CI/CD, kanban, and packages. Seamless integration. Unparalleled experience.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "onetimesecret/onetimesecret:v0.26.19",
+        "name": "onetimesecret",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "onetimesecret.svg",
+    "name": "onetimesecret",
+    "slogan": "Share sensitive information securely with self-destructing links that are only viewable once.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "logiclabshq/open-archiver:v0.6.2",
+        "name": "open-archiver",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:8-alpine",
+        "name": "valkey",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "getmeili/meilisearch:v1.38",
+        "name": "meilisearch",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "open-archiver",
+    "slogan": "A self-hosted, open-source email archiving solution with full-text search capability.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "ghcr.io/open-webui/open-webui:v0.13.3",
+        "name": "open-webui",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "openwebui.svg",
+    "name": "open-webui",
+    "slogan": "User-friendly AI Interface (Supports Ollama, OpenAI API, ...)",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "coollabsio/openclaw:2026.11.3",
+        "name": "openclaw",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "coollabsio/openclaw-browser:0.3.0",
+        "name": "browser",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "openclaw.svg",
+    "name": "openclaw",
+    "slogan": "AI-powered coding assistant with multi-provider support and browser automation.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "public.ecr.aws/zinclabs/openobserve:v1.1.2",
+        "name": "openobserve",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "openobserve.svg",
+    "name": "openobserve",
+    "slogan": "Cloud-native observability platform for logs, metrics, traces, RUM, errors and session replays — a 140x cheaper alternative to Elasticsearch, Splunk and Datadog.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "lindesvard/openpanel-dashboard:2",
+        "name": "openpanel-dashboard",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "lindesvard/openpanel-api:2",
+        "name": "openpanel-api",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "lindesvard/openpanel-worker:2",
+        "name": "openpanel-worker",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "clickhouse/clickhouse-server:25.10.2.65",
+        "name": "clickhouse",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "openpanel.svg",
+    "name": "openpanel",
+    "slogan": "Open source alternative to Mixpanel and Plausible for product analytics",
+    "tested": false
+  },
+  {
+    "category": "Search",
+    "components": [
+      {
+        "image": "opensearchproject/opensearch:3.10.1",
+        "name": "opensearch",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "opensearch.svg",
+    "name": "opensearch",
+    "slogan": "OpenSearch is an open-source search and analytics engine.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "ghcr.io/rmyndharis/openwa:0.30.3",
+        "name": "openwa",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "openwa",
+    "slogan": "Free, open source, self-hosted WhatsApp API gateway with bundled dashboard.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "ghcr.io/rmyndharis/openwa:0.30.3",
+        "name": "openwa",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "openwa-redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "openwa-with-postgresql-and-redis",
+    "slogan": "Production OpenWA with PostgreSQL, Redis, and bundled dashboard.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "jhumanj/opnform-api:2.8.4",
+        "name": "opnform-api",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "jhumanj/opnform-api:2.8.4",
+        "name": "api-worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "jhumanj/opnform-api:2.8.4",
+        "name": "api-scheduler",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "jhumanj/opnform-client:2.8.4",
+        "name": "opnform-ui",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "nginx:1.31.8",
+        "name": "nginx",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": null,
+    "name": "opnform",
+    "slogan": "OpnForm is an open-source form builder that lets you create beautiful forms and share them anywhere. It's super fast, you don't need to know how to code",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/coollabsio/orbit:0.3.0",
+        "name": "orbit",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "orbit.svg",
+    "name": "orbit",
+    "slogan": "Self-hosted workspace for teams with tasks, docs, chat, and an MCP server for AI clients.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "organizr/organizr:latest",
+        "name": "organizr",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "organizr.png",
+    "name": "organizr",
+    "slogan": "Homelab Services Organizer",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/seerr-team/seerr:v3.5.2",
+        "name": "overseerr",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "overseerr.svg",
+    "name": "overseerr",
+    "slogan": "Seerr (formerly Overseerr) is a request management and media discovery tool for Jellyfin, Plex, and Emby.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/pairdrop:1.11.2",
+        "name": "pairdrop",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "pairdrop.png",
+    "name": "pairdrop",
+    "slogan": "Pairdrop is a self-hosted file sharing and collaboration platform, offering secure file sharing and collaboration capabilities for efficient teamwork.",
+    "tested": false
+  },
+  {
+    "category": "Games",
+    "components": [
+      {
+        "image": "thijsvanloef/palworld-server-docker:v2.8.1",
+        "name": "palworld",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "default.webp",
+    "name": "palworld",
+    "slogan": "Palworld.yaml",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "valkey/valkey:9-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "paperlessngx/paperless-ngx:3.4.2",
+        "name": "paperless",
+        "public": true,
+        "volumes": 4
+      }
+    ],
+    "logo": "paperless.svg",
+    "name": "paperless",
+    "slogan": "Paperless-ngx is a community-supported open-source document management system that transforms your physical documents into a searchable online archive so you can keep, well, less paper.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "passbolt/passbolt:5.18.0-1-ce",
+        "name": "passbolt",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "passbolt.svg",
+    "name": "passbolt",
+    "slogan": "Passbolt Community Edition (CE) API. The JSON API for the open source password manager for teams!",
+    "tested": false
+  },
+  {
+    "category": "Finance",
+    "components": [
+      {
+        "image": "ghcr.io/paymenter/paymenter:v1.5.9",
+        "name": "paymenter",
+        "public": false,
+        "volumes": 5
+      },
+      {
+        "image": "mariadb:12.3",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "paymenter.svg",
+    "name": "paymenter",
+    "slogan": "Open-Source Billing, Built for Hosting",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "chocobozzz/peertube:v8.3.2",
+        "name": "peertube",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "mwader/postfix-relay:1.2.17",
+        "name": "postfix",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": null,
+    "name": "peertube",
+    "slogan": "Free, open-source and decentralized video platform.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "penpotapp/frontend:2.19.1",
+        "name": "frontend",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "penpotapp/backend:2.19.1",
+        "name": "penpot-backend",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "penpotapp/exporter:2.19.1",
+        "name": "penpot-exporter",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "axllent/mailpit:v1.33",
+        "name": "mailpit",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:8.1",
+        "name": "penpot-valkey",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "penpot.svg",
+    "name": "penpot",
+    "slogan": "Penpot is the first Open Source design and prototyping platform for product teams.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "penpotapp/frontend:2.19.1",
+        "name": "frontend",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "penpotapp/backend:2.19.1",
+        "name": "penpot-backend",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "penpotapp/exporter:2.19.1",
+        "name": "penpot-exporter",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "minio-init",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:8.1",
+        "name": "penpot-valkey",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "axllent/mailpit:v1.33",
+        "name": "mailpit",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "penpot.svg",
+    "name": "penpot-with-s3",
+    "slogan": "Penpot is the first Open Source design and prototyping platform for product teams.",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "dpage/pgadmin4:9.19.0",
+        "name": "pgadmin",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "postgresql.svg",
+    "name": "pgadmin",
+    "slogan": "pgAdmin is a web-based database management tool for administering your PostgreSQL databases through a user-friendly interface.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "eduardolat/pgbackweb:0.5.2",
+        "name": "pgbackweb",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "pgbackweb",
+    "slogan": "Effortless PostgreSQL backups with a user-friendly web interface!",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/phpmyadmin:5.2.3",
+        "name": "phpmyadmin",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "phpmyadmin.svg",
+    "name": "phpmyadmin",
+    "slogan": "phpMyAdmin is a web-based database management tool for administering your MySQL and MariaDB databases through a user-friendly interface.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "makeplane/plane-proxy:${APP_RELEASE:-v1.4.3}",
+        "name": "proxy",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "makeplane/plane-frontend:${APP_RELEASE:-v1.4.3}",
+        "name": "web",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "makeplane/plane-space:${APP_RELEASE:-v1.4.3}",
+        "name": "space",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "makeplane/plane-admin:${APP_RELEASE:-v1.4.3}",
+        "name": "admin",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "makeplane/plane-live:${APP_RELEASE:-v1.4.3}",
+        "name": "live",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "makeplane/plane-backend:${APP_RELEASE:-v1.4.3}",
+        "name": "api",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "makeplane/plane-backend:${APP_RELEASE:-v1.4.3}",
+        "name": "worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "makeplane/plane-backend:${APP_RELEASE:-v1.4.3}",
+        "name": "beat-worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "makeplane/plane-backend:${APP_RELEASE:-v1.4.3}",
+        "name": "migrator",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:15.7-alpine",
+        "name": "plane-db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:7.2.11-alpine",
+        "name": "plane-redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "rabbitmq:3.13.6-management-alpine",
+        "name": "plane-mq",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "pgsty/silo:RELEASE.2026-10-15T00-00-00Z",
+        "name": "plane-minio",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "plane.svg",
+    "name": "plane",
+    "slogan": "The open source project management tool",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/plex:1.43.5.11079-b3b13e506-ls332",
+        "name": "plex",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "plex.svg",
+    "name": "plex",
+    "slogan": "Plex organizes video, music and photos from personal media libraries and streams them to smart TVs, streaming boxes and mobile devices.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "ghcr.io/useplunk/plunk:0.18.0",
+        "name": "plunk",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "alpine/socat:1.8.1.3",
+        "name": "plunk-api",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.4-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "plunk.svg",
+    "name": "plunk",
+    "slogan": "Plunk, The Open-Source Email Platform for AWS",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "ghcr.io/pocket-id/pocket-id:v2.19",
+        "name": "pocket-id",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "pocketid-logo.png",
+    "name": "pocket-id",
+    "slogan": "A simple and secure OIDC provider with passkey authentication",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "ghcr.io/pocket-id/pocket-id:v2.19",
+        "name": "pocket-id",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "pocketid-logo.png",
+    "name": "pocket-id-with-postgresql",
+    "slogan": "A simple and secure OIDC provider with passkey authentication",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "ghcr.io/coollabsio/pocketbase:0.42.2",
+        "name": "pocketbase",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "pocketbase.svg",
+    "name": "pocketbase",
+    "slogan": "Open Source backend for your next SaaS and Mobile app in 1 file",
+    "tested": true
+  },
+  {
+    "category": "Other",
+    "components": [
+      {
+        "image": "portabase/portabase:1.36.2",
+        "name": "portabase",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "portabase",
+    "slogan": "Self-hosted database backup & monitoring platform",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "ghcr.io/gitroomhq/postiz-app:v2.26.0",
+        "name": "postiz",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "temporalio/auto-setup:1.28.1",
+        "name": "temporal",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "elasticsearch:7.17.27",
+        "name": "temporal-elasticsearch",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.2",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "postiz.svg",
+    "name": "postiz",
+    "slogan": "Open source social media scheduling tool.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "prefecthq/prefect:3-latest",
+        "name": "prefect",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "prefecthq/prefect:3-python3.12",
+        "name": "agent",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "prefect.png",
+    "name": "prefect",
+    "slogan": "Prefect is an orchestration and observability platform that empowers developers to build and scale workflows quickly.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "privatebin/nginx-fpm-alpine:2.1.1",
+        "name": "privatebin",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "privatebin.svg",
+    "name": "privatebin",
+    "slogan": "PrivateBin is a minimalist, open source online pastebin where the server has zero knowledge of pasted data.",
+    "tested": true
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/prowlarr:2.7.0.5723-ls168",
+        "name": "prowlarr",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "prowlarr.svg",
+    "name": "prowlarr",
+    "slogan": "Prowlarr⁠ is a indexer manager/proxy built on the popular arr .net/reactjs base stack to integrate with your various PVR apps.",
+    "tested": false
+  },
+  {
+    "category": "Networking",
+    "components": [
+      {
+        "image": "hoppscotch/proxyscotch:v0.1.4",
+        "name": "proxyscotch",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "hoppscotch.png",
+    "name": "proxyscotch",
+    "slogan": "A simple proxy server created for https://hoppscotch.io - CORS proxy",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "mariadb:11.8",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.10.3-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/pterodactyl/panel:v1.15.2",
+        "name": "pterodactyl",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "pterodactyl.png",
+    "name": "pterodactyl-panel",
+    "slogan": "Pterodactyl is a free, open-source game server management panel",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "pydio/cells:5.1",
+        "name": "cells",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "pydio-cells",
+    "slogan": "High-performance large file sharing, native no-code automation, and a collaboration-centric architecture that simplifies access control without compromising security or compliance.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/qbittorrent:5.3.0",
+        "name": "qbit",
+        "public": false,
+        "volumes": 3
+      },
+      {
+        "image": "ghcr.io/vuetorrent/vuetorrent-backend:2.7.4",
+        "name": "vuetorrent-backend",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "qbittorrent.svg",
+    "name": "qbittorrent",
+    "slogan": "The qBittorrent project aims to provide an open-source software alternative to μTorrent.",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "qdrant/qdrant:v1.20.1",
+        "name": "qdrant",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "qdrant.png",
+    "name": "qdrant",
+    "slogan": "Qdrant is a vector similarity search engine that provides a production-ready service with a convenient API to store, search, and manage points (i.e. vectors) with an additional payload.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "rabbitmq:4-management",
+        "name": "rabbitmq",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "rabbitmq.svg",
+    "name": "rabbitmq",
+    "slogan": "With tens of thousands of users, RabbitMQ is one of the most popular open source message brokers.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/radarr:7.0.3",
+        "name": "radarr",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "radarr.svg",
+    "name": "radarr",
+    "slogan": "Radarr⁠ - A fork of Sonarr to work with movies à la Couchpotato.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "postgres:18",
+        "name": "rallly_db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "lukevella/rallly:4.17.0",
+        "name": "rallly",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "rallly.svg",
+    "name": "rallly",
+    "slogan": "Rallly is an open-source scheduling and collaboration tool designed to make organizing events and meetings easier.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "amruthpillai/reactive-resume:v6",
+        "name": "reactive-resume",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "rxresume.svg",
+    "name": "reactive-resume",
+    "slogan": "A one-of-a-kind resume builder that keeps your privacy in mind.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "codeberg.org/readeck/readeck:0.23.5",
+        "name": "readeck",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "readeck.svg",
+    "name": "readeck",
+    "slogan": "Simple web application that lets you save the precious readable content of web pages you like and want to keep forever.",
+    "tested": false
+  },
+  {
+    "category": "Databases",
+    "components": [
+      {
+        "image": "redis/redisinsight:2.70",
+        "name": "redisinsight",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "redisinsight.png",
+    "name": "redis-insight",
+    "slogan": "Redis Insight lets you do both GUI- and CLI-based interactions in a fully-featured desktop GUI client.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "quay.io/redlib/redlib:latest",
+        "name": "redlib",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "redlib.svg",
+    "name": "redlib",
+    "slogan": "An alternative private front-end to Reddit, with its origins in Libreddit.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "redmine:7-alpine",
+        "name": "redmine",
+        "public": true,
+        "volumes": 4
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "redmine.svg",
+    "name": "redmine",
+    "slogan": "Redmine is a flexible project management web application.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "rivetdev/engine:3.1.1",
+        "name": "rivet-engine",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": "rivet.svg",
+    "name": "rivet-engine",
+    "slogan": "Build and scale stateful workloads with long-lived processes",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "registry.rocket.chat/rocketchat/rocket.chat:9.0.0",
+        "name": "rocketchat",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "mongo:8.0",
+        "name": "mongodb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "rocketchat.svg",
+    "name": "rocketchat",
+    "slogan": "Self-hosted, secure and highly customizable open-source communication platform for organizations with sophisticated security and privacy concerns.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "ghcr.io/rybbit-io/rybbit-backend:v2.9.2",
+        "name": "rybbit_backend",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "ghcr.io/rybbit-io/rybbit-client:v2.9.2",
+        "name": "rybbit",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:17.4",
+        "name": "rybbit_postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8.6.4-alpine",
+        "name": "rybbit_redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "clickhouse/clickhouse-server:26.3.17.4",
+        "name": "rybbit_clickhouse",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "rybbit.svg",
+    "name": "rybbit",
+    "slogan": "Open-source, privacy-first web analytics.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ignisda/ryot:v10.5.8",
+        "name": "ryot",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "ryot.svg",
+    "name": "ryot",
+    "slogan": "Roll your own tracker! Ryot is a self-hosted platform for tracking various aspects of life such as media consumption, fitness activities, and more.",
+    "tested": false
+  },
+  {
+    "category": "Games",
+    "components": [
+      {
+        "image": "wolveix/satisfactory-server:v1.9.11",
+        "name": "satisfactory-server",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "satisfactory",
+    "slogan": "Satisfactory Dedicated Server for hosting your own Satisfactory game sessions.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "seafileltd/seafile-mc:12.0-latest",
+        "name": "seafile",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "seafileltd/sdoc-server:1.0-latest",
+        "name": "seadoc",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "memcached:1.6.45",
+        "name": "memcached",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "seafile.svg",
+    "name": "seafile",
+    "slogan": "Open source cloud storage system for file sync, share and document collaboration",
+    "tested": false
+  },
+  {
+    "category": "Search",
+    "components": [
+      {
+        "image": "searxng/searxng:2026.11.15-2d500cb6b",
+        "name": "searxng",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "valkey/valkey:9-alpine",
+        "name": "valkey",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "searxng.svg",
+    "name": "searxng",
+    "slogan": "SearXNG is a free internet metasearch engine which aggregates results from more than 70 search services.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "chrislusf/seaweedfs:4.53",
+        "name": "seaweedfs-master",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "chrislusf/seaweedfs:4.53",
+        "name": "seaweedfs-admin",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "seaweedfs.svg",
+    "name": "seaweedfs",
+    "slogan": "SeaweedFS is a simple and highly scalable distributed file system. Compatible with S3, with an admin web interface.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "sequin/sequin:v0.14.6",
+        "name": "sequin",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "sequin.svg",
+    "name": "sequin",
+    "slogan": "The fastest Postgres change data capture",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "ghcr.io/marckohlbrugge/sessy:main",
+        "name": "sessy",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "sessy.svg",
+    "name": "sessy",
+    "slogan": "Email observability platform for monitoring and analyzing email systems.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "ghcr.io/drakkan/sftpgo:v2.7-alpine",
+        "name": "sftpgo",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "sftpgo.png",
+    "name": "sftpgo",
+    "slogan": "SFTPGo is an event-driven SFTP, FTP/S, HTTP/S and WebDAV server.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "shlinkio/shlink:5.1.8",
+        "name": "shlink",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "shlinkio/shlink-web-client:4.9.0",
+        "name": "shlink-web",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "default.webp",
+    "name": "shlink",
+    "slogan": "The definitive self-hosted URL shortener",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "clickhouse/clickhouse-server:25.12.5-alpine",
+        "name": "init-clickhouse",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "signoz/zookeeper:3.9.3",
+        "name": "zookeeper",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "clickhouse/clickhouse-server:25.12.5-alpine",
+        "name": "clickhouse",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "signoz/signoz:v0.150.0",
+        "name": "signoz",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "signoz/signoz-otel-collector:v0.144.15",
+        "name": "telemetrystore-migrator",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "signoz/signoz-otel-collector:v0.144.15",
+        "name": "otel-collector",
+        "public": false,
+        "volumes": 0
+      }
+    ],
+    "logo": "signoz.svg",
+    "name": "signoz",
+    "slogan": "An observability platform native to OpenTelemetry with logs, traces and metrics.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/silverbulletmd/silverbullet:v2",
+        "name": "silverbullet",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "silverbullet",
+    "slogan": "SilverBullet is a tool to develop, organize, and structure your personal knowledge and to make it universally accessible across all your devices.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "b3log/siyuan:v3.8.10",
+        "name": "siyuan",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "siyuan.svg",
+    "name": "siyuan",
+    "slogan": "A privacy-first, self-hosted, fully open source personal knowledge management software, written in typescript and golang.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "yourselfhosted/slash:0.5.3",
+        "name": "slash",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "default.webp",
+    "name": "slash",
+    "slogan": "An open source, self-hosted links shortener and sharing platform.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "snipe/snipe-it:v8.8.3",
+        "name": "app",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11.8",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "snipe-it.webp",
+    "name": "snipe-it",
+    "slogan": "Snipe-IT is an open-source asset management platform built for IT departments.",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "codeberg.org/emersion/soju:v0.11.1",
+        "name": "soju",
+        "public": false,
+        "volumes": 3
+      },
+      {
+        "image": "codeberg.org/emersion/gamja:latest",
+        "name": "gamja",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "soju.svg",
+    "name": "soju",
+    "slogan": "A user-friendly IRC bouncer with a modern web interface",
+    "tested": false
+  },
+  {
+    "category": "Messaging and support",
+    "components": [
+      {
+        "image": "quay.io/soketi/soketi:1.6-16-debian",
+        "name": "soketi",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "soketi.jpeg",
+    "name": "soketi",
+    "slogan": "Soketi is your simple, fast, and resilient open-source WebSockets server.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/sonarr:4.0.20.3014-ls5",
+        "name": "sonarr",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "sonarr.svg",
+    "name": "sonarr",
+    "slogan": "Sonarr⁠ (formerly NZBdrone) is a PVR for usenet and bittorrent users. It can monitor multiple RSS feeds for new episodes of your favorite shows and will grab, sort and rename them. It can also be configured to automatically upgrade the quality of files already downloaded when a better quality format becomes available.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "codewithcj/sparkyfitness:v1.12.1",
+        "name": "sparkyfitness-frontend",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "codewithcj/sparkyfitness_server:v1.12.1",
+        "name": "sparkyfitness-server",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "sparkyfitness-db",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "sparkyfitness",
+    "slogan": "SparkyFitness is a comprehensive fitness tracking and management application designed to help users monitor their nutrition, exercise, and body measurements. It provides tools for daily progress tracking, goal setting, and insightful reports to support a healthy lifestyle.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "stalwartlabs/stalwart:v1.1.0",
+        "name": "stalwart",
+        "public": true,
+        "volumes": 2
+      }
+    ],
+    "logo": null,
+    "name": "stalwart",
+    "slogan": "Modern mail server platform",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "goksan/statusnook",
+        "name": "statusnook",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "statusnook.svg",
+    "name": "statusnook",
+    "slogan": "Effortlessly deploy a status page and start monitoring endpoints in minutes",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "stirlingtools/stirling-pdf:3.3.0",
+        "name": "stirling-pdf",
+        "public": true,
+        "volumes": 4
+      }
+    ],
+    "logo": "stirling.png",
+    "name": "stirling-pdf",
+    "slogan": "Stirling is a powerful web based PDF manipulation tool",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "elestio/strapi-production:v5.62.0",
+        "name": "strapi",
+        "public": true,
+        "volumes": 3
+      },
+      {
+        "image": "elestio/postgres:16",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "strapi.svg",
+    "name": "strapi",
+    "slogan": "Open-source headless CMS to build powerful APIs with built-in content management.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "amancevice/superset:6.1.0",
+        "name": "superset",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "superset.svg",
+    "name": "superset-with-postgresql",
+    "slogan": "Modern data exploration and visualization platform (unofficial community docker image)",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "registry.supertokens.io/supertokens/supertokens-mysql:10.1.4",
+        "name": "supertokens",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "mysql:26.10.0",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "supertokens.svg",
+    "name": "supertokens-with-mysql",
+    "slogan": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "registry.supertokens.io/supertokens/supertokens-postgresql:12.5.0",
+        "name": "supertokens",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "supertokens.svg",
+    "name": "supertokens-with-postgresql",
+    "slogan": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications.",
+    "tested": false
+  },
+  {
+    "category": "Finance",
+    "components": [
+      {
+        "image": "ghcr.io/we-promise/sure:0.7.6-hotfix.1",
+        "name": "web",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/we-promise/sure:0.7.6-hotfix.1",
+        "name": "worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:8-alpine",
+        "name": "valkey",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "sure.png",
+    "name": "sure",
+    "slogan": "An all-in-one personal finance platform.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "nginx:1.31.8-alpine",
+        "name": "nginx-proxy",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "swetrix/swetrix-fe:v5.5.4",
+        "name": "swetrix",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "swetrix/swetrix-api:v5.5.4",
+        "name": "swetrix-api",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "redis:8.10-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 0
+      },
+      {
+        "image": "clickhouse/clickhouse-server:26.8.36.3-alpine",
+        "name": "clickhouse",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "swetrix.svg",
+    "name": "swetrix",
+    "slogan": "Privacy-friendly and cookieless European web analytics alternative to Google Analytics.",
+    "tested": false
+  },
+  {
+    "category": "Storage",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/syncthing:2.1.7",
+        "name": "syncthing",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "syncthing.svg",
+    "name": "syncthing",
+    "slogan": "Syncthing synchronizes files between two or more computers in real time.",
+    "tested": true
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/teableio/teable:release.2026-11-13T02-21-01Z.3890",
+        "name": "teable",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:15.4",
+        "name": "teable-db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7.2.4",
+        "name": "teable-cache",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "teable.png",
+    "name": "teable",
+    "slogan": "Teable is a powerful visual interface built on relational databases (PostgreSQL).",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/termix-ssh/termix:26.11.1",
+        "name": "termix",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": null,
+    "name": "termix",
+    "slogan": "All-in-One SSH & Remote Desktop management app.",
+    "tested": false
+  },
+  {
+    "category": "Games",
+    "components": [
+      {
+        "image": "hexlo/terraria-server-docker:1.4.5.8",
+        "name": "terraria-server",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "terraria.svg",
+    "name": "terraria-server",
+    "slogan": "Docker multi-arch Image for Terraria Server.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "tolgee/tolgee:v3.243.1",
+        "name": "tolgee",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "tolgee.svg",
+    "name": "tolgee",
+    "slogan": "Tolgee is a localization management platform for developers and translators.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "traccar/traccar:6.17.0",
+        "name": "traccar",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "traccar.png",
+    "name": "traccar",
+    "slogan": "Traccar is a free and open source modern GPS tracking system.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "trailbase/trailbase:0.35.12",
+        "name": "trailbase",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "trailbase.svg",
+    "name": "trailbase",
+    "slogan": "A blazingly fast Rust/SQLite/Wasmtime app server with type-safe APIs",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "lscr.io/linuxserver/transmission:4.1.4",
+        "name": "transmission",
+        "public": true,
+        "volumes": 3
+      }
+    ],
+    "logo": "transmission.svg",
+    "name": "transmission",
+    "slogan": "Fast, easy, and free BitTorrent client.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/triliumnext/trilium:v0.107.0",
+        "name": "triliumnext",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "triliumnext.svg",
+    "name": "triliumnext",
+    "slogan": "Build your personal knowledge base with TriliumNext Notes.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "twentycrm/twenty:v2.58",
+        "name": "twenty",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "twentycrm/twenty:v2.58",
+        "name": "worker",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "twenty.svg",
+    "name": "twenty",
+    "slogan": "Twenty is a CRM designed to fit your unique business needs.",
+    "tested": false
+  },
+  {
+    "category": "Search",
+    "components": [
+      {
+        "image": "typesense/typesense:30.2",
+        "name": "typesense",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "typesense.png",
+    "name": "typesense",
+    "slogan": "Cutting-edge, in-memory search engine for mere mortals. Knowledge of rocket science optional.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "ghcr.io/umami-software/umami:3.5.0",
+        "name": "umami",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "umami.svg",
+    "name": "umami",
+    "slogan": "Umami is web analytics platform which provides insights into visitor behavior without compromising user privacy.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "unleashorg/unleash-server:8.3.1",
+        "name": "unleash",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:15",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "unleash.svg",
+    "name": "unleash-with-postgresql",
+    "slogan": "Open source feature flag management for enterprises.",
+    "tested": false
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "unleashorg/unleash-server:8.3.1",
+        "name": "unleash",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "unleash.svg",
+    "name": "unleash-without-database",
+    "slogan": "Open source feature flag management for enterprises.",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16",
+        "name": "unstructured",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "unstructured.png",
+    "name": "unstructured",
+    "slogan": "Unstructured provides a platform and tools to ingest and process unstructured documents for Retrieval Augmented Generation (RAG) and model fine-tuning.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "louislam/uptime-kuma:2",
+        "name": "uptime-kuma",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "uptime-kuma.svg",
+    "name": "uptime-kuma",
+    "slogan": "Uptime Kuma is a monitoring tool for tracking the status and performance of your applications in real-time.",
+    "tested": true
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "louislam/uptime-kuma:2",
+        "name": "uptime-kuma",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "uptime-kuma.svg",
+    "name": "uptime-kuma-with-mariadb",
+    "slogan": "Uptime Kuma is a monitoring tool for tracking the status and performance of your applications in real-time.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "louislam/uptime-kuma:2",
+        "name": "uptime-kuma",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mysql:8",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "uptime-kuma.svg",
+    "name": "uptime-kuma-with-mysql",
+    "slogan": "Uptime Kuma is a monitoring tool for tracking the status and performance of your applications in real-time.",
+    "tested": false
+  },
+  {
+    "category": "Email",
+    "components": [
+      {
+        "image": "postgres:16",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:7",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "usesend/usesend:v1.10.3",
+        "name": "usesend",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "usesend.svg",
+    "name": "usesend",
+    "slogan": "Usesend is an open-source alternative to Resend, Sendgrid, Mailgun and Postmark etc.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "hashicorp/vault:${VAULT_VERSION:-2.2.2}",
+        "name": "vault",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "default.webp",
+    "name": "vault",
+    "slogan": "HashiCorp Vault securely stores and controls access to secrets.",
+    "tested": false
+  },
+  {
+    "category": "Security and auth",
+    "components": [
+      {
+        "image": "vaultwarden/server:1.37.5",
+        "name": "vaultwarden",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "bitwarden.svg",
+    "name": "vaultwarden",
+    "slogan": "Vaultwarden is a password manager that allows you to securely store and manage your passwords.",
+    "tested": true
+  },
+  {
+    "category": "Developer tools",
+    "components": [
+      {
+        "image": "ghcr.io/vert-sh/vert:latest",
+        "name": "vert",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "vert.png",
+    "name": "vert",
+    "slogan": "The next-generation file converter. Open source, fully local and free forever.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "vikunja/vikunja:2.8.0",
+        "name": "vikunja",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "busybox:1.38.0",
+        "name": "init",
+        "public": false,
+        "volumes": 2
+      }
+    ],
+    "logo": "vikunja.svg",
+    "name": "vikunja",
+    "slogan": "The open-source, self-hostable to-do app. Organize everything, on all platforms.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "vikunja/vikunja:2.8.0",
+        "name": "vikunja",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "busybox:1.38.0",
+        "name": "init",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "vikunja.svg",
+    "name": "vikunja-with-postgresql",
+    "slogan": "The open-source, self-hostable to-do app. Organize everything, on all platforms.",
+    "tested": false
+  },
+  {
+    "category": "Analytics",
+    "components": [
+      {
+        "image": "ghcr.io/muety/wakapi:2.18.2",
+        "name": "wakapi",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:17-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "wakapi.svg",
+    "name": "wakapi",
+    "slogan": "A minimalist, self-hosted WakaTime-compatible backend for coding statistics",
+    "tested": false
+  },
+  {
+    "category": "AI",
+    "components": [
+      {
+        "image": "cr.weaviate.io/semitechnologies/weaviate:1.40.5",
+        "name": "weaviate",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "weaviate.png",
+    "name": "weaviate",
+    "slogan": "Weaviate is an open-source vector database that stores both objects and vectors, allowing for combining vector search with structured filtering.",
+    "tested": false
+  },
+  {
+    "category": "Monitoring",
+    "components": [
+      {
+        "image": "lissy93/web-check:2.4.2",
+        "name": "web-check",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "web-check.png",
+    "name": "web-check",
+    "slogan": "All-in-one OSINT tool for analysing any website",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "weblate/weblate:2026.11.2.0",
+        "name": "weblate",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgresql",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "valkey/valkey:9-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "weblate.webp",
+    "name": "weblate",
+    "slogan": "Weblate is a libre software web-based continuous localization system.",
+    "tested": false
+  },
+  {
+    "category": "Search",
+    "components": [
+      {
+        "image": "benbusby/whoogle-search:1.2.4",
+        "name": "whoogle",
+        "public": true,
+        "volumes": 0
+      }
+    ],
+    "logo": "whoogle.png",
+    "name": "whoogle",
+    "slogan": "Whoogle is a self-hosted, privacy-focused search engine front-end for accessing Google search results without tracking and data collection.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "ghcr.io/requarks/wiki:3",
+        "name": "wikijs",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "wikijs.svg",
+    "name": "wikijs",
+    "slogan": "The most powerful and extensible open source Wiki software.",
+    "tested": false
+  },
+  {
+    "category": "Automation",
+    "components": [
+      {
+        "image": "postgres:18",
+        "name": "db",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/windmill-labs/windmill:1.875.0",
+        "name": "windmill-server",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/windmill-labs/windmill:1.875.0",
+        "name": "windmill-worker-1",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/windmill-labs/windmill:1.875.0",
+        "name": "windmill-worker-2",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/windmill-labs/windmill:1.875.0",
+        "name": "windmill-worker-3",
+        "public": false,
+        "volumes": 2
+      },
+      {
+        "image": "ghcr.io/windmill-labs/windmill:1.875.0",
+        "name": "windmill-worker-native",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "ghcr.io/windmill-labs/windmill-lsp:1.603.4",
+        "name": "lsp",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "windmill.svg",
+    "name": "windmill",
+    "slogan": "Windmill is a developer platform to build production-grade multi-steps automations and internal apps.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "wordpress:7.1.4",
+        "name": "wordpress",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mariadb:11",
+        "name": "mariadb",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "wordpress.svg",
+    "name": "wordpress-with-mariadb",
+    "slogan": "WordPress is open source software you can use to create a beautiful website, blog, or app.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "wordpress:7.1.4",
+        "name": "wordpress",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "mysql:8",
+        "name": "mysql",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "wordpress.svg",
+    "name": "wordpress-with-mysql",
+    "slogan": "WordPress is open source software you can use to create a beautiful website, blog, or app.",
+    "tested": false
+  },
+  {
+    "category": "CMS and docs",
+    "components": [
+      {
+        "image": "wordpress:7.1.4",
+        "name": "wordpress",
+        "public": true,
+        "volumes": 1
+      }
+    ],
+    "logo": "wordpress.svg",
+    "name": "wordpress-without-database",
+    "slogan": "WordPress is open source software you can use to create a beautiful website, blog, or app.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/fuzzygrim/yamtrack:0.26.3",
+        "name": "yamtrack",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "yamtrack.svg",
+    "name": "yamtrack",
+    "slogan": "Yamtrack is a self hosted media tracker for movies, tv shows, anime, manga, video games and books.",
+    "tested": false
+  },
+  {
+    "category": "Productivity",
+    "components": [
+      {
+        "image": "ghcr.io/fuzzygrim/yamtrack:0.26.3",
+        "name": "yamtrack",
+        "public": true,
+        "volumes": 0
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      },
+      {
+        "image": "redis:8-alpine",
+        "name": "redis",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "yamtrack.svg",
+    "name": "yamtrack-with-postgresql",
+    "slogan": "Yamtrack is a self hosted media tracker for movies, tv shows, anime, manga, video games and books.",
+    "tested": false
+  },
+  {
+    "category": "Backends and APIs",
+    "components": [
+      {
+        "image": "rocicorp/zero:1.12.0",
+        "name": "zero",
+        "public": true,
+        "volumes": 1
+      },
+      {
+        "image": "postgres:18-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "zero.svg",
+    "name": "zero",
+    "slogan": "Query-driven sync engine for TypeScript apps backed by Postgres.",
+    "tested": false
+  },
+  {
+    "category": "Media",
+    "components": [
+      {
+        "image": "ghcr.io/diced/zipline:4.8.3",
+        "name": "zipline",
+        "public": true,
+        "volumes": 2
+      },
+      {
+        "image": "postgres:16-alpine",
+        "name": "postgres",
+        "public": false,
+        "volumes": 1
+      }
+    ],
+    "logo": "zipline.png",
+    "name": "zipline",
+    "slogan": "A ShareX/file upload server that is easy to use, packed with features, and with an easy setup!",
+    "tested": false
+  }
+]
