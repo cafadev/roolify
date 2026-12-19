@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Write the landing pages from one template and one set of strings per language.
+"""Write the site from one template and one set of strings per language.
 
-Run `python3 site/build.py` after changing copy or markup. The output
-(`en/`, `es/`, `index.html`, `sitemap.xml`, `robots.txt`, `llms.txt`) is
-committed, so serving the folder needs no build step.
+Run `python3 site/build.py` after changing copy or markup. The home and the
+guide pages are committed, so they serve with no build step. The pages under
+`en/services/` and the logos they use are not committed: they are written
+from `services.json` and `assets/catalog/logos` on every run, so a deploy
+runs this script first.
+
+`services.json` lists what Roolify installs. Refresh it when the catalog
+changes: `cargo run --example catalog_json > site/services.json`.
 """
 import html
 import json
+import shutil
 from pathlib import Path
 
 from pages import PAGES
@@ -20,6 +26,8 @@ MCP = (
     '  --header "Authorization: Bearer $ROOLIFY_TOKEN"'
 )
 HERE = Path(__file__).parent
+SERVICES = json.loads((HERE / "services.json").read_text(encoding="utf-8"))
+LOGOS = HERE.parent / "assets" / "catalog" / "logos"
 
 T = {
     "en": {
@@ -94,6 +102,8 @@ T = {
         "foot": "Roolify is open source under Apache-2.0.",
         "foot_links": [("README", REPO + "#readme"), ("Releases", REPO + "/releases"), ("Security", REPO + "/blob/main/SECURITY.md")],
         "more_label": "Guides",
+        "services_nav": "Services",
+        "services_link": "Browse the 324 services",
         "other": ("es", "Español"),
     },
     "es": {
@@ -168,6 +178,8 @@ T = {
         "foot": "Roolify es open source con licencia Apache-2.0.",
         "foot_links": [("README", REPO + "#readme"), ("Releases", REPO + "/releases"), ("Seguridad", REPO + "/blob/main/SECURITY.md")],
         "more_label": "Guías",
+        "services_nav": "Servicios",
+        "services_link": "Mira los 324 servicios (en inglés)",
         "other": ("en", "English"),
     },
 }
@@ -204,8 +216,9 @@ def shell(lang, paths, title, desc, og_title, main, ld):
     url = f"{ORIGIN}/{path}"
     other, other_name = t["other"]
     alts = "".join(f'<link rel="alternate" hreflang="{l}" href="{ORIGIN}/{p}">\n' for l, p in paths.items())
+    other_path = paths.get(other, other + "/")
     nav = "".join(f'<a href="{pre}{lang}/{h}">{e(n)}</a>' for h, n in t["nav"])
-    more = "".join(f'<a href="{pre}{p["path"][lang]}">{e(p[lang]["nav"])}</a>' for p in PAGES)
+    more = f'<a href="{pre}en/services/">{e(t["services_nav"])}</a>' + "".join(f'<a href="{pre}{p["path"][lang]}">{e(p[lang]["nav"])}</a>' for p in PAGES)
     foot = "".join(f'<a href="{h}">{e(n)}</a>' for n, h in t["foot_links"])
     return f"""<!doctype html>
 <html lang="{lang}">
@@ -240,7 +253,7 @@ def shell(lang, paths, title, desc, og_title, main, ld):
   <a class="brand" href="{pre}{lang}/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
   <nav class="nav" aria-label="{e(t['nav_label'])}">{nav}</nav>
   <div class="top-end">
-    <a class="lang" href="{pre}{paths[other]}" hreflang="{other}" lang="{other}" aria-label="{e(t['lang_label'])}: {e(other_name)}">{e(other_name)}</a>
+    <a class="lang" href="{pre}{other_path}" hreflang="{other}" lang="{other}" aria-label="{e(t['lang_label'])}: {e(other_name)}">{e(other_name)}</a>
     <a class="btn btn-sm" href="{REPO}">GitHub</a>
   </div>
 </header>
@@ -303,6 +316,96 @@ def article(p, lang):
     for q in PAGES:
         main = main.replace(f'[[{q["key"]}]]', f'<a href="{pre}{q["path"][lang]}">{e(q[lang]["h1"])}</a>')
     return shell(lang, p["path"], c["title"], c["desc"], c["h1"], main, ld)
+
+
+def pretty(name):
+    """`uptime-kuma` as a title; a word with a digit (`n8n`) stays as written."""
+    return " ".join(w if any(c.isdigit() for c in w) else w.capitalize() for w in name.split("-"))
+
+
+def logo(s, pre):
+    if not s["logo"]:
+        return f'<span class="lg" aria-hidden="true">{e(pretty(s["name"])[0])}</span>'
+    return f'<img class="lg" src="{pre}assets/logos/{e(s["logo"])}" alt="" width="40" height="40" loading="lazy">'
+
+
+def service(s):
+    t = T["en"]
+    path = f'en/services/{s["name"]}/'
+    pre = "../" * path.count("/")
+    name = pretty(s["name"])
+    comps = s["components"]
+    rows = "".join(
+        f'<tr><th scope="row"><code>{e(c["name"])}</code></th><td><code>{e(c["image"])}</code></td>'
+        f'<td>{"Public, with HTTPS" if c["public"] else "Private to the App"}</td><td>{c["volumes"]}</td></tr>'
+        for c in comps
+    )
+    one = len(comps) == 1
+    made = "one component" if one else f"{len(comps)} components on a private network of their own"
+    tested = (
+        "<p>Roolify's test suite starts this service on every change and checks it runs within 150 MiB of memory.</p>"
+        if s["tested"]
+        else ""
+    )
+    title = f"Self-host {name} in one click | Roolify"
+    desc = f"Install {name} on your own server with Roolify: {made}, HTTPS on its public address. {s['slogan']}"[:300]
+    main = f"""  <article class="doc">
+    <p class="eyebrow"><a href="../">One-click services</a> · {e(s['category'])}</p>
+    <h1 class="svc-h">{logo(s, pre)}Self-host {e(name)} with Roolify</h1>
+    <p class="sub">{e(s['slogan'])}</p>
+    <h2>What Roolify sets up</h2>
+    <p>{e(name)} installs as an App with {made}. You can change every image and variable, and generated secrets are filled in for you.</p>
+    <div class="scroll"><table><thead><tr><th scope="col">Component</th><th scope="col">Image</th><th scope="col">Reach</th><th scope="col">Volumes</th></tr></thead><tbody>{rows}</tbody></table></div>
+    {tested}
+    <h2>Install {e(name)}</h2>
+    <ol class="howto">
+      <li><h3>Install Roolify</h3><p>On a fresh Ubuntu or Debian server, as root. It takes about 96 seconds on a $4 server.</p></li>
+      <li><h3>Pick {e(name)} in New service</h3><p>Open a project, press New service and search for {e(name)}.</p></li>
+      <li><h3>Deploy</h3><p>Roolify pulls the image{"" if one else "s"}, starts {"it" if one else "each component"} and gives the public address a certificate. Add your own domain in Settings.</p></li>
+    </ol>
+    {command("en", t, "cmd-svc")}
+    <p><small>The template comes from Coolify's catalog (Apache-2.0). Coming from Coolify? Read <a href="{pre}{PAGES[0]['path']['en']}">{e(PAGES[0]['en']['h1'])}</a>.</small></p>
+  </article>
+"""
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "TechArticle",
+        "headline": f"Self-host {name} with Roolify",
+        "description": desc,
+        "inLanguage": "en",
+        "url": f"{ORIGIN}/{path}",
+    }
+    return path, shell("en", {"en": path}, title, desc, f"Self-host {name} with Roolify", main, ld)
+
+
+def services_index():
+    t = T["en"]
+    path = "en/services/"
+    groups = {}
+    for s in SERVICES:
+        groups.setdefault(s["category"], []).append(s)
+    body = ""
+    for cat in sorted(groups):
+        cards = "".join(
+            f'<a class="svc" href="{e(s["name"])}/" data-q="{e((s["name"] + " " + s["slogan"] + " " + cat).lower())}">'
+            f'{logo(s, "../../")}<span><b>{e(pretty(s["name"]))}</b><small>{e(s["slogan"])}</small></span></a>'
+            for s in groups[cat]
+        )
+        body += f'<section class="svcs" data-group><h2>{e(cat)}</h2><div class="svc-grid">{cards}</div></section>'
+    n = len(SERVICES)
+    title = f"{n} one-click services you can self-host | Roolify"
+    desc = f"{n} open-source services Roolify installs in one click on your own server, each with HTTPS: databases, analytics, automation, media and more."
+    main = f"""  <div class="doc wide">
+    <p class="eyebrow">One-click services</p>
+    <h1>{n} services, one click each</h1>
+    <p class="sub">Each one installs as an App on your server, with HTTPS and every image editable.</p>
+    <label class="find"><span class="k">Find a service</span><input type="search" id="svc-q" placeholder="uptime, postgres, analytics" autocomplete="off"></label>
+    <p class="note" id="svc-none" hidden>No service matches. Any Docker image or compose file also deploys as an App.</p>
+    {body}
+  </div>
+"""
+    ld = {"@context": "https://schema.org", "@type": "CollectionPage", "name": title, "description": desc, "url": f"{ORIGIN}/{path}"}
+    return path, shell("en", {"en": path}, title, desc, f"{n} services, one click each", main, ld)
 
 
 def page(lang):
@@ -405,6 +508,7 @@ def page(lang):
     <h2 id="feat-h">{e(t['feat_h'])}</h2>
     <div class="grps">{groups}</div>
     <p class="note">{e(t['feat_more'])} <a href="{REPO}#features">{e(t['feat_link'])}</a></p>
+    <p class="note"><a href="{pre}en/services/">{e(t['services_link'])}</a></p>
   </section>
 
   <section id="agents" class="split" aria-labelledby="agents-h">
@@ -493,13 +597,21 @@ def main():
             out = HERE / p["path"][lang]
             out.mkdir(parents=True, exist_ok=True)
             (out / "index.html").write_text(article(p, lang), encoding="utf-8")
+    # Generated on every run and not committed: see the note at the top.
+    shutil.rmtree(HERE / "en" / "services", ignore_errors=True)
+    shutil.rmtree(HERE / "assets" / "logos", ignore_errors=True)
+    shutil.copytree(LOGOS, HERE / "assets" / "logos")
+    for path, doc in [services_index()] + [service(s) for s in SERVICES]:
+        (HERE / path).mkdir(parents=True, exist_ok=True)
+        (HERE / path / "index.html").write_text(doc, encoding="utf-8")
+        every.append({"en": path})
     (HERE / "index.html").write_text(ROOT.format(origin=ORIGIN), encoding="utf-8")
     urls = "".join(
         f"<url><loc>{ORIGIN}/{paths[lang]}</loc>"
         + "".join(f'<xhtml:link rel="alternate" hreflang="{h}" href="{ORIGIN}/{u}"/>' for h, u in paths.items())
         + "</url>"
         for paths in every
-        for lang in T
+        for lang in paths
     )
     (HERE / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'

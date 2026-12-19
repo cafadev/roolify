@@ -22,3 +22,5 @@ target/
 /.superpowers/
 /.data/
 __pycache__/
+/site/en/services/
+/site/assets/logos/
