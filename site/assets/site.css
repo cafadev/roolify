@@ -181,6 +181,9 @@ details p { padding: 0 0 20px; max-width: 68ch; }
 .cmp th { font-size: 15px; }
 .cmp thead th { font-size: 12px; }
 .cmp td:last-child { background: color-mix(in srgb, var(--brand) 7%, transparent); }
+.cmp.plain { min-width: 0; }
+.cmp.plain td:last-child { background: none; }
+.cmp.plain th code { white-space: nowrap; overflow-wrap: normal; }
 .foot nav { flex-wrap: wrap; }
 
 /* Service catalog. */
