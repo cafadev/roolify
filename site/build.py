@@ -12,19 +12,16 @@ changes: `cargo run --example catalog_json > site/services.json`.
 """
 import html
 import json
+import re
 import shutil
 from pathlib import Path
 
-from pages import PAGES
+from pages import MCP_ADD as MCP, MCP_COUNT, MCP_TOOLS, PAGES
 
 # The public origin. The domain is not chosen yet: change it here only.
 ORIGIN = "https://roolify.example"
 REPO = "https://github.com/cafadev/roolify"
 INSTALL = "curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash"
-MCP = (
-    "claude mcp add --transport http roolify https://panel.example.com/api/mcp \\\n"
-    '  --header "Authorization: Bearer $ROOLIFY_TOKEN"'
-)
 HERE = Path(__file__).parent
 SERVICES = json.loads((HERE / "services.json").read_text(encoding="utf-8"))
 LOGOS = HERE.parent / "assets" / "catalog" / "logos"
@@ -82,8 +79,9 @@ T = {
         "agents_h": "Your agent can deploy too",
         "agents_p": "Everything the panel does is also a JSON API, a CLI and an MCP server. Claude Code, Cursor or any MCP client can create an App, set its variables, deploy it and read the logs. Destructive tools do nothing until you confirm.",
         "agents_code": "Register the panel in Claude Code",
-        "agents_tools": "Some of the 33 tools",
-        "agents_link": "Read the API and MCP reference",
+        "agents_tools": f"Some of the {MCP_COUNT} tools",
+        "agents_link": "Read the API reference",
+        "agents_guide": "See every tool and how to connect",
         "server_h": "What server do you need?",
         "server_p": "The panel fits anywhere. What sizes the server is building from Git.",
         "server_cols": ("Use", "Memory", "Disk"),
@@ -158,8 +156,9 @@ T = {
         "agents_h": "Tu agente también hace deploy",
         "agents_p": "Todo lo que hace el panel existe también como API JSON, CLI y servidor MCP. Claude Code, Cursor o cualquier cliente MCP puede crear una App, definir sus variables, hacer deploy y leer los logs. Las tools destructivas no hacen nada hasta que confirmas.",
         "agents_code": "Registra el panel en Claude Code",
-        "agents_tools": "Algunas de las 33 tools",
-        "agents_link": "Lee la referencia de la API y MCP",
+        "agents_tools": f"Algunas de las {MCP_COUNT} tools",
+        "agents_link": "Lee la referencia de la API",
+        "agents_guide": "Mira cada tool y cómo conectarte",
         "server_h": "¿Qué servidor necesitas?",
         "server_p": "El panel cabe en cualquier parte. Lo que define el tamaño del servidor es hacer build desde Git.",
         "server_cols": ("Uso", "Memoria", "Disco"),
@@ -286,7 +285,7 @@ def block(b, lang, t, n):
         rows = "".join(
             f'<tr><th scope="row">{r[0]}</th>' + "".join(f"<td>{c}</td>" for c in r[1:]) + "</tr>" for r in b[2]
         )
-        return f'<div class="scroll"><table class="cmp"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+        return f'<div class="scroll"><table class="cmp{' plain' if len(b) > 3 else ''}"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
     if kind == "install":
         return command(lang, t, f"cmd-{n}")
     raise ValueError(kind)
@@ -515,6 +514,7 @@ def page(lang):
     <div>
       <h2 id="agents-h">{e(t['agents_h'])}</h2>
       <p class="lead">{e(t['agents_p'])}</p>
+      <p class="note"><a href="{pre}{lang}/mcp/">{e(t['agents_guide'])}</a></p>
       <p class="note"><a href="{REPO}#api">{e(t['agents_link'])}</a></p>
     </div>
     <div class="card">
@@ -578,6 +578,7 @@ Install, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server, as root:
 
 - [Home, English]({origin}/en/)
 - [Inicio, español]({origin}/es/)
+{guides}
 
 ## Source and docs
 
@@ -588,7 +589,18 @@ Install, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server, as root:
 """
 
 
+def check_mcp_tools():
+    """The MCP page lists the tools the server has, and marks the ones that confirm."""
+    src = (HERE.parent / "src" / "controllers" / "mcp.rs").read_text(encoding="utf-8")
+    real = {}
+    for chunk in src.split("    Tool {")[1:]:
+        real[re.search(r'name: "(\w+)"', chunk).group(1)] = "confirm: Some" in chunk
+    listed = {name: confirm for _, tools in MCP_TOOLS for name, confirm, *_ in tools}
+    assert listed == real, f"site/pages.py MCP_TOOLS differs from mcp.rs: {sorted(set(listed.items()) ^ set(real.items()))}"
+
+
 def main():
+    check_mcp_tools()
     every = [{l: l + "/" for l in T}] + [p["path"] for p in PAGES]
     for lang in T:
         (HERE / lang).mkdir(exist_ok=True)
@@ -620,7 +632,7 @@ def main():
         encoding="utf-8",
     )
     (HERE / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {ORIGIN}/sitemap.xml\n", encoding="utf-8")
-    (HERE / "llms.txt").write_text(LLMS.format(origin=ORIGIN, repo=REPO, install=INSTALL), encoding="utf-8")
+    (HERE / "llms.txt").write_text(LLMS.format(origin=ORIGIN, repo=REPO, install=INSTALL, guides="\n".join(f"- [{p['en']['h1']}]({ORIGIN}/{p['path']['en']})" for p in PAGES)), encoding="utf-8")
 
 
 if __name__ == "__main__":

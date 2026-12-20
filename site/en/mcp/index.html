@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roolify MCP server: let your AI agent deploy to your own server</title>
+<meta name="description" content="Roolify has an MCP server built in. Connect Claude Code, Cursor or any MCP client and it can create Apps, deploy, read logs and run backups through 33 tools.">
+<link rel="canonical" href="https://roolify.example/en/mcp/">
+<link rel="alternate" hreflang="en" href="https://roolify.example/en/mcp/">
+<link rel="alternate" hreflang="es" href="https://roolify.example/es/mcp/">
+<link rel="alternate" hreflang="x-default" href="https://roolify.example/en/mcp/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Roolify">
+<meta property="og:title" content="Let your AI agent deploy with the Roolify MCP server">
+<meta property="og:description" content="Roolify has an MCP server built in. Connect Claude Code, Cursor or any MCP client and it can create Apps, deploy, read logs and run backups through 33 tools.">
+<meta property="og:url" content="https://roolify.example/en/mcp/">
+<meta property="og:image" content="https://roolify.example/assets/og.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Let your AI agent deploy with the Roolify MCP server">
+<meta name="twitter:description" content="Roolify has an MCP server built in. Connect Claude Code, Cursor or any MCP client and it can create Apps, deploy, read logs and run backups through 33 tools.">
+<meta name="twitter:image" content="https://roolify.example/assets/og.png">
+<meta name="theme-color" content="#141416">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../assets/site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Let your AI agent deploy with the Roolify MCP server", "description": "Roolify has an MCP server built in. Connect Claude Code, Cursor or any MCP client and it can create Apps, deploy, read logs and run backups through 33 tools.", "inLanguage": "en", "url": "https://roolify.example/en/mcp/", "about": {"@type": "SoftwareApplication", "name": "Roolify", "url": "https://roolify.example/en/"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../../en/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
+  <nav class="nav" aria-label="Sections"><a href="../../en/#move">Move from Coolify</a><a href="../../en/#features">Features</a><a href="../../en/#agents">API and MCP</a><a href="../../en/#server">Server size</a><a href="../../en/#faq">FAQ</a></nav>
+  <div class="top-end">
+    <a class="lang" href="../../es/mcp/" hreflang="es" lang="es" aria-label="Language: Español">Español</a>
+    <a class="btn btn-sm" href="https://github.com/cafadev/roolify">GitHub</a>
+  </div>
+</header>
+<main id="main">
+  <article class="doc">
+    <p class="eyebrow">Guide</p>
+    <h1>Let your AI agent deploy with the Roolify MCP server</h1>
+    <p class="sub">Every Roolify panel is also an MCP server, at <code>/api/mcp</code>. There is nothing else to install. An agent gets 33 tools, and the ones that destroy or interrupt something do nothing until you say yes.</p>
+    <h2>Connect your agent</h2>
+    <ol class="howto"><li><h3>Create a token</h3><p>In the panel, open Settings &gt; API and create a token. It is shown once. Pick the Viewer role for an agent that should only read, and limit the token to some projects if you want.</p></li><li><h3>Register the panel in Claude Code</h3><p>Run this on your machine, with your panel's address and the token in <code>ROOLIFY_TOKEN</code>.</p></li></ol>
+    <pre><code>claude mcp add --transport http roolify https://panel.example.com/api/mcp \
+  --header &quot;Authorization: Bearer $ROOLIFY_TOKEN&quot;</code></pre>
+    <p>A client that reads an <code>mcpServers</code> file, such as Cursor, takes the same address and header:</p>
+    <pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;roolify&quot;: {
+      &quot;type&quot;: &quot;http&quot;,
+      &quot;url&quot;: &quot;https://panel.example.com/api/mcp&quot;,
+      &quot;headers&quot;: { &quot;Authorization&quot;: &quot;Bearer rlf_...&quot; }
+    }
+  }
+}</code></pre>
+    <p>Then ask in plain words: <em>deploy the blog and show me the logs if it fails</em>.</p>
+    <h2>What the agent cannot do without you</h2>
+    <ul><li><strong>Destructive tools ask first.</strong> Called without <code>confirm: true</code>, they answer what they would do and change nothing, so the agent can ask you.</li><li><strong>A Viewer token only reads.</strong> It never sees the tools that change something, nor <code>get_logs</code> and <code>get_import</code>, which read what your Apps print.</li><li><strong>A token limited to some projects</strong> reaches only those. Anything else answers <code>not found</code>.</li><li><strong>Secrets stay sealed.</strong> The agent reads the names of your variables, never their values.</li><li><strong>Compose Apps are created in the panel.</strong> The agent cannot create one.</li></ul>
+    <h2>The 33 tools</h2>
+    <p><strong>Look around</strong></p>
+    <div class="scroll"><table class="cmp plain"><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><th scope="row"><code>list_apps</code></th><td>Components with their kind, domain and current deployment.</td></tr><tr><th scope="row"><code>list_components</code></th><td>Components with their App, role, image, domain and port.</td></tr><tr><th scope="row"><code>list_projects</code></th><td>Projects, by slug and name.</td></tr><tr><th scope="row"><code>list_servers</code></th><td>The servers an App can run on.</td></tr></tbody></table></div>
+    <p><strong>Create and deploy</strong></p>
+    <div class="scroll"><table class="cmp plain"><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><th scope="row"><code>create_app</code></th><td>Create a component from an image or a Git repository.</td></tr><tr><th scope="row"><code>create_database</code></th><td>Create a database with a volume and a generated password.</td></tr><tr><th scope="row"><code>deploy</code></th><td>Queue a deploy of a component, or of every component of an App.</td></tr><tr><th scope="row"><code>list_deployments</code></th><td>A component's deploys, newest first.</td></tr><tr><th scope="row"><code>get_deployment</code></th><td>A deployment's status, error and log lines.</td></tr><tr><th scope="row"><code>cancel_deployment</code></th><td>Cancel a queued deploy, or stop one still cloning or building.</td></tr><tr><th scope="row"><code>rollback</code></th><td>Serve an earlier successful deploy's image again, without a rebuild. <strong>Asks first.</strong></td></tr></tbody></table></div>
+    <p><strong>Run</strong></p>
+    <div class="scroll"><table class="cmp plain"><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><th scope="row"><code>get_logs</code></th><td>The last lines a component's running containers printed.</td></tr><tr><th scope="row"><code>start</code></th><td>Start a stopped component.</td></tr><tr><th scope="row"><code>restart</code></th><td>Restart a component.</td></tr><tr><th scope="row"><code>stop</code></th><td>Stop a component. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>delete_component</code></th><td>Delete a component. Its volumes stay on the server. <strong>Asks first.</strong></td></tr></tbody></table></div>
+    <p><strong>Variables and domains</strong></p>
+    <div class="scroll"><table class="cmp plain"><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><th scope="row"><code>list_variables</code></th><td>The names of a component's variables, never their values.</td></tr><tr><th scope="row"><code>set_variable</code></th><td>Set a variable. It applies on the next deploy.</td></tr><tr><th scope="row"><code>delete_variable</code></th><td>Remove a variable. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>link_database</code></th><td>Write a database's connection URL as a variable of a component. Asks first only to overwrite.</td></tr><tr><th scope="row"><code>set_domain</code></th><td>Set a component's domain.</td></tr><tr><th scope="row"><code>set_domains</code></th><td>Replace the extra domains a component also answers on.</td></tr></tbody></table></div>
+    <p><strong>Backups and data</strong></p>
+    <div class="scroll"><table class="cmp plain"><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><th scope="row"><code>list_backups</code></th><td>A component's backup schedule and its last ten backups.</td></tr><tr><th scope="row"><code>backup_now</code></th><td>Back up a component now.</td></tr><tr><th scope="row"><code>restore_backup</code></th><td>Put a backup back into its component, replacing its data. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>import_dump</code></th><td>Load a database dump from an https URL or the backup storage. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>get_import</code></th><td>A dump import's status, error and log.</td></tr></tbody></table></div>
+    <p><strong>Move from another platform</strong></p>
+    <div class="scroll"><table class="cmp plain"><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><th scope="row"><code>import_plan</code></th><td>Read Coolify, Dokploy, CapRover, Dokku or a repository and plan what Roolify would make. Makes nothing.</td></tr><tr><th scope="row"><code>import_apply</code></th><td>Make the picked items of a plan. Nothing deploys. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>adopt_candidates</code></th><td>The running PostgreSQL and Redis containers Roolify does not manage yet.</td></tr><tr><th scope="row"><code>adopt_database</code></th><td>Adopt a running database container in place. Nothing restarts and no data moves. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>import_copy</code></th><td>Copy the data of a database Roolify does not manage into an empty one. <strong>Asks first.</strong></td></tr><tr><th scope="row"><code>coolify_leftovers</code></th><td>List what Coolify leaves on a server. Removes nothing.</td></tr></tbody></table></div>
+    <h2>How it speaks</h2>
+    <p>The server speaks MCP over Streamable HTTP and answers with JSON. It opens no event stream, takes one JSON-RPC message per request, and refuses a browser request that comes from another site. Each tool calls one endpoint of the JSON API, so anything the agent does, a script can do too.</p>
+    <h2>Start</h2>
+    <div class="cmd">
+        <pre id="cmd-20"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
+        <button class="btn btn-ghost" type="button" data-copy="cmd-20" data-done="Copied">Copy</button>
+      </div>
+    <p>The full reference is in the <a href="https://github.com/cafadev/roolify#mcp-server">README</a>. Coming from Coolify? Read <a href="../../en/migrate-from-coolify/">Migrate from Coolify, one domain at a time</a>.</p>
+  </article>
+</main>
+<footer class="foot">
+  <p>Roolify is open source under Apache-2.0.</p>
+  <nav aria-label="Guides"><a href="../../en/services/">Services</a><a href="../../en/migrate-from-coolify/">Migrate from Coolify</a><a href="../../en/coolify-alternative/">Coolify alternative</a><a href="../../en/compare/coolify-vs-dokploy/">Coolify vs Dokploy</a><a href="../../en/mcp/">MCP server</a></nav>
+  <nav aria-label="GitHub"><a href="https://github.com/cafadev/roolify#readme">README</a><a href="https://github.com/cafadev/roolify/releases">Releases</a><a href="https://github.com/cafadev/roolify/blob/main/SECURITY.md">Security</a></nav>
+</footer>
+<script src="../../assets/site.js" defer></script>
+</body>
+</html>

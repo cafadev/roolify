@@ -1,7 +1,7 @@
 """The guide pages: their paths and copy per language.
 
-Block text is HTML written here by hand. `[[home]]`, `[[migrate]]`, `[[alt]]`
-and `[[compare]]` become links to that page in the reader's language.
+Block text is HTML written here by hand. `[[migrate]]`, `[[alt]]`, `[[compare]]`
+and `[[mcp]]` become links to that page in the reader's language.
 
 Facts about Coolify and Dokploy come from their own docs and READMEs, read
 on 2026-12-19; each comparison table names its sources under it.
@@ -250,4 +250,148 @@ COMPARE = {
     },
 }
 
-PAGES = [MIGRATE, ALT, COMPARE]
+MCP_ADD = (
+    "claude mcp add --transport http roolify https://panel.example.com/api/mcp \\\n"
+    '  --header "Authorization: Bearer $ROOLIFY_TOKEN"'
+)
+MCP_JSON = """{
+  "mcpServers": {
+    "roolify": {
+      "type": "http",
+      "url": "https://panel.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer rlf_..." }
+    }
+  }
+}"""
+
+# Every tool of src/controllers/mcp.rs, grouped for a reader. build.py fails
+# when this list and that file disagree on a name or on which tools confirm.
+# (name, asks for confirm, English, Spanish)
+MCP_TOOLS = [
+    (("Look around", "Ver qué hay"), [
+        ("list_apps", False, "Components with their kind, domain and current deployment.", "Componentes con su tipo, dominio y deployment actual."),
+        ("list_components", False, "Components with their App, role, image, domain and port.", "Componentes con su App, rol, imagen, dominio y puerto."),
+        ("list_projects", False, "Projects, by slug and name.", "Proyectos, por slug y nombre."),
+        ("list_servers", False, "The servers an App can run on.", "Los servidores donde puede correr una App."),
+    ]),
+    (("Create and deploy", "Crear y hacer deploy"), [
+        ("create_app", False, "Create a component from an image or a Git repository.", "Crea un componente desde una imagen o un repositorio Git."),
+        ("create_database", False, "Create a database with a volume and a generated password.", "Crea una base de datos con volumen y contraseña generada."),
+        ("deploy", False, "Queue a deploy of a component, or of every component of an App.", "Encola el deploy de un componente o de todos los de una App."),
+        ("list_deployments", False, "A component's deploys, newest first.", "Los deploys de un componente, del más nuevo al más viejo."),
+        ("get_deployment", False, "A deployment's status, error and log lines.", "El estado, el error y los logs de un deployment."),
+        ("cancel_deployment", False, "Cancel a queued deploy, or stop one still cloning or building.", "Cancela un deploy en cola, o detiene uno que aún clona o hace build."),
+        ("rollback", True, "Serve an earlier successful deploy's image again, without a rebuild.", "Vuelve a servir la imagen de un deploy anterior, sin rebuild."),
+    ]),
+    (("Run", "Operar"), [
+        ("get_logs", False, "The last lines a component's running containers printed.", "Las últimas líneas que imprimieron los contenedores de un componente."),
+        ("start", False, "Start a stopped component.", "Arranca un componente detenido."),
+        ("restart", False, "Restart a component.", "Reinicia un componente."),
+        ("stop", True, "Stop a component.", "Detiene un componente."),
+        ("delete_component", True, "Delete a component. Its volumes stay on the server.", "Borra un componente. Sus volúmenes quedan en el servidor."),
+    ]),
+    (("Variables and domains", "Variables y dominios"), [
+        ("list_variables", False, "The names of a component's variables, never their values.", "Los nombres de las variables de un componente, nunca sus valores."),
+        ("set_variable", False, "Set a variable. It applies on the next deploy.", "Define una variable. Aplica en el siguiente deploy."),
+        ("delete_variable", True, "Remove a variable.", "Quita una variable."),
+        ("link_database", True, "Write a database's connection URL as a variable of a component. Asks first only to overwrite.", "Escribe la URL de conexión de una base de datos como variable de un componente. Solo pregunta antes de sobrescribir."),
+        ("set_domain", False, "Set a component's domain.", "Define el dominio de un componente."),
+        ("set_domains", False, "Replace the extra domains a component also answers on.", "Reemplaza los dominios extra en los que también responde un componente."),
+    ]),
+    (("Backups and data", "Backups y datos"), [
+        ("list_backups", False, "A component's backup schedule and its last ten backups.", "La programación de backups de un componente y sus últimos diez backups."),
+        ("backup_now", False, "Back up a component now.", "Hace un backup del componente ahora."),
+        ("restore_backup", True, "Put a backup back into its component, replacing its data.", "Restaura un backup en su componente y reemplaza sus datos."),
+        ("import_dump", True, "Load a database dump from an https URL or the backup storage.", "Carga un dump de base de datos desde una URL https o el storage de backups."),
+        ("get_import", False, "A dump import's status, error and log.", "El estado, el error y el log de la importación de un dump."),
+    ]),
+    (("Move from another platform", "Venir de otra plataforma"), [
+        ("import_plan", False, "Read Coolify, Dokploy, CapRover, Dokku or a repository and plan what Roolify would make. Makes nothing.", "Lee Coolify, Dokploy, CapRover, Dokku o un repositorio y planea lo que Roolify crearía. No crea nada."),
+        ("import_apply", True, "Make the picked items of a plan. Nothing deploys.", "Crea los elementos elegidos de un plan. No hace deploy de nada."),
+        ("adopt_candidates", False, "The running PostgreSQL and Redis containers Roolify does not manage yet.", "Los contenedores PostgreSQL y Redis en ejecución que Roolify aún no gestiona."),
+        ("adopt_database", True, "Adopt a running database container in place. Nothing restarts and no data moves.", "Adopta en su lugar un contenedor de base de datos en ejecución. Nada se reinicia y ningún dato se mueve."),
+        ("import_copy", True, "Copy the data of a database Roolify does not manage into an empty one.", "Copia los datos de una base que Roolify no gestiona a una vacía."),
+        ("coolify_leftovers", False, "List what Coolify leaves on a server. Removes nothing.", "Lista lo que Coolify deja en un servidor. No borra nada."),
+    ]),
+]
+MCP_COUNT = sum(len(tools) for _, tools in MCP_TOOLS)
+
+
+def mcp_tables(lang):
+    i = 0 if lang == "en" else 1
+    head = [("Tool", "What it does"), ("Tool", "Qué hace")][i]
+    asks = (" <strong>Asks first.</strong>", " <strong>Pregunta antes.</strong>")[i]
+    out = []
+    for names, tools in MCP_TOOLS:
+        out.append(("p", f"<strong>{names[i]}</strong>"))
+        # link_database says when it asks in its own text.
+        out.append(("table", head, [(f"<code>{n}</code>", t[i] + (asks if c and n != "link_database" else "")) for n, c, *t in tools], "plain"))
+    return out
+
+
+MCPPAGE = {
+    "key": "mcp",
+    "path": {"en": "en/mcp/", "es": "es/mcp/"},
+    "en": {
+        "nav": "MCP server",
+        "title": "Roolify MCP server: let your AI agent deploy to your own server",
+        "desc": f"Roolify has an MCP server built in. Connect Claude Code, Cursor or any MCP client and it can create Apps, deploy, read logs and run backups through {MCP_COUNT} tools.",
+        "eyebrow": "Guide",
+        "h1": "Let your AI agent deploy with the Roolify MCP server",
+        "lead": f"Every Roolify panel is also an MCP server, at <code>/api/mcp</code>. There is nothing else to install. An agent gets {MCP_COUNT} tools, and the ones that destroy or interrupt something do nothing until you say yes.",
+        "sections": [
+            ("Connect your agent", [("steps", [
+                ("Create a token", "In the panel, open Settings &gt; API and create a token. It is shown once. Pick the Viewer role for an agent that should only read, and limit the token to some projects if you want."),
+                ("Register the panel in Claude Code", "Run this on your machine, with your panel's address and the token in <code>ROOLIFY_TOKEN</code>."),
+            ]), ("pre", MCP_ADD),
+                ("p", "A client that reads an <code>mcpServers</code> file, such as Cursor, takes the same address and header:"),
+                ("pre", MCP_JSON),
+                ("p", "Then ask in plain words: <em>deploy the blog and show me the logs if it fails</em>."),
+            ]),
+            ("What the agent cannot do without you", [("ul", [
+                "<strong>Destructive tools ask first.</strong> Called without <code>confirm: true</code>, they answer what they would do and change nothing, so the agent can ask you.",
+                "<strong>A Viewer token only reads.</strong> It never sees the tools that change something, nor <code>get_logs</code> and <code>get_import</code>, which read what your Apps print.",
+                "<strong>A token limited to some projects</strong> reaches only those. Anything else answers <code>not found</code>.",
+                "<strong>Secrets stay sealed.</strong> The agent reads the names of your variables, never their values.",
+                "<strong>Compose Apps are created in the panel.</strong> The agent cannot create one.",
+            ])]),
+            (f"The {MCP_COUNT} tools", mcp_tables("en")),
+            ("How it speaks", [
+                ("p", "The server speaks MCP over Streamable HTTP and answers with JSON. It opens no event stream, takes one JSON-RPC message per request, and refuses a browser request that comes from another site. Each tool calls one endpoint of the JSON API, so anything the agent does, a script can do too."),
+            ]),
+            ("Start", [("install",), ("p", f'The full reference is in the <a href="{REPO}#mcp-server">README</a>. Coming from Coolify? Read [[migrate]].')]),
+        ],
+    },
+    "es": {
+        "nav": "Servidor MCP",
+        "title": "Servidor MCP de Roolify: tu agente de IA hace deploy en tu propio servidor",
+        "desc": f"Roolify trae un servidor MCP incluido. Conecta Claude Code, Cursor o cualquier cliente MCP y podrá crear Apps, hacer deploy, leer logs y correr backups con {MCP_COUNT} tools.",
+        "eyebrow": "Guía",
+        "h1": "Deja que tu agente de IA haga deploy con el servidor MCP de Roolify",
+        "lead": f"Cada panel de Roolify es también un servidor MCP, en <code>/api/mcp</code>. No hay nada más que instalar. Un agente recibe {MCP_COUNT} tools, y las que destruyen o interrumpen algo no hacen nada hasta que dices que sí.",
+        "sections": [
+            ("Conecta tu agente", [("steps", [
+                ("Crea un token", "En el panel, abre Settings &gt; API y crea un token. Se muestra una sola vez. Elige el rol Viewer para un agente que solo debe leer, y limita el token a algunos proyectos si quieres."),
+                ("Registra el panel en Claude Code", "Corre esto en tu máquina, con la dirección de tu panel y el token en <code>ROOLIFY_TOKEN</code>."),
+            ]), ("pre", MCP_ADD),
+                ("p", "Un cliente que lee un archivo <code>mcpServers</code>, como Cursor, usa la misma dirección y el mismo header:"),
+                ("pre", MCP_JSON),
+                ("p", "Después pídelo con tus palabras: <em>haz deploy del blog y muéstrame los logs si falla</em>."),
+            ]),
+            ("Lo que el agente no puede hacer sin ti", [("ul", [
+                "<strong>Las tools destructivas preguntan antes.</strong> Sin <code>confirm: true</code> responden qué harían y no cambian nada, así el agente te puede preguntar.",
+                "<strong>Un token Viewer solo lee.</strong> Nunca ve las tools que cambian algo, ni <code>get_logs</code> y <code>get_import</code>, que leen lo que imprimen tus Apps.",
+                "<strong>Un token limitado a algunos proyectos</strong> solo llega a esos. Todo lo demás responde <code>not found</code>.",
+                "<strong>Los secretos quedan sellados.</strong> El agente lee los nombres de tus variables, nunca sus valores.",
+                "<strong>Las Apps de Compose se crean en el panel.</strong> El agente no puede crear una.",
+            ])]),
+            (f"Las {MCP_COUNT} tools", mcp_tables("es")),
+            ("Cómo habla", [
+                ("p", "El servidor habla MCP sobre Streamable HTTP y responde con JSON. No abre un stream de eventos, recibe un mensaje JSON-RPC por request y rechaza un request de navegador que viene de otro sitio. Cada tool llama a un endpoint de la API JSON, así que todo lo que hace el agente también lo puede hacer un script."),
+            ]),
+            ("Empieza", [("install",), ("p", f'La referencia completa está en el <a href="{REPO}#mcp-server">README</a>. ¿Vienes de Coolify? Lee [[migrate]].')]),
+        ],
+    },
+}
+
+PAGES = [MIGRATE, ALT, COMPARE, MCPPAGE]
