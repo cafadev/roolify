@@ -6,6 +6,8 @@ Git and image deploys, Docker Compose, databases, domains with HTTPS, backups
 and alerts. The panel is a single Rust binary with SQLite, so it leaves most
 of a 512 MiB server to your apps. Open source under Apache-2.0.
 
+![The Roolify panel: a project with four Apps, their state, address and last deploy](site/assets/projects_rehearsal.webp)
+
 ## Install
 
 On a fresh server, as root:
@@ -1483,7 +1485,8 @@ refuses a browser request whose `Origin` is another site.
 
 The tools that destroy, interrupt or make many things at once
 (`delete_component`, `delete_variable`, `rollback`, `restore_backup`,
-`import_dump`, `import_apply` and `stop`, and `link_database` with
+`import_dump`, `import_apply`, `adopt_database`, `import_copy` and `stop`,
+and `link_database` with
 `overwrite: true`) carry MCP's `destructiveHint` and do nothing until
 called with `confirm: true`: without it they answer, as an
 error, what they would do, so the agent can ask you first. The REST calls
@@ -1518,6 +1521,10 @@ take no `confirm`.
 | `get_import` | `GET /api/imports/{id}` |
 | `import_plan` | `POST /api/import-plans` |
 | `import_apply` (confirm) | `POST /api/import-plans/{plan}/apply` |
+| `adopt_candidates` | `GET /api/adopt-candidates` |
+| `adopt_database` (confirm) | `POST /api/adoptions` |
+| `import_copy` (confirm) | `POST /api/import-copies` |
+| `coolify_leftovers` | `POST /api/coolify-leftovers` |
 
 Register it in Claude Code:
 
