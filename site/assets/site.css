@@ -146,7 +146,7 @@ h4 { font-size: 16px; color: var(--head); font-weight: 600; }
 .fig .n small { font-size: 0.38em; font-weight: 500; letter-spacing: 0; margin-left: 4px; color: var(--ink); }
 .fig .l { font-size: 14px; color: var(--ink); }
 
-.move { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(24px, 4vw, 56px); margin-top: 48px; align-items: start; }
+.move { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(24px, 4vw, 56px); margin-top: 48px; align-items: center; }
 .terms { margin-top: 16px; display: grid; gap: 16px; }
 .terms dt { color: var(--head); font-weight: 600; font-size: 15px; }
 .terms dd { font-size: 15px; }
@@ -258,6 +258,11 @@ table code { overflow-wrap: anywhere; white-space: normal; }
 @media (max-width: 520px) {
   body { font-size: 16px; }
   .cmd { flex-direction: column; }
+  .cmd pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  table:not(.cmp), .cmp.plain { min-width: 0; }
+  td { white-space: normal; }
+  th, td { padding: 12px; }
+  .shot img { aspect-ratio: 4 / 3; object-fit: cover; object-position: 0 0; }
   .cmd .btn { border-left: 0; border-top: 1px solid var(--line-2); min-height: 44px; }
   .trk { grid-template-columns: 1fr; gap: 6px; }
   .head > span:first-child { display: none; }
