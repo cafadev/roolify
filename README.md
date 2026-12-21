@@ -1670,6 +1670,17 @@ Report a vulnerability privately through GitHub, never in a public issue.
 of a report of a confirmed critical or high severity issue, a fixed release,
 or, when a fix takes longer, a published workaround and a date.
 
+## What stays free
+
+Everything Roolify does today is free, and it stays free. That covers every
+feature in this README, including sign in with SSO, the audit log, backups,
+remote servers, the imports and the API. A feature that ships in a free
+release never moves behind a payment later.
+
+Roolify stays under Apache-2.0. If paid things ever arrive, they will be new
+and separate from the panel you host yourself, such as a panel we host for
+you or hands-on help with a migration. The self-hosted panel stays complete.
+
 ## Credits and license
 
 Roolify is licensed under the [Apache License 2.0](LICENSE).
