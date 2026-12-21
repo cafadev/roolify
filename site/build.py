@@ -34,7 +34,7 @@ T = {
         "nav": [("#move", "Move from Coolify"), ("#features", "Features"), ("#agents", "API and MCP"), ("#server", "Server size"), ("#faq", "FAQ")],
         "nav_label": "Sections",
         "lang_label": "Language",
-        "eyebrow": "Open source · Apache-2.0 · v0.9",
+        "eyebrow": "Open source under Apache-2.0",
         "h1": "The self-hosted PaaS that fits on a $4 server",
         "sub": "Roolify deploys your Git repos, Docker images and databases, with HTTPS and backups included. The panel is a single Rust binary that idles at about 12 to 28 MiB, so a 512 MiB server keeps its memory for your apps.",
         "install_label": "Install on a fresh Ubuntu or Debian server, as root",
@@ -111,7 +111,7 @@ T = {
         "nav": [("#move", "Salir de Coolify"), ("#features", "Funciones"), ("#agents", "API y MCP"), ("#server", "Servidor"), ("#faq", "Preguntas")],
         "nav_label": "Secciones",
         "lang_label": "Idioma",
-        "eyebrow": "Open source · Apache-2.0 · v0.9",
+        "eyebrow": "Open source bajo Apache-2.0",
         "h1": "El PaaS self-hosted que cabe en un servidor de $4",
         "sub": "Roolify hace deploy de tus repos de Git, tus imágenes Docker y tus bases de datos, con HTTPS y backups incluidos. El panel es un único binario en Rust que en reposo ocupa entre 12 y 28 MiB, así que un servidor de 512 MiB guarda su memoria para tus apps.",
         "install_label": "Instálalo en un servidor Ubuntu o Debian nuevo, como root",
@@ -444,8 +444,9 @@ def page(lang):
     )
     groups = "".join(
         f'<div class="grp"><h3>{e(g)}</h3>'
-        + "".join(f'<article class="card"><h4>{e(h)}</h4><p>{e(p)}</p></article>' for h, p in cards)
-        + "</div>"
+        + '<ul class="rows">'
+        + "".join(f"<li><h4>{e(h)}</h4><p>{e(p)}</p></li>" for h, p in cards)
+        + "</ul></div>"
         for g, cards in t["groups"]
     )
     rows = "".join(f"<tr><th scope=\"row\">{e(a)}</th><td>{e(b)}</td><td>{e(c)}</td></tr>" for a, b, c in t["server_rows"])
@@ -454,12 +455,12 @@ def page(lang):
     c1, c2, c3 = t["server_cols"]
     pre = "../"
     main = f"""  <section class="hero">
-    <p class="eyebrow">{e(t['eyebrow'])}</p>
+    <p class="eyebrow pill">{e(t['eyebrow'])}</p>
     <h1>{e(t['h1'])}</h1>
     <p class="sub">{e(t['sub'])}</p>
     <div class="install" id="install">
-      <p class="k">{e(t['install_label'])}</p>
       {command(lang, t, 'cmd-top')}
+      <p class="k">{e(t['install_label'])}</p>
     </div>
     <div class="ctas">
       <a class="btn btn-primary" href="#install" data-copy="cmd-top" data-done="{e(t['copied'])}">{e(t['cta'])}</a>
@@ -471,13 +472,13 @@ def page(lang):
     </figure>
   </section>
 
-  <section class="band" aria-labelledby="proof-h">
-    <h2 id="proof-h" class="k">{e(t['proof_h'])}</h2>
+  <section class="band c" aria-labelledby="proof-h">
+    <h2 id="proof-h" class="k pill">{e(t['proof_h'])}</h2>
     <div class="figs">{proof}</div>
     <p class="note">{e(t['proof_note'])} <a href="{REPO}#resource-use">{e(t['proof_link'])}</a></p>
   </section>
 
-  <section id="move" aria-labelledby="move-h">
+  <section id="move" class="c" aria-labelledby="move-h">
     <h2 id="move-h">{e(t['move_h'])}</h2>
     <p class="lead">{e(t['move_p'])}</p>
     <div class="move">
@@ -503,7 +504,7 @@ def page(lang):
     <p class="note">{e(t['move_also'])} <a href="{pre}{PAGES[0]['path'][lang]}">{e(t['move_link'])}</a></p>
   </section>
 
-  <section id="features" aria-labelledby="feat-h">
+  <section id="features" class="c" aria-labelledby="feat-h">
     <h2 id="feat-h">{e(t['feat_h'])}</h2>
     <div class="grps">{groups}</div>
     <p class="note">{e(t['feat_more'])} <a href="{REPO}#features">{e(t['feat_link'])}</a></p>
@@ -525,7 +526,7 @@ def page(lang):
     </div>
   </section>
 
-  <section id="server" aria-labelledby="server-h">
+  <section id="server" class="c" aria-labelledby="server-h">
     <h2 id="server-h">{e(t['server_h'])}</h2>
     <p class="lead">{e(t['server_p'])}</p>
     <div class="scroll"><table>
@@ -535,12 +536,12 @@ def page(lang):
     <p class="note">{e(t['server_note'])}</p>
   </section>
 
-  <section id="faq" aria-labelledby="faq-h">
+  <section id="faq" class="c" aria-labelledby="faq-h">
     <h2 id="faq-h">{e(t['faq_h'])}</h2>
     <div class="faq">{faq}</div>
   </section>
 
-  <section class="end" aria-labelledby="end-h">
+  <section class="end c" aria-labelledby="end-h">
     <h2 id="end-h">{e(t['end_h'])}</h2>
     <p class="lead">{e(t['end_p'])}</p>
     {command(lang, t, 'cmd-end')}
