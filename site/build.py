@@ -19,7 +19,7 @@ from pathlib import Path
 from pages import MCP_ADD as MCP, MCP_COUNT, MCP_TOOLS, PAGES
 
 # The public origin. The domain is not chosen yet: change it here only.
-ORIGIN = "https://roolify.example"
+ORIGIN = "https://roolify.evoheim.com"
 REPO = "https://github.com/cafadev/roolify"
 INSTALL = "curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash"
 HERE = Path(__file__).parent

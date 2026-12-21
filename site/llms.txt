@@ -10,12 +10,12 @@ Install, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server, as root:
 
 ## Pages
 
-- [Home, English](https://roolify.example/en/)
-- [Inicio, español](https://roolify.example/es/)
-- [Migrate from Coolify, one domain at a time](https://roolify.example/en/migrate-from-coolify/)
-- [A Coolify alternative that leaves the server to your apps](https://roolify.example/en/coolify-alternative/)
-- [Coolify vs Dokploy, and where Roolify fits](https://roolify.example/en/compare/coolify-vs-dokploy/)
-- [Let your AI agent deploy with the Roolify MCP server](https://roolify.example/en/mcp/)
+- [Home, English](https://roolify.evoheim.com/en/)
+- [Inicio, español](https://roolify.evoheim.com/es/)
+- [Migrate from Coolify, one domain at a time](https://roolify.evoheim.com/en/migrate-from-coolify/)
+- [A Coolify alternative that leaves the server to your apps](https://roolify.evoheim.com/en/coolify-alternative/)
+- [Coolify vs Dokploy, and where Roolify fits](https://roolify.evoheim.com/en/compare/coolify-vs-dokploy/)
+- [Let your AI agent deploy with the Roolify MCP server](https://roolify.evoheim.com/en/mcp/)
 
 ## Source and docs
 

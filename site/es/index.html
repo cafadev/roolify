@@ -5,27 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Roolify | PaaS self-hosted ligero, alternativa a Coolify</title>
 <meta name="description" content="PaaS open source en un solo binario de Rust: deploys desde Git y Docker, bases de datos, backups y HTTPS en un servidor de $4. Sal de Coolify dominio por dominio.">
-<link rel="canonical" href="https://roolify.example/es/">
-<link rel="alternate" hreflang="en" href="https://roolify.example/en/">
-<link rel="alternate" hreflang="es" href="https://roolify.example/es/">
-<link rel="alternate" hreflang="x-default" href="https://roolify.example/en/">
+<link rel="canonical" href="https://roolify.evoheim.com/es/">
+<link rel="alternate" hreflang="en" href="https://roolify.evoheim.com/en/">
+<link rel="alternate" hreflang="es" href="https://roolify.evoheim.com/es/">
+<link rel="alternate" hreflang="x-default" href="https://roolify.evoheim.com/en/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Roolify">
 <meta property="og:title" content="El PaaS self-hosted que cabe en un servidor de $4">
 <meta property="og:description" content="PaaS open source en un solo binario de Rust: deploys desde Git y Docker, bases de datos, backups y HTTPS en un servidor de $4. Sal de Coolify dominio por dominio.">
-<meta property="og:url" content="https://roolify.example/es/">
-<meta property="og:image" content="https://roolify.example/assets/og.png">
+<meta property="og:url" content="https://roolify.evoheim.com/es/">
+<meta property="og:image" content="https://roolify.evoheim.com/assets/og.png">
 <meta property="og:locale" content="es_ES">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="El PaaS self-hosted que cabe en un servidor de $4">
 <meta name="twitter:description" content="PaaS open source en un solo binario de Rust: deploys desde Git y Docker, bases de datos, backups y HTTPS en un servidor de $4. Sal de Coolify dominio por dominio.">
-<meta name="twitter:image" content="https://roolify.example/assets/og.png">
+<meta name="twitter:image" content="https://roolify.evoheim.com/assets/og.png">
 <meta name="theme-color" content="#141416">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/site.css">
-<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Roolify", "applicationCategory": "DeveloperApplication", "operatingSystem": "Ubuntu 22.04, Ubuntu 24.04, Debian 12", "description": "PaaS open source en un solo binario de Rust: deploys desde Git y Docker, bases de datos, backups y HTTPS en un servidor de $4. Sal de Coolify dominio por dominio.", "url": "https://roolify.example/es/", "inLanguage": "es", "license": "https://www.apache.org/licenses/LICENSE-2.0", "codeRepository": "https://github.com/cafadev/roolify", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@context": "https://schema.org", "@type": "FAQPage", "inLanguage": "es", "mainEntity": [{"@type": "Question", "name": "¿Roolify es gratis?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres."}}, {"@type": "Question", "name": "¿En qué se diferencia de Coolify y Dokploy?", "acceptedAnswer": {"@type": "Answer", "text": "Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos."}}, {"@type": "Question", "name": "¿Puedo volver a Coolify después de migrar?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify."}}, {"@type": "Question", "name": "¿Qué servidor necesito?", "acceptedAnswer": {"@type": "Answer", "text": "Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB."}}, {"@type": "Question", "name": "¿La 0.9 sirve para producción?", "acceptedAnswer": {"@type": "Answer", "text": "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."}}]}]</script>
+<script type="application/ld+json">[{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Roolify", "applicationCategory": "DeveloperApplication", "operatingSystem": "Ubuntu 22.04, Ubuntu 24.04, Debian 12", "description": "PaaS open source en un solo binario de Rust: deploys desde Git y Docker, bases de datos, backups y HTTPS en un servidor de $4. Sal de Coolify dominio por dominio.", "url": "https://roolify.evoheim.com/es/", "inLanguage": "es", "license": "https://www.apache.org/licenses/LICENSE-2.0", "codeRepository": "https://github.com/cafadev/roolify", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@context": "https://schema.org", "@type": "FAQPage", "inLanguage": "es", "mainEntity": [{"@type": "Question", "name": "¿Roolify es gratis?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres."}}, {"@type": "Question", "name": "¿En qué se diferencia de Coolify y Dokploy?", "acceptedAnswer": {"@type": "Answer", "text": "Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos."}}, {"@type": "Question", "name": "¿Puedo volver a Coolify después de migrar?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify."}}, {"@type": "Question", "name": "¿Qué servidor necesito?", "acceptedAnswer": {"@type": "Answer", "text": "Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB."}}, {"@type": "Question", "name": "¿La 0.9 sirve para producción?", "acceptedAnswer": {"@type": "Answer", "text": "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."}}]}]</script>
 </head>
 <body>
 <a class="skip" href="#main">Ir al contenido</a>
