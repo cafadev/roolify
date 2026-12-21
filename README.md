@@ -995,11 +995,33 @@ Ubuntu 24.04):
 
 | What | Result |
 | --- | --- |
-| Install | 96 s |
-| Deploy an image app | 2 s |
+| Install, from the command to the login page | 68 s |
+| Deploy `traefik/whoami` (19 MB) | 4.5 s with its pull, 1.5 s after |
+| Deploy `nginx:alpine` (103 MB) | 5.8 s with its pull, 3.1 s after |
+| Deploy `gitea/gitea:1.22` (242 MB) | 12.1 s with its pull, 8.9 s after |
 | Build and deploy a Node app from Git (railpack) | about 3.5 min |
 | Panel memory (RSS) | about 12 to 28 MiB |
 | Caddy memory | about 9 to 24 MiB |
+
+How the install and the image deploys were measured, on 2026-12-21 with
+Roolify 0.9.0, one run each:
+
+- **Install.** On a droplet just created, with the admin email and password
+  set as in [Unattended install](#unattended-install): the time from
+  starting the install command until `/login` answered `200`. It includes
+  installing Docker, and it depends on the network of the day.
+- **Deploy.** Each image is a new App made with `POST /api/apps`, then
+  deployed with `POST /api/apps/{slug}/deploy`. The time is `finished_at`
+  minus `created_at` of the deployment, as `GET /api/deployments/{id}`
+  gives them, so it counts the wait in the queue, the pull, the start, the
+  health check and the switch. The first deploy pulls the image; the next
+  one finds it on the server. Sizes are what `docker images` prints.
+- **Panel memory.** `VmRSS` of the panel's process read 16 MiB after two
+  idle minutes with those three Apps running, inside the range above. The
+  server was using swap, which lowers that number.
+
+The Git build and the two memory ranges come from an earlier run, on
+2026-12-02, whose steps were not written down.
 
 The panel itself fits anywhere. What sizes the server is building from Git:
 a Node build needs about 2.6 GB of build cache while it runs, plus swap on
