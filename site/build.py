@@ -34,19 +34,19 @@ T = {
         "nav": [("#move", "Move from Coolify"), ("#features", "Features"), ("#agents", "API and MCP"), ("#server", "Server size"), ("#faq", "FAQ")],
         "nav_label": "Sections",
         "lang_label": "Language",
-        "eyebrow": "Open source · Apache-2.0 · v0.9",
+        "eyebrow": "Open source under Apache-2.0",
         "h1": "The self-hosted PaaS that fits on a $4 server",
         "sub": "Roolify deploys your Git repos, Docker images and databases, with HTTPS and backups included. The panel is a single Rust binary that idles at about 12 to 28 MiB, so a 512 MiB server keeps its memory for your apps.",
         "install_label": "Install on a fresh Ubuntu or Debian server, as root",
         "copy": "Copy",
         "copied": "Copied",
-        "cta": "Install in 96 seconds",
+        "cta": "Install in about a minute",
         "cta2": "View on GitHub",
         "shot_alt": "The Roolify panel listing four Apps of a project, all up: a Redis cache, a Postgres database and two web Apps with their HTTPS addresses.",
         "shot_cap": "The panel, as it runs on a rehearsal server. Hostnames changed to example.com.",
         "proof_h": "Measured on a $4 droplet",
-        "proof": [("12–28", "MiB", "Panel memory at rest"), ("96", "s", "Install, start to login"), ("2", "s", "Deploy a Docker image"), ("324", "", "One-click services")],
-        "proof_note": "DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04. The method is in the README.",
+        "proof": [("12–28", "MiB", "Panel memory at rest"), ("68", "s", "Install, start to login"), ("6", "s", "Deploy a 100 MB image, pull included"), ("324", "", "One-click services")],
+        "proof_note": "DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04, Roolify 0.9.0. One run each, on 2026-12-21.",
         "proof_link": "Read how it was measured",
         "move_h": "Leave Coolify one domain at a time",
         "move_p": "Most migrations ask for a weekend and a prayer. Roolify takes ports 80 and 443 from Coolify's proxy and keeps forwarding every domain to it. You move one domain, check it, and send it back if something is off.",
@@ -96,7 +96,7 @@ T = {
             ("Is 0.9 ready for production?", "Roolify is young: its first release was in December 2026 and it has not reached 1.0. Every release passes about 900 automated tests and a memory gate. Start with a spare server or a non-critical App, and turn on S3 backups."),
         ],
         "end_h": "Try it on the smallest server you have",
-        "end_p": "One command, 96 seconds, and the panel asks for your admin password in the terminal.",
+        "end_p": "One command, about a minute, and the panel asks for your admin password in the terminal.",
         "foot": "Roolify is open source under Apache-2.0.",
         "foot_links": [("README", REPO + "#readme"), ("Releases", REPO + "/releases"), ("Security", REPO + "/blob/main/SECURITY.md")],
         "more_label": "Guides",
@@ -111,18 +111,18 @@ T = {
         "nav": [("#move", "Salir de Coolify"), ("#features", "Funciones"), ("#agents", "API y MCP"), ("#server", "Servidor"), ("#faq", "Preguntas")],
         "nav_label": "Secciones",
         "lang_label": "Idioma",
-        "eyebrow": "Open source · Apache-2.0 · v0.9",
+        "eyebrow": "Open source bajo Apache-2.0",
         "h1": "El PaaS self-hosted que cabe en un servidor de $4",
         "sub": "Roolify hace deploy de tus repos de Git, tus imágenes Docker y tus bases de datos, con HTTPS y backups incluidos. El panel es un único binario en Rust que en reposo ocupa entre 12 y 28 MiB, así que un servidor de 512 MiB guarda su memoria para tus apps.",
         "install_label": "Instálalo en un servidor Ubuntu o Debian nuevo, como root",
         "copy": "Copiar",
         "copied": "Copiado",
-        "cta": "Instalar en 96 segundos",
+        "cta": "Instalar en cerca de un minuto",
         "cta2": "Ver en GitHub",
         "shot_alt": "El panel de Roolify con las cuatro Apps de un proyecto, todas activas: un cache Redis, una base de datos Postgres y dos Apps web con su dirección HTTPS.",
         "shot_cap": "El panel, tal como corre en un servidor de ensayo. Los hostnames se cambiaron a example.com.",
         "proof_h": "Medido en un droplet de $4",
-        "proof": [("12–28", "MiB", "Memoria del panel en reposo"), ("96", "s", "Instalación, de cero al login"), ("2", "s", "Deploy de una imagen Docker"), ("324", "", "Servicios en un clic")],
+        "proof": [("12–28", "MiB", "Memoria del panel en reposo"), ("68", "s", "Instalación, de cero al login"), ("6", "s", "Deploy de una imagen de 100 MB, con su descarga"), ("324", "", "Servicios en un clic")],
         "proof_note": "DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04. El método está en el README.",
         "proof_link": "Lee cómo se midió",
         "move_h": "Sal de Coolify dominio por dominio",
@@ -173,7 +173,7 @@ T = {
             ("¿La 0.9 sirve para producción?", "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."),
         ],
         "end_h": "Pruébalo en el servidor más pequeño que tengas",
-        "end_p": "Un comando, 96 segundos, y el panel te pide la contraseña de admin en la terminal.",
+        "end_p": "Un comando, cerca de un minuto, y el panel te pide la contraseña de admin en la terminal.",
         "foot": "Roolify es open source con licencia Apache-2.0.",
         "foot_links": [("README", REPO + "#readme"), ("Releases", REPO + "/releases"), ("Seguridad", REPO + "/blob/main/SECURITY.md")],
         "more_label": "Guías",
@@ -358,7 +358,7 @@ def service(s):
     {tested}
     <h2>Install {e(name)}</h2>
     <ol class="howto">
-      <li><h3>Install Roolify</h3><p>On a fresh Ubuntu or Debian server, as root. It takes about 96 seconds on a $4 server.</p></li>
+      <li><h3>Install Roolify</h3><p>On a fresh Ubuntu or Debian server, as root. It took 68 seconds on a $4 server.</p></li>
       <li><h3>Pick {e(name)} in New service</h3><p>Open a project, press New service and search for {e(name)}.</p></li>
       <li><h3>Deploy</h3><p>Roolify pulls the image{"" if one else "s"}, starts {"it" if one else "each component"} and gives the public address a certificate. Add your own domain in Settings.</p></li>
     </ol>
@@ -444,8 +444,9 @@ def page(lang):
     )
     groups = "".join(
         f'<div class="grp"><h3>{e(g)}</h3>'
-        + "".join(f'<article class="card"><h4>{e(h)}</h4><p>{e(p)}</p></article>' for h, p in cards)
-        + "</div>"
+        + '<ul class="rows">'
+        + "".join(f"<li><h4>{e(h)}</h4><p>{e(p)}</p></li>" for h, p in cards)
+        + "</ul></div>"
         for g, cards in t["groups"]
     )
     rows = "".join(f"<tr><th scope=\"row\">{e(a)}</th><td>{e(b)}</td><td>{e(c)}</td></tr>" for a, b, c in t["server_rows"])
@@ -454,12 +455,12 @@ def page(lang):
     c1, c2, c3 = t["server_cols"]
     pre = "../"
     main = f"""  <section class="hero">
-    <p class="eyebrow">{e(t['eyebrow'])}</p>
+    <p class="eyebrow pill">{e(t['eyebrow'])}</p>
     <h1>{e(t['h1'])}</h1>
     <p class="sub">{e(t['sub'])}</p>
     <div class="install" id="install">
-      <p class="k">{e(t['install_label'])}</p>
       {command(lang, t, 'cmd-top')}
+      <p class="k">{e(t['install_label'])}</p>
     </div>
     <div class="ctas">
       <a class="btn btn-primary" href="#install" data-copy="cmd-top" data-done="{e(t['copied'])}">{e(t['cta'])}</a>
@@ -471,13 +472,13 @@ def page(lang):
     </figure>
   </section>
 
-  <section class="band" aria-labelledby="proof-h">
-    <h2 id="proof-h" class="k">{e(t['proof_h'])}</h2>
+  <section class="band c" aria-labelledby="proof-h">
+    <h2 id="proof-h" class="k pill">{e(t['proof_h'])}</h2>
     <div class="figs">{proof}</div>
     <p class="note">{e(t['proof_note'])} <a href="{REPO}#resource-use">{e(t['proof_link'])}</a></p>
   </section>
 
-  <section id="move" aria-labelledby="move-h">
+  <section id="move" class="c" aria-labelledby="move-h">
     <h2 id="move-h">{e(t['move_h'])}</h2>
     <p class="lead">{e(t['move_p'])}</p>
     <div class="move">
@@ -503,7 +504,7 @@ def page(lang):
     <p class="note">{e(t['move_also'])} <a href="{pre}{PAGES[0]['path'][lang]}">{e(t['move_link'])}</a></p>
   </section>
 
-  <section id="features" aria-labelledby="feat-h">
+  <section id="features" class="c" aria-labelledby="feat-h">
     <h2 id="feat-h">{e(t['feat_h'])}</h2>
     <div class="grps">{groups}</div>
     <p class="note">{e(t['feat_more'])} <a href="{REPO}#features">{e(t['feat_link'])}</a></p>
@@ -525,7 +526,7 @@ def page(lang):
     </div>
   </section>
 
-  <section id="server" aria-labelledby="server-h">
+  <section id="server" class="c" aria-labelledby="server-h">
     <h2 id="server-h">{e(t['server_h'])}</h2>
     <p class="lead">{e(t['server_p'])}</p>
     <div class="scroll"><table>
@@ -535,12 +536,12 @@ def page(lang):
     <p class="note">{e(t['server_note'])}</p>
   </section>
 
-  <section id="faq" aria-labelledby="faq-h">
+  <section id="faq" class="c" aria-labelledby="faq-h">
     <h2 id="faq-h">{e(t['faq_h'])}</h2>
     <div class="faq">{faq}</div>
   </section>
 
-  <section class="end" aria-labelledby="end-h">
+  <section class="end c" aria-labelledby="end-h">
     <h2 id="end-h">{e(t['end_h'])}</h2>
     <p class="lead">{e(t['end_p'])}</p>
     {command(lang, t, 'cmd-end')}
@@ -568,7 +569,7 @@ LLMS = """# Roolify
 
 > Roolify is an open-source (Apache-2.0) self-hosted PaaS: one Rust binary with SQLite that deploys Git repos, Docker images, Compose files and databases on a small server, with HTTPS and backups. It imports from Coolify, Dokploy, CapRover and Dokku, and can take over a live Coolify server one domain at a time, with rollback.
 
-Measured on a DigitalOcean $4 droplet (512 MiB, 1 vCPU, Ubuntu 24.04): panel memory about 12 to 28 MiB, install in 96 s, an image deploy in 2 s.
+Measured on a DigitalOcean $4 droplet (512 MiB, 1 vCPU, Ubuntu 24.04): panel memory about 12 to 28 MiB, install in 68 s, a 100 MB image deployed in 6 s with its pull and in 3 s once it is on the server.
 
 Install, on a fresh Ubuntu 22.04, Ubuntu 24.04 or Debian 12 server, as root:
 

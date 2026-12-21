@@ -39,18 +39,18 @@
 </header>
 <main id="main">
   <section class="hero">
-    <p class="eyebrow">Open source · Apache-2.0 · v0.9</p>
+    <p class="eyebrow pill">Open source bajo Apache-2.0</p>
     <h1>El PaaS self-hosted que cabe en un servidor de $4</h1>
     <p class="sub">Roolify hace deploy de tus repos de Git, tus imágenes Docker y tus bases de datos, con HTTPS y backups incluidos. El panel es un único binario en Rust que en reposo ocupa entre 12 y 28 MiB, así que un servidor de 512 MiB guarda su memoria para tus apps.</p>
     <div class="install" id="install">
-      <p class="k">Instálalo en un servidor Ubuntu o Debian nuevo, como root</p>
       <div class="cmd">
         <pre id="cmd-top"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
         <button class="btn btn-ghost" type="button" data-copy="cmd-top" data-done="Copiado">Copiar</button>
       </div>
+      <p class="k">Instálalo en un servidor Ubuntu o Debian nuevo, como root</p>
     </div>
     <div class="ctas">
-      <a class="btn btn-primary" href="#install" data-copy="cmd-top" data-done="Copiado">Instalar en 96 segundos</a>
+      <a class="btn btn-primary" href="#install" data-copy="cmd-top" data-done="Copiado">Instalar en cerca de un minuto</a>
       <a class="btn" href="https://github.com/cafadev/roolify">Ver en GitHub</a>
     </div>
     <figure class="shot">
@@ -59,13 +59,13 @@
     </figure>
   </section>
 
-  <section class="band" aria-labelledby="proof-h">
-    <h2 id="proof-h" class="k">Medido en un droplet de $4</h2>
-    <div class="figs"><div class="fig"><span class="n">12–28<small>MiB</small></span><span class="l">Memoria del panel en reposo</span></div><div class="fig"><span class="n">96<small>s</small></span><span class="l">Instalación, de cero al login</span></div><div class="fig"><span class="n">2<small>s</small></span><span class="l">Deploy de una imagen Docker</span></div><div class="fig"><span class="n">324<small></small></span><span class="l">Servicios en un clic</span></div></div>
+  <section class="band c" aria-labelledby="proof-h">
+    <h2 id="proof-h" class="k pill">Medido en un droplet de $4</h2>
+    <div class="figs"><div class="fig"><span class="n">12–28<small>MiB</small></span><span class="l">Memoria del panel en reposo</span></div><div class="fig"><span class="n">68<small>s</small></span><span class="l">Instalación, de cero al login</span></div><div class="fig"><span class="n">6<small>s</small></span><span class="l">Deploy de una imagen de 100 MB, con su descarga</span></div><div class="fig"><span class="n">324<small></small></span><span class="l">Servicios en un clic</span></div></div>
     <p class="note">DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04. El método está en el README. <a href="https://github.com/cafadev/roolify#resource-use">Lee cómo se midió</a></p>
   </section>
 
-  <section id="move" aria-labelledby="move-h">
+  <section id="move" class="c" aria-labelledby="move-h">
     <h2 id="move-h">Sal de Coolify dominio por dominio</h2>
     <p class="lead">Casi toda migración pide un fin de semana y algo de fe. Roolify toma los puertos 80 y 443 del proxy de Coolify y le sigue enviando cada dominio. Mueves un dominio, lo compruebas y lo devuelves si algo falla.</p>
     <div class="move">
@@ -100,9 +100,9 @@
     <p class="note">También importa desde Dokploy, CapRover y Dokku, y desde los archivos de un repo de Heroku, Render, Fly.io o Railway. Las bases de datos se pueden adoptar en su sitio, sin dump. <a href="../es/migrar-desde-coolify/">Lee la guía de migración</a></p>
   </section>
 
-  <section id="features" aria-labelledby="feat-h">
+  <section id="features" class="c" aria-labelledby="feat-h">
     <h2 id="feat-h">Lo que ya usabas en Coolify y Dokploy</h2>
-    <div class="grps"><div class="grp"><h3>Deploy</h3><article class="card"><h4>Push a Git</h4><p>Build con Railpack o con tu Dockerfile en cada push desde GitHub, GitLab, Gitea o Forgejo.</p></article><article class="card"><h4>Imágenes Docker y Compose</h4><p>Corre cualquier imagen, pública o privada, o trae tu archivo compose.</p></article><article class="card"><h4>Previews por pull request</h4><p>Cada pull request tiene su copia de la App, que se borra al cerrarlo.</p></article></div><div class="grp"><h3>Datos</h3><article class="card"><h4>Ocho motores de base de datos</h4><p>Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB, Dragonfly y ClickHouse.</p></article><article class="card"><h4>Backups a S3</h4><p>Dumps y backups de volúmenes programados, con cifrado opcional.</p></article><article class="card"><h4>Pruebas de restore</h4><p>Roolify restaura un backup en una base de datos temporal para probar que abre.</p></article></div><div class="grp"><h3>Red</h3><article class="card"><h4>HTTPS sin configurar nada</h4><p>Caddy pide y renueva un certificado para cada dominio.</p></article><article class="card"><h4>Varios dominios por App</h4><p>Hasta 20 dominios o rutas más en un componente, como example.com/api.</p></article><article class="card"><h4>Cloudflare Tunnel</h4><p>Sirve una App sin abrir puertos en el servidor.</p></article></div></div>
+    <div class="grps"><div class="grp"><h3>Deploy</h3><ul class="rows"><li><h4>Push a Git</h4><p>Build con Railpack o con tu Dockerfile en cada push desde GitHub, GitLab, Gitea o Forgejo.</p></li><li><h4>Imágenes Docker y Compose</h4><p>Corre cualquier imagen, pública o privada, o trae tu archivo compose.</p></li><li><h4>Previews por pull request</h4><p>Cada pull request tiene su copia de la App, que se borra al cerrarlo.</p></li></ul></div><div class="grp"><h3>Datos</h3><ul class="rows"><li><h4>Ocho motores de base de datos</h4><p>Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB, Dragonfly y ClickHouse.</p></li><li><h4>Backups a S3</h4><p>Dumps y backups de volúmenes programados, con cifrado opcional.</p></li><li><h4>Pruebas de restore</h4><p>Roolify restaura un backup en una base de datos temporal para probar que abre.</p></li></ul></div><div class="grp"><h3>Red</h3><ul class="rows"><li><h4>HTTPS sin configurar nada</h4><p>Caddy pide y renueva un certificado para cada dominio.</p></li><li><h4>Varios dominios por App</h4><p>Hasta 20 dominios o rutas más en un componente, como example.com/api.</p></li><li><h4>Cloudflare Tunnel</h4><p>Sirve una App sin abrir puertos en el servidor.</p></li></ul></div></div>
     <p class="note">Además: jobs programados, roles de equipo con 2FA y SSO, terminal del contenedor, servidores remotos por SSH, Docker Swarm, métricas, alertas y registro de auditoría. <a href="https://github.com/cafadev/roolify#features">Mira todas las funciones en el README</a></p>
     <p class="note"><a href="../en/services/">Mira los 324 servicios (en inglés)</a></p>
   </section>
@@ -123,7 +123,7 @@
     </div>
   </section>
 
-  <section id="server" aria-labelledby="server-h">
+  <section id="server" class="c" aria-labelledby="server-h">
     <h2 id="server-h">¿Qué servidor necesitas?</h2>
     <p class="lead">El panel cabe en cualquier parte. Lo que define el tamaño del servidor es hacer build desde Git.</p>
     <div class="scroll"><table>
@@ -133,14 +133,14 @@
     <p class="note">En un servidor de 512 MB, deja que tu CI haga el build de la imagen y que Roolify la corra.</p>
   </section>
 
-  <section id="faq" aria-labelledby="faq-h">
+  <section id="faq" class="c" aria-labelledby="faq-h">
     <h2 id="faq-h">Lo primero que la gente pregunta</h2>
     <div class="faq"><details><summary>¿Roolify es gratis?</summary><p>Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres.</p></details><details><summary>¿En qué se diferencia de Coolify y Dokploy?</summary><p>Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos.</p></details><details><summary>¿Puedo volver a Coolify después de migrar?</summary><p>Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify.</p></details><details><summary>¿Qué servidor necesito?</summary><p>Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB.</p></details><details><summary>¿La 0.9 sirve para producción?</summary><p>Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3.</p></details></div>
   </section>
 
-  <section class="end" aria-labelledby="end-h">
+  <section class="end c" aria-labelledby="end-h">
     <h2 id="end-h">Pruébalo en el servidor más pequeño que tengas</h2>
-    <p class="lead">Un comando, 96 segundos, y el panel te pide la contraseña de admin en la terminal.</p>
+    <p class="lead">Un comando, cerca de un minuto, y el panel te pide la contraseña de admin en la terminal.</p>
     <div class="cmd">
         <pre id="cmd-end"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
         <button class="btn btn-ghost" type="button" data-copy="cmd-end" data-done="Copiado">Copiar</button>
