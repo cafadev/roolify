@@ -1,6 +1,6 @@
-/* Roolify site. Dark only. A server room at night: blue-black planes, each
-   one a step lighter as it rises, and one light, behind the panel in the
-   hero. Amber is Roolify's own color: the mark, the prompt, a domain it serves. */
+/* Roolify site. Dark only, on the panel's own planes and type: its page,
+   sheet, raised and hairline greys, each plane a step lighter as it rises,
+   and Montserrat. One blue light, behind the panel in the hero. Amber is Roolify's own color: the mark, the prompt, a domain it serves. */
 @font-face {
   font-family: "Montserrat";
   font-style: normal;
@@ -10,21 +10,21 @@
 }
 
 :root {
-  --frame: #04060d;
-  --sheet: #090d19;
-  --card: #0d1221;
-  --card-2: #151b2e;
-  --line: rgba(150, 180, 255, 0.12);
-  --line-2: rgba(150, 180, 255, 0.24);
-  --ink: #a9b2c8;
-  --dim: #8690a8;
-  --head: #eef2fb;
+  --frame: #141416;
+  --sheet: #171717;
+  --card: #262626;
+  --card-2: #2c2c2c;
+  --line: #333333;
+  --line-2: #404040;
+  --ink: #bdbdbd;
+  --dim: #aaaaaa;
+  --head: #f1f1ee;
   --brand: #e0b04a;
   --sky: #8dbcff;
   --light: 72, 132, 255;
   --ok: #7fcdb0;
   --sans: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --w: 1120px;
   --pad: clamp(20px, 5vw, 48px);
@@ -71,9 +71,9 @@ code, pre, .mono { font-family: var(--mono); font-size: 0.86em; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), transform 0.15s var(--ease);
 }
-.btn:hover { background: var(--card-2); border-color: rgba(150, 180, 255, 0.4); }
+.btn:hover { background: var(--card-2); border-color: #5a5a5a; }
 .btn:active { transform: scale(0.98); }
-.btn-primary { background: var(--head); border-color: var(--head); color: #070a14; box-shadow: none; }
+.btn-primary { background: var(--head); border-color: var(--head); color: #141416; box-shadow: none; }
 .btn-primary:hover { background: #fff; border-color: #fff; }
 .btn-ghost { background: transparent; box-shadow: none; }
 .btn-sm { min-height: 36px; padding: 0 16px; font-size: 14px; }
@@ -159,7 +159,7 @@ h4 { font-size: 16px; color: var(--head); font-weight: 600; }
 .head .lane { height: auto; background: none; border: 0; }
 .head .lane::before { display: none; }
 .head b { font-size: 13px; font-weight: 500; color: var(--dim); text-align: center; }
-.dot { position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc(50% - 12px); border-radius: 6px; background: #4a5470; transition: transform 0.4s var(--ease), background-color 0.4s var(--ease); }
+.dot { position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc(50% - 12px); border-radius: 6px; background: #6f6f6c; transition: transform 0.4s var(--ease), background-color 0.4s var(--ease); }
 /* data-s holds one letter per track (ports, shop, api): c for Coolify, r for Roolify. */
 .dia[data-s^="r"] [data-k="p"] .dot,
 .dia[data-s$="rc"] [data-k="s"] .dot, .dia[data-s$="rr"] [data-k="s"] .dot,
