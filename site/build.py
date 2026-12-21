@@ -90,6 +90,7 @@ T = {
         "faq_h": "Questions people ask first",
         "faq": [
             ("Is Roolify free?", "Yes. Roolify is open source under Apache-2.0 and has no paid plan. You pay only for the server you run it on."),
+            ("Will it stay free?", "Yes. Every feature that is free today stays free, including SSO, the audit log and backups. If paid things ever arrive, they will be new and separate, such as a panel we host for you. The panel you host yourself stays complete."),
             ("How is it different from Coolify and Dokploy?", "It covers the features most people use from both, in one Rust binary with SQLite. The panel idles at about 12 to 28 MiB on a 512 MiB server. It also imports your Apps and databases from either one."),
             ("Can I go back to Coolify after moving?", "Yes. Each domain goes back to Coolify with one click, and Restore gives ports 80 and 443 back to Coolify's proxy."),
             ("What server do I need?", "512 MB of memory and 10 GB of disk run apps, databases and Docker images. Building from Git on the server needs 1 GB and 25 GB."),
@@ -167,6 +168,7 @@ T = {
         "faq_h": "Lo primero que la gente pregunta",
         "faq": [
             ("¿Roolify es gratis?", "Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres."),
+            ("¿Va a seguir siendo gratis?", "Sí. Toda función que hoy es gratis sigue gratis, incluidos SSO, el audit log y los backups. Si algún día hay algo de pago, será nuevo y aparte, como un panel que hospedemos por ti. El panel que hospedas tú sigue completo."),
             ("¿En qué se diferencia de Coolify y Dokploy?", "Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos."),
             ("¿Puedo volver a Coolify después de migrar?", "Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify."),
             ("¿Qué servidor necesito?", "Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB."),
