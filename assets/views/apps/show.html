@@ -73,9 +73,9 @@
   {% if job %}
   <div class="mtile mtile--wide">
     <span class="k">Schedule</span>
-    {% if job.words %}<span class="v">{{ job.words }}</span>
+    {% if job.words %}<span class="name">{{ job.words }}</span>
     <span class="foot"><code>{{ job.schedule }}</code>{% if job.next %} · Next run {{ job.next }} UTC{% endif %}</span>
-    {% else %}<span class="v">No schedule</span>
+    {% else %}<span class="v v--none">No schedule</span>
     <span class="foot">Runs only when {{ job.source | default(value="its source") }} deploys.</span>{% endif %}
   </div>
   {% endif %}

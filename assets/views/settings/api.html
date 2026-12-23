@@ -15,7 +15,7 @@
     <form method="post" action="/settings/api/tokens/{{ t.id }}/delete" hx-post="/settings/api/tokens/{{ t.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Revoke {{ t.name }}? Scripts using it stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Revoke</button></form>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Tokens</span><span class="v">None yet</span></div>
+  <div class="mtile mtile--wide"><span class="k">Tokens</span><span class="v v--none">None yet</span></div>
   {% endfor %}
   <div class="mtile mtile--full">
     <span class="k">Calls</span>

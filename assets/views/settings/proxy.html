@@ -14,15 +14,15 @@
   <div class="mtile mtile--full">
     <span class="k">Ports 80 and 443</span>
     {% if state == "active" %}
-    <span class="v">Roolify</span>
+    <span class="name">Roolify</span>
     <span class="foot">Handed over from {{ fallback }} on {{ since }}. Domains below that are not moved yet go to it.</span>
     {% elif state == "broken" %}
-    <span class="v">Needs attention</span>
+    <span class="name">Needs attention</span>
     {% elif preview %}
-    <span class="v">{{ preview.fallback }}</span>
+    <span class="name">{{ preview.fallback }}</span>
     <span class="foot">{% if server %}Coolify's proxy holds them on {{ server_name }}, so its Apps in Roolify get no visitors until you hand them over.{% else %}Coolify's proxy holds them, so this panel answers only through an SSH tunnel (<code>ssh -L 8880:127.0.0.1:8880</code>, then http://localhost:8880) until you hand them over.{% endif %}</span>
     {% else %}
-    <span class="v">Roolify</span>
+    <span class="name">Roolify</span>
     <span class="foot">No other proxy on this server holds them.</span>
     {% endif %}
     <div class="acts">

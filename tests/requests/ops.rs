@@ -336,7 +336,7 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
         assert!(text.contains("v9.9.9 is available"), "{text}");
         assert!(!text.contains("v99.0.0-rc.1"), "{text}");
         assert!(
-            text.contains("Automatic updates</span><span class=\"v\">Off"),
+            text.contains("Automatic updates</span><span class=\"name\">Off"),
             "{text}"
         );
         // What changed, escaped.
@@ -380,7 +380,7 @@ async fn the_update_page_reports_a_newer_release_and_refuses_outside_systemd() {
         assert!(text.contains("* edge only"));
         assert!(text.contains("pre-release"));
         assert!(
-            text.contains("Automatic updates</span><span class=\"v\">On"),
+            text.contains("Automatic updates</span><span class=\"name\">On"),
             "{text}"
         );
     })

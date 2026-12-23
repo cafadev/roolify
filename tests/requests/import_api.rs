@@ -267,7 +267,7 @@ async fn the_hub_lists_the_sources_and_the_preview_picks_a_server() {
             let tile = format!("href=\"/settings/import/{source}\" data-drawer");
             assert!(hub.contains(&tile), "{source} has a tile");
         }
-        assert!(hub.contains("<span class=\"v\">Apps, variables, domains, databases</span>"));
+        assert!(hub.contains("<span class=\"name\">Apps, variables, domains, databases</span>"));
 
         // The preview looks for database containers on this server.
         ctx.shared_store
