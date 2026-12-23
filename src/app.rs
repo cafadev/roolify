@@ -122,7 +122,18 @@ impl Hooks for App {
     /// Make sure Caddy runs and serves the current routes, then start over
     /// any deploy a restart cut short; each step is idempotent.
     async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
-        let settings = crate::settings::Settings::from_ctx(ctx)?;
+        let mut settings = crate::settings::Settings::from_ctx(ctx)?;
+        // What an admin saved in Settings wins over the environment. Read
+        // here, once the migrations have run.
+        if let Some(key) = ctx.shared_store.get::<crate::secrets::SecretKey>() {
+            match crate::settings::Overrides::load(&ctx.db, &key).await {
+                Ok(saved) => {
+                    settings = settings.with(&saved);
+                    ctx.shared_store.insert(settings.clone());
+                }
+                Err(e) => tracing::warn!(error = %e, "using the environment's settings"),
+            }
+        }
         // SFTP backup keys a crash left on disk. Only here, where the server
         // starts: `roolify task` runs after_context too, and must not take
         // the key of a backup the running server is using.
@@ -154,7 +165,7 @@ impl Hooks for App {
         }
         // The environment is not checked when typed, so say it here.
         if let Some(why) = crate::routing::panel_base_refused(&ctx.db, &settings).await? {
-            tracing::warn!(%why, "ROOLIFY_BASE_DOMAIN clashes with a name in use");
+            tracing::warn!(%why, "the base domain clashes with a name in use");
         }
         let ids = crate::deploy::recover(ctx).await?;
         if !ids.is_empty() {

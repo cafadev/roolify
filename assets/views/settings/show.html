@@ -3,7 +3,8 @@
 {% block body %}
 <header class="page-h">
   <div><p class="label">Panel</p><h1 class="page-title">Settings</h1>
-  <p class="page-sub">Read-only for now. They come from environment variables on the server: <code>ROOLIFY_PANEL_DOMAIN</code>, <code>ROOLIFY_PUBLIC_IP</code> and <code>ROOLIFY_ACME_EMAIL</code>.</p></div>
+  <p class="page-sub">The panel's own address and certificates. A value saved here wins over its environment variable on the server.</p></div>
+  <div class="page-actions"><a class="btn btn-primary" href="/settings/general" data-drawer>Edit</a></div>
 </header>
 <div class="grid">
   <div class="mtile mtile--wide"><span class="k">Panel domain</span><span class="v">{{ panel_domain }}</span><span class="foot">{% if has_panel_domain %}Served over HTTPS.{% else %}The panel answers on its sslip address only.{% endif %}</span></div>
