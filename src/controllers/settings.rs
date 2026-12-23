@@ -134,6 +134,7 @@ async fn page(
             "has_panel_domain": s.panel_domain.is_some(),
             "public_ip": s.public_ip.map_or_else(|| NOT_SET.to_string(), |ip| ip.to_string()),
             "acme_email": s.acme_email.as_deref().unwrap_or(NOT_SET),
+            "base_domain": s.base_domain.as_deref().unwrap_or(NOT_SET),
             "health_timeout_secs": s.health_timeout_secs,
             "version": env!("CARGO_PKG_VERSION"),
             "github_saved": github_saved,

@@ -16,7 +16,11 @@ async fn settings_shows_values_but_no_secrets() {
         assert!(body.contains("aria-current=\"page\" href=\"/settings\""));
         assert!(body.contains("203.0.113.7"));
         // Unset values say so instead of rendering empty.
-        assert_eq!(body.matches("Not set").count(), 2, "panel domain and email");
+        assert_eq!(
+            body.matches("Not set").count(),
+            3,
+            "panel domain, email and base domain"
+        );
         assert!(body.contains(env!("CARGO_PKG_VERSION")));
         // The JWT secret in config/test.yaml must never reach the page.
         assert!(!body.contains("kvRDa62xtWolBqMQfbGC"));
@@ -387,7 +391,7 @@ async fn an_admin_edits_the_server_values_and_the_proxy_takes_them() {
         .assert_status_see_other();
         let page = server.get("/settings").await.text();
         assert!(page.contains("203.0.113.7"));
-        assert_eq!(page.matches("Not set").count(), 2);
+        assert_eq!(page.matches("Not set").count(), 3);
     })
     .await;
 }
