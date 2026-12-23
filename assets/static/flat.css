@@ -406,6 +406,8 @@ select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0; font-size: 13.5px; }
 .kv dt { color: var(--ink-3); }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kv dd .help { display: block; margin-top: 2px; }
+.mtile > .kv { margin-top: 6px; gap: 12px 32px; }
 .data { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
 .data th { text-align: left; padding: 0 14px; height: 36px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
 .data td { padding: 0 14px; height: 52px; border-bottom: 1px solid var(--line); color: var(--ink-2); }

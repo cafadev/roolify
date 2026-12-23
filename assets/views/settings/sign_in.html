@@ -10,7 +10,7 @@
   {% for p in providers %}
   <div class="mtile{% if p.saved %} mtile--ok{% endif %}">
     <span class="k">{% if p.oidc %}SSO (OpenID Connect){% else %}{{ p.label }}{% endif %}</span>
-    <span class="v">{% if p.saved %}On{% else %}Off{% endif %}</span>
+    <span class="name">{% if p.saved %}On{% else %}Off{% endif %}</span>
     <span class="foot">{% if p.saved %}{% if p.allowed_domains %}Only <span class="mono">{{ p.allowed_domains }}</span>{% else %}Any email domain{% endif %}{% elif p.callback %}Not set up{% else %}{{ no_panel_url }}{% endif %}</span>
     <div class="acts">
       <a class="btn btn-sm" href="/settings/sign-in/{{ p.slug }}" data-drawer>{% if p.saved %}Edit{% else %}Set up {{ p.label }}{% endif %}</a>

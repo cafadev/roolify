@@ -12,11 +12,11 @@
 <div class="grid">
   <div class="mtile"><span class="k">Running</span><span class="v">v{{ current }}</span></div>
   <a class="mtile" href="/settings/update/policy" data-drawer>
-    <span class="k">Channel</span><span class="v">{% if channel == "edge" %}Edge{% else %}Stable{% endif %}</span>
+    <span class="k">Channel</span><span class="name">{% if channel == "edge" %}Edge{% else %}Stable{% endif %}</span>
     <span class="foot">{% if channel == "edge" %}Releases and pre-releases{% else %}Releases only{% endif %}</span>
   </a>
   <a class="mtile" href="/settings/update/policy" data-drawer>
-    <span class="k">Automatic updates</span><span class="v">{% if auto %}On{% else %}Off{% endif %}</span>
+    <span class="k">Automatic updates</span><span class="name">{% if auto %}On{% else %}Off{% endif %}</span>
     <span class="foot">{% if auto %}Checks every 6 hours; installs when the pre-flight passes{% else %}You install each release from this page{% endif %}</span>
   </a>
   {% if updating %}
@@ -25,7 +25,7 @@
   {% elif available %}
   <form class="mtile mtile--wide{% if ready %} mtile--ok{% endif %} form" data-hold method="post" action="/settings/update">
     <span class="k">New release</span>
-    <span class="v">{{ available }} is available</span>
+    <span class="name">{{ available }} is available</span>
     <ul class="checks" aria-label="Pre-flight checks">
       {% for c in checks %}<li><span class="status {% if c.ok %}status-up{% else %}status-down{% endif %}">{{ c.label }}</span> <span class="muted">{{ c.detail }}</span></li>{% endfor %}
     </ul>
@@ -41,7 +41,7 @@
   {% elif error %}
   <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v v--none">Unknown</span><span class="foot">Could not check: {{ error }}</span></div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="v">Up to date</span></div>
+  <div class="mtile mtile--wide"><span class="k">Latest release</span><span class="name">Up to date</span></div>
   {% endif %}
   {% if available and not updating %}
   <p class="label mtile--full">What changed since v{{ current }}</p>

@@ -6,15 +6,20 @@
   <p class="page-sub">Read-only for now. They come from environment variables on the server: <code>ROOLIFY_PANEL_DOMAIN</code>, <code>ROOLIFY_PUBLIC_IP</code> and <code>ROOLIFY_ACME_EMAIL</code>.</p></div>
 </header>
 <div class="grid">
-  <div class="mtile mtile--wide"><span class="k">Panel domain</span><span class="v{% if panel_domain == "Not set" %} v--none{% endif %}">{{ panel_domain }}</span><span class="foot">{% if has_panel_domain %}Served over HTTPS.{% else %}The panel answers on its sslip address only.{% endif %}</span></div>
-  <div class="mtile mtile--wide"><span class="k">Public IP</span><span class="v{% if public_ip == "Not set" %} v--none{% endif %}">{{ public_ip }}</span><span class="foot">Default app addresses are built from it on sslip.io.</span></div>
-  <div class="mtile mtile--wide"><span class="k">Certificate email</span><span class="v{% if acme_email == "Not set" %} v--none{% endif %}">{{ acme_email }}</span><span class="foot">Let's Encrypt writes here about expiring certificates.</span></div>
-  <div class="mtile"><span class="k">Health check limit</span><span class="v">{{ health_timeout_secs }} s</span></div>
-  <div class="mtile"><span class="k">Version</span><span class="v">{{ version }}</span></div>
-  <div class="mtile mtile--wide{% if backups.target %} mtile--ok{% endif %}" id="bucket">
+  <div class="mtile mtile--full" id="server">
+    <span class="k">Server</span>
+    <dl class="kv">
+      <dt>Panel domain</dt><dd>{% if has_panel_domain %}<span class="mono">{{ panel_domain }}</span><span class="help">Served over HTTPS.</span>{% else %}<span class="muted">{{ panel_domain }}</span><span class="help">The panel answers on its sslip address only.</span>{% endif %}</dd>
+      <dt>Certificate email</dt><dd><span{% if acme_email == "Not set" %} class="muted"{% endif %}>{{ acme_email }}</span><span class="help">Let's Encrypt writes here about expiring certificates.</span></dd>
+      <dt>Public IP</dt><dd><span class="{% if public_ip == "Not set" %}muted{% else %}mono{% endif %}">{{ public_ip }}</span><span class="help">Default app addresses are built from it on sslip.io.</span></dd>
+      <dt>Health check limit</dt><dd>{{ health_timeout_secs }} s</dd>
+      <dt>Version</dt><dd>{{ version }}</dd>
+    </dl>
+  </div>
+  <div class="mtile mtile--full{% if backups.target %} mtile--ok{% endif %}" id="bucket">
     <span class="k">Backup storage</span>
     {% if backups.target %}{% set t = backups.target %}
-    <span class="v">{% if t.kind == "sftp" %}SFTP{% elif t.kind == "webdav" %}WebDAV{% else %}S3{% endif %}{% if t.bucket %} · {{ t.bucket }}{% endif %}</span>
+    <span class="name">{% if t.kind == "sftp" %}SFTP{% elif t.kind == "webdav" %}WebDAV{% else %}S3{% endif %}{% if t.bucket %} · {{ t.bucket }}{% endif %}</span>
     <span class="foot"><span class="mono">{{ t.endpoint }}</span>{% if t.kind == "s3" %} · {{ t.region }}{% endif %} · encrypted in the panel before upload</span>
     {% if t.public_key %}<label class="field"><span>Add this public key to the SFTP user's <code>~/.ssh/authorized_keys</code></span><input class="input mono" readonly value="{{ t.public_key }}" onclick="this.select()"></label>
     <p class="help">This key is lost with the panel: authorize a second key you keep yourself for that user, or a disaster restore cannot reach these backups. If the SFTP server is rebuilt, its new host key is refused; remove the old one on this host with <code>sudo ssh-keygen -R '[host]:port'</code> (just the host on port 22).</p>{% endif %}
@@ -28,15 +33,15 @@
       {% if backups.has_target %}<form method="post" action="/settings/backups/check">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Test the storage</button></form>{% endif %}
     </div>
   </div>
-  <div class="mtile mtile--wide{% if github_saved %} mtile--ok{% endif %}" id="github">
+  {% set owner = "" %}{% include "backups/_section.html" %}
+  <div class="mtile mtile--full{% if github_saved %} mtile--ok{% endif %}" id="github">
     <span class="k">GitHub commit status</span>
-    <span class="v">{% if github_saved %}On{% else %}Off{% endif %}</span>
+    <span class="name">{% if github_saved %}On{% else %}Off{% endif %}</span>
     <span class="foot">{% if github_saved %}Git deploys of GitHub repos mark their commit pending, then success or failure.{% else %}No token saved: nothing is sent to GitHub.{% endif %}</span>
     <div class="acts">
       <a class="btn btn-sm" href="/settings/github" data-drawer>{% if github_saved %}Replace token{% else %}Add a token{% endif %}</a>
       {% if github_saved %}<form method="post" action="/settings/github/delete">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove token</button></form>{% endif %}
     </div>
   </div>
-  {% set owner = "" %}{% include "backups/_section.html" %}
 </div>
 {% endblock body %}
