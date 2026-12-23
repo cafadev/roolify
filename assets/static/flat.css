@@ -141,7 +141,7 @@ code, .mono { font-family: var(--f-mono); font-size: 12px; }
 input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width: 15px; height: 15px; margin: 0; cursor: pointer; }
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .label, .k, .evh-label {
-  font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3);
+  font: 500 12px/1.3 var(--f-body); color: var(--ink-3);
 }
 
 /* ============================================================
@@ -175,7 +175,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .rail-top, .rail-sets { display: grid; padding: 10px 0; }
 .rail-sets { gap: 4px; }
 .rail-sets .g { display: grid; }
-.menu .h { padding: 14px 20px 6px; font: 600 11px/1.2 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: #666; }
+.menu .h { padding: 14px 20px 6px; font: 500 12px/1.2 var(--f-body); color: color-mix(in srgb, var(--s-text) 80%, transparent); }
 .menu a { display: block; padding: 9px 20px; font: 500 14px/1.3 var(--f-body); color: var(--s-text); overflow-wrap: anywhere; }
 .menu a:hover { color: var(--s-hi); }
 .menu a.on { color: var(--brand); box-shadow: inset 2px 0 0 var(--brand); }
@@ -204,7 +204,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .scroll { overflow-x: auto; }
 /* A two-way view switch. */
 .seg { display: inline-flex; background: var(--tile-2); border-radius: var(--r-ctl); }
-.seg a { padding: 9px 12px; font: 600 10px/1 var(--f-body); letter-spacing: .18em; text-transform: uppercase; color: var(--ink-3); border-radius: var(--r-ctl); }
+.seg a { padding: 8px 12px; font: 500 12px/1 var(--f-body); color: var(--ink-3); border-radius: var(--r-ctl); }
 .seg a:hover { color: var(--ink); }
 .seg a[aria-current="true"] { background: color-mix(in srgb, var(--ink) 16%, var(--tile-2)); color: var(--ink); }
 
@@ -216,7 +216,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .shell { height: 100vh; height: 100dvh; overflow: hidden; }
 .sheet { min-height: 0; overflow: hidden; }
 .page { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-.page { flex: 1; min-width: 0; padding: 20px 24px 64px; display: grid; gap: 12px; align-content: start; }
+/* One track that can shrink: a long tab row or action row scrolls or wraps
+   inside the page instead of widening it past the phone's screen. */
+.page { flex: 1; min-width: 0; padding: 20px 24px 64px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .page-h .label a:hover { color: var(--ink); }
 .page-title { font: 300 30px/1.1 var(--f-body); letter-spacing: -.02em; margin-top: 6px; }
@@ -236,9 +238,17 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   /* On a settings page its sections stay one swipe away, in a row. */
   .shell.in-sets .menu { display: block; position: static; height: auto; }
   .shell.in-sets .menu-h { display: none; }
-  .shell.in-sets .rail-sets, .shell.in-sets .rail-sets .g { display: flex; overflow-x: auto; padding: 0; }
+  /* One row for every section: the groups dissolve, and a link keeps its
+     words on one line instead of shrinking to a letter per line. */
+  .shell.in-sets .rail-sets { display: flex; gap: 0; overflow-x: auto; padding: 0; scrollbar-width: none; }
+  .shell.in-sets .rail-sets .g { display: contents; }
+  .shell.in-sets .rail-sets a { flex: none; padding: 12px 14px; white-space: nowrap; }
+  .shell.in-sets .rail-sets a.on { box-shadow: inset 0 -2px 0 var(--brand); }
   .shell.in-sets .menu .h { display: none; }
-  .shell { height: auto; overflow: visible; }
+  /* A column, so a short page leaves its spare height to the sheet and the
+     top bar keeps its own. */
+  .shell { display: flex; flex-direction: column; height: auto; min-height: 100dvh; overflow: visible; }
+  .sheet { flex: 1; }
   .sheet { margin: 0; border: 0; box-shadow: none; overflow: visible; }
   .page { overflow: visible; }
     .page { padding: 16px 16px 48px; }
@@ -284,7 +294,7 @@ a.mtile:hover { background: color-mix(in srgb, var(--tile) 82%, var(--line-stron
 .mtile .v { font: 400 26px/1.15 var(--f-body); letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mtile .name { font: 500 16px/1.3 var(--f-body); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .mtile .foot { margin-top: auto; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
-.mtile .cap { margin-top: auto; font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; }
+.mtile .cap { margin-top: auto; font: 500 12px/1.2 var(--f-body); }
 /* Accent tiles appear only when something important happens: the hue is mixed
    at 12% into the tile so it does not tire the eye; its text takes the hue. */
 .mtile--run { background: color-mix(in srgb, var(--brand) 12%, var(--panel)); }
@@ -396,6 +406,8 @@ select.input:disabled, .input:disabled { cursor: not-allowed; opacity: .6; }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0; font-size: 13.5px; }
 .kv dt { color: var(--ink-3); }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kv dd .help { display: block; margin-top: 2px; }
+.mtile > .kv { margin-top: 6px; gap: 12px 32px; }
 .data { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
 .data th { text-align: left; padding: 0 14px; height: 36px; border-bottom: 1px solid var(--line); font: 600 10px/1.2 var(--f-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
 .data td { padding: 0 14px; height: 52px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
@@ -482,11 +494,10 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 
 /* ============================================================
    Design 5: big thin numbers, smooth hatched charts, hairlines.
-   Chart colors are system tokens: amber CPU, indigo memory, green disk.
+   Each chart draws one series, so all three use the ink: a hue per chart
+   said nothing. Red and amber stay for states.
    ============================================================ */
-.tone-cpu { --c: var(--brand); color: var(--brand); }
-.tone-mem { --c: var(--evh-secondary); color: var(--evh-secondary); }
-.tone-disk { --c: var(--evh-success); color: var(--evh-success); }
+.tone-cpu, .tone-mem, .tone-disk { --c: var(--ink); color: var(--ink); }
 /* Stats sit on the page, not in cards: columns split by hairlines. */
 .stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 6px 0 4px; }
 .stat { padding: 0 26px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -496,12 +507,12 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 .num b { white-space: nowrap; }
 .num b { font: 200 52px/.9 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); font-variant-numeric: tabular-nums; }
 .num b small { font-size: 22px; font-weight: 300; margin-left: 3px; }
-.num span { font: 600 10px/1.5 var(--f-body); letter-spacing: .16em; text-transform: uppercase; color: var(--ink-3); padding-top: 4px; }
+.num span { font: 500 12px/1.4 var(--f-body); color: var(--ink-3); padding-top: 4px; }
 .chart { width: 100%; height: 74px; display: block; overflow: hidden; }
 .bars { display: grid; gap: 11px; }
-.bar { display: grid; gap: 6px; font: 600 10px/1.2 var(--f-body); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+.bar { display: grid; gap: 6px; font: 500 12px/1.2 var(--f-body); color: var(--ink-3); }
 .bar span { display: flex; justify-content: space-between; gap: 8px; }
-.bar em { font: 400 11.5px/1.2 var(--f-body); font-style: normal; letter-spacing: 0; text-transform: none; color: var(--ink); }
+.bar em { font: 400 12px/1.2 var(--f-body); font-style: normal; color: var(--ink); }
 .bar i { height: 2px; background: var(--line); border-radius: 2px; position: relative; overflow: hidden; }
 .bar i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--c, var(--brand)); border-radius: 2px; }
 
@@ -509,6 +520,10 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 /* Tiles lose their fill: a hairline outline on the page's plane. */
 .mtile { border-radius: 6px; }
 .mtile .v { font: 200 34px/1.05 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); }
+/* A code block scrolls inside its tile instead of widening the page. */
+pre { max-width: 100%; overflow-x: auto; }
+/* Nothing to show is not a figure: plain text, so the action below leads. */
+.mtile .v.v--none { font: 400 14px/1.4 var(--f-body); letter-spacing: 0; color: var(--ink-2); }
 .mtile--run, .mtile--down, .mtile--ok { border-color: transparent; }
 .panel { background: var(--tile); border: 0; border-radius: 6px; }
 .grid > .label.mtile--full { margin: 26px 0 4px; }
@@ -520,7 +535,6 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 .btn-primary { border-color: var(--brand); }
 .btn-ghost { border-color: transparent; }
 .btn-danger { border-color: transparent; }
-.data th { font-size: 10px; letter-spacing: .16em; }
 .data tbody tr:hover td { background: transparent; }
 .stats--plain .num b { font-size: 44px; }
 .tone-down .num b { color: var(--bad); }
@@ -560,7 +574,7 @@ dialog.confirm .form-acts { justify-content: flex-end; }
 .btn-primary { background: var(--brand); color: var(--evh-neutral-950); }
 .btn-primary:hover { background: color-mix(in srgb, var(--brand) 86%, var(--evh-neutral-950)); }
 .btn-danger { background: var(--bad-soft); }
-.pill { font: 600 10px/1 var(--f-body); letter-spacing: .12em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink-3); }
+.pill { font: 500 11px/1 var(--f-body); padding: 4px 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink-3); }
 .pill--pub { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
 td .bar { min-width: 110px; }
 .stats--plain .num b { font-size: 40px; }
@@ -647,6 +661,5 @@ td .bar { min-width: 110px; }
 /* Amber stays off chips and tags: the current one reads by its ink. */
 .pill--pub { color: var(--ink); border-color: var(--line-strong); }
 .chiprow a.on { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); border-color: var(--line-strong); }
-.tone-cpu { --c: var(--ink); color: var(--ink); }
 dialog.confirm, dialog.drawer { box-shadow: none; }
 .spark polyline { stroke: var(--ink-2); }

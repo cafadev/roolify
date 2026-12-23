@@ -16,7 +16,7 @@
     <form method="post" action="/settings/registries/{{ r.id }}/delete" hx-post="/settings/registries/{{ r.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove the login for {{ r.host }}? Private images there stop pulling.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Registries</span><span class="v">None yet</span><span class="foot">Public images need no login.</span></div>
+  <div class="mtile mtile--wide"><span class="k">Registries</span><span class="v v--none">None yet</span><span class="foot">Public images need no login.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}
