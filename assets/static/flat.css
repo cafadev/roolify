@@ -518,6 +518,10 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 /* Tiles lose their fill: a hairline outline on the page's plane. */
 .mtile { border-radius: 6px; }
 .mtile .v { font: 200 34px/1.05 var(--f-body); letter-spacing: -.02em; color: var(--evh-text-heading); }
+/* A code block scrolls inside its tile instead of widening the page. */
+pre { max-width: 100%; overflow-x: auto; }
+/* Nothing to show is not a figure: plain text, so the action below leads. */
+.mtile .v.v--none { font: 400 14px/1.4 var(--f-body); letter-spacing: 0; color: var(--ink-2); }
 .mtile--run, .mtile--down, .mtile--ok { border-color: transparent; }
 .panel { background: var(--tile); border: 0; border-radius: 6px; }
 .grid > .label.mtile--full { margin: 26px 0 4px; }

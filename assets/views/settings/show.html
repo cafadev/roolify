@@ -6,9 +6,9 @@
   <p class="page-sub">Read-only for now. They come from environment variables on the server: <code>ROOLIFY_PANEL_DOMAIN</code>, <code>ROOLIFY_PUBLIC_IP</code> and <code>ROOLIFY_ACME_EMAIL</code>.</p></div>
 </header>
 <div class="grid">
-  <div class="mtile mtile--wide"><span class="k">Panel domain</span><span class="v">{{ panel_domain }}</span><span class="foot">{% if has_panel_domain %}Served over HTTPS.{% else %}The panel answers on its sslip address only.{% endif %}</span></div>
-  <div class="mtile mtile--wide"><span class="k">Public IP</span><span class="v">{{ public_ip }}</span><span class="foot">Default app addresses are built from it on sslip.io.</span></div>
-  <div class="mtile mtile--wide"><span class="k">Certificate email</span><span class="v">{{ acme_email }}</span><span class="foot">Let's Encrypt writes here about expiring certificates.</span></div>
+  <div class="mtile mtile--wide"><span class="k">Panel domain</span><span class="v{% if panel_domain == "Not set" %} v--none{% endif %}">{{ panel_domain }}</span><span class="foot">{% if has_panel_domain %}Served over HTTPS.{% else %}The panel answers on its sslip address only.{% endif %}</span></div>
+  <div class="mtile mtile--wide"><span class="k">Public IP</span><span class="v{% if public_ip == "Not set" %} v--none{% endif %}">{{ public_ip }}</span><span class="foot">Default app addresses are built from it on sslip.io.</span></div>
+  <div class="mtile mtile--wide"><span class="k">Certificate email</span><span class="v{% if acme_email == "Not set" %} v--none{% endif %}">{{ acme_email }}</span><span class="foot">Let's Encrypt writes here about expiring certificates.</span></div>
   <div class="mtile"><span class="k">Health check limit</span><span class="v">{{ health_timeout_secs }} s</span></div>
   <div class="mtile"><span class="k">Version</span><span class="v">{{ version }}</span></div>
   <div class="mtile mtile--wide{% if backups.target %} mtile--ok{% endif %}" id="bucket">
@@ -20,7 +20,7 @@
     <p class="help">This key is lost with the panel: authorize a second key you keep yourself for that user, or a disaster restore cannot reach these backups. If the SFTP server is rebuilt, its new host key is refused; remove the old one on this host with <code>sudo ssh-keygen -R '[host]:port'</code> (just the host on port 22).</p>{% endif %}
     {% if backups.in_clear %}<p class="errorlist">This storage is reached over <code>http://</code> outside a private network: its password crosses the internet readable, and whoever reads it can replace or delete your backups. Use <code>https://</code>.</p>{% endif %}
     {% else %}
-    <span class="v">None yet</span>
+    <span class="v v--none">None yet</span>
     <span class="foot">An S3-compatible bucket, an SFTP server or a WebDAV server. Backups are encrypted before upload.</span>
     {% endif %}
     <div class="acts">
