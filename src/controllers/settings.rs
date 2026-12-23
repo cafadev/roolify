@@ -1,11 +1,14 @@
-//! Settings: the server values (read-only until the install script edits
-//! them) and the backup bucket.
+//! Settings: the server values, which an admin edits here in place of the
+//! environment's, and the backup bucket.
 
 use loco_rs::prelude::*;
 
 use crate::views::Views;
 
-use crate::{secrets::SecretKey, settings::Settings};
+use crate::{
+    secrets::SecretKey,
+    settings::{Overrides, OverridesForm, Settings},
+};
 
 const NOT_SET: &str = "Not set";
 
@@ -131,6 +134,7 @@ async fn page(
             "has_panel_domain": s.panel_domain.is_some(),
             "public_ip": s.public_ip.map_or_else(|| NOT_SET.to_string(), |ip| ip.to_string()),
             "acme_email": s.acme_email.as_deref().unwrap_or(NOT_SET),
+            "base_domain": s.base_domain.as_deref().unwrap_or(NOT_SET),
             "health_timeout_secs": s.health_timeout_secs,
             "version": env!("CARGO_PKG_VERSION"),
             "github_saved": github_saved,
@@ -165,9 +169,94 @@ async fn delete_github(State(ctx): State<AppContext>) -> Result<Response> {
     format::redirect("/settings")
 }
 
+/// The server values' form: what is typed, and the environment's values an
+/// empty field falls back to.
+fn general_form(
+    ctx: &AppContext,
+    v: &Views,
+    form: &OverridesForm,
+    notice: Option<&str>,
+    status: axum::http::StatusCode,
+) -> Result<Response> {
+    let env = Settings::from_ctx(ctx)?;
+    let data = serde_json::json!({
+        "form": form,
+        "env": {
+            "panel_domain": env.panel_domain,
+            "public_ip": env.public_ip,
+            "acme_email": env.acme_email,
+            "base_domain": env.base_domain,
+            "health_timeout_secs": env.health_timeout_secs,
+        },
+    });
+    form_page(v, "settings/general.html", "general", data, notice, status)
+}
+
+async fn general(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    let saved = Overrides::load(&ctx.db, &key(&ctx)?).await?;
+    general_form(&ctx, &v, &saved.form(), None, axum::http::StatusCode::OK)
+}
+
+/// Why a typed domain clashes with a name in use.
+async fn clash(ctx: &AppContext, o: &Overrides, next: &Settings) -> Result<Option<String>> {
+    use crate::routing::{Asker, Reserved};
+    if let Some(d) = &o.panel_domain {
+        // Every base domain but the one being typed, which is checked below.
+        let mut reserved = Reserved::load(&ctx.db, &Settings::from_ctx(ctx)?).await?;
+        reserved.panel_domain = None;
+        let why = crate::models::apps::domain_refused(&ctx.db, d, &reserved, Asker::default());
+        if let Some(why) = why.await? {
+            return Ok(Some(why));
+        }
+    }
+    match &o.base_domain {
+        Some(_) => Ok(crate::routing::panel_base_refused(&ctx.db, next).await?),
+        None => Ok(None),
+    }
+}
+
+/// Save the server values; every reader and Caddy take them now.
+async fn save_general(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Form(f): Form<OverridesForm>,
+) -> Result<Response> {
+    let refuse = |why: &str| {
+        let status = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
+        general_form(&ctx, &v, &f, Some(why), status)
+    };
+    let o = match Overrides::parse(&f) {
+        Ok(o) => o,
+        Err(why) => return refuse(why),
+    };
+    let next = Settings::from_ctx(&ctx)?.with(&o);
+    if let Some(why) = clash(&ctx, &o, &next).await? {
+        return refuse(&why);
+    }
+    o.save(&ctx.db, &key(&ctx)?).await?;
+    ctx.shared_store.insert(next);
+    // Saved even when Caddy is out of reach: its next sync takes it.
+    match crate::deploy::Deps::from_ctx(&ctx)?
+        .sync_proxy(&ctx.db)
+        .await
+    {
+        Ok(()) => format::redirect("/settings"),
+        Err(e) => {
+            let msg =
+                format!("Saved. Caddy has not taken it yet: {e}. It does on the next deploy.");
+            page(&ctx, &v, Some(&msg), axum::http::StatusCode::OK).await
+        }
+    }
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .add("/settings", get(show))
+        .add("/settings/general", get(general))
+        .add("/settings/general", post(save_general))
         .add("/settings/bucket", get(bucket))
         .add("/settings/github", get(github))
         .add("/settings/github", post(save_github))

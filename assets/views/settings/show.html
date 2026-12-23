@@ -3,7 +3,8 @@
 {% block body %}
 <header class="page-h">
   <div><h1 class="page-title">Settings</h1>
-  <p class="page-sub">Read-only for now. They come from environment variables on the server: <code>ROOLIFY_PANEL_DOMAIN</code>, <code>ROOLIFY_PUBLIC_IP</code> and <code>ROOLIFY_ACME_EMAIL</code>.</p></div>
+  <p class="page-sub">The panel's own address and certificates. A value saved here wins over its environment variable on the server.</p></div>
+  <div class="page-actions"><a class="btn btn-primary" href="/settings/general" data-drawer>Edit</a></div>
 </header>
 <div class="grid">
   <div class="mtile mtile--full" id="server">
@@ -12,6 +13,7 @@
       <dt>Panel domain</dt><dd>{% if has_panel_domain %}<span class="mono">{{ panel_domain }}</span><span class="help">Served over HTTPS.</span>{% else %}<span class="muted">{{ panel_domain }}</span><span class="help">The panel answers on its sslip address only.</span>{% endif %}</dd>
       <dt>Certificate email</dt><dd><span{% if acme_email == "Not set" %} class="muted"{% endif %}>{{ acme_email }}</span><span class="help">Let's Encrypt writes here about expiring certificates.</span></dd>
       <dt>Public IP</dt><dd><span class="{% if public_ip == "Not set" %}muted{% else %}mono{% endif %}">{{ public_ip }}</span><span class="help">Default app addresses are built from it on sslip.io.</span></dd>
+      <dt>Base domain</dt><dd><span class="{% if base_domain == "Not set" %}muted{% else %}mono{% endif %}">{{ base_domain }}</span><span class="help">Public components answer on a name under it.</span></dd>
       <dt>Health check limit</dt><dd>{{ health_timeout_secs }} s</dd>
       <dt>Version</dt><dd>{{ version }}</dd>
     </dl>

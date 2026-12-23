@@ -1,0 +1,20 @@
+{% extends "settings/_form.html" %}
+{% block title %}Server values · Settings · Roolify{% endblock title %}
+{% block heading %}Server values{% endblock heading %}
+{% block sub %}<p class="page-sub">Saved values apply at once, with no restart. An empty field goes back to the environment variable on the server.</p>{% endblock sub %}
+{% block form %}
+<form class="panel form" method="post" action="/settings/general">
+  {{ csrf_field() | safe }}
+  <label class="field"><span>Panel domain</span><input class="input mono" name="panel_domain" value="{{ form.panel_domain }}" placeholder="{{ env.panel_domain }}">
+    <span class="help">Point its DNS record at this server first. You sign in again on the new address; the sslip address keeps answering.</span></label>
+  <label class="field"><span>Certificate email</span><input class="input" type="email" name="acme_email" value="{{ form.acme_email }}" placeholder="{{ env.acme_email }}">
+    <span class="help">Let's Encrypt writes here about expiring certificates.</span></label>
+  <label class="field"><span>Public IP</span><input class="input mono" name="public_ip" value="{{ form.public_ip }}" placeholder="{{ env.public_ip }}" inputmode="decimal">
+    <span class="help">Default app addresses are built from it on sslip.io.</span></label>
+  <label class="field"><span>Base domain</span><input class="input mono" name="base_domain" value="{{ form.base_domain }}" placeholder="{{ env.base_domain }}">
+    <span class="help">With a wildcard DNS record pointed here, each public component answers on <code>&lt;name&gt;.apps.example.com</code>.</span></label>
+  <label class="field"><span>Health check limit, in seconds</span><input class="input mono" type="number" min="1" max="3600" name="health_timeout_secs" value="{{ form.health_timeout_secs }}" placeholder="{{ env.health_timeout_secs }}">
+    <span class="help">How long a deploy waits for a component to answer before it fails.</span></label>
+  <div class="form-acts"><button class="btn btn-primary" type="submit">Save</button><a class="btn btn-ghost" href="/settings" data-close>Cancel</a></div>
+</form>
+{% endblock form %}

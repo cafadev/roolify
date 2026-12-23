@@ -65,6 +65,10 @@ Set these variables to skip the questions or change the source:
 | `ROOLIFY_TARBALL` | A local release tarball, with its `.minisig` beside it |
 | `ROOLIFY_PUBLIC_IP` | The server's IPv4, if the script cannot find it |
 
+The panel domain, the Let's Encrypt email, the base domain and the public
+IP can be changed later in Settings, with no restart. A value saved there
+wins over its variable.
+
 ## Features
 
 - **Git deploys.** Clone and build with railpack, on push through a webhook

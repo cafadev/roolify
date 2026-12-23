@@ -16,7 +16,11 @@ async fn settings_shows_values_but_no_secrets() {
         assert!(body.contains("aria-current=\"page\" href=\"/settings\""));
         assert!(body.contains("203.0.113.7"));
         // Unset values say so instead of rendering empty.
-        assert_eq!(body.matches("Not set").count(), 2, "panel domain and email");
+        assert_eq!(
+            body.matches("Not set").count(),
+            3,
+            "panel domain, email and base domain"
+        );
         assert!(body.contains(env!("CARGO_PKG_VERSION")));
         // The JWT secret in config/test.yaml must never reach the page.
         assert!(!body.contains("kvRDa62xtWolBqMQfbGC"));
@@ -291,6 +295,142 @@ async fn members_below_admin_see_only_security() {
                 assert!(!nav.contains(heading), "{email} sees {heading}");
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_admin_edits_the_server_values_and_the_proxy_takes_them() {
+    use std::sync::Arc;
+
+    use super::fakes::fake_proxy::FakeProxy;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let proxy = FakeProxy::default();
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::proxy::Proxy>>(Arc::new(proxy.clone()));
+        let t = signed_in(&mut server, &ctx).await;
+        assert!(server
+            .get("/settings")
+            .await
+            .text()
+            .contains("href=\"/settings/general\" data-drawer"));
+        let form = server.get("/settings/general").await.text();
+        // The environment's value shows as what an empty field falls back to.
+        assert!(form.contains("placeholder=\"203.0.113.7\""));
+        let post = |fields: [(&'static str, &'static str); 5]| {
+            let mut all = vec![("authenticity_token", t.as_str())];
+            all.extend(fields);
+            server.post("/settings/general").form(&all)
+        };
+
+        // A malformed value is refused, and nothing is saved.
+        for (bad, why) in [
+            (("panel_domain", "Not A Domain"), "lowercase domain"),
+            (("acme_email", "nobody"), "email like"),
+            (("public_ip", "999.1.1.1"), "IPv4"),
+            (("health_timeout_secs", "0"), "between"),
+        ] {
+            let mut fields = [
+                ("panel_domain", ""),
+                ("acme_email", ""),
+                ("public_ip", ""),
+                ("base_domain", ""),
+                ("health_timeout_secs", ""),
+            ];
+            *fields.iter_mut().find(|f| f.0 == bad.0).unwrap() = bad;
+            let res = post(fields).await;
+            assert_eq!(res.status_code(), 422, "{bad:?}");
+            assert!(res.text().contains(why), "{bad:?}");
+        }
+        assert!(proxy.configs().is_empty());
+
+        post([
+            ("panel_domain", "Panel.Example.com "),
+            ("acme_email", "ops@example.com"),
+            ("public_ip", "198.51.100.9"),
+            ("base_domain", "*.apps.example.com"),
+            ("health_timeout_secs", "90"),
+        ])
+        .await
+        .assert_status_see_other();
+        let page = server.get("/settings").await.text();
+        for shown in [
+            "panel.example.com",
+            "ops@example.com",
+            "198.51.100.9",
+            "90 s",
+        ] {
+            assert!(page.contains(shown), "{shown}");
+        }
+        assert!(!page.contains("Not set"));
+        // Caddy got the new domain and the certificate email at once.
+        let caddy = proxy.configs().last().unwrap().to_string();
+        assert!(caddy.contains("panel.example.com"));
+        assert!(caddy.contains("ops@example.com"));
+        // What the next boot reads.
+        let key = ctx
+            .shared_store
+            .get::<roolify::secrets::SecretKey>()
+            .unwrap();
+        let saved = roolify::settings::Overrides::load(&ctx.db, &key)
+            .await
+            .unwrap();
+        assert_eq!(saved.base_domain.as_deref(), Some("apps.example.com"));
+        assert_eq!(saved.health_timeout_secs, Some(90));
+
+        // An empty field goes back to the environment's value.
+        post([
+            ("panel_domain", ""),
+            ("acme_email", ""),
+            ("public_ip", ""),
+            ("base_domain", ""),
+            ("health_timeout_secs", ""),
+        ])
+        .await
+        .assert_status_see_other();
+        let page = server.get("/settings").await.text();
+        assert!(page.contains("203.0.113.7"));
+        assert_eq!(page.matches("Not set").count(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_panel_domain_an_app_answers_on_is_refused() {
+    use roolify::models::apps;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        apps::ActiveModel {
+            slug: Set("shop".into()),
+            image: Set("img:1".into()),
+            port: Set(80),
+            domain: Set(Some("shop.example.com".into())),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let res = server
+            .post("/settings/general")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("panel_domain", "shop.example.com"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("already used by shop"));
+        let res = server
+            .post("/settings/general")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("base_domain", "example.com"),
+            ])
+            .await;
+        assert_eq!(res.status_code(), 422);
+        assert!(res.text().contains("shop.example.com is under example.com"));
     })
     .await;
 }
