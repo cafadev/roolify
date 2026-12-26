@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,35 +23,50 @@
 <meta name="theme-color" content="#141416">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="../assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/cafadev/evoheim-design-system@v2.0.0/evoheim.css">
 <link rel="stylesheet" href="../assets/site.css">
 <script type="application/ld+json">[{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Roolify", "applicationCategory": "DeveloperApplication", "operatingSystem": "Ubuntu 22.04, Ubuntu 24.04, Debian 12", "description": "PaaS open source en un solo binario de Rust: deploys desde Git y Docker, bases de datos, backups y HTTPS en un servidor de $4. Sal de Coolify dominio por dominio.", "url": "https://roolify.evoheim.com/es/", "inLanguage": "es", "license": "https://www.apache.org/licenses/LICENSE-2.0", "codeRepository": "https://github.com/cafadev/roolify", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@context": "https://schema.org", "@type": "FAQPage", "inLanguage": "es", "mainEntity": [{"@type": "Question", "name": "¿Roolify es gratis?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres."}}, {"@type": "Question", "name": "¿Va a seguir siendo gratis?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Toda función que hoy es gratis sigue gratis, incluidos SSO, el audit log y los backups. Si algún día hay algo de pago, será nuevo y aparte, como un panel que hospedemos por ti. El panel que hospedas tú sigue completo."}}, {"@type": "Question", "name": "¿En qué se diferencia de Coolify y Dokploy?", "acceptedAnswer": {"@type": "Answer", "text": "Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos."}}, {"@type": "Question", "name": "¿Puedo volver a Coolify después de migrar?", "acceptedAnswer": {"@type": "Answer", "text": "Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify."}}, {"@type": "Question", "name": "¿Qué servidor necesito?", "acceptedAnswer": {"@type": "Answer", "text": "Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB."}}, {"@type": "Question", "name": "¿La 0.9 sirve para producción?", "acceptedAnswer": {"@type": "Answer", "text": "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."}}]}]</script>
 </head>
-<body>
+<body class="evh-base">
 <a class="skip" href="#main">Ir al contenido</a>
 <header class="top">
-  <a class="brand" href="../es/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
-  <nav class="nav" aria-label="Secciones"><a href="../es/#move">Salir de Coolify</a><a href="../es/#features">Funciones</a><a href="../es/#agents">API y MCP</a><a href="../es/#server">Servidor</a><a href="../es/#faq">Preguntas</a></nav>
+  <a class="evh-brand" href="../es/" aria-label="Roolify"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="currentColor"/><path d="M8 18V6h4.6a3.6 3.6 0 0 1 1 7.06L16.4 18h-2.5l-2.6-4.7h-1.1V18zm2.2-6.7h2.3a1.6 1.6 0 0 0 0-3.2h-2.3z" fill="var(--evh-page)"/></svg><b>ROOLIFY</b></a>
+  <nav aria-label="Secciones"><a href="../es/#move">Salir de Coolify</a><a href="../es/#features">Funciones</a><a href="../es/#agents">API y MCP</a><a href="../es/#server">Servidor</a><a href="../es/#faq">Preguntas</a></nav>
   <div class="top-end">
     <a class="lang" href="../en/" hreflang="en" lang="en" aria-label="Idioma: English">English</a>
-    <a class="btn btn-sm" href="https://github.com/cafadev/roolify">GitHub</a>
+    <a class="evh-btn evh-btn--sm" href="https://github.com/cafadev/roolify">GitHub</a>
   </div>
 </header>
 <main id="main">
   <section class="hero">
-    <p class="eyebrow pill">Open source bajo Apache-2.0</p>
-    <h1>El PaaS self-hosted que cabe en un servidor de $4</h1>
-    <p class="sub">Roolify hace deploy de tus repos de Git, tus imágenes Docker y tus bases de datos, con HTTPS y backups incluidos. El panel es un único binario en Rust que en reposo ocupa entre 12 y 28 MiB, así que un servidor de 512 MiB guarda su memoria para tus apps.</p>
-    <div class="install" id="install">
-      <div class="cmd">
+    <div class="hero-text">
+      <p class="evh-tag evh-tag--primary"><span class="evh-tag__dot"></span>Open source bajo Apache-2.0</p>
+      <h1 class="evh-title">El PaaS self-hosted que cabe en un servidor de $4</h1>
+      <p class="evh-subtitle">Roolify hace deploy de tus repos de Git, tus imágenes Docker y tus bases de datos, con HTTPS y backups incluidos. El panel es un único binario en Rust que en reposo ocupa entre 12 y 28 MiB, así que un servidor de 512 MiB guarda su memoria para tus apps.</p>
+      <div class="install" id="install">
+        <div class="cmd">
         <pre id="cmd-top"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
-        <button class="btn btn-ghost" type="button" data-copy="cmd-top" data-done="Copiado">Copiar</button>
+        <button class="evh-btn evh-btn--sm" type="button" data-copy="cmd-top" data-done="Copiado">Copiar</button>
       </div>
-      <p class="k">Instálalo en un servidor Ubuntu o Debian nuevo, como root</p>
+        <p class="evh-label">Instálalo en un servidor Ubuntu o Debian nuevo, como root</p>
+      </div>
+      <div class="evh-actions">
+        <a class="evh-btn evh-btn--primary" href="#install" data-copy="cmd-top" data-done="Copiado">Instalar en cerca de un minuto</a>
+        <a class="evh-btn" href="https://github.com/cafadev/roolify">Ver en GitHub</a>
+      </div>
     </div>
-    <div class="ctas">
-      <a class="btn btn-primary" href="#install" data-copy="cmd-top" data-done="Copiado">Instalar en cerca de un minuto</a>
-      <a class="btn" href="https://github.com/cafadev/roolify">Ver en GitHub</a>
+    <div class="evh-panel measure" aria-labelledby="proof-h">
+      <div class="evh-panel__head"><h2 id="proof-h" class="evh-panel__title">Medido en un droplet de $4</h2></div>
+      <div class="evh-meter">
+        <div class="evh-meter__track" role="img" aria-label="La parte del panel en un servidor de 512 MiB: como máximo 28 MiB"><div class="evh-meter__bar" style="width: 5.5%"></div></div>
+        <div class="evh-meter__legend">
+          <span class="evh-meter__item"><span class="evh-dot evh-dot--primary"></span><span class="evh-meter__item-label">Memoria del panel en reposo</span><span class="evh-meter__item-value">12–28 MiB</span></span>
+          <span class="evh-meter__item"><span class="evh-dot evh-dot--muted"></span><span class="evh-meter__item-label">Memoria del servidor</span><span class="evh-meter__item-value">512 MiB</span></span>
+        </div>
+      </div>
+      <div class="evh-stats"><div class="evh-stat"><div class="evh-stat__value">68<small>s</small></div><div class="evh-stat__label">Instalación, de cero al login</div></div><div class="evh-stat"><div class="evh-stat__value">6<small>s</small></div><div class="evh-stat__label">Deploy de una imagen de 100 MB, con su descarga</div></div><div class="evh-stat"><div class="evh-stat__value">324<small></small></div><div class="evh-stat__label">Servicios en un clic</div></div></div>
+      <p class="evh-panel__foot">DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04. El método está en el README. <a href="https://github.com/cafadev/roolify#resource-use">Lee cómo se midió</a></p>
     </div>
     <figure class="shot">
       <img src="../assets/projects_rehearsal.webp" width="2400" height="1120" alt="El panel de Roolify con las cuatro Apps de un proyecto, todas activas: un cache Redis, una base de datos Postgres y dos Apps web con su dirección HTTPS." fetchpriority="high">
@@ -59,93 +74,91 @@
     </figure>
   </section>
 
-  <section class="band c" aria-labelledby="proof-h">
-    <h2 id="proof-h" class="k pill">Medido en un droplet de $4</h2>
-    <div class="figs"><div class="fig"><span class="n">12–28<small>MiB</small></span><span class="l">Memoria del panel en reposo</span></div><div class="fig"><span class="n">68<small>s</small></span><span class="l">Instalación, de cero al login</span></div><div class="fig"><span class="n">6<small>s</small></span><span class="l">Deploy de una imagen de 100 MB, con su descarga</span></div><div class="fig"><span class="n">324<small></small></span><span class="l">Servicios en un clic</span></div></div>
-    <p class="note">DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04. El método está en el README. <a href="https://github.com/cafadev/roolify#resource-use">Lee cómo se midió</a></p>
-  </section>
-
-  <section id="move" class="c" aria-labelledby="move-h">
-    <h2 id="move-h">Sal de Coolify dominio por dominio</h2>
-    <p class="lead">Casi toda migración pide un fin de semana y algo de fe. Roolify toma los puertos 80 y 443 del proxy de Coolify y le sigue enviando cada dominio. Mueves un dominio, lo compruebas y lo devuelves si algo falla.</p>
+  <section id="move" aria-labelledby="move-h">
+    <div class="sec-h">
+      <h2 id="move-h" class="evh-heading">Sal de Coolify dominio por dominio</h2>
+      <p class="evh-text">Casi toda migración pide un fin de semana y algo de fe. Roolify toma los puertos 80 y 443 del proxy de Coolify y le sigue enviando cada dominio. Mueves un dominio, lo compruebas y lo devuelves si algo falla.</p>
+    </div>
     <div class="move">
-      <div>
-        <h3 class="k">Tres términos que usa el diagrama</h3>
-        <dl class="terms"><div><dt>Puertos 80 y 443</dt><dd>Por donde llegan los visitantes. Un solo proxy del servidor los tiene.</dd></div><div><dt>Proxy de Coolify</dt><dd>El contenedor de Traefik que corre Coolify. Hoy responde tus dominios.</dd></div><div><dt>Caddy de Roolify</dt><dd>El proxy que corre Roolify. Responde un dominio o lo reenvía al de Coolify.</dd></div></dl>
-      </div>
-      <div class="stepper" data-stepper data-states="ccc rcc rrc rcc" data-of="Paso {n} de 4">
+      <div class="evh-panel stepper" data-stepper data-states="ccc rcc rrc rcc" data-of="Paso {n} de 4">
+        <div class="evh-panel__head"><span class="evh-panel__note" data-count>Paso 1 de 4</span></div>
+        <ol class="evh-steps" aria-hidden="true"><li class="is-active">Importa</li><li>Entrega los puertos</li><li>Sirve un dominio</li><li>Devuélvelo si hace falta</li></ol>
         <div class="dia" data-s="ccc" role="img" aria-label="Quién tiene los puertos y quién responde cada dominio, paso a paso">
-          <div class="trk head"><span></span><span class="lane"><b>Coolify</b><b>Roolify</b></span></div>
+          <div class="trk trk-head"><span></span><span class="lane"><b>Coolify</b><b>Roolify</b></span></div>
           <div class="trk" data-k="p">
           <span>Puertos 80 y 443</span>
-          <span class="lane"><i class="dot"></i></span>
+          <span class="lane"><i></i></span>
         </div>
           <div class="trk" data-k="s">
-          <span class="mono">shop.example.com</span>
-          <span class="lane"><i class="dot"></i></span>
+          <span class="evh-mono">shop.example.com</span>
+          <span class="lane"><i></i></span>
         </div>
           <div class="trk" data-k="a">
-          <span class="mono">api.example.com</span>
-          <span class="lane"><i class="dot"></i></span>
+          <span class="evh-mono">api.example.com</span>
+          <span class="lane"><i></i></span>
         </div>
         </div>
-        <ol class="steps" aria-live="polite"><li data-i="0"><h3>Importa</h3><p>Roolify lee Coolify por su API y crea tus Apps y bases de datos. Para los visitantes nada cambia: Coolify sigue respondiendo los dos dominios.</p></li><li data-i="1" hidden><h3>Entrega los puertos</h3><p>El Caddy de Roolify toma los puertos 80 y 443 y reenvía cada dominio listado al proxy de Coolify. Los visitantes ven el mismo sitio.</p></li><li data-i="2" hidden><h3>Sirve un dominio</h3><p>Haz deploy de la App en Roolify y sirve shop.example.com desde ahí. api.example.com se queda en Coolify.</p></li><li data-i="3" hidden><h3>Devuélvelo si hace falta</h3><p>Un clic devuelve el dominio a Coolify. Restore regresa los puertos y deja el servidor como estaba.</p></li></ol>
-        <div class="ctl">
-          <button class="btn btn-sm" type="button" data-prev disabled>Anterior</button>
-          <span class="k" data-count>Paso 1 de 4</span>
-          <button class="btn btn-sm btn-primary" type="button" data-next>Siguiente</button>
+        <ol class="says" aria-live="polite"><li data-i="0"><h3 class="evh-subheading">Importa</h3><p>Roolify lee Coolify por su API y crea tus Apps y bases de datos. Para los visitantes nada cambia: Coolify sigue respondiendo los dos dominios.</p></li><li data-i="1" hidden><h3 class="evh-subheading">Entrega los puertos</h3><p>El Caddy de Roolify toma los puertos 80 y 443 y reenvía cada dominio listado al proxy de Coolify. Los visitantes ven el mismo sitio.</p></li><li data-i="2" hidden><h3 class="evh-subheading">Sirve un dominio</h3><p>Haz deploy de la App en Roolify y sirve shop.example.com desde ahí. api.example.com se queda en Coolify.</p></li><li data-i="3" hidden><h3 class="evh-subheading">Devuélvelo si hace falta</h3><p>Un clic devuelve el dominio a Coolify. Restore regresa los puertos y deja el servidor como estaba.</p></li></ol>
+        <div class="evh-panel__foot">
+          <button class="evh-btn evh-btn--sm" type="button" data-prev disabled>Anterior</button>
+          <button class="evh-btn evh-btn--sm" type="button" data-next>Siguiente</button>
         </div>
       </div>
+      <div class="evh-panel">
+        <div class="evh-panel__head"><h3 class="evh-panel__title">Tres términos que usa el diagrama</h3></div>
+        <ul class="evh-rows"><li class="evh-row"><div class="evh-row__main"><b>Puertos 80 y 443</b><small>Por donde llegan los visitantes. Un solo proxy del servidor los tiene.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Proxy de Coolify</b><small>El contenedor de Traefik que corre Coolify. Hoy responde tus dominios.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Caddy de Roolify</b><small>El proxy que corre Roolify. Responde un dominio o lo reenvía al de Coolify.</small></div></li></ul>
+      </div>
     </div>
-    <p class="note">También importa desde Dokploy, CapRover y Dokku, y desde los archivos de un repo de Heroku, Render, Fly.io o Railway. Las bases de datos se pueden adoptar en su sitio, sin dump. <a href="../es/migrar-desde-coolify/">Lee la guía de migración</a></p>
+    <p class="more" style="margin-top: 24px">También importa desde Dokploy, CapRover y Dokku, y desde los archivos de un repo de Heroku, Render, Fly.io o Railway. Las bases de datos se pueden adoptar en su sitio, sin dump. <a href="../es/migrar-desde-coolify/">Lee la guía de migración</a></p>
   </section>
 
-  <section id="features" class="c" aria-labelledby="feat-h">
-    <h2 id="feat-h">Lo que ya usabas en Coolify y Dokploy</h2>
-    <div class="grps"><div class="grp"><h3>Deploy</h3><ul class="rows"><li><h4>Push a Git</h4><p>Build con Railpack o con tu Dockerfile en cada push desde GitHub, GitLab, Gitea o Forgejo.</p></li><li><h4>Imágenes Docker y Compose</h4><p>Corre cualquier imagen, pública o privada, o trae tu archivo compose.</p></li><li><h4>Previews por pull request</h4><p>Cada pull request tiene su copia de la App, que se borra al cerrarlo.</p></li></ul></div><div class="grp"><h3>Datos</h3><ul class="rows"><li><h4>Ocho motores de base de datos</h4><p>Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB, Dragonfly y ClickHouse.</p></li><li><h4>Backups a S3</h4><p>Dumps y backups de volúmenes programados, con cifrado opcional.</p></li><li><h4>Pruebas de restore</h4><p>Roolify restaura un backup en una base de datos temporal para probar que abre.</p></li></ul></div><div class="grp"><h3>Red</h3><ul class="rows"><li><h4>HTTPS sin configurar nada</h4><p>Caddy pide y renueva un certificado para cada dominio.</p></li><li><h4>Varios dominios por App</h4><p>Hasta 20 dominios o rutas más en un componente, como example.com/api.</p></li><li><h4>Cloudflare Tunnel</h4><p>Sirve una App sin abrir puertos en el servidor.</p></li></ul></div></div>
-    <p class="note">Además: jobs programados, roles de equipo con 2FA y SSO, terminal del contenedor, servidores remotos por SSH, Docker Swarm, métricas, alertas y registro de auditoría. <a href="https://github.com/cafadev/roolify#features">Mira todas las funciones en el README</a></p>
-    <p class="note"><a href="../en/services/">Mira los 324 servicios (en inglés)</a></p>
+  <section id="features" aria-labelledby="feat-h">
+    <div class="sec-h"><h2 id="feat-h" class="evh-heading">Lo que ya usabas en Coolify y Dokploy</h2></div>
+    <div class="evh-grid evh-grid--3 evh-grid--stretch"><div class="evh-panel"><div class="evh-panel__head"><h3 class="evh-panel__title">Deploy</h3></div><ul class="evh-rows"><li class="evh-row"><div class="evh-row__main"><b>Push a Git</b><small>Build con Railpack o con tu Dockerfile en cada push desde GitHub, GitLab, Gitea o Forgejo.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Imágenes Docker y Compose</b><small>Corre cualquier imagen, pública o privada, o trae tu archivo compose.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Previews por pull request</b><small>Cada pull request tiene su copia de la App, que se borra al cerrarlo.</small></div></li></ul></div><div class="evh-panel"><div class="evh-panel__head"><h3 class="evh-panel__title">Datos</h3></div><ul class="evh-rows"><li class="evh-row"><div class="evh-row__main"><b>Ocho motores de base de datos</b><small>Postgres, MySQL, MariaDB, MongoDB, Redis, KeyDB, Dragonfly y ClickHouse.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Backups a S3</b><small>Dumps y backups de volúmenes programados, con cifrado opcional.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Pruebas de restore</b><small>Roolify restaura un backup en una base de datos temporal para probar que abre.</small></div></li></ul></div><div class="evh-panel"><div class="evh-panel__head"><h3 class="evh-panel__title">Red</h3></div><ul class="evh-rows"><li class="evh-row"><div class="evh-row__main"><b>HTTPS sin configurar nada</b><small>Caddy pide y renueva un certificado para cada dominio.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Varios dominios por App</b><small>Hasta 20 dominios o rutas más en un componente, como example.com/api.</small></div></li><li class="evh-row"><div class="evh-row__main"><b>Cloudflare Tunnel</b><small>Sirve una App sin abrir puertos en el servidor.</small></div></li></ul></div></div>
+    <p class="more" style="margin-top: 24px">Además: jobs programados, roles de equipo con 2FA y SSO, terminal del contenedor, servidores remotos por SSH, Docker Swarm, métricas, alertas y registro de auditoría. <a href="https://github.com/cafadev/roolify#features">Mira todas las funciones en el README</a></p>
+    <p class="more" style="margin-top: 8px"><a href="../en/services/">Mira los 324 servicios (en inglés)</a></p>
   </section>
 
   <section id="agents" class="split" aria-labelledby="agents-h">
-    <div>
-      <h2 id="agents-h">Tu agente también hace deploy</h2>
-      <p class="lead">Todo lo que hace el panel existe también como API JSON, CLI y servidor MCP. Claude Code, Cursor o cualquier cliente MCP puede crear una App, definir sus variables, hacer deploy y leer los logs. Las tools destructivas no hacen nada hasta que confirmas.</p>
-      <p class="note"><a href="../es/mcp/">Mira cada tool y cómo conectarte</a></p>
-      <p class="note"><a href="https://github.com/cafadev/roolify#api">Lee la referencia de la API</a></p>
+    <div class="sec-h">
+      <h2 id="agents-h" class="evh-heading">Tu agente también hace deploy</h2>
+      <p class="evh-text">Todo lo que hace el panel existe también como API JSON, CLI y servidor MCP. Claude Code, Cursor o cualquier cliente MCP puede crear una App, definir sus variables, hacer deploy y leer los logs. Las tools destructivas no hacen nada hasta que confirmas.</p>
+      <p class="more"><a href="../es/mcp/">Mira cada tool y cómo conectarte</a></p>
+      <p class="more"><a href="https://github.com/cafadev/roolify#api">Lee la referencia de la API</a></p>
     </div>
-    <div class="card">
-      <p class="k">Registra el panel en Claude Code</p>
-      <pre><code>claude mcp add --transport http roolify https://panel.example.com/api/mcp \
+    <div class="evh-panel">
+      <div class="evh-panel__head"><h3 class="evh-panel__title">Registra el panel en Claude Code</h3></div>
+      <pre class="block"><code>claude mcp add --transport http roolify https://panel.example.com/api/mcp \
   --header &quot;Authorization: Bearer $ROOLIFY_TOKEN&quot;</code></pre>
-      <p class="k">Algunas de las 33 tools</p>
-      <ul class="tools"><li><code>create_app</code></li><li><code>deploy</code></li><li><code>rollback</code></li><li><code>set_variable</code></li><li><code>set_domains</code></li><li><code>get_logs</code></li><li><code>backup_now</code></li><li><code>import_plan</code></li></ul>
+      <div class="evh-panel__head"><h3 class="evh-panel__title">Algunas de las 33 tools</h3></div>
+      <ul class="tools"><li class="evh-tag evh-mono">create_app</li><li class="evh-tag evh-mono">deploy</li><li class="evh-tag evh-mono">rollback</li><li class="evh-tag evh-mono">set_variable</li><li class="evh-tag evh-mono">set_domains</li><li class="evh-tag evh-mono">get_logs</li><li class="evh-tag evh-mono">backup_now</li><li class="evh-tag evh-mono">import_plan</li></ul>
     </div>
   </section>
 
-  <section id="server" class="c" aria-labelledby="server-h">
-    <h2 id="server-h">¿Qué servidor necesitas?</h2>
-    <p class="lead">El panel cabe en cualquier parte. Lo que define el tamaño del servidor es hacer build desde Git.</p>
-    <div class="scroll"><table>
-      <thead><tr><th scope="col">Uso</th><th scope="col">Memoria</th><th scope="col">Disco</th></tr></thead>
-      <tbody><tr><th scope="row">Correr apps, bases de datos y servicios Compose; deploy de imágenes Docker</th><td>512 MB</td><td>10 GB</td></tr><tr><th scope="row">Además, build de apps desde Git</th><td>1 GB</td><td>25 GB</td></tr></tbody>
-    </table></div>
-    <p class="note">En un servidor de 512 MB, deja que tu CI haga el build de la imagen y que Roolify la corra.</p>
+  <section id="server" aria-labelledby="server-h">
+    <div class="sec-h">
+      <h2 id="server-h" class="evh-heading">¿Qué servidor necesitas?</h2>
+      <p class="evh-text">El panel cabe en cualquier parte. Lo que define el tamaño del servidor es hacer build desde Git.</p>
+    </div>
+    <div class="evh-table-card evh-table-card--p-none"><div class="evh-table-wrap"><table class="evh-table"><thead><tr><th scope="col">Uso</th><th scope="col">Memoria</th><th scope="col">Disco</th></tr></thead><tbody><tr><th scope="row">Correr apps, bases de datos y servicios Compose; deploy de imágenes Docker</th><td data-label="Memoria">512 MB</td><td data-label="Disco">10 GB</td></tr><tr><th scope="row">Además, build de apps desde Git</th><td data-label="Memoria">1 GB</td><td data-label="Disco">25 GB</td></tr></tbody></table></div></div>
+    <p class="more" style="margin-top: 24px">En un servidor de 512 MB, deja que tu CI haga el build de la imagen y que Roolify la corra.</p>
   </section>
 
-  <section id="faq" class="c" aria-labelledby="faq-h">
-    <h2 id="faq-h">Lo primero que la gente pregunta</h2>
-    <div class="faq"><details><summary>¿Roolify es gratis?</summary><p>Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres.</p></details><details><summary>¿Va a seguir siendo gratis?</summary><p>Sí. Toda función que hoy es gratis sigue gratis, incluidos SSO, el audit log y los backups. Si algún día hay algo de pago, será nuevo y aparte, como un panel que hospedemos por ti. El panel que hospedas tú sigue completo.</p></details><details><summary>¿En qué se diferencia de Coolify y Dokploy?</summary><p>Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos.</p></details><details><summary>¿Puedo volver a Coolify después de migrar?</summary><p>Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify.</p></details><details><summary>¿Qué servidor necesito?</summary><p>Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB.</p></details><details><summary>¿La 0.9 sirve para producción?</summary><p>Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3.</p></details></div>
+  <section id="faq" aria-labelledby="faq-h">
+    <div class="sec-h"><h2 id="faq-h" class="evh-heading">Lo primero que la gente pregunta</h2></div>
+    <div class="evh-panel faq"><details><summary>¿Roolify es gratis?</summary><p>Sí. Roolify es open source con licencia Apache-2.0 y no tiene plan de pago. Solo pagas el servidor donde lo corres.</p></details><details><summary>¿Va a seguir siendo gratis?</summary><p>Sí. Toda función que hoy es gratis sigue gratis, incluidos SSO, el audit log y los backups. Si algún día hay algo de pago, será nuevo y aparte, como un panel que hospedemos por ti. El panel que hospedas tú sigue completo.</p></details><details><summary>¿En qué se diferencia de Coolify y Dokploy?</summary><p>Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos.</p></details><details><summary>¿Puedo volver a Coolify después de migrar?</summary><p>Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify.</p></details><details><summary>¿Qué servidor necesito?</summary><p>Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB.</p></details><details><summary>¿La 0.9 sirve para producción?</summary><p>Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3.</p></details></div>
   </section>
 
-  <section class="end c" aria-labelledby="end-h">
-    <h2 id="end-h">Pruébalo en el servidor más pequeño que tengas</h2>
-    <p class="lead">Un comando, cerca de un minuto, y el panel te pide la contraseña de admin en la terminal.</p>
-    <div class="cmd">
+  <section class="end" aria-labelledby="end-h">
+    <div class="evh-card">
+      <h2 id="end-h" class="evh-heading">Pruébalo en el servidor más pequeño que tengas</h2>
+      <p class="evh-text">Un comando, cerca de un minuto, y el panel te pide la contraseña de admin en la terminal.</p>
+      <div class="cmd">
         <pre id="cmd-end"><code>curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash</code></pre>
-        <button class="btn btn-ghost" type="button" data-copy="cmd-end" data-done="Copiado">Copiar</button>
+        <button class="evh-btn evh-btn--sm" type="button" data-copy="cmd-end" data-done="Copiado">Copiar</button>
       </div>
-    <div class="ctas"><a class="btn" href="https://github.com/cafadev/roolify">Ver en GitHub</a></div>
+      <a class="evh-btn" href="https://github.com/cafadev/roolify">Ver en GitHub</a>
+    </div>
   </section>
 </main>
 <footer class="foot">
