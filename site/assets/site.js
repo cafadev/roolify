@@ -15,7 +15,8 @@ document.querySelectorAll("[data-copy]").forEach(function (b) {
 document.querySelectorAll("[data-stepper]").forEach(function (el) {
   var states = el.dataset.states.split(" ");
   var dia = el.querySelector(".dia");
-  var items = el.querySelectorAll(".steps li");
+  var items = el.querySelectorAll(".says li");
+  var marks = el.querySelectorAll(".evh-steps li");
   var prev = el.querySelector("[data-prev]");
   var next = el.querySelector("[data-next]");
   var count = el.querySelector("[data-count]");
@@ -24,6 +25,7 @@ document.querySelectorAll("[data-stepper]").forEach(function (el) {
     i = Math.max(0, Math.min(states.length - 1, n));
     dia.dataset.s = states[i];
     items.forEach(function (li, k) { li.hidden = k !== i; });
+    marks.forEach(function (li, k) { li.className = k < i ? "is-done" : k === i ? "is-active" : ""; });
     prev.disabled = i === 0;
     next.disabled = i === states.length - 1;
     count.textContent = el.dataset.of.replace("{n}", i + 1);

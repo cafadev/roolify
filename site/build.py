@@ -22,6 +22,9 @@ from pages import MCP_ADD as MCP, MCP_COUNT, MCP_TOOLS, PAGES
 ORIGIN = "https://roolify.evoheim.com"
 REPO = "https://github.com/cafadev/roolify"
 INSTALL = "curl -fsSL https://github.com/cafadev/roolify/releases/latest/download/install.sh | sudo bash"
+# The house look. Pin the tag: `@main` would move the site without notice.
+DS = "https://cdn.jsdelivr.net/gh/cafadev/evoheim-design-system@v2.0.0/evoheim.css"
+MARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="currentColor"/><path d="M8 18V6h4.6a3.6 3.6 0 0 1 1 7.06L16.4 18h-2.5l-2.6-4.7h-1.1V18zm2.2-6.7h2.3a1.6 1.6 0 0 0 0-3.2h-2.3z" fill="var(--evh-page)"/></svg>'
 HERE = Path(__file__).parent
 SERVICES = json.loads((HERE / "services.json").read_text(encoding="utf-8"))
 LOGOS = HERE.parent / "assets" / "catalog" / "logos"
@@ -48,6 +51,8 @@ T = {
         "proof": [("12–28", "MiB", "Panel memory at rest"), ("68", "s", "Install, start to login"), ("6", "s", "Deploy a 100 MB image, pull included"), ("324", "", "One-click services")],
         "proof_note": "DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04, Roolify 0.9.0. One run each, on 2026-12-21.",
         "proof_link": "Read how it was measured",
+        "meter_server": "Server memory",
+        "meter_label": "The panel's share of a 512 MiB server: at most 28 MiB",
         "move_h": "Leave Coolify one domain at a time",
         "move_p": "Most migrations ask for a weekend and a prayer. Roolify takes ports 80 and 443 from Coolify's proxy and keeps forwarding every domain to it. You move one domain, check it, and send it back if something is off.",
         "terms_h": "Three terms the diagram uses",
@@ -94,7 +99,7 @@ T = {
             ("How is it different from Coolify and Dokploy?", "It covers the features most people use from both, in one Rust binary with SQLite. The panel idles at about 12 to 28 MiB on a 512 MiB server. It also imports your Apps and databases from either one."),
             ("Can I go back to Coolify after moving?", "Yes. Each domain goes back to Coolify with one click, and Restore gives ports 80 and 443 back to Coolify's proxy."),
             ("What server do I need?", "512 MB of memory and 10 GB of disk run apps, databases and Docker images. Building from Git on the server needs 1 GB and 25 GB."),
-            ("Is 0.9 ready for production?", "Roolify is young: its first release was in December 2026 and it has not reached 1.0. Every release passes about 900 automated tests and a memory gate. Start with a spare server or a non-critical App, and turn on S3 backups."),
+            ("Is 0.10 ready for production?", "Roolify is young: its first release was in December 2026 and it has not reached 1.0. Every release passes about 900 automated tests and a memory gate. Start with a spare server or a non-critical App, and turn on S3 backups."),
         ],
         "end_h": "Try it on the smallest server you have",
         "end_p": "One command, about a minute, and the panel asks for your admin password in the terminal.",
@@ -126,6 +131,8 @@ T = {
         "proof": [("12–28", "MiB", "Memoria del panel en reposo"), ("68", "s", "Instalación, de cero al login"), ("6", "s", "Deploy de una imagen de 100 MB, con su descarga"), ("324", "", "Servicios en un clic")],
         "proof_note": "DigitalOcean Basic, 512 MiB, 1 vCPU, Ubuntu 24.04. El método está en el README.",
         "proof_link": "Lee cómo se midió",
+        "meter_server": "Memoria del servidor",
+        "meter_label": "La parte del panel en un servidor de 512 MiB: como máximo 28 MiB",
         "move_h": "Sal de Coolify dominio por dominio",
         "move_p": "Casi toda migración pide un fin de semana y algo de fe. Roolify toma los puertos 80 y 443 del proxy de Coolify y le sigue enviando cada dominio. Mueves un dominio, lo compruebas y lo devuelves si algo falla.",
         "terms_h": "Tres términos que usa el diagrama",
@@ -172,7 +179,7 @@ T = {
             ("¿En qué se diferencia de Coolify y Dokploy?", "Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos."),
             ("¿Puedo volver a Coolify después de migrar?", "Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify."),
             ("¿Qué servidor necesito?", "Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB."),
-            ("¿La 0.9 sirve para producción?", "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."),
+            ("¿La 0.10 sirve para producción?", "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."),
         ],
         "end_h": "Pruébalo en el servidor más pequeño que tengas",
         "end_p": "Un comando, cerca de un minuto, y el panel te pide la contraseña de admin en la terminal.",
@@ -197,15 +204,15 @@ def e(s):
 def command(lang, t, ident):
     return f"""<div class="cmd">
         <pre id="{ident}"><code>{e(INSTALL)}</code></pre>
-        <button class="btn btn-ghost" type="button" data-copy="{ident}" data-done="{e(t['copied'])}">{e(t['copy'])}</button>
+        <button class="evh-btn evh-btn--sm" type="button" data-copy="{ident}" data-done="{e(t['copied'])}">{e(t['copy'])}</button>
       </div>"""
 
 
 def track(name, key, t, mono=True):
-    cls = ' class="mono"' if mono else ""
+    cls = ' class="evh-mono"' if mono else ""
     return f"""<div class="trk" data-k="{key}">
           <span{cls}>{e(name)}</span>
-          <span class="lane"><i class="dot"></i></span>
+          <span class="lane"><i></i></span>
         </div>"""
 
 
@@ -222,7 +229,7 @@ def shell(lang, paths, title, desc, og_title, main, ld):
     more = f'<a href="{pre}en/services/">{e(t["services_nav"])}</a>' + "".join(f'<a href="{pre}{p["path"][lang]}">{e(p[lang]["nav"])}</a>' for p in PAGES)
     foot = "".join(f'<a href="{h}">{e(n)}</a>' for n, h in t["foot_links"])
     return f"""<!doctype html>
-<html lang="{lang}">
+<html lang="{lang}" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -244,18 +251,19 @@ def shell(lang, paths, title, desc, og_title, main, ld):
 <meta name="theme-color" content="#141416">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="{pre}assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="{pre}assets/montserrat-400_700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{pre}assets/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{DS}">
 <link rel="stylesheet" href="{pre}assets/site.css">
 <script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>
 </head>
-<body>
+<body class="evh-base">
 <a class="skip" href="#main">{e(t['skip'])}</a>
 <header class="top">
-  <a class="brand" href="{pre}{lang}/" aria-label="Roolify"><span class="mark" aria-hidden="true">R</span>Roolify</a>
-  <nav class="nav" aria-label="{e(t['nav_label'])}">{nav}</nav>
+  <a class="evh-brand" href="{pre}{lang}/" aria-label="Roolify">{MARK}<b>ROOLIFY</b></a>
+  <nav aria-label="{e(t['nav_label'])}">{nav}</nav>
   <div class="top-end">
     <a class="lang" href="{pre}{other_path}" hreflang="{other}" lang="{other}" aria-label="{e(t['lang_label'])}: {e(other_name)}">{e(other_name)}</a>
-    <a class="btn btn-sm" href="{REPO}">GitHub</a>
+    <a class="evh-btn evh-btn--sm" href="{REPO}">GitHub</a>
   </div>
 </header>
 <main id="main">
@@ -271,23 +279,35 @@ def shell(lang, paths, title, desc, og_title, main, ld):
 """
 
 
+def howto(steps):
+    """Numbered steps as the rows of one panel. Each body is trusted markup."""
+    rows = "".join(f'<li class="evh-row"><div class="evh-row__main"><b>{e(h)}</b><small>{p}</small></div></li>' for h, p in steps)
+    return f'<div class="evh-panel"><ol class="evh-rows howto">{rows}</ol></div>'
+
+
+def table(cols, rows, cls=""):
+    """A table in a panel. `data-label` names each value when a phone stacks the row."""
+    head = "".join(f'<th scope="col">{e(c)}</th>' for c in cols)
+    body = "".join(
+        f'<tr><th scope="row">{r[0]}</th>' + "".join(f'<td data-label="{e(c)}">{v}</td>' for c, v in zip(cols[1:], r[1:])) + "</tr>"
+        for r in rows
+    )
+    return f'<div class="evh-table-card evh-table-card--p-none"><div class="evh-table-wrap"><table class="evh-table{cls}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div></div>'
+
+
 def block(b, lang, t, n):
     """One block of an article: a paragraph, a list, steps, a table or the install command."""
     kind = b[0]
     if kind == "p":
-        return f"<p>{b[1]}</p>"
+        return f'<p class="evh-text">{b[1]}</p>'
     if kind == "ul":
         return "<ul>" + "".join(f"<li>{x}</li>" for x in b[1]) + "</ul>"
     if kind == "steps":
-        return '<ol class="howto">' + "".join(f"<li><h3>{e(h)}</h3><p>{p}</p></li>" for h, p in b[1]) + "</ol>"
+        return howto(b[1])
     if kind == "pre":
-        return f"<pre><code>{e(b[1])}</code></pre>"
+        return f'<pre class="block"><code>{e(b[1])}</code></pre>'
     if kind == "table":
-        head = "".join(f'<th scope="col">{e(c)}</th>' for c in b[1])
-        rows = "".join(
-            f'<tr><th scope="row">{r[0]}</th>' + "".join(f"<td>{c}</td>" for c in r[1:]) + "</tr>" for r in b[2]
-        )
-        return f'<div class="scroll"><table class="cmp{' plain' if len(b) > 3 else ''}"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+        return table(b[1], b[2], "" if len(b) > 3 else " cmp")
     if kind == "install":
         return command(lang, t, f"cmd-{n}")
     raise ValueError(kind)
@@ -296,9 +316,9 @@ def block(b, lang, t, n):
 def article(p, lang):
     t, c = T[lang], p[lang]
     n = 0
-    out = [f'  <article class="doc">\n    <p class="eyebrow">{e(c["eyebrow"])}</p>\n    <h1>{e(c["h1"])}</h1>\n    <p class="sub">{c["lead"]}</p>']
+    out = [f'  <article class="doc">\n    <header class="evh-page-head"><p class="evh-page-head__path">{e(c["eyebrow"])}</p><h1 class="evh-title">{e(c["h1"])}</h1><p class="evh-subtitle">{c["lead"]}</p></header>']
     for h2, blocks in c["sections"]:
-        out.append(f"    <h2>{e(h2)}</h2>")
+        out.append(f'    <h2 class="evh-heading">{e(h2)}</h2>')
         for b in blocks:
             n += 1
             out.append("    " + block(b, lang, t, n))
@@ -336,36 +356,36 @@ def service(s):
     pre = "../" * path.count("/")
     name = pretty(s["name"])
     comps = s["components"]
-    rows = "".join(
-        f'<tr><th scope="row"><code>{e(c["name"])}</code></th><td><code>{e(c["image"])}</code></td>'
-        f'<td>{"Public, with HTTPS" if c["public"] else "Private to the App"}</td><td>{c["volumes"]}</td></tr>'
+    rows = [
+        (f'<code>{e(c["name"])}</code>', f'<code>{e(c["image"])}</code>', "Public, with HTTPS" if c["public"] else "Private to the App", c["volumes"])
         for c in comps
-    )
+    ]
     one = len(comps) == 1
     made = "one component" if one else f"{len(comps)} components on a private network of their own"
     tested = (
-        "<p>Roolify's test suite starts this service on every change and checks it runs within 150 MiB of memory.</p>"
+        '<p class="evh-text">Roolify\'s test suite starts this service on every change and checks it runs within 150 MiB of memory.</p>'
         if s["tested"]
         else ""
     )
+    steps = [
+        ("Install Roolify", "On a fresh Ubuntu or Debian server, as root. It took 68 seconds on a $4 server."),
+        (f"Pick {name} in New service", f"Open a project, press New service and search for {e(name)}."),
+        ("Deploy", f'Roolify pulls the image{"" if one else "s"}, starts {"it" if one else "each component"} and gives the public address a certificate. Add your own domain in Settings.'),
+    ]
     title = f"Self-host {name} in one click | Roolify"
     desc = f"Install {name} on your own server with Roolify: {made}, HTTPS on its public address. {s['slogan']}"[:300]
     main = f"""  <article class="doc">
-    <p class="eyebrow"><a href="../">One-click services</a> · {e(s['category'])}</p>
-    <h1 class="svc-h">{logo(s, pre)}Self-host {e(name)} with Roolify</h1>
-    <p class="sub">{e(s['slogan'])}</p>
-    <h2>What Roolify sets up</h2>
-    <p>{e(name)} installs as an App with {made}. You can change every image and variable, and generated secrets are filled in for you.</p>
-    <div class="scroll"><table><thead><tr><th scope="col">Component</th><th scope="col">Image</th><th scope="col">Reach</th><th scope="col">Volumes</th></tr></thead><tbody>{rows}</tbody></table></div>
+    <header class="evh-page-head"><p class="evh-page-head__path"><a href="../">One-click services</a> / {e(s['category'])}</p>
+    <h1 class="evh-title svc-h">{logo(s, pre)}Self-host {e(name)} with Roolify</h1>
+    <p class="evh-subtitle">{e(s['slogan'])}</p></header>
+    <h2 class="evh-heading">What Roolify sets up</h2>
+    <p class="evh-text">{e(name)} installs as an App with {made}. You can change every image and variable, and generated secrets are filled in for you.</p>
+    {table(("Component", "Image", "Reach", "Volumes"), rows)}
     {tested}
-    <h2>Install {e(name)}</h2>
-    <ol class="howto">
-      <li><h3>Install Roolify</h3><p>On a fresh Ubuntu or Debian server, as root. It took 68 seconds on a $4 server.</p></li>
-      <li><h3>Pick {e(name)} in New service</h3><p>Open a project, press New service and search for {e(name)}.</p></li>
-      <li><h3>Deploy</h3><p>Roolify pulls the image{"" if one else "s"}, starts {"it" if one else "each component"} and gives the public address a certificate. Add your own domain in Settings.</p></li>
-    </ol>
+    <h2 class="evh-heading">Install {e(name)}</h2>
+    {howto(steps)}
     {command("en", t, "cmd-svc")}
-    <p><small>The template comes from Coolify's catalog (Apache-2.0). Coming from Coolify? Read <a href="{pre}{PAGES[0]['path']['en']}">{e(PAGES[0]['en']['h1'])}</a>.</small></p>
+    <p class="evh-text"><small>The template comes from Coolify's catalog (Apache-2.0). Coming from Coolify? Read <a href="{pre}{PAGES[0]['path']['en']}">{e(PAGES[0]['en']['h1'])}</a>.</small></p>
   </article>
 """
     ld = {
@@ -388,20 +408,20 @@ def services_index():
     body = ""
     for cat in sorted(groups):
         cards = "".join(
-            f'<a class="svc" href="{e(s["name"])}/" data-q="{e((s["name"] + " " + s["slogan"] + " " + cat).lower())}">'
+            f'<a class="svc evh-card evh-card--p-sm" href="{e(s["name"])}/" data-q="{e((s["name"] + " " + s["slogan"] + " " + cat).lower())}">'
             f'{logo(s, "../../")}<span><b>{e(pretty(s["name"]))}</b><small>{e(s["slogan"])}</small></span></a>'
             for s in groups[cat]
         )
-        body += f'<section class="svcs" data-group><h2>{e(cat)}</h2><div class="svc-grid">{cards}</div></section>'
+        body += f'<section class="svcs" data-group><h2 class="evh-heading">{e(cat)}</h2><div class="svc-grid">{cards}</div></section>'
     n = len(SERVICES)
     title = f"{n} one-click services you can self-host | Roolify"
     desc = f"{n} open-source services Roolify installs in one click on your own server, each with HTTPS: databases, analytics, automation, media and more."
     main = f"""  <div class="doc wide">
-    <p class="eyebrow">One-click services</p>
-    <h1>{n} services, one click each</h1>
-    <p class="sub">Each one installs as an App on your server, with HTTPS and every image editable.</p>
-    <label class="find"><span class="k">Find a service</span><input type="search" id="svc-q" placeholder="uptime, postgres, analytics" autocomplete="off"></label>
-    <p class="note" id="svc-none" hidden>No service matches. Any Docker image or compose file also deploys as an App.</p>
+    <header class="evh-page-head"><p class="evh-page-head__path">One-click services</p>
+    <h1 class="evh-title">{n} services, one click each</h1>
+    <p class="evh-subtitle">Each one installs as an App on your server, with HTTPS and every image editable.</p></header>
+    <label class="evh-field find"><span class="evh-field__label">Find a service</span><input class="evh-input" type="search" id="svc-q" placeholder="uptime, postgres, analytics" autocomplete="off"></label>
+    <p class="evh-note" id="svc-none" hidden>No service matches. Any Docker image or compose file also deploys as an App.</p>
     {body}
   </div>
 """
@@ -435,38 +455,51 @@ def page(lang):
             ],
         },
     ]
-    proof = "".join(
-        f'<div class="fig"><span class="n">{e(n)}<small>{e(u)}</small></span><span class="l">{e(l)}</span></div>'
-        for n, u, l in t["proof"]
+    (mem_n, mem_u, mem_l), *rest = t["proof"]
+    stats = "".join(
+        f'<div class="evh-stat"><div class="evh-stat__value">{e(n)}<small>{e(u)}</small></div><div class="evh-stat__label">{e(l)}</div></div>'
+        for n, u, l in rest
     )
-    terms = "".join(f"<div><dt>{e(a)}</dt><dd>{e(b)}</dd></div>" for a, b in t["terms"])
+    terms = "".join(f'<li class="evh-row"><div class="evh-row__main"><b>{e(a)}</b><small>{e(b)}</small></div></li>' for a, b in t["terms"])
+    marks = "".join(f'<li{" class=\"is-active\"" if i == 0 else ""}>{e(h)}</li>' for i, (h, _) in enumerate(t["steps"]))
     steps = "".join(
-        f'<li data-i="{i}"{"" if i == 0 else " hidden"}><h3>{e(h)}</h3><p>{e(p)}</p></li>'
+        f'<li data-i="{i}"{"" if i == 0 else " hidden"}><h3 class="evh-subheading">{e(h)}</h3><p>{e(p)}</p></li>'
         for i, (h, p) in enumerate(t["steps"])
     )
     groups = "".join(
-        f'<div class="grp"><h3>{e(g)}</h3>'
-        + '<ul class="rows">'
-        + "".join(f"<li><h4>{e(h)}</h4><p>{e(p)}</p></li>" for h, p in cards)
+        f'<div class="evh-panel"><div class="evh-panel__head"><h3 class="evh-panel__title">{e(g)}</h3></div><ul class="evh-rows">'
+        + "".join(f'<li class="evh-row"><div class="evh-row__main"><b>{e(h)}</b><small>{e(p)}</small></div></li>' for h, p in cards)
         + "</ul></div>"
         for g, cards in t["groups"]
     )
-    rows = "".join(f"<tr><th scope=\"row\">{e(a)}</th><td>{e(b)}</td><td>{e(c)}</td></tr>" for a, b, c in t["server_rows"])
     faq = "".join(f"<details><summary>{e(q)}</summary><p>{e(a)}</p></details>" for q, a in t["faq"])
-    tools = "".join(f"<li><code>{x}</code></li>" for x in TOOLS)
-    c1, c2, c3 = t["server_cols"]
+    tools = "".join(f'<li class="evh-tag evh-mono">{x}</li>' for x in TOOLS)
     pre = "../"
     main = f"""  <section class="hero">
-    <p class="eyebrow pill">{e(t['eyebrow'])}</p>
-    <h1>{e(t['h1'])}</h1>
-    <p class="sub">{e(t['sub'])}</p>
-    <div class="install" id="install">
-      {command(lang, t, 'cmd-top')}
-      <p class="k">{e(t['install_label'])}</p>
+    <div class="hero-text">
+      <p class="evh-tag evh-tag--primary">{e(t['eyebrow'])}</p>
+      <h1 class="evh-title">{e(t['h1'])}</h1>
+      <p class="evh-subtitle">{e(t['sub'])}</p>
+      <div class="install" id="install">
+        {command(lang, t, 'cmd-top')}
+        <p class="evh-label">{e(t['install_label'])}</p>
+      </div>
+      <div class="evh-actions">
+        <a class="evh-btn evh-btn--primary" href="#install" data-copy="cmd-top" data-done="{e(t['copied'])}">{e(t['cta'])}</a>
+        <a class="evh-btn" href="{REPO}">{e(t['cta2'])}</a>
+      </div>
     </div>
-    <div class="ctas">
-      <a class="btn btn-primary" href="#install" data-copy="cmd-top" data-done="{e(t['copied'])}">{e(t['cta'])}</a>
-      <a class="btn" href="{REPO}">{e(t['cta2'])}</a>
+    <div class="evh-panel measure" aria-labelledby="proof-h">
+      <div class="evh-panel__head"><h2 id="proof-h" class="evh-panel__title">{e(t['proof_h'])}</h2></div>
+      <div class="evh-meter">
+        <div class="evh-meter__track" role="img" aria-label="{e(t['meter_label'])}"><div class="evh-meter__bar" style="width: 5.5%"></div></div>
+        <div class="evh-meter__legend">
+          <span class="evh-meter__item"><span class="evh-dot evh-dot--primary"></span><span class="evh-meter__item-label">{e(mem_l)}</span><span class="evh-meter__item-value">{e(mem_n)} {e(mem_u)}</span></span>
+          <span class="evh-meter__item"><span class="evh-dot evh-dot--muted"></span><span class="evh-meter__item-label">{e(t['meter_server'])}</span><span class="evh-meter__item-value">512 MiB</span></span>
+        </div>
+      </div>
+      <div class="evh-stats">{stats}</div>
+      <p class="evh-panel__foot">{e(t['proof_note'])} <a href="{REPO}#resource-use">{e(t['proof_link'])}</a></p>
     </div>
     <figure class="shot">
       <img src="{pre}assets/projects_rehearsal.webp" width="2400" height="1120" alt="{e(t['shot_alt'])}" fetchpriority="high">
@@ -474,80 +507,78 @@ def page(lang):
     </figure>
   </section>
 
-  <section class="band c" aria-labelledby="proof-h">
-    <h2 id="proof-h" class="k pill">{e(t['proof_h'])}</h2>
-    <div class="figs">{proof}</div>
-    <p class="note">{e(t['proof_note'])} <a href="{REPO}#resource-use">{e(t['proof_link'])}</a></p>
-  </section>
-
-  <section id="move" class="c" aria-labelledby="move-h">
-    <h2 id="move-h">{e(t['move_h'])}</h2>
-    <p class="lead">{e(t['move_p'])}</p>
+  <section id="move" aria-labelledby="move-h">
+    <div class="sec-h">
+      <h2 id="move-h" class="evh-heading">{e(t['move_h'])}</h2>
+      <p class="evh-text">{e(t['move_p'])}</p>
+    </div>
     <div class="move">
-      <div>
-        <h3 class="k">{e(t['terms_h'])}</h3>
-        <dl class="terms">{terms}</dl>
-      </div>
-      <div class="stepper" data-stepper data-states="{' '.join(STATES)}" data-of="{e(t['step_of'])}">
+      <div class="evh-panel stepper" data-stepper data-states="{' '.join(STATES)}" data-of="{e(t['step_of'])}">
+        <div class="evh-panel__head"><span class="evh-panel__note" data-count>{e(t['step_of'].format(n=1))}</span></div>
+        <ol class="evh-steps" aria-hidden="true">{marks}</ol>
         <div class="dia" data-s="{STATES[0]}" role="img" aria-label="{e(t['dia_label'])}">
-          <div class="trk head"><span></span><span class="lane"><b>{e(t['dia_c'])}</b><b>{e(t['dia_r'])}</b></span></div>
+          <div class="trk trk-head"><span></span><span class="lane"><b>{e(t['dia_c'])}</b><b>{e(t['dia_r'])}</b></span></div>
           {track(t['dia_ports'], 'p', t, mono=False)}
           {track('shop.example.com', 's', t)}
           {track('api.example.com', 'a', t)}
         </div>
-        <ol class="steps" aria-live="polite">{steps}</ol>
-        <div class="ctl">
-          <button class="btn btn-sm" type="button" data-prev disabled>{e(t['prev'])}</button>
-          <span class="k" data-count>{e(t['step_of'].format(n=1))}</span>
-          <button class="btn btn-sm btn-primary" type="button" data-next>{e(t['next'])}</button>
+        <ol class="says" aria-live="polite">{steps}</ol>
+        <div class="evh-panel__foot">
+          <button class="evh-btn evh-btn--sm" type="button" data-prev disabled>{e(t['prev'])}</button>
+          <button class="evh-btn evh-btn--sm" type="button" data-next>{e(t['next'])}</button>
         </div>
       </div>
+      <div class="evh-panel">
+        <div class="evh-panel__head"><h3 class="evh-panel__title">{e(t['terms_h'])}</h3></div>
+        <ul class="evh-rows">{terms}</ul>
+      </div>
     </div>
-    <p class="note">{e(t['move_also'])} <a href="{pre}{PAGES[0]['path'][lang]}">{e(t['move_link'])}</a></p>
+    <p class="more" style="margin-top: 24px">{e(t['move_also'])} <a href="{pre}{PAGES[0]['path'][lang]}">{e(t['move_link'])}</a></p>
   </section>
 
-  <section id="features" class="c" aria-labelledby="feat-h">
-    <h2 id="feat-h">{e(t['feat_h'])}</h2>
-    <div class="grps">{groups}</div>
-    <p class="note">{e(t['feat_more'])} <a href="{REPO}#features">{e(t['feat_link'])}</a></p>
-    <p class="note"><a href="{pre}en/services/">{e(t['services_link'])}</a></p>
+  <section id="features" aria-labelledby="feat-h">
+    <div class="sec-h"><h2 id="feat-h" class="evh-heading">{e(t['feat_h'])}</h2></div>
+    <div class="evh-grid evh-grid--3 evh-grid--stretch">{groups}</div>
+    <p class="more" style="margin-top: 24px">{e(t['feat_more'])} <a href="{REPO}#features">{e(t['feat_link'])}</a></p>
+    <p class="more" style="margin-top: 8px"><a href="{pre}en/services/">{e(t['services_link'])}</a></p>
   </section>
 
   <section id="agents" class="split" aria-labelledby="agents-h">
-    <div>
-      <h2 id="agents-h">{e(t['agents_h'])}</h2>
-      <p class="lead">{e(t['agents_p'])}</p>
-      <p class="note"><a href="{pre}{lang}/mcp/">{e(t['agents_guide'])}</a></p>
-      <p class="note"><a href="{REPO}#api">{e(t['agents_link'])}</a></p>
+    <div class="sec-h">
+      <h2 id="agents-h" class="evh-heading">{e(t['agents_h'])}</h2>
+      <p class="evh-text">{e(t['agents_p'])}</p>
+      <p class="more"><a href="{pre}{lang}/mcp/">{e(t['agents_guide'])}</a></p>
+      <p class="more"><a href="{REPO}#api">{e(t['agents_link'])}</a></p>
     </div>
-    <div class="card">
-      <p class="k">{e(t['agents_code'])}</p>
-      <pre><code>{e(MCP)}</code></pre>
-      <p class="k">{e(t['agents_tools'])}</p>
+    <div class="evh-panel">
+      <div class="evh-panel__head"><h3 class="evh-panel__title">{e(t['agents_code'])}</h3></div>
+      <pre class="block"><code>{e(MCP)}</code></pre>
+      <div class="evh-panel__head"><h3 class="evh-panel__title">{e(t['agents_tools'])}</h3></div>
       <ul class="tools">{tools}</ul>
     </div>
   </section>
 
-  <section id="server" class="c" aria-labelledby="server-h">
-    <h2 id="server-h">{e(t['server_h'])}</h2>
-    <p class="lead">{e(t['server_p'])}</p>
-    <div class="scroll"><table>
-      <thead><tr><th scope="col">{e(c1)}</th><th scope="col">{e(c2)}</th><th scope="col">{e(c3)}</th></tr></thead>
-      <tbody>{rows}</tbody>
-    </table></div>
-    <p class="note">{e(t['server_note'])}</p>
+  <section id="server" aria-labelledby="server-h">
+    <div class="sec-h">
+      <h2 id="server-h" class="evh-heading">{e(t['server_h'])}</h2>
+      <p class="evh-text">{e(t['server_p'])}</p>
+    </div>
+    {table(t['server_cols'], [tuple(e(c) for c in r) for r in t['server_rows']])}
+    <p class="more" style="margin-top: 24px">{e(t['server_note'])}</p>
   </section>
 
-  <section id="faq" class="c" aria-labelledby="faq-h">
-    <h2 id="faq-h">{e(t['faq_h'])}</h2>
-    <div class="faq">{faq}</div>
+  <section id="faq" aria-labelledby="faq-h">
+    <div class="sec-h"><h2 id="faq-h" class="evh-heading">{e(t['faq_h'])}</h2></div>
+    <div class="evh-panel faq">{faq}</div>
   </section>
 
-  <section class="end c" aria-labelledby="end-h">
-    <h2 id="end-h">{e(t['end_h'])}</h2>
-    <p class="lead">{e(t['end_p'])}</p>
-    {command(lang, t, 'cmd-end')}
-    <div class="ctas"><a class="btn" href="{REPO}">{e(t['cta2'])}</a></div>
+  <section class="end" aria-labelledby="end-h">
+    <div class="evh-card">
+      <h2 id="end-h" class="evh-heading">{e(t['end_h'])}</h2>
+      <p class="evh-text">{e(t['end_p'])}</p>
+      {command(lang, t, 'cmd-end')}
+      <a class="evh-btn" href="{REPO}">{e(t['cta2'])}</a>
+    </div>
   </section>
 """
     return shell(lang, {l: l + "/" for l in T}, t["title"], t["desc"], t["h1"], main, ld)
