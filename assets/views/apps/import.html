@@ -1,42 +1,42 @@
 {% extends "apps/_form.html" %}
 {% block title %}Import a dump · {{ app.slug }} · Roolify{% endblock title %}
 {% block heading %}Import a dump{% endblock heading %}
-{% block sub %}<p class="page-sub">Loads a plain SQL dump, a pg_dump custom-format dump (-Fc) or a mongodump --archive, gzipped or not, into {{ app.slug }}, inside its container. A pg_dump custom-format dump replaces the tables it holds; a SQL dump runs its statements as they are.</p>{% endblock sub %}
+{% block sub %}<p class="evh-subtitle">Loads a plain SQL dump, a pg_dump custom-format dump (-Fc) or a mongodump --archive, gzipped or not, into {{ app.slug }}, inside its container. A pg_dump custom-format dump replaces the tables it holds; a SQL dump runs its statements as they are.</p>{% endblock sub %}
 {% block form %}
 {#- Multipart, with the file last: the panel checks the other fields before it reads the file. -#}
-<form class="panel form" method="post" action="/apps/{{ app.slug }}/import" enctype="multipart/form-data">
+<form class="evh-card form" method="post" action="/apps/{{ app.slug }}/import" enctype="multipart/form-data">
   {{ csrf_field() | safe }}
-  {% if import_error %}<p class="notice" role="alert">{{ import_error }}</p>{% endif %}
-  <label class="field"><span>Type {{ app.slug }} to confirm</span>
-    <input class="input" name="confirm" autocomplete="off" required{% if import_error %} aria-invalid="true"{% endif %}></label>
-  <label class="field"><span>From a URL</span>
-    <input class="input mono" type="url" name="url" placeholder="https://example.com/app.sql.gz" autocomplete="off">
-    <span class="help">https only, on a public address, with no redirect. A presigned S3 link works; its query is never stored.</span></label>
+  {% if import_error %}<p class="evh-note evh-note--danger" role="alert">{{ import_error }}</p>{% endif %}
+  <label class="evh-field"><span>Type {{ app.slug }} to confirm</span>
+    <input class="evh-input" name="confirm" autocomplete="off" required{% if import_error %} aria-invalid="true"{% endif %}></label>
+  <label class="evh-field"><span>From a URL</span>
+    <input class="evh-input evh-mono" type="url" name="url" placeholder="https://example.com/app.sql.gz" autocomplete="off">
+    <span class="evh-field__help">https only, on a public address, with no redirect. A presigned S3 link works; its query is never stored.</span></label>
   {% if has_target %}
-  <label class="field"><span>Or from the backup storage</span>
-    <input class="input mono" name="key" placeholder="dumps/app.dump" autocomplete="off">
-    <span class="help">The path of a dump you put in the bucket or SFTP folder yourself. Roolify's own backups, under <code>roolify/</code>, are restored with Restore instead.</span></label>
+  <label class="evh-field"><span>Or from the backup storage</span>
+    <input class="evh-input evh-mono" name="key" placeholder="dumps/app.dump" autocomplete="off">
+    <span class="evh-field__help">The path of a dump you put in the bucket or SFTP folder yourself. Roolify's own backups, under <code>roolify/</code>, are restored with Restore instead.</span></label>
   {% endif %}
-  <label class="field"><span>Or upload a file</span>
-    <input class="input" type="file" name="file">
-    <span class="help">Up to {{ max_mb }} MB, also once unpacked.</span></label>
-  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Import dump</button><a class="btn btn-ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
+  <label class="evh-field"><span>Or upload a file</span>
+    <input class="evh-input" type="file" name="file">
+    <span class="evh-field__help">Up to {{ max_mb }} MB, also once unpacked.</span></label>
+  {% if can(role="developer") %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit">Import dump</button><a class="evh-btn evh-btn--ghost" href="/apps/{{ app.slug }}/settings" data-close>Cancel</a></div>{% endif %}
 </form>
 {% if can(role="admin") and copies %}
-<form class="panel form" method="post" action="/settings/import/copy" aria-labelledby="copy-title">
+<form class="evh-card form" method="post" action="/settings/import/copy" aria-labelledby="copy-title">
   {{ csrf_field() | safe }}
-  <h2 class="label" id="copy-title">Or copy from a container</h2>
-  <p class="help">A {{ app.kind }} container on the same server that Roolify does not manage, like one Coolify runs. Its dump is piped straight into {{ app.slug }}: no file, nothing over the network, and the container is only read.</p>
+  <h2 class="evh-label" id="copy-title">Or copy from a container</h2>
+  <p class="evh-field__help">A {{ app.kind }} container on the same server that Roolify does not manage, like one Coolify runs. Its dump is piped straight into {{ app.slug }}: no file, nothing over the network, and the container is only read.</p>
   <input type="hidden" name="target" value="{{ app.slug }}">
-  <label class="field"><span>Container</span>
-    <select class="input mono" name="source" required>
+  <label class="evh-field"><span>Container</span>
+    <select class="evh-select evh-mono" name="source" required>
       {% for c in copies %}<option value="{{ c.container }}">{{ c.container }} ({{ c.engine }} {{ c.version }}{% if c.others %}; only its main database, {{ c.others }} other{% if c.others > 1 %}s{% endif %} stay behind{% endif %})</option>{% endfor %}
     </select></label>
-  <label class="check"><input type="checkbox" name="replace" value="1" aria-describedby="replace-help"> Replace what is in {{ app.slug }} now</label>
-  <p class="help" id="replace-help">Without this, the copy runs only into an empty database. With it, if the copy stops early, {{ app.slug }} may hold part of it: take a backup first.</p>
-  <label class="field"><span>Type {{ app.slug }} to confirm</span>
-    <input class="input" name="confirm" autocomplete="off" required></label>
-  <div class="form-acts"><button class="btn" type="submit" data-busy="Copying…">Copy data</button></div>
+  <label class="evh-check"><input type="checkbox" name="replace" value="1" aria-describedby="replace-help"> Replace what is in {{ app.slug }} now</label>
+  <p class="evh-field__help" id="replace-help">Without this, the copy runs only into an empty database. With it, if the copy stops early, {{ app.slug }} may hold part of it: take a backup first.</p>
+  <label class="evh-field"><span>Type {{ app.slug }} to confirm</span>
+    <input class="evh-input" name="confirm" autocomplete="off" required></label>
+  <div class="evh-actions form-acts"><button class="evh-btn" type="submit" data-busy="Copying…">Copy data</button></div>
 </form>
 {% endif %}
 {% endblock form %}

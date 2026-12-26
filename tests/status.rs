@@ -167,7 +167,7 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         let (alert, stats, projects) = (
             busy.find("alert--down").unwrap(),
             busy.find("Apps<br>up").unwrap(),
-            busy.find("class=\"label mtile--full\">Projects").unwrap(),
+            busy.find("class=\"evh-label is-full\">Projects").unwrap(),
         );
         assert!(stats < alert && alert < projects);
         assert!(busy.contains("<b>1</b><span>Apps<br>down</span>"), "{busy}");

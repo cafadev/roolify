@@ -3,10 +3,10 @@
     A child sets title, back, back_label, heading, sub and form. -#}
 {% extends "layout.html" %}
 {% block body %}
-<header class="page-h">
-  <div><p class="label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Settings{% endblock back_label %}</a></p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Settings{% endblock back_label %}</a></p><h1 class="evh-title">{% block heading %}{% endblock heading %}</h1>
   {% block sub %}{% endblock sub %}</div>
 </header>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 {% block form %}{% endblock form %}
 {% endblock body %}

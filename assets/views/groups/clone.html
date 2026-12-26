@@ -1,21 +1,21 @@
 {% extends "layout.html" %}
 {% block title %}Clone · {{ group.name }} · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><p class="label"><a href="/groups/{{ group.slug }}">{{ group.name }}</a></p><h1 class="page-title">Clone into another environment</h1>
-  <p class="page-sub">Copies the components, their settings and variables, never the data: the copy gets new volumes, new generated passwords and no domain, only its sslip address. Nothing is deployed until you deploy it.</p></div>
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="/groups/{{ group.slug }}">{{ group.name }}</a></p><h1 class="evh-title">Clone into another environment</h1>
+  <p class="evh-subtitle">Copies the components, their settings and variables, never the data: the copy gets new volumes, new generated passwords and no domain, only its sslip address. Nothing is deployed until you deploy it.</p></div>
 </header>
-<form class="panel form" id="clone" data-hold method="post" action="/groups/{{ group.slug }}/clone">
+<form class="evh-card form" id="clone" data-hold method="post" action="/groups/{{ group.slug }}/clone">
   {{ csrf_field() | safe }}
-  <label class="field"><span>Environment</span>
-    <select class="input" name="environment">
+  <label class="evh-field"><span>Environment</span>
+    <select class="evh-select" name="environment">
       {% for t in clone_targets %}<option value="{{ t }}"{% if t == clone.environment %} selected{% endif %}>{{ t }}</option>{% endfor %}
     </select>
   </label>
-  <label class="field"><span>Name of the copy</span>
-    <input class="input" name="slug" value="{{ clone.slug }}" required{% if clone_error %} aria-invalid="true"{% endif %}>
-    {% if clone_error %}<span class="err">{{ clone_error }}</span>{% else %}<span class="help">Its components are named after it, as {{ clone.slug }}-name.</span>{% endif %}
+  <label class="evh-field"><span>Name of the copy</span>
+    <input class="evh-input" name="slug" value="{{ clone.slug }}" required{% if clone_error %} aria-invalid="true"{% endif %}>
+    {% if clone_error %}<span class="evh-field__error">{{ clone_error }}</span>{% else %}<span class="evh-field__help">Its components are named after it, as {{ clone.slug }}-name.</span>{% endif %}
   </label>
-  {% if can(role="developer") %}<div class="form-acts"><button class="btn btn-primary" type="submit">Clone App</button><a class="btn btn-ghost" href="/groups/{{ group.slug }}" data-close>Cancel</a></div>{% endif %}
+  {% if can(role="developer") %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit">Clone App</button><a class="evh-btn evh-btn--ghost" href="/groups/{{ group.slug }}" data-close>Cancel</a></div>{% endif %}
 </form>
 {% endblock body %}

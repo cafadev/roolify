@@ -1,38 +1,38 @@
 {% extends "layout.html" %}
 {% block title %}{% if engine %}{{ engine.label }}{% else %}New database{% endif %} · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="page-title">{% if engine %}{{ engine.label }}{% else %}New database{% endif %}</h1></div>
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="evh-title">{% if engine %}{{ engine.label }}{% else %}New database{% endif %}</h1></div>
 </header>
 {% if project %}{% include "projects/_bar.html" %}{% endif %}
-<form class="panel form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
+<form class="evh-card form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
   {% if form.environment %}<input type="hidden" name="environment" value="{{ form.environment }}">{% endif %}
-  <label class="field"><span>App</span>
-    <select class="input" name="group"{% if errors.group %} aria-invalid="true"{% endif %}>
+  <label class="evh-field"><span>App</span>
+    <select class="evh-select" name="group"{% if errors.group %} aria-invalid="true"{% endif %}>
       <option value="">A new App</option>
       {% for g in app_groups %}<option value="{{ g.slug }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
     </select>
-    {% if errors.group %}<span class="err">{{ errors.group }}</span>{% else %}<span class="help">In an existing App, its components reach the database by its name.</span>{% endif %}
+    {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">In an existing App, its components reach the database by its name.</span>{% endif %}
   </label>
   {% if engine %}<input type="hidden" name="kind" value="{{ engine.kind }}">
-  <label class="field"><span>Image</span>
-    <input class="input" id="db-image" name="image" value="{{ image }}"{% if errors.image %} aria-invalid="true"{% endif %}>
-    {% if errors.image %}<span class="err">{{ errors.image }}</span>{% else %}<span class="help">A new major version cannot read data written by an older one. If it fails its check, the previous version starts again.</span>{% endif %}
+  <label class="evh-field"><span>Image</span>
+    <input class="evh-input" id="db-image" name="image" value="{{ image }}"{% if errors.image %} aria-invalid="true"{% endif %}>
+    {% if errors.image %}<span class="evh-field__error">{{ errors.image }}</span>{% else %}<span class="evh-field__help">A new major version cannot read data written by an older one. If it fails its check, the previous version starts again.</span>{% endif %}
   </label>
   <div class="chiprow" aria-label="Tags">{% for t in engine.tags %}<a href="#" data-tag="{{ t }}" onclick="document.getElementById('db-image').value='{{ engine.repo }}:{{ t }}';return false">{{ t }}</a>{% endfor %}</div>
   {% else %}<fieldset class="source">
     <legend>Database</legend>
     {% for k in kinds %}<label><input type="radio" name="kind" value="{{ k.kind }}"{% if k.selected %} checked{% endif %}> {{ k.label }}</label>{% endfor %}
   </fieldset>
-  {% if errors.kind %}<span class="err">{{ errors.kind }}</span>{% endif %}{% endif %}
-  <label class="field"><span>Name</span>
-    <input class="input" name="slug" value="{{ form.slug }}" placeholder="db"{% if errors.slug %} aria-invalid="true"{% endif %}>
-    {% if errors.slug %}<span class="err">{{ errors.slug }}</span>{% else %}<span class="help">Apps on this server reach it by this name. It gets no public address.</span>{% endif %}
+  {% if errors.kind %}<span class="evh-field__error">{{ errors.kind }}</span>{% endif %}{% endif %}
+  <label class="evh-field"><span>Name</span>
+    <input class="evh-input" name="slug" value="{{ form.slug }}" placeholder="db"{% if errors.slug %} aria-invalid="true"{% endif %}>
+    {% if errors.slug %}<span class="evh-field__error">{{ errors.slug }}</span>{% else %}<span class="evh-field__help">Apps on this server reach it by this name. It gets no public address.</span>{% endif %}
   </label>
-  <p class="help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
-  {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Create database</button>{% endif %}
-  {% if project and can(role="admin") %}<p class="help">Already running in a container, Coolify's say? <a href="/projects/{{ project.slug }}/databases/adopt">Adopt it in place</a>.</p>{% endif %}
+  <p class="evh-field__help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
+  {% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Create database</button>{% endif %}
+  {% if project and can(role="admin") %}<p class="evh-field__help">Already running in a container, Coolify's say? <a href="/projects/{{ project.slug }}/databases/adopt">Adopt it in place</a>.</p>{% endif %}
 </form>
 {% endblock body %}

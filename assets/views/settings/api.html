@@ -1,25 +1,25 @@
 {% extends "layout.html" %}
 {% block title %}API · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">API</h1>
-  <p class="page-sub">A token lets a script, CI or an AI agent list apps and components, start a deploy, read its status and logs, and set variables and domains. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A viewer token only reads.</p></div>
-  <div class="page-actions"><a class="btn btn-primary" href="/settings/api/tokens/new" data-drawer>New token</a></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">API</h1>
+  <p class="evh-subtitle">A token lets a script, CI or an AI agent list apps and components, start a deploy, read its status and logs, and set variables and domains. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A viewer token only reads.</p></div>
+  <div class="evh-actions"><a class="evh-btn evh-btn--primary" href="/settings/api/tokens/new" data-drawer>New token</a></div>
 </header>
 <div class="grid">
   {% for t in tokens %}
-  <div class="mtile mtile--wide">
-    <span class="k">Token</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">Token</span>
     <span class="name">{{ t.name }}</span>
     <span class="foot">{{ t.role | capitalize }} · {{ t.owner | default(value="no owner") }} · created {{ t.created }} · {% if t.used %}last used {{ t.used }} UTC{% else %}never used{% endif %} · {{ t.projects }}</span>
-    <form method="post" action="/settings/api/tokens/{{ t.id }}/delete" hx-post="/settings/api/tokens/{{ t.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Revoke {{ t.name }}? Scripts using it stop working.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Revoke</button></form>
+    <form method="post" action="/settings/api/tokens/{{ t.id }}/delete" hx-post="/settings/api/tokens/{{ t.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Revoke {{ t.name }}? Scripts using it stop working.">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--danger" type="submit">Revoke</button></form>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Tokens</span><span class="v v--none">None yet</span></div>
+  <div class="evh-card is-wide"><span class="evh-label">Tokens</span><span class="v v--none">None yet</span></div>
   {% endfor %}
-  <div class="mtile mtile--full">
-    <span class="k">Calls</span>
-    <pre class="mono">GET    /api/apps
+  <div class="evh-card is-full">
+    <span class="evh-label">Calls</span>
+    <pre class="evh-mono">GET    /api/apps
 GET    /api/components?app=&lt;app&gt;
 POST   /api/apps/&lt;app&gt;/deploy             → 202 {"deployment": {"id": …}}
 GET    /api/deployments/&lt;id&gt;              → status, error and log lines

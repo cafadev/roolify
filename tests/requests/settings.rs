@@ -198,7 +198,7 @@ async fn every_drawer_form_is_a_page_of_its_own() {
             // On its own page it is a full page with the sidebar, and its
             // actions sit in the footer the drawer pins.
             assert!(html.contains("class=\"rail\""), "{form}");
-            assert!(html.contains("class=\"form-acts\""), "{form}");
+            assert!(html.contains("class=\"evh-actions form-acts\""), "{form}");
         }
     })
     .await;

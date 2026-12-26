@@ -98,7 +98,7 @@ async fn deploy_all_queues_every_component() {
         fakes(&ctx);
         let page = server.get("/groups/shop?view=app").await.text();
         assert!(
-            page.contains("class=\"live\" role=\"status\" data-live"),
+            page.contains("class=\"evh-note evh-note--warn live\" role=\"status\" data-live"),
             "{page}"
         );
         assert_eq!(
@@ -301,7 +301,7 @@ async fn the_project_page_lists_apps_with_a_dot_per_component() {
             .next()
             .unwrap();
         assert_eq!(
-            shop_row.matches("class=\"dot dot-").count(),
+            shop_row.matches("class=\"evh-dot dot-").count(),
             2,
             "{shop_row}"
         );
@@ -857,7 +857,7 @@ async fn an_app_of_one_component_opens_on_that_component() {
         let page = server.get("/apps/shop").await.text();
         // The sidebar may still link the App page; the tab strip must not.
         let tabs = page
-            .split("<nav class=\"tabs\"")
+            .split("<nav class=\"evh-tabs\"")
             .nth(1)
             .and_then(|t| t.split("</nav>").next())
             .unwrap_or_else(|| panic!("no tab strip: {page}"));
@@ -896,7 +896,7 @@ async fn an_app_of_several_components_shares_one_tab_strip() {
         let group = group.text();
         assert!(
             group.contains(
-                "class=\"on\" aria-current=\"page\" href=\"/groups/shop\">Components</a>"
+                "class=\"evh-tab on\" aria-current=\"page\" href=\"/groups/shop\">Components</a>"
             ),
             "{group}"
         );
@@ -904,7 +904,7 @@ async fn an_app_of_several_components_shares_one_tab_strip() {
         assert!(group.contains("href=\"/apps/shop-worker\""));
         let page = server.get("/apps/shop-worker").await.text();
         assert!(
-            page.contains("<a href=\"/groups/shop\">Components</a>"),
+            page.contains("<a class=\"evh-tab\" href=\"/groups/shop\">Components</a>"),
             "{page}"
         );
         assert!(page.contains("aria-current=\"page\" href=\"/apps/shop-worker\">Overview"));

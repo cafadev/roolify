@@ -1,16 +1,16 @@
 {% extends "layout.html" %}
 {% block title %}Imported from {{ label }} · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><p class="label"><a href="/settings/import">Import</a></p><h1 class="page-title">Imported from {{ label }}</h1>
-  <p class="page-sub">Nothing is deployed yet. Open each one to check its settings, then deploy. {% if new_db %}A new database starts empty{% if copied %}, unless you asked to copy its data: that runs when it deploys{% endif %}; load other data with a dump import. {% endif %}{% if adopted %}An adopted database keeps its data and keeps running: it needs no deploy. {% endif %} Each App's Migration page tracks what is left.</p></div>
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="/settings/import">Import</a></p><h1 class="evh-title">Imported from {{ label }}</h1>
+  <p class="evh-subtitle">Nothing is deployed yet. Open each one to check its settings, then deploy. {% if new_db %}A new database starts empty{% if copied %}, unless you asked to copy its data: that runs when it deploys{% endif %}; load other data with a dump import. {% endif %}{% if adopted %}An adopted database keeps its data and keeps running: it needs no deploy. {% endif %} Each App's Migration page tracks what is left.</p></div>
 </header>
 <div class="grid">
-  <div class="mtile mtile--full scroll"><table class="data">
+  <div class="evh-card is-full evh-table-wrap"><table class="evh-table">
     <thead><tr><th>In {{ label }}</th><th>In Roolify</th><th></th></tr></thead>
     <tbody>
     {% for o in outcomes %}
-    <tr><td>{{ o.name }}</td><td>{% if o.slug %}{% if o.status == "already" %}Already imported as {% endif %}<a class="mono" href="/apps/{{ o.slug }}">{{ o.slug }}</a> · <a href="/apps/{{ o.slug }}/migration">Migration</a>{% else %}Not made{% endif %}</td><td class="help">{% if o.problem %}{{ o.problem }}{% endif %}</td></tr>
+    <tr><td>{{ o.name }}</td><td>{% if o.slug %}{% if o.status == "already" %}Already imported as {% endif %}<a class="evh-mono" href="/apps/{{ o.slug }}">{{ o.slug }}</a> · <a href="/apps/{{ o.slug }}/migration">Migration</a>{% else %}Not made{% endif %}</td><td class="evh-field__help">{% if o.problem %}{{ o.problem }}{% endif %}</td></tr>
     {% else %}
     <tr><td colspan="3">Nothing was picked.</td></tr>
     {% endfor %}

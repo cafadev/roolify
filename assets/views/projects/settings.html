@@ -1,27 +1,27 @@
 {% extends "layout.html" %}
 {% block title %}Settings · {{ project.name }} · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
+<header class="evh-page-head">
   <div>
-    <p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p>
-    <h1 class="page-title">{{ project.name }}</h1>
+    <p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p>
+    <h1 class="evh-title">{{ project.name }}</h1>
   </div>
 {% include "projects/_bar.html" %}
 </header>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  <div class="mtile mtile--wide">
-    <span class="k">Project</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">Project</span>
     <span class="name">{{ project.name }}</span>
     <dl class="kv">
       <dt>Slug</dt><dd><code>{{ project.slug }}</code></dd>
-      <dt>Description</dt><dd>{% if project.description %}{{ project.description }}{% else %}<span class="faint">None</span>{% endif %}</dd>
+      <dt>Description</dt><dd>{% if project.description %}{{ project.description }}{% else %}<span class="evh-muted">None</span>{% endif %}</dd>
     </dl>
-    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/projects/{{ project.slug }}/edit" data-drawer>Edit project</a></div>{% endif %}
+    {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/projects/{{ project.slug }}/edit" data-drawer>Edit project</a></div>{% endif %}
   </div>
-  <section class="panel form mtile--wide" id="environments">
-    <span class="k">Environments</span>
-    <p class="muted">Apps in one environment never see another's. New apps land in the first one.</p>
+  <section class="evh-card form is-wide" id="environments">
+    <span class="evh-label">Environments</span>
+    <p class="evh-text">Apps in one environment never see another's. New apps land in the first one.</p>
     <ul class="rows">
       {% for e in environments %}
       <li><code>{{ e.name }}</code><a class="m" href="/projects/{{ project.slug }}?env={{ e.name }}">Apps</a><a class="m" href="/projects/{{ project.slug }}/environments/{{ e.name }}">Variables</a></li>
@@ -29,19 +29,19 @@
     </ul>
     {% if can(role="developer") %}<form class="form" method="post" action="/projects/{{ project.slug }}/environments" hx-post="/projects/{{ project.slug }}/environments" hx-target="main" hx-select="main" hx-swap="outerHTML">
       {{ csrf_field() | safe }}
-      <label class="field"><span>New environment</span>
-        <input class="input" name="name" value="{{ env_name | default(value="") }}" placeholder="staging" required{% if env_error %} aria-invalid="true"{% endif %}>
-        {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
+      <label class="evh-field"><span>New environment</span>
+        <input class="evh-input" name="name" value="{{ env_name | default(value="") }}" placeholder="staging" required{% if env_error %} aria-invalid="true"{% endif %}>
+        {% if env_error %}<span class="evh-field__error">{{ env_error }}</span>{% endif %}
       </label>
-      <button class="btn" type="submit">Add environment</button>
+      <button class="evh-btn" type="submit">Add environment</button>
     </form>{% endif %}
   </section>
   {% if not is_default %}
-  {% if can(role="developer") %}<form class="panel form mtile--wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
-    <span class="k">Delete project</span>
+  {% if can(role="developer") %}<form class="evh-card form is-wide" method="post" action="/projects/{{ project.slug }}/delete" hx-post="/projects/{{ project.slug }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the project {{ project.name }}?">
+    <span class="evh-label">Delete project</span>
     {{ csrf_field() | safe }}
-    <p class="muted">Only an empty project can be deleted.</p>
-    {% if can(role="developer") %}<button class="btn btn-danger" type="submit">Delete project</button>{% endif %}
+    <p class="evh-text">Only an empty project can be deleted.</p>
+    {% if can(role="developer") %}<button class="evh-btn evh-btn--danger" type="submit">Delete project</button>{% endif %}
   </form>{% endif %}
   {% endif %}
 </div>

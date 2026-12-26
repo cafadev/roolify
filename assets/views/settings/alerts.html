@@ -1,36 +1,36 @@
 {% extends "layout.html" %}
 {% block title %}Alerts · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">Alerts</h1>
-  <p class="page-sub">An alert opens when a value stays at or over its threshold for 5 minutes, and closes when it drops below. CPU and memory apply to the server and to each app; disk applies to the server.</p></div>
-  <div class="page-actions"><a class="btn" href="/settings/alerts/thresholds" data-drawer>Edit thresholds</a><a class="btn btn-primary" href="/settings/channels/new" data-drawer>Add channel</a></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">Alerts</h1>
+  <p class="evh-subtitle">An alert opens when a value stays at or over its threshold for 5 minutes, and closes when it drops below. CPU and memory apply to the server and to each app; disk applies to the server.</p></div>
+  <div class="evh-actions"><a class="evh-btn" href="/settings/alerts/thresholds" data-drawer>Edit thresholds</a><a class="evh-btn evh-btn--primary" href="/settings/channels/new" data-drawer>Add channel</a></div>
 </header>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  <p class="label mtile--full">Thresholds</p>
+  <p class="evh-label is-full">Thresholds</p>
   {% for r in rules %}
-  <a class="mtile" href="/settings/alerts/thresholds" data-drawer>
-    <span class="k">{% if r.metric == "cpu" %}CPU{% elif r.metric == "mem" %}Memory{% else %}Disk{% endif %}</span>
+  <a class="evh-card" href="/settings/alerts/thresholds" data-drawer>
+    <span class="evh-label">{% if r.metric == "cpu" %}CPU{% elif r.metric == "mem" %}Memory{% else %}Disk{% endif %}</span>
     <span class="v">{{ r.threshold | round | int }}<small>%</small></span>
     <span class="foot">{% if r.enabled %}On{% else %}Off{% endif %}</span>
   </a>
   {% endfor %}
-  <p class="label mtile--full">Channels</p>
-  <p class="help mtile--full">Every channel hears about failed deploys, alerts that open or close, failed backups and failed job runs. Successful deploys only reach the channels that ask for them.</p>
+  <p class="evh-label is-full">Channels</p>
+  <p class="evh-field__help is-full">Every channel hears about failed deploys, alerts that open or close, failed backups and failed job runs. Successful deploys only reach the channels that ask for them.</p>
   {% for row in channels %}{% set c = row.c %}
-  <div class="mtile mtile--wide{% if c.last_error %} mtile--down{% endif %}">
-    <span class="k">{{ c.kind }}</span>
+  <div class="evh-card is-wide{% if c.last_error %} is-down{% endif %}">
+    <span class="evh-label">{{ c.kind }}</span>
     <span class="name">{{ c.name }}</span>
-    <span class="muted">{% if c.deploy_success %}All deploys{% else %}Failed deploys only{% endif %}</span>
+    <span class="evh-text">{% if c.deploy_success %}All deploys{% else %}Failed deploys only{% endif %}</span>
     <span class="foot">{% if c.last_error %}Last try failed: {{ c.last_error }}{% elif c.last_sent_at %}Last sent {{ row.sent }} UTC{% else %}Nothing sent yet{% endif %}</span>
-    <div class="acts">
-      <form method="post" action="/settings/channels/{{ c.id }}/test">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send a test</button></form>
-      <form method="post" action="/settings/channels/{{ c.id }}/delete" hx-post="/settings/channels/{{ c.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the channel {{ c.name }}?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
+    <div class="evh-actions">
+      <form method="post" action="/settings/channels/{{ c.id }}/test">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm" type="submit">Send a test</button></form>
+      <form method="post" action="/settings/channels/{{ c.id }}/delete" hx-post="/settings/channels/{{ c.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the channel {{ c.name }}?">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--danger" type="submit">Delete</button></form>
     </div>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Channels</span><span class="v v--none">None yet</span><span class="foot">Add one to hear about problems.</span></div>
+  <div class="evh-card is-wide"><span class="evh-label">Channels</span><span class="v v--none">None yet</span><span class="foot">Add one to hear about problems.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}

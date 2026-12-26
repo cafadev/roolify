@@ -382,7 +382,8 @@ async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
         let preview_url = res.header("location").to_str().unwrap().to_string();
         let html = server.get(&preview_url).await.text();
         for slug in ["acme-storefront-main-a0store", "cache-2"] {
-            let marked = format!("Already imported as <a class=\"mono\" href=\"/apps/{slug}\">");
+            let marked =
+                format!("Already imported as <a class=\"evh-mono\" href=\"/apps/{slug}\">");
             assert!(html.contains(&marked), "{slug} is marked");
         }
         assert!(!html.contains("cache-3") && !html.contains("main-a0store-2"));

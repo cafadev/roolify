@@ -2,12 +2,12 @@
 {% block title %}Logs · {{ app.slug }} · Roolify{% endblock title %}
 {% block body %}
 {% include "apps/_head.html" %}
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 {% if why %}
-<div class="panel"><p class="muted">{{ why }}</p></div>
+<div class="evh-card"><p class="evh-text">{{ why }}</p></div>
 {% else %}
-<p class="page-sub">What the running {% if app.kind == "compose" %}containers print, each line led by its service{% else %}container prints{% endif %}: the last {{ lines | length }} lines, {% if running %}then new ones as they come.{% else %}and nothing new: it is stopped.{% endif %} Docker keeps about 30 MB per container.</p>
-<div class="panel">
+<p class="evh-subtitle">What the running {% if app.kind == "compose" %}containers print, each line led by its service{% else %}container prints{% endif %}: the last {{ lines | length }} lines, {% if running %}then new ones as they come.{% else %}and nothing new: it is stopped.{% endif %} Docker keeps about 30 MB per container.</p>
+<div class="evh-card">
   <pre id="log" class="log"{% if running %} hx-sse:connect="/apps/{{ app.slug }}/logs/stream?since={{ since }}" hx-swap="beforeend" hx-sse:close="done"{% endif %}>{% for l in lines %}<span class="line">{{ l }}
 </span>{% endfor %}</pre>
 </div>

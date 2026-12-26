@@ -1,0 +1,771 @@
+/**
+ * Evoheim Design System 2.0
+ *
+ * The house look as plain HTML and CSS: no build step, no dependencies, no
+ * JavaScript. Every product ships this file unchanged.
+ *
+ *   <link rel="stylesheet" href="evoheim.css">
+ *   <body class="evh-base"> … </body>
+ *
+ * ── The look ──
+ *   1. One plane. The page, the navigation and the content share it.
+ *   2. A component is a faint tint of the ink on that plane: no border, no
+ *      shadow. Hairlines only separate rows inside it.
+ *   3. One solid button per view. Other controls are an outline.
+ *   4. A status is its own color, without a fill.
+ *   5. What floats (menus, dialogs, messages) keeps a frame, because it covers
+ *      the page.
+ *
+ * ── Layout of this file ──
+ *   1. TOKENS      --evh-* values. Each one is written once, for both themes.
+ *   2. FOUNDATION  canvas and typography
+ *   3. LAYOUT      shell, navigation, page header, grids
+ *   4. COMPONENTS  everything else
+ *
+ * ── Theming ──
+ * The theme follows the system. Force it with data-theme="light" or
+ * data-theme="dark" on <html>; the class `dark` works too.
+ *
+ * ── State ──
+ * The sheet styles state, it does not manage it:
+ *   .is-open  .is-selected  .is-active  .is-loading  .is-done  .is-disabled
+ */
+
+/* ═══════════════════════════════════════════════════════════════
+   1. TOKENS
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Neutrals */
+  --evh-neutral-50: #fafafa;
+  --evh-neutral-100: #f5f5f5;
+  --evh-neutral-200: #e5e5e5;
+  --evh-neutral-300: #d4d4d4;
+  --evh-neutral-400: #a3a3a3;
+  --evh-neutral-500: #737373;
+  --evh-neutral-600: #525252;
+  --evh-neutral-700: #404040;
+  --evh-neutral-800: #262626;
+  --evh-neutral-900: #171717;
+  --evh-neutral-950: #0a0a0a;
+
+  /* ── Planes ──
+     page: the one plane. tint: a component on it. track: the empty part of a
+     bar, or a control under the pointer. surface: what floats. */
+  --evh-page: light-dark(#faf9f7, #141416);
+  --evh-surface: light-dark(#faf9f7, #242426);
+  --evh-tint: color-mix(in srgb, var(--evh-text-heading) 4%, var(--evh-page));
+  --evh-track: color-mix(in srgb, var(--evh-text-heading) 12%, var(--evh-page));
+  --evh-wash: color-mix(in srgb, var(--evh-text-heading) 6%, transparent);
+  --evh-wash-strong: color-mix(in srgb, var(--evh-text-heading) 10%, transparent);
+  --evh-overlay-backdrop: rgb(10 10 10 / 0.6);
+
+  /* ── Ink ── heading leads, body reads, subtle labels. All reach 4.5:1 on the tint. */
+  --evh-text-heading: light-dark(#171717, #dcdcdc);
+  --evh-text-body: light-dark(#525252, #adadad);
+  --evh-text-subtle: light-dark(#6b6965, #949494);
+
+  /* ── Hairlines ── border separates rows; border-strong outlines a control. */
+  --evh-border: light-dark(#e2dfd9, #343437);
+  --evh-border-strong: light-dark(#cbc7bf, #4a4a4e);
+
+  /* ── Accent ── Evoheim's gold, the same in every product. For the logo, the
+     focus ring and the current value of a chart. Never for a button. */
+  --evh-accent: #e0b04a;
+  --evh-accent-strong: #d97706;
+  --evh-accent-soft: #fcd34d;
+  --evh-accent-ink: light-dark(color-mix(in srgb, #d97706 62%, #0a0a0a), #fcd34d);
+  --evh-accent-bg: color-mix(in srgb, var(--evh-accent) 15%, transparent);
+  --evh-accent-bg-subtle: color-mix(in srgb, var(--evh-accent) 8%, transparent);
+  --evh-accent-border: color-mix(in srgb, var(--evh-accent) 30%, transparent);
+  --evh-accent-ring: color-mix(in srgb, var(--evh-accent) 35%, transparent);
+
+  /* ── Feedback ── the plain color fills a dot or a bar; the -ink one is for text. */
+  --evh-success: #5aad8f;
+  --evh-error: #cf7f8f;
+  --evh-info: #6f93bc;
+  --evh-warning: #d6ac4f;
+  --evh-success-ink: light-dark(#336d59, #5aad8f);
+  --evh-error-ink: light-dark(#965160, #d48d9b);
+  --evh-info-ink: light-dark(#44658a, #83a3c8);
+  --evh-warning-ink: light-dark(#7f5c36, #c99a62);
+
+  /* ── Status ── one color per step of a lifecycle, for dots and segments. */
+  --evh-status-draft: light-dark(#737373, #949494);
+  --evh-status-ready: #6f93bc;
+  --evh-status-in-progress: #d6ac4f;
+  --evh-status-review: #9a8fc4;
+  --evh-status-blocked: #cf7f8f;
+  --evh-status-on-hold: #b5824a;
+  --evh-status-done: #5aad8f;
+  --evh-status-cancelled: light-dark(#a3a3a3, #6b6b6b);
+  --evh-secondary: #9a8fc4;
+
+  /* ── Type ── light and large for numbers and titles, 400 and 500 for the rest. */
+  --evh-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  --evh-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
+  --evh-font-brand: 'Montserrat', var(--evh-font-sans);
+  --evh-text-2xs: 0.6875rem; /* 11px, the smallest text allowed */
+  --evh-text-xs: 0.75rem;
+  --evh-text-sm: 0.8125rem;
+  --evh-text-base: 0.84375rem;
+  --evh-text-md: 0.875rem;
+  --evh-text-lg: 0.9375rem;
+  --evh-text-xl: 1.375rem;
+  --evh-text-2xl: 1.875rem;
+  --evh-text-3xl: 2.125rem;
+  --evh-weight-light: 300;
+  --evh-weight-regular: 400;
+  --evh-weight-medium: 500;
+  --evh-weight-semibold: 600;
+  --evh-tracking-tighter: -0.025em;
+
+  /* ── Shape ── */
+  --evh-radius-sm: 6px;   /* controls */
+  --evh-radius-md: 6px;
+  --evh-radius-lg: 10px;  /* components */
+  --evh-radius-xl: 10px;
+  --evh-radius-card: 10px;
+  --evh-radius-pill: 9999px;
+
+  /* ── Space ── */
+  --evh-gap: 16px;        /* between components */
+  --evh-pad: 20px;        /* inside a component */
+  --evh-gutter: 48px;     /* page edge */
+  --evh-page-width: 1440px;
+  --evh-nav-width: 238px;
+
+  /* ── Motion ── */
+  --evh-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --evh-ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --evh-duration-fast: 120ms;
+  --evh-duration: 220ms;
+
+  --evh-focus: 0 0 0 3px var(--evh-accent-ring);
+
+  /* ── Names from 1.0 ── kept so a product can move by changing the version.
+     Do not use them in new code. */
+  --evh-text-muted: var(--evh-text-subtle);
+  --evh-surface-raised: var(--evh-tint);
+  --evh-interactive-bg: var(--evh-tint);
+  --evh-interactive-hover: var(--evh-track);
+  --evh-border-subtle: var(--evh-border);
+  --evh-glass-bg: var(--evh-tint);
+  --evh-glass-bg-hover: var(--evh-tint);
+  --evh-glass-bg-heavy: var(--evh-surface);
+  --evh-glass-border: var(--evh-border);
+  --evh-glass-border-hover: var(--evh-border-strong);
+  --evh-accent-bg-hover: color-mix(in srgb, var(--evh-accent) 25%, transparent);
+  --evh-accent-border-hover: color-mix(in srgb, var(--evh-accent) 50%, transparent);
+  --evh-accent-glow: transparent;
+  --evh-success-strong: #489a7d;
+  --evh-error-strong: #bd6577;
+  --evh-info-strong: #5a80ab;
+  --evh-warning-strong: #c1963c;
+  --evh-weight-bold: var(--evh-weight-medium);
+  --evh-weight-black: var(--evh-weight-medium);
+  --evh-tracking-wide: 0;
+  --evh-tracking-widest: 0;
+  --evh-card-shadow: none;
+  --evh-card-shadow-hover: none;
+  --evh-popover-shadow: none;
+  --evh-modal-shadow: none;
+  --evh-grid-line: var(--evh-border);
+  --evh-scrollbar-thumb: var(--evh-border-strong);
+  --evh-scrollbar-hover: var(--evh-text-subtle);
+  --evh-blur: 0;
+  --evh-blur-heavy: 0;
+}
+
+/* light-dark() reads color-scheme, so the theme is these two lines. */
+[data-theme='light'] { color-scheme: light; }
+[data-theme='dark'], .dark { color-scheme: dark; }
+
+/* ═══════════════════════════════════════════════════════════════
+   2. FOUNDATION
+   ═══════════════════════════════════════════════════════════════ */
+
+/* Put this on <body> to adopt the canvas. */
+.evh-base {
+  margin: 0;
+  background: var(--evh-page);
+  color: var(--evh-text-body);
+  font: 400 var(--evh-text-base)/1.5 var(--evh-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+.evh-base ::selection { background: var(--evh-accent-border); }
+
+:where([class^='evh-'], [class*=' evh-']) { box-sizing: border-box; }
+
+/* Read by a screen reader, not shown. */
+.evh-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Typography ── hierarchy comes from size and ink, not from weight. */
+.evh-title, .evh-heading, .evh-subheading {
+  margin: 0; color: var(--evh-text-heading); font-family: var(--evh-font-sans);
+}
+.evh-title { font-size: var(--evh-text-2xl); font-weight: 300; line-height: 1.1; letter-spacing: var(--evh-tracking-tighter); }
+.evh-heading { font-size: var(--evh-text-xl); font-weight: 400; line-height: 1.2; letter-spacing: -0.015em; }
+.evh-subheading { font-size: var(--evh-text-lg); font-weight: 500; line-height: 1.3; }
+.evh-text, .evh-muted { margin: 0; font: 400 var(--evh-text-md)/1.55 var(--evh-font-sans); }
+.evh-text { color: var(--evh-text-body); }
+.evh-muted { display: inline; color: var(--evh-text-subtle); }
+.evh-subtitle { margin: 0; color: var(--evh-text-body); font: 400 var(--evh-text-md)/1.5 var(--evh-font-sans); }
+.evh-label { display: inline-block; margin: 0; color: var(--evh-text-subtle); font: 400 var(--evh-text-sm)/1.3 var(--evh-font-sans); }
+.evh-num { font-variant-numeric: tabular-nums; }
+.evh-mono { font-family: var(--evh-font-mono); }
+
+/* ═══════════════════════════════════════════════════════════════
+   3. LAYOUT
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Shell ── navigation on the left, page on the right, one hairline between
+   them. On a phone the navigation is a bar along the bottom edge. */
+.evh-shell { display: grid; grid-template-columns: var(--evh-nav-width) minmax(0, 1fr); align-content: start; min-height: 100vh; }
+
+.evh-nav {
+  position: sticky; top: 0; z-index: 30; display: flex; flex-direction: column; gap: 6px;
+  height: 100vh; height: 100dvh; padding: 24px 16px 16px; border-right: 1px solid var(--evh-border);
+}
+.evh-nav__list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: none; }
+.evh-nav__item {
+  position: relative; flex: none; display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 12px;
+  border: 0; border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-subtle);
+  font: 400 var(--evh-text-md) var(--evh-font-sans); text-align: left; text-decoration: none; cursor: pointer;
+  transition: color var(--evh-duration-fast);
+}
+.evh-nav__item:hover { color: var(--evh-text-heading); }
+.evh-nav__item:focus-visible { outline: none; box-shadow: inset var(--evh-focus); }
+.evh-nav__item[aria-current], .evh-nav__item.is-active { color: var(--evh-text-heading); font-weight: 500; }
+.evh-nav__item svg { flex: none; width: 20px; height: 20px; }
+.evh-nav__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evh-nav__count { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
+.evh-nav__count--alert { color: var(--evh-error-ink); }
+.evh-nav__title { margin-top: 10px; padding: 18px 12px 0; border-top: 1px solid var(--evh-border); color: var(--evh-text-heading); font-size: var(--evh-text-md); font-weight: 500; }
+.evh-nav__foot { display: flex; align-items: center; gap: 2px; }
+.evh-nav__foot .evh-nav__item { width: auto; }
+.evh-nav__foot .evh-nav__item:first-child { flex: 1; min-width: 0; }
+
+/* The logo: the gold mark and the name. */
+.evh-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--evh-text-heading); text-decoration: none; }
+.evh-brand svg { flex: none; width: 20px; height: 27px; color: var(--evh-accent); }
+.evh-brand b { font: 600 14px/1 var(--evh-font-brand); letter-spacing: 0.2em; }
+.evh-nav .evh-brand { margin: 0 0 22px; padding: 8px 12px; }
+
+.evh-page {
+  display: flex; flex-direction: column; gap: var(--evh-gap); width: 100%; max-width: var(--evh-page-width);
+  min-width: 0; margin: 0 auto; padding: 40px var(--evh-gutter) 64px;
+}
+.evh-page > .evh-brand { display: none; }
+.evh-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.evh-page-head__path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--evh-text-subtle); font-size: var(--evh-text-sm); }
+.evh-page-head__path a { color: inherit; text-decoration: none; }
+.evh-page-head__path a:hover { color: var(--evh-text-heading); }
+.evh-page-head .evh-subtitle { max-width: 72ch; margin-top: 8px; }
+
+.evh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ── Grids ── */
+.evh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--evh-gap); align-items: start; }
+.evh-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.evh-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.evh-grid--aside { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+.evh-grid--stretch { align-items: stretch; }
+.evh-stack { display: flex; flex-direction: column; gap: var(--evh-gap); min-width: 0; }
+@media (max-width: 960px) {
+  :root { --evh-gutter: 16px; }
+  .evh-grid--2, .evh-grid--3, .evh-grid--aside { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 760px), (max-height: 480px) {
+  .evh-shell { grid-template-columns: minmax(0, 1fr); }
+  .evh-page { padding: 16px var(--evh-gutter) 32px; gap: 12px; }
+  .evh-shell > .evh-page { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .evh-page > .evh-brand { display: inline-flex; margin-bottom: 12px; }
+  .evh-nav {
+    position: fixed; inset: auto 0 0; flex-direction: row; justify-content: space-around; gap: 0; height: auto;
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--evh-border); background: var(--evh-page);
+  }
+  .evh-nav .evh-brand, .evh-nav__title { display: none; }
+  .evh-nav__list { flex-direction: row; justify-content: space-around; gap: 0; overflow: auto hidden; }
+  .evh-nav__item, .evh-nav__foot .evh-nav__item:first-child { flex: none; justify-content: center; width: 46px; height: 46px; padding: 0; }
+  .evh-nav__label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .evh-nav__count { position: absolute; top: 5px; left: 28px; font-size: var(--evh-text-2xs); }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   4. COMPONENTS
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Button ── one --primary per view. The plain button is the outline. */
+.evh-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-heading);
+  font: 500 var(--evh-text-sm)/1.2 var(--evh-font-sans); text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none;
+  transition: background-color var(--evh-duration-fast), border-color var(--evh-duration-fast), color var(--evh-duration-fast), transform var(--evh-duration-fast);
+}
+.evh-btn:hover { border-color: var(--evh-text-heading); }
+.evh-btn:active { transform: scale(0.98); }
+.evh-btn:disabled, .evh-btn.is-disabled { opacity: 0.45; cursor: not-allowed; }
+.evh-btn:focus-visible { outline: none; box-shadow: var(--evh-focus); }
+.evh-btn__icon { flex: none; width: 16px; height: 16px; }
+.evh-btn--primary, .evh-btn--solid { border-color: transparent; background: var(--evh-text-heading); color: var(--evh-page); }
+.evh-btn--primary:hover, .evh-btn--solid:hover { border-color: transparent; background: color-mix(in srgb, var(--evh-text-heading) 84%, var(--evh-page)); }
+.evh-btn--ghost { border-color: transparent; color: var(--evh-text-body); }
+.evh-btn--ghost:hover { border-color: transparent; color: var(--evh-text-heading); }
+.evh-btn--link { min-height: 0; padding: 0; border: 0; color: var(--evh-text-heading); text-decoration: underline; text-underline-offset: 3px; }
+.evh-btn--danger { color: var(--evh-error-ink); }
+.evh-btn--danger:hover { border-color: var(--evh-error-ink); }
+/* The decision of a dialog, when it destroys something. */
+.evh-btn--danger.evh-btn--solid { background: var(--evh-error-ink); color: var(--evh-page); }
+.evh-btn--sm { min-height: 30px; padding: 0 11px; font-size: var(--evh-text-xs); }
+.evh-btn--link.evh-btn--sm { min-height: 0; padding: 0; }
+.evh-btn--icon { width: 36px; padding: 0; }
+.evh-btn--icon.evh-btn--sm { width: 30px; }
+
+/* ── Panel ── a titled component. Rows and tables go straight inside it. */
+.evh-panel, .evh-card, .evh-table-card { position: relative; min-width: 0; border-radius: var(--evh-radius-lg); background: var(--evh-tint); color: var(--evh-text-body); }
+.evh-panel { display: flex; flex-direction: column; }
+.evh-panel__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; padding: 14px var(--evh-pad) 10px; }
+.evh-panel__title { margin: 0; display: flex; align-items: baseline; gap: 8px; color: var(--evh-text-heading); font: 500 var(--evh-text-lg)/1.2 var(--evh-font-sans); }
+.evh-panel__title small, .evh-panel__note { color: var(--evh-text-subtle); font: 400 var(--evh-text-sm) var(--evh-font-sans); font-variant-numeric: tabular-nums; }
+.evh-panel__body { padding: 4px var(--evh-pad) var(--evh-pad); }
+.evh-panel__body:first-child { padding-top: var(--evh-pad); }
+.evh-panel__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px var(--evh-pad); border-top: 1px solid var(--evh-border); color: var(--evh-text-subtle); font-size: var(--evh-text-sm); }
+
+/* ── Card ── the same tint, without a title bar. */
+.evh-card, .evh-table-card { padding: var(--evh-pad); }
+.evh-card--p-none, .evh-table-card--p-none { padding: 0; }
+.evh-card--p-sm, .evh-table-card--p-sm { padding: 14px; }
+.evh-card--p-lg, .evh-table-card--p-lg { padding: 28px; }
+.evh-card--interactive { display: block; text-decoration: none; cursor: pointer; }
+.evh-card--interactive:hover :is(.evh-title, .evh-heading, .evh-subheading) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.evh-card--interactive:focus-visible { outline: none; box-shadow: var(--evh-focus); }
+
+/* ── Divider ── */
+.evh-divider { flex-shrink: 0; width: 100%; height: 1px; margin: 8px 0; border: 0; background: var(--evh-border); }
+.evh-divider--vertical { width: 1px; height: auto; align-self: stretch; margin: 0 8px; }
+.evh-divider--none { margin: 0; }
+.evh-divider--sm { margin: 4px 0; }
+.evh-divider--lg { margin: 16px 0; }
+.evh-divider--vertical.evh-divider--sm { margin: 0 4px; }
+.evh-divider--vertical.evh-divider--lg { margin: 0 16px; }
+
+/* ── Metric ── a number, one line and a name. Three per screen at most. */
+.evh-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--evh-gap); }
+.evh-metric { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 20px 20px 16px; border-radius: var(--evh-radius-lg); background: var(--evh-tint); }
+.evh-metric__value { color: var(--evh-text-heading); font: 300 var(--evh-text-3xl)/1.1 var(--evh-font-sans); letter-spacing: -0.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.evh-metric__meta { min-height: 18px; color: var(--evh-text-subtle); font-size: var(--evh-text-sm); line-height: 1.4; }
+.evh-metric__meta--bad { color: var(--evh-error-ink); }
+.evh-metric__label { margin-top: auto; padding-top: 6px; color: var(--evh-text-body); font-size: var(--evh-text-md); }
+@media (max-width: 1000px) { .evh-metrics { gap: 12px; } .evh-metric { padding: 16px 14px 14px; } .evh-metric__value { font-size: 1.625rem; } }
+@media (max-width: 620px) { .evh-metrics { grid-template-columns: minmax(0, 1fr); } .evh-metric__value { font-size: var(--evh-text-2xl); } }
+
+/* ── Stat ── a small number inside a component. */
+.evh-stat { min-width: 0; }
+.evh-stat__value { color: var(--evh-text-heading); font: 300 var(--evh-text-xl)/1.1 var(--evh-font-sans); letter-spacing: var(--evh-tracking-tighter); font-variant-numeric: tabular-nums; }
+.evh-stat--primary .evh-stat__value { font-weight: 500; }
+.evh-stat--muted .evh-stat__value { color: var(--evh-text-subtle); }
+.evh-stat__label { margin-top: 4px; color: var(--evh-text-subtle); font-size: var(--evh-text-sm); }
+.evh-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.evh-stats--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.evh-stats--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.evh-stats--gap-sm { gap: 8px; }
+.evh-stats--gap-lg { gap: 24px; }
+
+/* ── Rows ── a list inside a panel. With a .evh-row__link the whole row opens it. */
+.evh-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.evh-row { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px var(--evh-pad); border-bottom: 1px solid var(--evh-border); font-size: var(--evh-text-sm); }
+.evh-row:last-child { border-bottom: 0; }
+.evh-row__main { flex: 1; min-width: 0; }
+.evh-row__main b, .evh-row__main small, .evh-row__end b, .evh-row__end small { display: block; }
+.evh-row__main b, .evh-row__end b { color: var(--evh-text-heading); font-weight: 500; }
+.evh-row__main small, .evh-row__end small { margin-top: 2px; color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.evh-row__end { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.evh-row__link { color: inherit; text-decoration: none; }
+.evh-row__link::after { content: ''; position: absolute; inset: 0; border-radius: var(--evh-radius-sm); }
+.evh-row:hover .evh-row__link, .evh-table tr:hover .evh-row__link { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.evh-row__link:focus-visible { outline: none; }
+.evh-row__link:focus-visible::after { box-shadow: inset var(--evh-focus); }
+.evh-row > .evh-btn, .evh-row > .evh-dropdown { position: relative; z-index: 1; }
+
+/* ── Table ── on a phone each row is a block, and data-label names its cells. */
+.evh-table-wrap { position: relative; overflow-x: auto; }
+.evh-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--evh-text-base); }
+.evh-table th { height: 38px; padding: 0 16px; border-bottom: 1px solid var(--evh-border); color: var(--evh-text-subtle); font-weight: 400; font-size: var(--evh-text-sm); text-align: left; white-space: nowrap; }
+.evh-table td { height: 62px; padding: 8px 16px; border-bottom: 1px solid var(--evh-border); vertical-align: middle; }
+.evh-table :is(th, td):first-child { padding-left: var(--evh-pad); }
+.evh-table :is(th, td):last-child { padding-right: var(--evh-pad); }
+.evh-table tbody tr { position: relative; }
+.evh-table tbody tr:last-child td { border-bottom: 0; }
+.evh-table b { color: var(--evh-text-heading); font-weight: 500; }
+.evh-table small { display: block; margin-top: 2px; color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.evh-table .is-num { color: var(--evh-text-heading); text-align: right; font-variant-numeric: tabular-nums; }
+.evh-table th.is-num { color: var(--evh-text-subtle); }
+@media (max-width: 760px) {
+  .evh-table, .evh-table tbody { display: block; }
+  .evh-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .evh-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; padding: 16px var(--evh-pad); border-bottom: 1px solid var(--evh-border); }
+  .evh-table tbody tr:last-child { border-bottom: 0; }
+  .evh-table tbody td, .evh-table tbody td:first-child, .evh-table tbody td:last-child { height: auto; padding: 0; border: 0; text-align: left; }
+  .evh-table tbody td.is-num { text-align: left; }
+  .evh-table tbody td:not([data-label]) { grid-column: 1 / -1; }
+  .evh-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--evh-text-subtle); font: 400 var(--evh-text-xs) var(--evh-font-sans); }
+}
+
+/* ── Facts ── a name and a value per line. */
+.evh-facts { margin: 0; }
+.evh-facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--evh-border); font-size: var(--evh-text-sm); }
+.evh-facts > div:last-child { border-bottom: 0; }
+.evh-facts dt { color: var(--evh-text-subtle); }
+.evh-facts dd { min-width: 0; margin: 0; color: var(--evh-text-heading); text-align: right; overflow-wrap: anywhere; }
+
+/* ── Tabs ── */
+.evh-tabs { display: flex; gap: 24px; padding: 0 var(--evh-pad); border-bottom: 1px solid var(--evh-border); overflow-x: auto; scrollbar-width: none; }
+.evh-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 46px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--evh-text-body); font: 500 var(--evh-text-sm) var(--evh-font-sans); text-decoration: none; cursor: pointer; }
+.evh-tab small { color: var(--evh-text-subtle); font-size: inherit; font-weight: 400; font-variant-numeric: tabular-nums; }
+.evh-tab:hover { color: var(--evh-text-heading); }
+.evh-tab.is-active, .evh-tab[aria-selected='true'], .evh-tab[aria-current] { border-color: var(--evh-text-heading); color: var(--evh-text-heading); }
+.evh-tab:focus-visible { outline: none; box-shadow: inset var(--evh-focus); }
+
+/* ── Segment ── a choice between two to four values. */
+.evh-segment { display: inline-flex; max-width: 100%; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); overflow: auto hidden; }
+.evh-segment :is(button, a) { display: inline-flex; align-items: center; height: 28px; padding: 0 11px; border: 0; background: none; color: var(--evh-text-subtle); font: 500 var(--evh-text-xs) var(--evh-font-sans); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.evh-segment :is(button, a):hover { color: var(--evh-text-heading); }
+.evh-segment :is(.is-active, [aria-pressed='true'], [aria-current]) { color: var(--evh-text-heading); box-shadow: inset 0 -2px 0 var(--evh-text-heading); }
+.evh-segment :is(button, a):focus-visible { outline: none; box-shadow: inset var(--evh-focus); }
+
+/* ── Toolbar ── search and filters above a list. */
+.evh-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px var(--evh-pad); border-bottom: 1px solid var(--evh-border); }
+
+/* ── Tag ── a word in its own color. No pill, no fill. */
+.evh-tag { --evh-tag-color: var(--evh-text-body); display: inline-flex; align-items: center; gap: 6px; color: var(--evh-tag-color); font: 500 var(--evh-text-xs)/1.4 var(--evh-font-sans); white-space: nowrap; }
+.evh-tag--xs, .evh-tag--sm { font-size: var(--evh-text-2xs); }
+.evh-tag--primary { --evh-tag-color: var(--evh-accent-ink); }
+.evh-tag--secondary { --evh-tag-color: light-dark(#665b91, #a99fd0); }
+.evh-tag--success { --evh-tag-color: var(--evh-success-ink); }
+.evh-tag--info { --evh-tag-color: var(--evh-info-ink); }
+.evh-tag--warn { --evh-tag-color: var(--evh-warning-ink); }
+.evh-tag--danger { --evh-tag-color: var(--evh-error-ink); }
+.evh-tag--muted { --evh-tag-color: var(--evh-text-subtle); }
+.evh-tag__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+/* ── Status ── the dot takes the color, the word stays in ink. Set data-status
+   and the dot can never say something else. */
+.evh-status { display: inline-flex; align-items: center; gap: 7px; color: var(--evh-text-heading); font: 400 var(--evh-text-sm)/1.4 var(--evh-font-sans); white-space: nowrap; }
+.evh-status__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--evh-status-color, var(--evh-status-draft)); }
+[data-status='draft'] { --evh-status-color: var(--evh-status-draft); }
+[data-status='ready'] { --evh-status-color: var(--evh-status-ready); }
+[data-status='in-progress'] { --evh-status-color: var(--evh-status-in-progress); }
+[data-status='review'] { --evh-status-color: var(--evh-status-review); }
+[data-status='blocked'] { --evh-status-color: var(--evh-status-blocked); }
+[data-status='on-hold'] { --evh-status-color: var(--evh-status-on-hold); }
+[data-status='done'] { --evh-status-color: var(--evh-status-done); }
+[data-status='cancelled'] { --evh-status-color: var(--evh-status-cancelled); }
+.evh-status--switchable { min-height: 30px; padding: 0 10px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: none; cursor: pointer; }
+.evh-status--switchable:hover { border-color: var(--evh-text-heading); }
+.evh-status--switchable:focus-visible { outline: none; box-shadow: var(--evh-focus); }
+
+/* ── Task label ── the person picks the color: style="--evh-label-color: …".
+   It paints the dot, so any color stays readable. */
+.evh-task-label { display: inline-flex; align-items: center; gap: 6px; color: var(--evh-text-body); font: 400 var(--evh-text-xs)/1.4 var(--evh-font-sans); white-space: nowrap; }
+.evh-task-label::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--evh-label-color, var(--evh-text-subtle)); }
+.evh-task-label--md { font-size: var(--evh-text-sm); }
+.evh-task-label--clickable { cursor: pointer; }
+.evh-task-label--clickable:hover { color: var(--evh-text-heading); }
+.evh-task-label__remove { display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -4px 0; padding: 0; border: 0; background: none; color: var(--evh-text-subtle); cursor: pointer; }
+.evh-task-label__remove:hover { color: var(--evh-error-ink); }
+
+/* ── Dots ── */
+.evh-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--evh-text-subtle); }
+.evh-dot--xs { width: 6px; height: 6px; }
+.evh-dot--md { width: 12px; height: 12px; }
+.evh-dot--primary { background: var(--evh-accent); }
+.evh-dot--success { background: var(--evh-success); }
+.evh-dot--warn { background: var(--evh-warning); }
+.evh-dot--danger { background: var(--evh-error); }
+.evh-dot--muted { background: var(--evh-border-strong); }
+/* A refresh in the background. The box is always there, so nothing moves. */
+.evh-activity-dot { display: inline-grid; place-items: center; flex: none; width: 6px; height: 6px; }
+.evh-activity-dot.is-loading .evh-dot { animation: evh-blink 1s ease-in-out infinite; }
+.evh-activity-dot.is-done .evh-dot { animation: evh-settle 800ms ease-out forwards; }
+@keyframes evh-blink { 50% { opacity: 0.25; } }
+@keyframes evh-settle { 0%, 45% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ── Progress ── */
+.evh-progress { --evh-progress-color: var(--evh-text-heading); width: 100%; }
+.evh-progress--success { --evh-progress-color: var(--evh-success); }
+.evh-progress--muted { --evh-progress-color: var(--evh-text-subtle); }
+.evh-progress--default { --evh-progress-color: var(--evh-text-heading); }
+.evh-progress__header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; font-size: var(--evh-text-sm); }
+.evh-progress__label { color: var(--evh-text-subtle); }
+.evh-progress__value { color: var(--evh-text-heading); font-variant-numeric: tabular-nums; }
+.evh-progress__track { width: 100%; height: 4px; overflow: hidden; border-radius: var(--evh-radius-pill); background: var(--evh-track); }
+.evh-progress__bar { width: 0; height: 100%; border-radius: inherit; background: var(--evh-progress-color); }
+/* In a table cell: the bar and its percent on one line. */
+.evh-progress--inline { display: flex; align-items: center; gap: 10px; min-width: 130px; }
+.evh-progress--inline .evh-progress__value { width: 40px; color: var(--evh-text-subtle); font-size: var(--evh-text-sm); text-align: right; }
+
+/* ── Meter ── one bar split by share. */
+.evh-meter { display: flex; flex-direction: column; gap: 12px; }
+.evh-meter__legend { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.evh-meter__item { display: inline-flex; align-items: center; gap: 7px; font-size: var(--evh-text-sm); }
+.evh-meter__item-label { color: var(--evh-text-body); }
+.evh-meter__item-value { color: var(--evh-text-heading); font-weight: 500; font-variant-numeric: tabular-nums; }
+.evh-status-meter, .evh-meter__track { display: flex; gap: 2px; width: 100%; min-width: 0; height: 6px; overflow: hidden; border-radius: var(--evh-radius-pill); background: var(--evh-track); }
+.evh-status-meter__seg, .evh-meter__bar { height: 100%; background: var(--evh-seg-color, var(--evh-status-color, var(--evh-text-heading))); }
+
+/* ── Columns ── a value per period. Each <li> sets --v from 0 to 1. The current
+   period takes the gold; what is only planned is an outline. */
+.evh-columns { display: flex; align-items: flex-end; gap: 6px; height: 280px; margin: 0; padding: 0; list-style: none; color: var(--evh-text-subtle); font-size: var(--evh-text-sm); text-align: center; }
+.evh-columns li { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.evh-columns b { font-weight: inherit; font-variant-numeric: tabular-nums; }
+.evh-columns i { flex: none; height: calc((100% - 52px) * var(--v)); margin: 6px 0 8px; border-radius: 4px 4px 0 0; background: var(--evh-track); }
+.evh-columns .is-now { color: var(--evh-text-heading); font-weight: 500; }
+.evh-columns .is-now i { background: var(--evh-accent); }
+.evh-columns .is-planned i { border: 1px dashed var(--evh-border-strong); border-bottom: 0; background: none; }
+@media (max-width: 620px) { .evh-columns { gap: 4px; height: 220px; font-size: var(--evh-text-2xs); } }
+
+/* ── Bars ── one line per category. Each fill sets --v from 0 to 1. */
+.evh-bars { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: var(--evh-text-sm); }
+.evh-bars li { display: grid; grid-template-columns: 124px minmax(0, 1fr) 84px; gap: 12px; align-items: center; }
+.evh-bars__track { height: 10px; overflow: hidden; border-radius: var(--evh-radius-pill); background: var(--evh-track); }
+.evh-bars__track i { display: block; width: calc(100% * var(--v)); height: 100%; background: var(--evh-text-subtle); }
+.evh-bars b { color: var(--evh-text-heading); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── Steps ── where a thing is in its lifecycle. */
+.evh-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.evh-steps li::before { content: ''; display: block; height: 6px; margin-bottom: 8px; border-radius: var(--evh-radius-pill); background: var(--evh-track); }
+.evh-steps .is-done { color: var(--evh-text-body); }
+.evh-steps .is-done::before { background: var(--evh-text-heading); }
+.evh-steps .is-active { color: var(--evh-text-heading); font-weight: 500; }
+.evh-steps .is-active::before { background: linear-gradient(90deg, var(--evh-text-heading) 50%, var(--evh-track) 50%); }
+@media (max-width: 620px) { .evh-steps li:not(.is-active) { font-size: 0; } }
+
+/* ── Timeline ── */
+.evh-timeline { margin: 0; padding: 0; list-style: none; }
+.evh-timeline li { position: relative; padding: 0 0 18px 24px; font-size: var(--evh-text-sm); }
+.evh-timeline li:last-child { padding-bottom: 0; }
+.evh-timeline li::before { content: ''; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border: 1.5px solid var(--evh-text-subtle); border-radius: 50%; }
+.evh-timeline li.is-done::before { border-color: var(--evh-text-heading); background: var(--evh-text-heading); }
+.evh-timeline li:not(:last-child)::after { content: ''; position: absolute; left: 4px; top: 20px; bottom: -4px; width: 1px; background: var(--evh-border-strong); }
+.evh-timeline b { display: block; color: var(--evh-text-heading); font-weight: 500; }
+.evh-timeline small { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+
+/* ── Loader ── the product puts its own SVG; this animates its shapes. */
+.evh-loader { display: inline-block; height: 36px; }
+.evh-loader--sm { height: 16px; }
+.evh-loader--lg { height: 64px; }
+.evh-loader svg { display: block; height: 100%; overflow: visible; }
+.evh-loader__pill { fill: var(--evh-accent); opacity: 0.25; animation: evh-loader-pulse 1.3s ease-in-out infinite; }
+.evh-loader__pill:nth-child(2) { animation-delay: 0.18s; }
+.evh-loader__pill:nth-child(3) { animation-delay: 0.36s; }
+@keyframes evh-loader-pulse { 0%, 70%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+
+/* ── Avatar ── */
+.evh-avatar {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px;
+  border: 1px solid var(--evh-avatar-border, var(--evh-border-strong)); border-radius: 50%;
+  background: var(--evh-avatar-bg, none); color: var(--evh-avatar-fg, var(--evh-text-body)); font: 500 var(--evh-text-2xs) var(--evh-font-sans);
+}
+.evh-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.evh-avatar--xs { width: 24px; height: 24px; letter-spacing: -0.02em; }
+.evh-avatar--sm { width: 32px; height: 32px; }
+.evh-avatar--lg { width: 48px; height: 48px; font-size: var(--evh-text-lg); }
+.evh-avatar--xl { width: 64px; height: 64px; font-size: 1.125rem; }
+.evh-avatar--2xl { width: 80px; height: 80px; font-size: var(--evh-text-xl); }
+.evh-avatar--square { border-radius: var(--evh-radius-sm); }
+.evh-avatar--primary { border-color: transparent; background: var(--evh-text-heading); color: var(--evh-page); }
+.evh-avatar--muted { color: var(--evh-text-subtle); }
+.evh-avatar--ring { box-shadow: 0 0 0 2px var(--evh-page), 0 0 0 4px var(--evh-accent); }
+.evh-avatar__status { position: absolute; right: -1px; bottom: -1px; width: 28%; height: 28%; min-width: 8px; min-height: 8px; border: 2px solid var(--evh-page); border-radius: 50%; background: var(--evh-text-subtle); }
+.evh-avatar__status--online { background: var(--evh-success); }
+.evh-avatar__status--away { background: var(--evh-warning); }
+.evh-avatar__status--busy { background: var(--evh-error); }
+.evh-avatar__status--offline { background: var(--evh-text-subtle); }
+.evh-avatar-group { display: flex; align-items: center; }
+.evh-avatar-group > * { margin-left: -6px; }
+.evh-avatar-group > :first-child { margin-left: 0; }
+.evh-avatar-group .evh-avatar { background: var(--evh-avatar-bg, var(--evh-surface)); }
+.evh-avatar-group--tight > * { margin-left: -10px; }
+.evh-avatar-group--loose > * { margin-left: 4px; }
+.evh-avatar-group--tight > :first-child, .evh-avatar-group--loose > :first-child { margin-left: 0; }
+.evh-avatar-group .evh-avatar--count { color: var(--evh-text-subtle); }
+
+/* ── Member chips ── */
+.evh-member-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.evh-member-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px 0 5px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: none; }
+.evh-member-chip__name { color: var(--evh-text-heading); font: 400 var(--evh-text-sm) var(--evh-font-sans); white-space: nowrap; }
+.evh-member-chip__remove { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--evh-text-subtle); cursor: pointer; }
+.evh-member-chip__remove:hover { color: var(--evh-error-ink); }
+.evh-member-chip--add { padding: 0 12px; border-style: dashed; color: var(--evh-text-body); cursor: pointer; }
+.evh-member-chip--add:hover { border-color: var(--evh-text-heading); }
+.evh-member-chip--add .evh-member-chip__name { color: inherit; }
+
+/* ── Fields ── */
+.evh-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.evh-field__label { color: var(--evh-text-body); font: 500 var(--evh-text-xs) var(--evh-font-sans); }
+.evh-field__help { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.evh-field__error { color: var(--evh-error-ink); font-size: var(--evh-text-xs); font-weight: 500; }
+.evh-field:has(.evh-field__error) :is(.evh-input, .evh-select) { border-color: var(--evh-error-ink); }
+.evh-input, .evh-select, .evh-picker, .evh-daterange {
+  width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: transparent;
+  color: var(--evh-text-heading); font: 400 var(--evh-text-base) var(--evh-font-sans); transition: border-color var(--evh-duration-fast);
+}
+textarea.evh-input { height: auto; min-height: 96px; padding: 10px 12px; line-height: 1.5; resize: vertical; }
+.evh-input::placeholder, .evh-daterange::placeholder, .evh-search::placeholder { color: var(--evh-text-subtle); opacity: 1; }
+:is(.evh-input, .evh-select, .evh-picker, .evh-daterange):hover { border-color: var(--evh-text-subtle); }
+:is(.evh-input, .evh-select, .evh-picker, .evh-daterange):focus-visible { outline: none; border-color: var(--evh-accent); box-shadow: var(--evh-focus); }
+:is(.evh-input, .evh-select, .evh-picker, .evh-daterange):disabled { opacity: 0.45; cursor: not-allowed; }
+.evh-select {
+  appearance: none; padding-right: 32px; cursor: pointer; background-repeat: no-repeat;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 16px top 55%, right 11px top 55%; background-size: 5px 5px;
+}
+.evh-select option { background: var(--evh-surface); color: var(--evh-text-heading); }
+.evh-check { display: flex; align-items: flex-start; gap: 10px; color: var(--evh-text-heading); font-size: var(--evh-text-sm); cursor: pointer; }
+.evh-check input { flex: none; width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--evh-text-heading); }
+.evh-check input:focus-visible { outline: none; box-shadow: var(--evh-focus); }
+
+/* A search box with its icon. */
+.evh-searchbox { position: relative; display: block; width: 240px; max-width: 100%; }
+.evh-searchbox svg { position: absolute; left: 11px; top: 50%; width: 14px; height: 14px; translate: 0 -50%; color: var(--evh-text-subtle); pointer-events: none; }
+.evh-searchbox .evh-input { height: 32px; padding-left: 34px; }
+
+/* A form in sections: what it is about on the left, its fields on the right. */
+.evh-form-section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; padding: 24px 0; border-top: 1px solid var(--evh-border); }
+.evh-form-section:first-child { padding-top: 4px; border-top: 0; }
+.evh-form-section__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.evh-form-section__fields > .is-full { grid-column: 1 / -1; }
+@media (max-width: 760px) { .evh-form-section { grid-template-columns: minmax(0, 1fr); gap: 14px; } }
+@media (max-width: 480px) { .evh-form-section__fields { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Pickers ── */
+.evh-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.evh-picker--empty .evh-picker__label { color: var(--evh-text-subtle); }
+.evh-picker__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evh-picker__caret { flex: none; color: var(--evh-text-subtle); }
+.evh-search { width: 100%; padding: 8px 0; border: 0; background: none; color: var(--evh-text-heading); font: 400 var(--evh-text-base) var(--evh-font-sans); }
+.evh-search:focus { outline: none; }
+.evh-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-heading); font: 400 var(--evh-text-sm) var(--evh-font-sans); text-align: left; cursor: pointer; }
+.evh-option:hover, .evh-option:focus-visible { outline: none; background: var(--evh-wash); }
+.evh-option.is-selected { font-weight: 500; }
+.evh-option__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.evh-option__description { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); font-weight: 400; }
+.evh-option__check { flex: none; color: var(--evh-text-heading); }
+.evh-daterange { width: 15rem; font-variant-numeric: tabular-nums; }
+.evh-daterange:placeholder-shown { border-style: dashed; }
+
+/* ── Filters ── */
+.evh-filter-btn { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-heading); font: 500 var(--evh-text-xs) var(--evh-font-sans); cursor: pointer; }
+.evh-filter-btn:hover { border-color: var(--evh-text-heading); }
+.evh-filter-badge { color: var(--evh-text-subtle); font-variant-numeric: tabular-nums; }
+.evh-filter-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.evh-filter-pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-heading); font: 400 var(--evh-text-xs) var(--evh-font-sans); white-space: nowrap; cursor: pointer; }
+.evh-filter-pill:hover { border-color: var(--evh-text-heading); }
+.evh-filter-pill__label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.evh-filter-pill__remove { color: var(--evh-text-subtle); }
+.evh-filter-clear { height: 30px; padding: 0 6px; border: 0; background: none; color: var(--evh-text-body); font: 400 var(--evh-text-xs) var(--evh-font-sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.evh-filter-clear:hover { color: var(--evh-text-heading); }
+:is(.evh-filter-btn, .evh-filter-pill, .evh-filter-clear):focus-visible { outline: none; box-shadow: var(--evh-focus); }
+
+/* ── Note ── something to know or to do. The tint takes the color of its kind. */
+.evh-note { --evh-note-color: var(--evh-text-heading); display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 16px var(--evh-pad); border-radius: var(--evh-radius-lg); background: color-mix(in srgb, var(--evh-note-color) 9%, var(--evh-page)); color: var(--evh-text-body); font-size: var(--evh-text-sm); }
+.evh-note--info { --evh-note-color: var(--evh-info); }
+.evh-note--success { --evh-note-color: var(--evh-success); }
+.evh-note--warn { --evh-note-color: var(--evh-warning); }
+.evh-note--danger { --evh-note-color: var(--evh-error); }
+.evh-note > svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--evh-note-color); }
+.evh-note__body { flex: 1 1 200px; min-width: 0; }
+.evh-note__body b { display: block; margin-bottom: 2px; color: var(--evh-text-heading); font-weight: 500; }
+.evh-note > .evh-btn, .evh-note > .evh-actions { align-self: center; }
+
+/* ── Empty ── what belongs here, and the action that starts it. */
+.evh-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 8px var(--evh-pad) var(--evh-pad); color: var(--evh-text-subtle); font-size: var(--evh-text-sm); }
+.evh-empty b { color: var(--evh-text-heading); font-weight: 500; }
+
+/* ── Copyable code ── */
+.evh-code { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-block: 1px solid var(--evh-border); }
+.evh-code output, .evh-code code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--evh-text-heading); font: 400 var(--evh-text-sm) var(--evh-font-mono); }
+
+/* ── Popover and menu ── opens with .is-open, or with the native popover attribute. */
+.evh-dropdown { position: relative; display: inline-flex; }
+.evh-popover {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; min-width: 190px; padding: 4px; margin: 0;
+  border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-heading);
+  opacity: 0; visibility: hidden; transform: translateY(-4px);
+  transition: opacity var(--evh-duration-fast), transform var(--evh-duration-fast) var(--evh-ease), visibility var(--evh-duration-fast);
+}
+.evh-popover.is-open, .evh-dropdown.is-open > .evh-popover { opacity: 1; visibility: visible; transform: none; }
+.evh-popover:popover-open { opacity: 1; visibility: visible; transform: none; }
+.evh-popover--right { left: auto; right: 0; }
+.evh-popover--up { top: auto; bottom: calc(100% + 6px); }
+.evh-popover--wide { width: 20rem; max-width: calc(100vw - 32px); }
+.evh-popover[popover] { position: fixed; inset: 0; margin: auto; height: fit-content; width: fit-content; }
+@supports (position-area: bottom) {
+  .evh-popover[popover] { inset: auto; margin: 6px 0; position-anchor: --evh-anchor; position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline; }
+  .evh-popover--right[popover] { position-area: bottom span-left; }
+}
+.evh-popover__anchor { anchor-name: --evh-anchor; }
+.evh-menu { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.evh-menu__item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-body); font: 400 var(--evh-text-sm) var(--evh-font-sans); text-align: left; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.evh-menu__item:hover { background: var(--evh-wash); color: var(--evh-text-heading); }
+.evh-menu__item:focus-visible { outline: none; box-shadow: inset var(--evh-focus); color: var(--evh-text-heading); }
+.evh-menu__item--danger { color: var(--evh-error-ink); }
+.evh-menu__icon { display: inline-flex; flex: none; color: var(--evh-text-subtle); }
+.evh-menu__text { min-width: 0; }
+.evh-menu__separator { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--evh-border); }
+
+.evh-dropdown-btn, .evh-user-btn { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 12px 5px 6px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-heading); font-family: var(--evh-font-sans); text-align: left; cursor: pointer; }
+.evh-dropdown-btn--compact, .evh-user-btn--compact { min-height: 36px; padding: 2px 8px 2px 4px; }
+.evh-dropdown-btn:hover, .evh-user-btn:hover { border-color: var(--evh-text-heading); }
+.evh-dropdown-btn:focus-visible, .evh-user-btn:focus-visible { outline: none; box-shadow: var(--evh-focus); }
+.evh-dropdown-btn__content { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; flex: 1; }
+.evh-dropdown-btn__label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--evh-text-sm); font-weight: 500; line-height: 1.3; }
+.evh-dropdown-btn__content .evh-label { font-size: var(--evh-text-xs); }
+.evh-dropdown-btn__chevron { flex: none; color: var(--evh-text-subtle); transition: transform var(--evh-duration-fast); }
+.evh-dropdown.is-open .evh-dropdown-btn__chevron { transform: rotate(180deg); }
+
+/* ── Tooltip ── */
+.evh-tooltip { position: relative; display: inline-flex; }
+.evh-tooltip__content {
+  position: absolute; left: 50%; bottom: calc(100% + 6px); z-index: 50; padding: 5px 9px; border-radius: var(--evh-radius-sm);
+  background: var(--evh-text-heading); color: var(--evh-page); font: 400 var(--evh-text-xs)/1.4 var(--evh-font-sans); white-space: nowrap; pointer-events: none;
+  opacity: 0; transform: translateX(-50%); transition: opacity var(--evh-duration-fast);
+}
+.evh-tooltip:hover .evh-tooltip__content, .evh-tooltip:focus-within .evh-tooltip__content { opacity: 1; }
+.evh-tooltip--bottom .evh-tooltip__content { top: calc(100% + 6px); bottom: auto; }
+.evh-tooltip--right .evh-tooltip__content { left: calc(100% + 8px); top: 50%; bottom: auto; transform: translateY(-50%); }
+
+/* ── Modal ── built on <dialog>: the backdrop and Escape belong to the browser. */
+.evh-modal { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); font-family: var(--evh-font-sans); }
+.evh-modal--wide { width: min(640px, calc(100vw - 32px)); }
+.evh-modal::backdrop { background: var(--evh-overlay-backdrop); }
+.evh-modal[open] { animation: evh-rise var(--evh-duration) var(--evh-ease); }
+.evh-modal--center { text-align: center; }
+.evh-modal__icon { display: inline-flex; margin-bottom: 12px; color: var(--evh-warning-ink); }
+.evh-modal__icon--danger { color: var(--evh-error-ink); }
+.evh-modal__title { margin: 0 0 6px; color: var(--evh-text-heading); font: 500 1rem/1.3 var(--evh-font-sans); }
+.evh-modal__message { margin: 0 0 20px; font-size: var(--evh-text-base); line-height: 1.55; }
+.evh-modal__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.evh-modal--center .evh-modal__actions { justify-content: center; }
+.evh-modal__actions--stacked { flex-direction: column; align-items: stretch; }
+/* For a library that manages its own overlay. */
+.evh-overlay { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center; justify-content: center; padding: 16px; background: var(--evh-overlay-backdrop); }
+.evh-overlay.is-open { display: flex; }
+@keyframes evh-rise { from { opacity: 0; translate: 0 6px; } }
+
+/* ── Toast ── the answer to an action. An error stays until it is closed. */
+.evh-toasts { position: fixed; right: 24px; bottom: 24px; z-index: 70; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 32px)); }
+.evh-toast { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: var(--evh-radius-sm); background: var(--evh-text-heading); color: var(--evh-page); font: 500 var(--evh-text-sm)/1.4 var(--evh-font-sans); animation: evh-rise var(--evh-duration) var(--evh-ease); }
+.evh-toast::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--evh-success); }
+.evh-toast--danger { background: var(--evh-error-ink); }
+.evh-toast--danger::before { background: currentColor; }
+@media (max-width: 760px) { .evh-toasts { right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); } }
+
+@media (prefers-reduced-motion: reduce) {
+  :where([class^='evh-'], [class*=' evh-']), :where([class^='evh-'], [class*=' evh-'])::before { transition: none !important; animation: none !important; }
+  .evh-loader__pill { opacity: 1; }
+}

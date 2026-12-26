@@ -291,11 +291,11 @@ pub fn required_role(method: &Method, path: &str) -> Role {
 
 const FORBIDDEN_PAGE: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Not allowed · Roolify</title>
-<link rel="stylesheet" href="/static/vendor/evoheim-1.1.0.css">
+<link rel="stylesheet" href="/static/vendor/evoheim-2.0.0.css">
 <link rel="stylesheet" href="/static/flat.css"></head>
-<body class="evh-base"><main class="login"><div class="panel">
-<h1>Not allowed</h1><p>{why}</p>
-<a class="btn" href="/projects">Back to Projects</a>
+<body class="evh-base"><main class="login"><div class="evh-card">
+<h1 class="evh-heading">Not allowed</h1><p class="evh-text">{why}</p>
+<a class="evh-btn" href="/projects">Back to Projects</a>
 </div></main></body></html>"#;
 
 /// The 403 page a member gets for something their role cannot do. An htmx

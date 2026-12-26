@@ -1,17 +1,17 @@
 {% extends "layout.html" %}
 {% block title %}Import · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">Import</h1>
-  <p class="page-sub">Bring Apps and databases over from another panel or a repository's PaaS files. Reading the same place again marks what already came over and never makes it twice. Nothing is made until you pick it, and nothing deploys on its own.</p></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">Import</h1>
+  <p class="evh-subtitle">Bring Apps and databases over from another panel or a repository's PaaS files. Reading the same place again marks what already came over and never makes it twice. Nothing is made until you pick it, and nothing deploys on its own.</p></div>
 </header>
 <div class="grid">
   {% for s in sources %}
-  <div class="mtile mtile--wide">
-    <span class="k">{{ s.title }}</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">{{ s.title }}</span>
     <span class="name">{{ s.summary }}</span>
     <span class="foot">{{ s.blurb }}</span>
-    <div class="acts"><a class="btn btn-sm btn-primary" href="/settings/import/{{ s.key }}" data-drawer>Import from {{ s.title }}</a></div>
+    <div class="evh-actions"><a class="evh-btn evh-btn--sm evh-btn--primary" href="/settings/import/{{ s.key }}" data-drawer>Import from {{ s.title }}</a></div>
   </div>
   {% endfor %}
 </div>

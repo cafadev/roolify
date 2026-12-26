@@ -308,7 +308,10 @@ async fn project_lists_apps_as_a_table_or_grid() {
         .await
         .unwrap();
         let list = server.get("/projects/shop").await.text();
-        assert!(list.contains("<table class=\"data\""), "a table by default");
+        assert!(
+            list.contains("<table class=\"evh-table\""),
+            "a table by default"
+        );
         assert!(list.contains("href=\"/apps/blog\""));
         assert!(list.contains("https://blog.example.com"), "address column");
         assert!(
@@ -316,8 +319,8 @@ async fn project_lists_apps_as_a_table_or_grid() {
             "List marked"
         );
         let grid = server.get("/projects/shop?view=grid").await.text();
-        assert!(!grid.contains("<table class=\"data\""));
-        assert!(grid.contains("class=\"mtile\" href=\"/apps/blog\""));
+        assert!(!grid.contains("<table class=\"evh-table\""));
+        assert!(grid.contains("class=\"evh-card\" href=\"/apps/blog\""));
         assert!(
             grid.contains("aria-current=\"true\" href=\"?view=grid\""),
             "Grid marked"
@@ -344,7 +347,7 @@ async fn a_project_has_its_own_bar() {
             let page = server.get(url).await;
             page.assert_status_ok();
             let body = page.text();
-            assert!(body.contains("class=\"tabs\""), "{url}: no project bar");
+            assert!(body.contains("class=\"evh-tabs\""), "{url}: no project bar");
             assert!(
                 body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
                 "{url}: {current} not current"

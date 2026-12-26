@@ -3,15 +3,15 @@
 {% block back %}/settings/import{% endblock back %}
 {% block back_label %}Import{% endblock back_label %}
 {% block heading %}Import from Coolify{% endblock heading %}
-{% block sub %}<p class="page-sub">Roolify reads Coolify's projects, applications with their variables, and databases, then shows what it would make. In Coolify, create a token under Keys &amp; Tokens &gt; API tokens with <code>read</code>; add <code>read:sensitive</code> to bring variable values. The token is used for this one read and never stored.</p>{% endblock sub %}
+{% block sub %}<p class="evh-subtitle">Roolify reads Coolify's projects, applications with their variables, and databases, then shows what it would make. In Coolify, create a token under Keys &amp; Tokens &gt; API tokens with <code>read</code>; add <code>read:sensitive</code> to bring variable values. The token is used for this one read and never stored.</p>{% endblock sub %}
 {% block form %}
-<form class="panel form" method="post" action="/settings/import/coolify">
+<form class="evh-card form" method="post" action="/settings/import/coolify">
   {{ csrf_field() | safe }}
-  <label class="field"><span>Coolify address</span><input class="input mono" name="url" value="{{ url }}" placeholder="https://coolify.example.com" required>
-    <span class="help">The address you open Coolify on, such as http://203.0.113.10:8000. Over http:// the token crosses the network in clear.</span></label>
-  <label class="field"><span>API token</span><input class="input" type="password" name="token" autocomplete="off" required></label>
-  {% if servers | length > 0 %}<label class="field"><span>Coolify's Apps run on</span><select class="input" name="server"><option value="">This server</option>{% for s in servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }})</option>{% endfor %}</select>
-    <span class="help">Their sslip.io names for that server's address come over, so its proxy keeps serving them during the move.</span></label>{% endif %}
-  <div class="form-acts"><button class="btn btn-primary" type="submit" data-busy="Reading Coolify…">Read Coolify</button><a class="btn btn-ghost" href="/settings/import" data-close>Cancel</a></div>
+  <label class="evh-field"><span>Coolify address</span><input class="evh-input evh-mono" name="url" value="{{ url }}" placeholder="https://coolify.example.com" required>
+    <span class="evh-field__help">The address you open Coolify on, such as http://203.0.113.10:8000. Over http:// the token crosses the network in clear.</span></label>
+  <label class="evh-field"><span>API token</span><input class="evh-input" type="password" name="token" autocomplete="off" required></label>
+  {% if servers | length > 0 %}<label class="evh-field"><span>Coolify's Apps run on</span><select class="evh-select" name="server"><option value="">This server</option>{% for s in servers %}<option value="{{ s.id }}">{{ s.name }} ({{ s.host }})</option>{% endfor %}</select>
+    <span class="evh-field__help">Their sslip.io names for that server's address come over, so its proxy keeps serving them during the move.</span></label>{% endif %}
+  <div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit" data-busy="Reading Coolify…">Read Coolify</button><a class="evh-btn evh-btn--ghost" href="/settings/import" data-close>Cancel</a></div>
 </form>
 {% endblock form %}

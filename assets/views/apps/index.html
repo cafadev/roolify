@@ -1,15 +1,15 @@
 {% extends "layout.html" %}
 {% block title %}Apps · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a></p><h1 class="page-title">All apps</h1></div>
-  <div class="page-actions">{% if can(role="developer") %}<a class="btn btn-primary" href="/apps/new" data-drawer>New app</a>{% endif %}</div>
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="/projects">Projects</a></p><h1 class="evh-title">All apps</h1></div>
+  <div class="evh-actions">{% if can(role="developer") %}<a class="evh-btn evh-btn--primary" href="/apps/new" data-drawer>New app</a>{% endif %}</div>
 </header>
 <div class="grid">
   {% for app in apps %}
-  <a class="mtile" href="/apps/{{ app.slug }}"><span class="k">App</span><span class="name">{{ app.slug }}</span><span class="foot mono">{{ app.image }}</span></a>
+  <a class="evh-card" href="/apps/{{ app.slug }}"><span class="evh-label">App</span><span class="name">{{ app.slug }}</span><span class="foot evh-mono">{{ app.image }}</span></a>
   {% else %}
-  <div class="mtile mtile--full"><span class="k">No apps yet</span><span class="muted">Create one from a Docker image.</span></div>
+  <div class="evh-card is-full"><span class="evh-label">No apps yet</span><span class="evh-text">Create one from a Docker image.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}

@@ -2,13 +2,13 @@
 {% block title %}{{ app.slug }} · Roolify{% endblock title %}
 {% block body %}
 {% include "apps/_head.html" %}
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
-{% if runtime_failure %}<p class="notice" role="alert">{{ runtime_failure }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
+{% if runtime_failure %}<p class="evh-note evh-note--danger" role="alert">{{ runtime_failure }}</p>{% endif %}
 <div class="grid">
   {% set gauges_of = "Usage" %}{% set gauges_when = "the app starts" %}{% include "metrics/_gauges.html" %}
   {% include "projects/_alerts.html" %}
-  <div class="mtile mtile--wide">
-    <span class="k">App</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">App</span>
     <dl class="kv">
       <dt>State</dt><dd>{% set st = status.state | default(value="unknown") %}{% set role = app.role %}{% set scheduled = app.schedule %}{% include "apps/_state.html" %}</dd>
       {% if app.git_url %}<dt>Repository</dt><dd><code>{{ app.git_url }}</code></dd><dt>Branch</dt><dd><code>{{ app.git_branch }}</code></dd>{% elif image_source %}<dt>Image</dt><dd>Image of <a href="/apps/{{ image_source.slug }}">{{ image_source.slug }}</a>{% if image_source.image %} · <code>{{ image_source.image }}</code>{% endif %}</dd>{% else %}<dt>Image</dt><dd><code>{{ app.image }}</code></dd>{% endif %}
@@ -20,59 +20,59 @@
     </dl>
   </div>
   {% if app.adopted_container %}
-  <div class="mtile mtile--full">
-    <span class="k">Adopted container</span>
-    <p class="help">Roolify runs this database in the container <code>{{ app.adopted_container }}</code> it adopted as it was. Status, logs, the terminal and backups use it; deploys are refused, since a deploy would recreate it from Roolify's own empty volume.</p>
-    <p class="help">If Coolify created it, switch Coolify off rather than deleting the resource there: deleting it in Coolify deletes the container and its volume.</p>
+  <div class="evh-card is-full">
+    <span class="evh-label">Adopted container</span>
+    <p class="evh-field__help">Roolify runs this database in the container <code>{{ app.adopted_container }}</code> it adopted as it was. Status, logs, the terminal and backups use it; deploys are refused, since a deploy would recreate it from Roolify's own empty volume.</p>
+    <p class="evh-field__help">If Coolify created it, switch Coolify off rather than deleting the resource there: deleting it in Coolify deletes the container and its volume.</p>
     {% if can(role="admin") %}<form class="form" method="post" action="/apps/{{ app.slug }}/adopted/release">
       {{ csrf_field() | safe }}
-      <label class="check"><input type="checkbox" name="confirm" value="1" required> I understand the next deploy recreates the container from a new, empty volume, and the adopted data stays behind.</label>
-      <button class="btn btn-sm" type="submit">Release the container</button>
+      <label class="evh-check"><input type="checkbox" name="confirm" value="1" required> I understand the next deploy recreates the container from a new, empty volume, and the adopted data stays behind.</label>
+      <button class="evh-btn evh-btn--sm" type="submit">Release the container</button>
     </form>{% endif %}
   </div>
   {% endif %}
   {% if connection %}
-  <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/reveal">
-    <span class="k">Connection</span>
+  <form class="evh-card is-full form" method="post" action="/apps/{{ app.slug }}/reveal">
+    <span class="evh-label">Connection</span>
     {{ csrf_field() | safe }}
-    <p class="help">Apps on this server connect with this URL. It has no public address.</p>
-    <input class="input mono" readonly value="{{ connection }}" aria-label="Connection URL">
-    {% if not revealed %}{% if can(role="developer") and not (app.public_port and not can(role="admin")) %}<button class="btn btn-sm" type="submit">Reveal password</button>{% endif %}{% endif %}
+    <p class="evh-field__help">Apps on this server connect with this URL. It has no public address.</p>
+    <input class="evh-input evh-mono" readonly value="{{ connection }}" aria-label="Connection URL">
+    {% if not revealed %}{% if can(role="developer") and not (app.public_port and not can(role="admin")) %}<button class="evh-btn evh-btn--sm" type="submit">Reveal password</button>{% endif %}{% endif %}
   </form>
   {% endif %}
   {% if public_port %}
-  <div class="mtile mtile--full">
-    <span class="k">Public port</span>
+  <div class="evh-card is-full">
+    <span class="evh-label">Public port</span>
     {% if public_port.open %}
-    <p class="help">Open on port {{ public_port.open }} of every address of the server{% if public_port.address %}: <code>{{ public_port.address }}</code>{% endif %}. Anyone on the internet can try the password. Use a firewall allowlist so only your own addresses get through.</p>
-    <p class="help" role="alert">Anyone who has seen this password can now reach the database from the internet. Change the password first if you are not sure who has.</p>
-    <p class="help">While it is open, only an Admin can change, deploy, roll back, reveal or open a terminal on this database.</p>
+    <p class="evh-field__help">Open on port {{ public_port.open }} of every address of the server{% if public_port.address %}: <code>{{ public_port.address }}</code>{% endif %}. Anyone on the internet can try the password. Use a firewall allowlist so only your own addresses get through.</p>
+    <p class="evh-field__help" role="alert">Anyone who has seen this password can now reach the database from the internet. Change the password first if you are not sure who has.</p>
+    <p class="evh-field__help">While it is open, only an Admin can change, deploy, roll back, reveal or open a terminal on this database.</p>
     <form class="form" method="post" action="/apps/{{ app.slug }}/public-port/close">
       {{ csrf_field() | safe }}
-      <button class="btn btn-sm" type="submit">Close the port</button>
+      <button class="evh-btn evh-btn--sm" type="submit">Close the port</button>
     </form>
     {% else %}
-    <p class="help">Closed. Opening it publishes the database on the server's public address. Anyone on the internet can then try the password. Roolify opens it only for an Admin and only while the password is strong. Use a firewall allowlist so only your own addresses get through.</p>
+    <p class="evh-field__help">Closed. Opening it publishes the database on the server's public address. Anyone on the internet can then try the password. Roolify opens it only for an Admin and only while the password is strong. Use a firewall allowlist so only your own addresses get through.</p>
     <form class="form" method="post" action="/apps/{{ app.slug }}/public-port">
       {{ csrf_field() | safe }}
-      <label class="field"><span>Host port</span><input class="input" type="number" name="port" min="1024" max="65535" value="{{ public_port.suggested }}" required></label>
-      <label class="check"><input type="checkbox" name="confirm" required> I understand that anyone on the internet can reach this database.</label>
-      <button class="btn btn-sm" type="submit">Open the port</button>
+      <label class="evh-field"><span>Host port</span><input class="evh-input" type="number" name="port" min="1024" max="65535" value="{{ public_port.suggested }}" required></label>
+      <label class="evh-check"><input type="checkbox" name="confirm" required> I understand that anyone on the internet can reach this database.</label>
+      <button class="evh-btn evh-btn--sm" type="submit">Open the port</button>
     </form>
     {% endif %}
   </div>
   {% endif %}
   {% if status and status.latest %}
-  <a class="mtile mtile--wide{% if status.latest.status == "succeeded" %} mtile--ok{% elif status.latest.status == "failed" %} mtile--down{% elif status.latest.status not in ["skipped", "cancelled"] %} mtile--run{% endif %}" href="/deployments/{{ status.latest.id }}">
-    <span class="k">{% if app.role == "job" %}Last run{% else %}Last deploy{% endif %}</span>
+  <a class="evh-card is-wide{% if status.latest.status == "succeeded" %} is-ok{% elif status.latest.status == "failed" %} is-down{% elif status.latest.status not in ["skipped", "cancelled"] %} is-run{% endif %}" href="/deployments/{{ status.latest.id }}">
+    <span class="evh-label">{% if app.role == "job" %}Last run{% else %}Last deploy{% endif %}</span>
     <span class="v">#{{ status.latest.id }}</span>
-    <span class="status status-{{ status.latest.status }}">{{ status.latest.status }}</span>
+    <span class="evh-status status-{{ status.latest.status }}">{{ status.latest.status }}</span>
     <span class="foot">{{ status.latest.at }} UTC</span>
   </a>
   {% endif %}
   {% if job %}
-  <div class="mtile mtile--wide">
-    <span class="k">Schedule</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">Schedule</span>
     {% if job.words %}<span class="name">{{ job.words }}</span>
     <span class="foot"><code>{{ job.schedule }}</code>{% if job.next %} · Next run {{ job.next }} UTC{% endif %}</span>
     {% else %}<span class="v v--none">No schedule</span>
@@ -80,6 +80,6 @@
   </div>
   {% endif %}
 </div>
-{% if job and job.runs | length > 0 and job.runs[0].status in ["queued", "running"] %}<p class="live" role="status" data-live>Running #{{ job.runs[0].id }}… this page updates by itself. <a href="/deployments/{{ job.runs[0].id }}">Watch the live log</a></p>{% endif %}
-{% if job %}<h2 class="label">Last 50 runs</h2>{% set deployments = job.runs %}{% include "apps/_history.html" %}{% endif %}
+{% if job and job.runs | length > 0 and job.runs[0].status in ["queued", "running"] %}<p class="evh-note evh-note--warn live" role="status" data-live>Running #{{ job.runs[0].id }}… this page updates by itself. <a href="/deployments/{{ job.runs[0].id }}">Watch the live log</a></p>{% endif %}
+{% if job %}<h2 class="evh-label">Last 50 runs</h2>{% set deployments = job.runs %}{% include "apps/_history.html" %}{% endif %}
 {% endblock body %}

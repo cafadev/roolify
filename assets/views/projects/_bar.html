@@ -1,4 +1,4 @@
-<nav class="tabs" aria-label="Project sections">
-  <a {% if section == "apps" %}class="on" aria-current="page" {% endif %}href="/projects/{{ project.slug }}">Apps</a>
-  <a {% if section == "settings" %}class="on" aria-current="page" {% endif %}href="/projects/{{ project.slug }}/settings">Settings</a>
+<nav class="evh-tabs" aria-label="Project sections">
+  <a class="evh-tab{% if section == "apps" %} on" aria-current="page{% endif %}" href="/projects/{{ project.slug }}">Apps</a>
+  <a class="evh-tab{% if section == "settings" %} on" aria-current="page{% endif %}" href="/projects/{{ project.slug }}/settings">Settings</a>
 </nav>

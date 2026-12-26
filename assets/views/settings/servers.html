@@ -1,37 +1,37 @@
 {% extends "layout.html" %}
 {% block title %}Servers · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">Servers</h1>
-  <p class="page-sub">Other machines Apps can run on. The panel reaches each one over SSH with a key it makes; paste the public key into the user's <code>~/.ssh/authorized_keys</code>, then Check. The server needs Docker installed, and the user must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code> (root does). An App with no server runs on this one.</p></div>
-  <div class="page-actions"><a class="btn btn-primary" href="/settings/servers/new" data-drawer>Add a server</a></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">Servers</h1>
+  <p class="evh-subtitle">Other machines Apps can run on. The panel reaches each one over SSH with a key it makes; paste the public key into the user's <code>~/.ssh/authorized_keys</code>, then Check. The server needs Docker installed, and the user must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code> (root does). An App with no server runs on this one.</p></div>
+  <div class="evh-actions"><a class="evh-btn evh-btn--primary" href="/settings/servers/new" data-drawer>Add a server</a></div>
 </header>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
-<p class="help">This server's base domain: {% if panel_base %}<code>{{ panel_base }}</code>{% else %}none{% endif %}. Set it with <code>ROOLIFY_BASE_DOMAIN</code> in the panel's environment. <a href="/settings/servers/coolify-leftovers">Coolify leftovers here</a></p>
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
+<p class="evh-field__help">This server's base domain: {% if panel_base %}<code>{{ panel_base }}</code>{% else %}none{% endif %}. Set it with <code>ROOLIFY_BASE_DOMAIN</code> in the panel's environment. <a href="/settings/servers/coolify-leftovers">Coolify leftovers here</a></p>
 <div class="grid">
   {% for s in servers %}
-  <div class="mtile mtile--full">
-    <span class="k">{{ s.name }}</span>
-    <span class="name mono">{{ s.user }}@{{ s.host }}:{{ s.port }}</span>
+  <div class="evh-card is-full">
+    <span class="evh-label">{{ s.name }}</span>
+    <span class="name evh-mono">{{ s.user }}@{{ s.host }}:{{ s.port }}</span>
     <span class="foot">
       {% if s.status == "ok" %}Reachable{% elif s.status == "error" %}Failed{% else %}Not checked yet{% endif %}{% if s.checked %} · checked {{ s.checked }}{% endif %}
     </span>
-    {% if s.status == "error" and s.last_error %}<p class="notice" role="status">{{ s.last_error }}</p>{% elif s.last_error %}<p class="help" role="status">{{ s.last_error }}</p>{% endif %}
-    <label class="field"><span>Public key</span><input class="input mono" readonly value="{{ s.public_key }}" onclick="this.select()"></label>
+    {% if s.status == "error" and s.last_error %}<p class="evh-note evh-note--danger" role="status">{{ s.last_error }}</p>{% elif s.last_error %}<p class="evh-field__help" role="status">{{ s.last_error }}</p>{% endif %}
+    <label class="evh-field"><span>Public key</span><input class="evh-input evh-mono" readonly value="{{ s.public_key }}" onclick="this.select()"></label>
     <span class="foot">Host key: {% if s.host_key %}<code>{{ s.host_key }}</code>, trusted on first use{% else %}recorded on the first connection{% endif %}</span>
     <span class="foot">Base domain: {% if s.base_domain %}<code>{{ s.base_domain }}</code>, components answer on <code>&lt;name&gt;.{{ s.base_domain }}</code>{% else %}none, components answer on sslip.io or their own domain{% endif %}</span>
     <span class="foot">{% if s.apps | length > 0 %}Used by: {{ s.apps | join(sep=", ") }}{% else %}No App uses it{% endif %}</span>
-    <div class="page-actions">
-      <form method="post" action="/settings/servers/{{ s.id }}/check">{{ csrf_field() | safe }}<button class="btn btn-sm btn-primary" type="submit">Check</button></form>
-      <a class="btn btn-sm btn-ghost" href="/settings/servers/{{ s.id }}/domain" data-drawer>Base domain</a>
-      <a class="btn btn-sm btn-ghost" href="/settings/servers/coolify-leftovers?server={{ s.id }}">Coolify leftovers</a>
-      <a class="btn btn-sm btn-ghost" href="/settings/servers/{{ s.id }}/swarm">{% if s.swarm %}Swarm{% else %}Swarm: off{% endif %}</a>
-      {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-post="/settings/servers/{{ s.id }}/forget-host-key" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Forget host key</button></form>{% endif %}
-      <form method="post" action="/settings/servers/{{ s.id }}/delete" hx-post="/settings/servers/{{ s.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete server {{ s.name }}? Roolify's Caddy and network there are removed; App containers keep running. Remove the panel's key from authorized_keys by hand.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
+    <div class="evh-actions">
+      <form method="post" action="/settings/servers/{{ s.id }}/check">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--primary" type="submit">Check</button></form>
+      <a class="evh-btn evh-btn--sm evh-btn--ghost" href="/settings/servers/{{ s.id }}/domain" data-drawer>Base domain</a>
+      <a class="evh-btn evh-btn--sm evh-btn--ghost" href="/settings/servers/coolify-leftovers?server={{ s.id }}">Coolify leftovers</a>
+      <a class="evh-btn evh-btn--sm evh-btn--ghost" href="/settings/servers/{{ s.id }}/swarm">{% if s.swarm %}Swarm{% else %}Swarm: off{% endif %}</a>
+      {% if s.host_key %}<form method="post" action="/settings/servers/{{ s.id }}/forget-host-key" hx-post="/settings/servers/{{ s.id }}/forget-host-key" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Forget the host key of {{ s.name }}? The next connection trusts whatever key the server shows. Do this only after rebuilding the server.">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm" type="submit">Forget host key</button></form>{% endif %}
+      <form method="post" action="/settings/servers/{{ s.id }}/delete" hx-post="/settings/servers/{{ s.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete server {{ s.name }}? Roolify's Caddy and network there are removed; App containers keep running. Remove the panel's key from authorized_keys by hand.">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--danger" type="submit">Delete</button></form>
     </div>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Servers</span><span class="v v--none">None yet</span><span class="foot">Every App runs on this server until you add one.</span></div>
+  <div class="evh-card is-wide"><span class="evh-label">Servers</span><span class="v v--none">None yet</span><span class="foot">Every App runs on this server until you add one.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}

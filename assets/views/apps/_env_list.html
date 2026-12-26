@@ -1,25 +1,25 @@
-{% set env_role = env_role | default(value="developer") %}<section id="env" class="mtile mtile--full">
-  <span class="k">{% if env_title %}{{ env_title }}{% else %}Environment variables{% endif %}</span>
-  <p class="help">Values are encrypted and never shown again. Changes apply on the next deploy.{% if can(role="developer") and not can(role=env_role) %} Only an admin changes them: a component here runs an admin's Compose file as written.{% endif %}</p>
+{% set env_role = env_role | default(value="developer") %}<section id="env" class="evh-card is-full">
+  <span class="evh-label">{% if env_title %}{{ env_title }}{% else %}Environment variables{% endif %}</span>
+  <p class="evh-field__help">Values are encrypted and never shown again. Changes apply on the next deploy.{% if can(role="developer") and not can(role=env_role) %} Only an admin changes them: a component here runs an admin's Compose file as written.{% endif %}</p>
   {% if env | length > 0 %}
   <ul class="rows">
     {% for e in env %}
     <li>
-      <code>{{ e.key }}</code><span class="faint" aria-label="hidden value">••••••</span><span class="m">updated {{ e.updated_at }}</span>
-      {% if can(role=env_role) %}<button class="btn btn-ghost btn-sm" hx-delete="{{ env_base }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>{% endif %}
+      <code>{{ e.key }}</code><span class="evh-muted" aria-label="hidden value">••••••</span><span class="m">updated {{ e.updated_at }}</span>
+      {% if can(role=env_role) %}<button class="evh-btn evh-btn--ghost evh-btn--sm" hx-delete="{{ env_base }}/env/{{ e.key }}" hx-target="#env" hx-swap="outerHTML">Remove</button>{% endif %}
     </li>
     {% endfor %}
   </ul>
   {% endif %}
   {% if can(role=env_role) %}<form class="env-form" hx-post="{{ env_base }}/env" hx-target="#env" hx-swap="outerHTML">
     {{ csrf_field() | safe }}
-    <label class="field"><span>Key</span>
-      <input class="input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
-      {% if env_error %}<span class="err">{{ env_error }}</span>{% endif %}
+    <label class="evh-field"><span>Key</span>
+      <input class="evh-input" name="key" value="{{ env_key }}" placeholder="DATABASE_URL" required{% if env_error %} aria-invalid="true"{% endif %}>
+      {% if env_error %}<span class="evh-field__error">{{ env_error }}</span>{% endif %}
     </label>
-    <label class="field"><span>Value</span>
-      <textarea class="input" name="value" rows="1" autocomplete="off"></textarea>
+    <label class="evh-field"><span>Value</span>
+      <textarea class="evh-input" name="value" rows="1" autocomplete="off"></textarea>
     </label>
-    <button class="btn" type="submit">Save variable</button>
+    <button class="evh-btn" type="submit">Save variable</button>
   </form>{% endif %}
 </section>
