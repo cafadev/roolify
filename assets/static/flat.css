@@ -99,7 +99,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
 .evh-page-head { align-items: center; margin-bottom: 4px; }
 .evh-page-head .evh-label { display: block; margin-bottom: 6px; }
 .evh-page-head .evh-label a:hover { color: var(--evh-text-heading); }
-.evh-page-head .evh-subtitle { max-width: 72ch; }
+/* A long address in the subtitle wraps instead of widening a phone page. */
+.evh-page-head > div { min-width: 0; }
+.evh-page-head .evh-subtitle { max-width: 72ch; overflow-wrap: anywhere; }
 .evh-title .logo { vertical-align: middle; margin-right: 12px; }
 /* With tabs: the title and the controls share the first row; the tabs take
    the full width of the next. */
