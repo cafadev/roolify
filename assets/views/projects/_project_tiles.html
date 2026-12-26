@@ -3,7 +3,7 @@
   {% if grid %}
   {% for g in app_groups %}
   <a class="mtile" href="{{ g.link }}">
-    <span class="k">{% if g.single %}App{% else %}App · {{ g.dots | length }} components{% endif %}</span>
+    <span class="k">{% if g.single %}App{% else %}App, {{ g.dots | length }} components{% endif %}</span>
     <span class="name">{{ g.group.name }}</span>{% if g.redeploy %}<span class="pill" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}
     <span class="dotrow">{% for d in g.dots %}<span class="dot dot-{% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}" title="{{ d.name }}"></span>{% endfor %}</span>
     <span class="foot mono">{% if g.single %}{{ g.app.image }}{% else %}{{ g.address | default(value="private") }}{% endif %}</span>

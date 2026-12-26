@@ -174,7 +174,13 @@ async fn tiles(
         .collect();
     let projects: Vec<_> = groups
         .iter()
-        .map(|(p, a)| serde_json::json!({"project": p, "apps": a.iter().map(row).collect::<Vec<_>>()}))
+        .map(|(p, a)| {
+            let up = a
+                .iter()
+                .filter(|a| states.get(&a.id).is_some_and(|s| s.state == AppState::Up))
+                .count();
+            serde_json::json!({"project": p, "up": up, "apps": a.iter().map(row).collect::<Vec<_>>()})
+        })
         .collect();
     let summary = status::summary(&ctx.db, &states).await?;
     let gauges = match only {

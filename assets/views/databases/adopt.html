@@ -2,7 +2,7 @@
 {% block title %}Adopt a database · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /</p><h1 class="page-title">Adopt a database</h1></div>
+  <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p><h1 class="page-title">Adopt a database</h1></div>
 </header>
 {% include "projects/_bar.html" %}
 <form class="panel form" method="get" action="/projects/{{ project.slug }}/databases/adopt">

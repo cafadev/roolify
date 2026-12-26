@@ -229,9 +229,10 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 /* Phone: the rail becomes a top bar, the menu folds away, the sheet fills the width. */
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--s-line); }
+  /* One row: seven icons and the mark fit 390 px with a 2 px gap. */
+  .rail { position: static; height: auto; flex-direction: row; flex-wrap: nowrap; gap: 2px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--s-line); }
   .rail-brand { margin: 0 8px 0 0; }
-  .rail-end { margin: 0 0 0 auto; display: flex; }
+  .rail-end { margin: 0 0 0 auto; display: flex; gap: 2px; }
   .menu { display: none; }
   /* The Projects icon opens the project menu over the sheet. */
   .shell.menu-open .menu { display: block; position: static; height: auto; border-bottom: 1px solid var(--s-line); }
@@ -524,6 +525,8 @@ fieldset.field > label:not(.check) { display: flex; align-items: center; gap: 8p
 pre { max-width: 100%; overflow-x: auto; }
 /* Nothing to show is not a figure: plain text, so the action below leads. */
 .mtile .v.v--none { font: 400 14px/1.4 var(--f-body); letter-spacing: 0; color: var(--ink-2); }
+/* A tile with nothing to show takes its own height: no stretch, no reserved gap. */
+.grid > .mtile:has(> .v--none) { align-self: flex-start; min-height: 0; }
 .mtile--run, .mtile--down, .mtile--ok { border-color: transparent; }
 .panel { background: var(--tile); border: 0; border-radius: 6px; }
 .grid > .label.mtile--full { margin: 26px 0 4px; }

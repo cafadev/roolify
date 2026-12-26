@@ -2,7 +2,7 @@
 {% block title %}New project · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> /</p><h1 class="page-title">New project</h1></div>
+  <div><p class="label"><a href="/projects">Projects</a></p><h1 class="page-title">New project</h1></div>
 </header>
 <form class="panel form" method="post" action="/projects" hx-post="/projects" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}

@@ -3,7 +3,7 @@
 {% extends "layout.html" %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}<a href="/apps/{{ app.slug }}">{{ app.slug }}</a> / <a href="/apps/{{ app.slug }}/settings">Settings</a> /</p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
+  <div><p class="label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}<a href="/apps/{{ app.slug }}">{{ app.slug }}</a> / <a href="/apps/{{ app.slug }}/settings">Settings</a></p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
   {% block sub %}{% endblock sub %}</div>
 </header>
 {% include "apps/_bar.html" %}

@@ -2,7 +2,7 @@
 {% block title %}New service · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /</p><h1 class="page-title">New service</h1>
+  <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p><h1 class="page-title">New service</h1>
   <p class="page-sub">Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
 {% include "projects/_bar.html" %}
   <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
@@ -20,7 +20,7 @@
 </nav>
 {% for sec in sections %}
 <section class="catsec" id="cat-{{ sec.slug }}">
-  <p class="label">{{ sec.label }} · {{ sec.items | length }}</p>
+  <p class="label">{{ sec.label }} <span class="faint">{{ sec.items | length }}</span></p>
   {% if list %}
   <div class="panel"><div class="scroll"><table class="data catalog">
     <thead><tr><th>Name</th><th>What it is</th><th>Status</th></tr></thead>

@@ -2,7 +2,7 @@
 {% block title %}Import from {{ label }} · Settings · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/settings/import">Import</a> /</p><h1 class="page-title">From {{ host }}</h1>
+  <div><p class="label"><a href="/settings/import">Import</a></p><h1 class="page-title">From {{ host }}</h1>
   <p class="page-sub">Pick what to make. Each becomes an App of its own in the project and environment shown, made when missing. Nothing deploys: deploy each when you are ready to switch. Data is not copied unless you tick "Copy the data too" (offered for a Coolify database on this server); otherwise, after a database deploys, load its data with a dump import, then point the Apps' variables at it. This preview expires in 30 minutes.</p></div>
 </header>
 <form method="post" action="/settings/import/{{ source }}/{{ id }}">

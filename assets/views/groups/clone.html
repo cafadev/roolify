@@ -2,7 +2,7 @@
 {% block title %}Clone · {{ group.name }} · Roolify{% endblock title %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="/groups/{{ group.slug }}">{{ group.name }}</a> /</p><h1 class="page-title">Clone into another environment</h1>
+  <div><p class="label"><a href="/groups/{{ group.slug }}">{{ group.name }}</a></p><h1 class="page-title">Clone into another environment</h1>
   <p class="page-sub">Copies the components, their settings and variables, never the data: the copy gets new volumes, new generated passwords and no domain, only its sslip address. Nothing is deployed until you deploy it.</p></div>
 </header>
 <form class="panel form" id="clone" data-hold method="post" action="/groups/{{ group.slug }}/clone">

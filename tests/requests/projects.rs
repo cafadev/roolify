@@ -186,6 +186,10 @@ async fn app_created_inside_a_project() {
         assert_eq!(app.project_id, id);
         let page = server.get("/projects/shop").await.text();
         assert!(page.contains("href=\"/apps/blog\""));
+        // The dashboard says in words how many of a project's components are up.
+        let home = server.get("/projects").await.text();
+        assert!(home.contains("1 component, none up"), "{home}");
+        assert!(home.contains("0 components</span>"), "{home}");
         let bad = server
             .post("/apps")
             .form(&with_token(

@@ -4,7 +4,7 @@
 {% extends "layout.html" %}
 {% block body %}
 <header class="page-h">
-  <div><p class="label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Settings{% endblock back_label %}</a> /</p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
+  <div><p class="label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Settings{% endblock back_label %}</a></p><h1 class="page-title">{% block heading %}{% endblock heading %}</h1>
   {% block sub %}{% endblock sub %}</div>
 </header>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
