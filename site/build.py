@@ -99,7 +99,7 @@ T = {
             ("How is it different from Coolify and Dokploy?", "It covers the features most people use from both, in one Rust binary with SQLite. The panel idles at about 12 to 28 MiB on a 512 MiB server. It also imports your Apps and databases from either one."),
             ("Can I go back to Coolify after moving?", "Yes. Each domain goes back to Coolify with one click, and Restore gives ports 80 and 443 back to Coolify's proxy."),
             ("What server do I need?", "512 MB of memory and 10 GB of disk run apps, databases and Docker images. Building from Git on the server needs 1 GB and 25 GB."),
-            ("Is 0.9 ready for production?", "Roolify is young: its first release was in December 2026 and it has not reached 1.0. Every release passes about 900 automated tests and a memory gate. Start with a spare server or a non-critical App, and turn on S3 backups."),
+            ("Is 0.10 ready for production?", "Roolify is young: its first release was in December 2026 and it has not reached 1.0. Every release passes about 900 automated tests and a memory gate. Start with a spare server or a non-critical App, and turn on S3 backups."),
         ],
         "end_h": "Try it on the smallest server you have",
         "end_p": "One command, about a minute, and the panel asks for your admin password in the terminal.",
@@ -179,7 +179,7 @@ T = {
             ("¿En qué se diferencia de Coolify y Dokploy?", "Cubre las funciones que más se usan de los dos, en un solo binario de Rust con SQLite. El panel ocupa entre 12 y 28 MiB en reposo en un servidor de 512 MiB. Además importa tus Apps y bases de datos desde cualquiera de los dos."),
             ("¿Puedo volver a Coolify después de migrar?", "Sí. Cada dominio vuelve a Coolify con un clic, y Restore devuelve los puertos 80 y 443 al proxy de Coolify."),
             ("¿Qué servidor necesito?", "Con 512 MB de memoria y 10 GB de disco corres apps, bases de datos e imágenes Docker. Para hacer build desde Git en el servidor hacen falta 1 GB y 25 GB."),
-            ("¿La 0.9 sirve para producción?", "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."),
+            ("¿La 0.10 sirve para producción?", "Roolify es joven: su primer release salió en diciembre de 2026 y todavía no llega a la 1.0. Cada release pasa unos 900 tests automáticos y un límite de memoria. Empieza con un servidor de sobra o una App no crítica, y activa los backups a S3."),
         ],
         "end_h": "Pruébalo en el servidor más pequeño que tengas",
         "end_p": "Un comando, cerca de un minuto, y el panel te pide la contraseña de admin en la terminal.",
@@ -477,7 +477,7 @@ def page(lang):
     pre = "../"
     main = f"""  <section class="hero">
     <div class="hero-text">
-      <p class="evh-tag evh-tag--primary"><span class="evh-tag__dot"></span>{e(t['eyebrow'])}</p>
+      <p class="evh-tag evh-tag--primary">{e(t['eyebrow'])}</p>
       <h1 class="evh-title">{e(t['h1'])}</h1>
       <p class="evh-subtitle">{e(t['sub'])}</p>
       <div class="install" id="install">
