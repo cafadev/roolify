@@ -3,14 +3,14 @@ use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
     models::{
-        _entities::{alerts, app_groups, apps, deployments, env_vars, metrics, projects, servers},
+        _entities::{alerts, apps, deployments, env_vars, metrics, projects},
         projects::Model as Project,
     },
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
 use serial_test::serial;
 
-use super::support::{config, signed_in};
+use super::support::{config, machine, signed_in};
 
 fn with_token<'a>(t: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     let mut f = vec![("authenticity_token", t)];
@@ -511,36 +511,25 @@ async fn down_apps_with_the_same_failure_share_one_alert() {
     .await;
 }
 
-/// A server named `name`, last checked with `status`.
-async fn machine(ctx: &loco_rs::app::AppContext, name: &str, host: &str, status: &str) -> i64 {
-    servers::ActiveModel {
-        name: Set(name.into()),
-        host: Set(host.into()),
-        port: Set(22),
-        user: Set("root".into()),
-        ssh_key: Set(vec![1]),
-        ssh_key_pub: Set("ssh-ed25519 AAAA".into()),
-        status: Set(status.into()),
-        ..Default::default()
-    }
-    .insert(&ctx.db)
-    .await
-    .unwrap()
-    .id
-}
-
-/// An App with no services, on `server` (`None`: the panel host).
-async fn empty_app(ctx: &loco_rs::app::AppContext, slug: &str, project: i64, server: Option<i64>) {
-    app_groups::ActiveModel {
+/// App `slug` in `project` with one service of the same name on `server`
+/// (`None`: the panel host).
+async fn app_with_service(
+    ctx: &loco_rs::app::AppContext,
+    slug: &str,
+    project: i64,
+    server: Option<i64>,
+) -> apps::Model {
+    apps::ActiveModel {
         project_id: Set(project),
-        name: Set(slug.into()),
         slug: Set(slug.into()),
+        image: Set("img:1".into()),
+        port: Set(80),
         server_id: Set(server),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
-    .unwrap();
+    .unwrap()
 }
 
 /// The card of server `name` on the Projects page.
@@ -564,11 +553,11 @@ async fn the_projects_page_shows_each_server_and_what_runs_on_it() {
         let lost = machine(&ctx, "lost", "203.0.113.8", "ok").await;
         machine(&ctx, "broken", "203.0.113.9", "error").await;
         machine(&ctx, "fresh", "203.0.113.10", "unknown").await;
-        // One project on two servers; edge holds Apps of two projects.
-        empty_app(&ctx, "web", shop, Some(edge)).await;
-        empty_app(&ctx, "api", shop, Some(edge)).await;
-        empty_app(&ctx, "jobs", shop, None).await;
-        empty_app(&ctx, "tools", 1, Some(edge)).await;
+        // One project on two servers; edge holds services of two projects.
+        app_with_service(&ctx, "web", shop, Some(edge)).await;
+        app_with_service(&ctx, "api", shop, Some(edge)).await;
+        app_with_service(&ctx, "jobs", shop, None).await;
+        app_with_service(&ctx, "tools", 1, Some(edge)).await;
         alerts::ActiveModel {
             metric: Set("unreachable".into()),
             value: Set(1.0),
@@ -584,20 +573,20 @@ async fn the_projects_page_shows_each_server_and_what_runs_on_it() {
 
         let html = server.get("/projects").await.text();
         let card = server_card(&html, "edge");
-        assert!(card.contains("3 Apps in 2 projects"), "{card}");
+        assert!(card.contains("3 services in 2 projects"), "{card}");
         assert!(card.contains("203.0.113.7") && card.contains("Reachable"));
         assert!(card.contains("href=\"/settings/servers\""), "{card}");
         // An open alert beats the last good check.
         let card = server_card(&html, "lost");
         assert!(card.contains("Out of reach") && !card.contains("Reachable"));
-        assert!(card.contains("No Apps yet"), "{card}");
+        assert!(card.contains("No services yet"), "{card}");
         assert!(server_card(&html, "broken").contains("Check failed"));
         assert!(server_card(&html, "fresh").contains("Not checked yet"));
         // No sample was taken: the panel's own server says so.
         let here = server_card(&html, "This server");
-        assert!(here.contains("1 App in 1 project"), "{here}");
+        assert!(here.contains("1 service in 1 project"), "{here}");
         assert!(here.contains("No readings yet"), "{here}");
-        // The project names every server its Apps run on.
+        // The project names every server its services run on.
         assert!(
             html.contains("Runs on</span> This server, edge</span>"),
             "{html}"
@@ -629,9 +618,29 @@ async fn the_projects_page_shows_each_server_and_what_runs_on_it() {
             assert_eq!(here.contains("61 %"), shows, "{here}");
         }
 
-        // On the map every App names its server, with or without services.
+        // On the map every service names its server, and an App over two says so.
+        let web = apps::Model::find_by_slug(&ctx.db, "web")
+            .await
+            .unwrap()
+            .unwrap();
+        apps::ActiveModel {
+            project_id: Set(shop),
+            slug: Set("web-db".into()),
+            name: Set(Some("db".into())),
+            image: Set("img:1".into()),
+            port: Set(80),
+            group_id: Set(web.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
         let map = server.get("/projects/shop").await.text();
-        for (app, on) in [("web", "edge"), ("jobs", "This server")] {
+        for (app, on) in [
+            ("web", "edge"),
+            ("web", "This server"),
+            ("jobs", "This server"),
+        ] {
             let frame = map
                 .split(&format!("aria-label=\"{app}\""))
                 .nth(1)
@@ -643,6 +652,7 @@ async fn the_projects_page_shows_each_server_and_what_runs_on_it() {
                 frame.contains(&format!("Runs on</span> {on}</span>")),
                 "{app}: {frame}"
             );
+            assert_eq!(frame.contains("2 services on 2 servers"), app == "web");
         }
     })
     .await;

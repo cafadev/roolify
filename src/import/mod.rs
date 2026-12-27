@@ -641,26 +641,26 @@ pub async fn apply(
             continue;
         };
         let app = &made[item.key.as_str()];
-        let mut missing = Vec::new();
+        // Why a variable stayed empty, with the variables it holds for.
+        let mut missing: std::collections::BTreeMap<String, Vec<&str>> =
+            std::collections::BTreeMap::new();
         for (var, db_key) in links {
             let linked = match made.get(db_key.as_str()) {
                 Some(db) => link(ctx, &key, app, db, var).await,
-                None => Ok(false),
+                None => Ok(Err("its database was not made".into())),
             };
-            match linked {
-                Ok(true) => {}
-                Ok(false) => missing.push(var.as_str()),
+            let why = match linked {
+                Ok(Ok(())) => continue,
+                Ok(Err(why)) => why,
                 Err(e) => {
                     tracing::error!(error = %e, item = item.key, "import link failed");
-                    missing.push(var.as_str());
+                    crate::controllers::api::INTERNAL.into()
                 }
-            }
+            };
+            missing.entry(why).or_default().push(var.as_str());
         }
-        if !missing.is_empty() {
-            let line = format!(
-                "{} stayed empty: its database was not made.",
-                missing.join(", ")
-            );
+        for (why, vars) in missing {
+            let line = format!("{} stayed empty: {why}.", vars.join(", "));
             o.problem = Some(
                 o.problem
                     .take()
@@ -682,29 +682,29 @@ pub async fn apply(
 const SETUP_FAILED: &str =
     "It was made, but its setup did not finish: check its variables, build settings and server.";
 
-/// Seal `db`'s connection URL into `app`'s variable `var`; false when `db`
-/// is not a database.
+/// Seal `db`'s connection URL into `app`'s variable `var`; the inner `Err`
+/// says why it has none.
 async fn link(
     ctx: &AppContext,
     key: &SecretKey,
     app: &apps::Model,
     db: &apps::Model,
     var: &str,
-) -> Result<bool> {
-    let Some(url) = crate::controllers::apps::connection(ctx, db, true).await? else {
-        return Ok(false);
+) -> Result<std::result::Result<(), String>> {
+    let url = match crate::controllers::apps::connection_for(ctx, db, &[app.server_id]).await? {
+        Ok(url) => url,
+        Err(why) => return Ok(Err(why)),
     };
     env_vars::upsert(&ctx.db, app.id, var, key.seal(&url)).await?;
-    Ok(true)
+    Ok(Ok(()))
 }
 
 /// The App `item` goes in, and whether this made it: the one that exists,
-/// else a new one in the item's project and environment, on `server`. The
-/// inner `Err` says why there is none.
+/// else a new one in the item's project and environment. The inner
+/// `Err` says why there is none.
 pub(crate) async fn home(
     ctx: &AppContext,
     item: &Item,
-    server: Option<i64>,
 ) -> Result<std::result::Result<(app_groups::Model, bool), String>> {
     if item.app.is_empty() {
         return Ok(Err("Name the App it goes in.".into()));
@@ -712,10 +712,8 @@ pub(crate) async fn home(
     if let Some(app) = groups::find_by_slug(&ctx.db, &item.app).await? {
         return Ok(if app.preview_of.is_some() {
             Err(format!("{} is a preview, which comes and goes.", app.slug))
-        } else if app.server_id == server {
-            Ok((app, false))
         } else {
-            Err(format!("App {} runs on another server.", app.slug))
+            Ok((app, false))
         });
     }
     let project = match project(ctx, item).await? {
@@ -734,7 +732,6 @@ pub(crate) async fn home(
         name: item.app.clone(),
         project_id: project.id.to_string(),
         environment: env.name,
-        server: server.map(|s| s.to_string()).unwrap_or_default(),
     };
     Ok(
         match crate::controllers::groups::create_app(ctx, &form).await? {
@@ -772,13 +769,13 @@ async fn create(
                 .map_or(parent.as_str(), |i| i.name.as_str());
             return Ok(Err(format!("{name} was not made.")));
         };
-        return create_in(ctx, key, item, &group, Some(parent_row.id)).await;
+        return create_in(ctx, key, item, &group, Some(parent_row.id), server).await;
     }
-    let (group, fresh) = match home(ctx, item, server).await? {
+    let (group, fresh) = match home(ctx, item).await? {
         Ok(found) => found,
         Err(why) => return Ok(Err(why)),
     };
-    let made = create_in(ctx, key, item, &group, None).await;
+    let made = create_in(ctx, key, item, &group, None, server).await;
     // An App made for a component that was not made goes with it.
     if fresh && !matches!(made, Ok(Ok(_))) {
         groups::delete_if_empty(&ctx.db, group.id).await?;
@@ -786,14 +783,15 @@ async fn create(
     made
 }
 
-/// The component of `item` in App `group`; `from` is the component whose
-/// image a joined one runs.
+/// The component of `item` in App `group`, on `server`; `from` is the
+/// component whose image a joined one runs, beside it.
 async fn create_in(
     ctx: &AppContext,
     key: &SecretKey,
     item: &Item,
     group: &app_groups::Model,
     from: Option<i64>,
+    server: Option<i64>,
 ) -> Result<std::result::Result<apps::Model, String>> {
     let form = match &item.make {
         Make::App { form, .. } => (**form).clone(),
@@ -815,6 +813,7 @@ async fn create_in(
                 slug: &slug,
                 name: &item.slug,
                 group_id: group.id,
+                server_id: server,
                 kind,
                 image,
                 project_id: group.project_id,
@@ -824,6 +823,7 @@ async fn create_in(
     };
     let mut form = AppForm {
         group: group.slug.clone(),
+        server: Some(server.map(|s| s.to_string()).unwrap_or_default()),
         ..form
     };
     if let Some(from) = from {

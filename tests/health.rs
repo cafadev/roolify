@@ -3,7 +3,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
-use support::alone::Alone;
+use support::alone::{place_on, Alone};
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -12,7 +12,7 @@ use roolify::{
     engine::{ContainerSpec, Engine},
     health::{self, Watch},
     models::{
-        _entities::{alerts as rows, app_groups, apps, backup_jobs, backups, deployments},
+        _entities::{alerts as rows, apps, backup_jobs, backups, deployments},
         servers::{self, NewServer},
     },
     notify::{self, ChannelConfig, Notifier},
@@ -174,14 +174,7 @@ async fn remote(ctx: &AppContext, app: &apps::Model) -> servers::Model {
     )
     .await
     .unwrap();
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(s.id));
-    g.update(&ctx.db).await.unwrap();
+    place_on(&ctx.db, app.group_id, Some(s.id)).await;
     s
 }
 

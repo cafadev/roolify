@@ -12,11 +12,7 @@ use crate::{
     advanced::Advanced,
     deploy::{Deps, NETWORK},
     engine::SwarmState,
-    models::{
-        _entities::{app_groups, apps},
-        apps::Role,
-        servers,
-    },
+    models::{_entities::apps, apps::Role, servers},
 };
 
 /// The most replicas a component may ask for.
@@ -72,20 +68,12 @@ pub fn container_reason(
     None
 }
 
-/// Whether the App `group_id` runs on a Swarm manager.
+/// Whether component `app` runs on a Swarm manager.
 ///
 /// # Errors
 /// Database failure.
-pub async fn group_on_swarm(db: &DatabaseConnection, group_id: i64) -> Result<bool> {
-    let Some(server) = app_groups::Entity::find_by_id(group_id)
-        .one(db)
-        .await?
-        .and_then(|g| g.server_id)
-    else {
-        return Ok(false);
-    };
-    Ok(servers::Entity::find_by_id(server)
-        .one(db)
+pub async fn on_swarm(db: &DatabaseConnection, app: &apps::Model) -> Result<bool> {
+    Ok(crate::deploy::Deps::server_of(db, app)
         .await?
         .is_some_and(|s| s.swarm))
 }

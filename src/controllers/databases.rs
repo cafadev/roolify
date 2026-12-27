@@ -32,6 +32,9 @@ pub struct DatabaseForm {
     /// The App of the project it joins, by slug.
     #[serde(default)]
     pub group: String,
+    /// Where it runs; see [`crate::models::servers::pick`].
+    #[serde(default)]
+    pub server: Option<String>,
     /// The image to run; empty means the engine's default.
     #[serde(default)]
     pub image: String,
@@ -63,10 +66,14 @@ async fn form_view(
         ("", Some(k)) => k.image.to_string(),
         (i, _) => i.to_string(),
     };
+    let group = crate::models::groups::find_by_slug(&ctx.db, form.group.trim()).await?;
+    let servers =
+        crate::models::servers::choices(&ctx.db, form.server.as_deref(), group.map(|g| g.id))
+            .await?;
     let html = format::render().view(
         v,
         "databases/new.html",
-        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups, "engine": engine, "image": image}),
+        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups, "engine": engine, "image": image, "servers": servers, "server_error": errors.get("server")}),
     )?;
     Ok((status, html).into_response())
 }
@@ -159,6 +166,14 @@ pub(crate) async fn create_database(
     if let Err(e) = apps::validate_image(image) {
         errors.insert("image", e.into());
     }
+    let server_id =
+        match crate::models::servers::pick(&ctx.db, form.server.as_deref(), group.id).await? {
+            Ok(server) => server,
+            Err(why) => {
+                errors.insert("server", why);
+                None
+            }
+        };
     let (Some(kind), true) = (kind, errors.is_empty()) else {
         return Ok(Err(errors));
     };
@@ -173,6 +188,7 @@ pub(crate) async fn create_database(
             slug,
             name,
             group_id: group.id,
+            server_id,
             kind,
             image,
             project_id: group.project_id,

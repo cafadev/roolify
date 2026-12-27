@@ -656,7 +656,7 @@ async fn edge(ctx: &AppContext) -> roolify::models::servers::Model {
 async fn database_on(server: &TestServer, ctx: &AppContext, t: &str, slug: &str, s: i64) {
     super::support::database(server, ctx, slug, "postgres").await;
     server
-        .post(&format!("/groups/{slug}/server"))
+        .post(&format!("/apps/{slug}/server"))
         .form(&[("authenticity_token", t), ("server", &s.to_string())])
         .await
         .assert_status_see_other();
@@ -692,7 +692,7 @@ async fn a_public_port_is_unique_on_its_server_only() {
             .await
             .assert_status_see_other();
         let res = server
-            .post("/groups/db-d/server")
+            .post("/apps/db-d/server")
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("server", &s.id.to_string()),

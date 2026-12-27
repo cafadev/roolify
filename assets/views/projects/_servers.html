@@ -1,8 +1,8 @@
 {#- A card per server: where it is, whether it answers, and what runs on it.
-    Only an Admin reads addresses and meets a server with none of their Apps.
+    Only an Admin reads addresses and meets a server with none of their services.
     It tells what the panel last recorded, and says when that is nothing. -#}
 <section class="servers" aria-label="Servers">
-  {% for s in servers %}{% if s.own or s.apps > 0 or can(role="admin") %}
+  {% for s in servers %}{% if s.own or s.services > 0 or can(role="admin") %}
   <article class="evh-card server" aria-label="Server {{ s.name }}">
     <div class="server-top">
       <span class="node-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
@@ -13,7 +13,7 @@
       {% elif s.state == "error" %}<span class="evh-status status-down">Check failed</span>
       {% else %}<span class="evh-status status-unknown">Not checked yet</span>{% endif %}
     </div>
-    <span class="server-runs">{% if s.apps == 0 %}No Apps yet{% else %}{{ s.apps }} App{% if s.apps != 1 %}s{% endif %} in {{ s.projects }} project{% if s.projects != 1 %}s{% endif %}{% endif %}</span>
+    <span class="server-runs">{% if s.services == 0 %}No services yet{% else %}{{ s.services }} service{% if s.services != 1 %}s{% endif %} in {{ s.projects }} project{% if s.projects != 1 %}s{% endif %}{% endif %}</span>
     {% if s.own and s.state == "ok" %}<dl class="server-use">{% for g in gauges %}<div><dt>{{ g.label }}</dt><dd>{{ g.num }} {{ g.unit }}</dd></div>{% endfor %}</dl>
     {% elif s.own %}<span class="foot">CPU, memory and disk show here once the panel reads them.</span>
     {% else %}<span class="foot">{% if s.checked %}Last checked {{ s.checked }}. {% endif %}The panel does not read its CPU, memory or disk.</span>{% endif %}

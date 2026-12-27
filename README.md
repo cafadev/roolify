@@ -129,8 +129,9 @@ wins over its variable.
 - **Public database port.** Off by default: a database has no public
   address. An Admin can open its port from Public port on its Overview, on a
   host port from 1024 to 65535 that no other database on the same server
-  uses (two servers may use the same port), after ticking a warning. An App
-  with an open port stays on its server until the port is closed. Anyone on the internet can then try the password, so allow only
+  uses (two servers may use the same port), after ticking a warning. A
+  database with an open port stays on its server until the port is closed.
+  Anyone on the internet can then try the password, so allow only
   your own addresses in the server's firewall. Roolify opens it only while
   the password variable has at least 16 characters with 10 or more different
   ones, and never for a database with a custom command or an Advanced
@@ -409,12 +410,13 @@ wins over its variable.
 - **Environments.** Keep production and staging apart inside one project,
   with variables shared by every App in one, and clone an App from one into
   another. See [Environments](#environments).
-- **Remote servers.** Run an App on another machine over SSH, with its own
-  Caddy. See [Remote servers](#remote-servers).
+- **Remote servers.** Run any component on another machine over SSH, with
+  its own Caddy; one App can use several. See
+  [Remote servers](#remote-servers).
 
 ## Apps and components
 
-An App groups containers, called components. Components of one App reach
+An App groups containers, called components. Components of one App on the same server reach
 each other by name on the App's network, as in `http://api:8000`. Each
 component deploys on its own: the new container joins the App's network
 under its name when it starts, so it can reach its siblings while it boots;
@@ -532,16 +534,18 @@ between them, and New app lands in the one shown.
   bare name on the shared network until its next deploy, so the clone
   treats a Compose App's bare service name as outside the copy for its
   other components. Not detected: container IP
-  addresses, the server's public IP with a published port, and services
-  outside Roolify.
+  addresses, the server's public IP with a port published in Advanced (a
+  database's own public port is detected), and services outside Roolify.
 - **Moving an App to another project** moves all its components and its
   previews and puts them in that project's first environment. An App that
   runs an admin's unscreened Compose file needs an Admin to move it.
 
 ## Remote servers
 
-Apps can run on other machines than the panel's. An App with no server
-runs on the panel host, as before.
+Components can run on other machines than the panel's. The server belongs to
+the component: projects, environments and Apps only group, so one App can
+have its site on one server and its database on another. A component with no
+server runs on the panel host, as before.
 
 1. Install Docker on the server. The SSH user must reach
    `/var/run/docker.sock` and `/run/roolify`; root does.
@@ -562,9 +566,24 @@ runs on the panel host, as before.
    (see [Move from Coolify on a managed server](#move-from-coolify-on-a-managed-server)). The host key the server
    showed on that first login is trusted from then on and shown on the
    page; after rebuilding a server, Forget host key and Check again.
-4. Pick the server when you create an App, or on the App page before its
-   first deploy. A deployed App stays where it runs: moving it would
-   leave its containers and volumes behind.
+4. Pick the server when you add a component; the form offers the one the
+   App's newest component uses. Its Settings can move it until its first
+   deploy. A deployed component stays where it runs: moving it would leave
+   its container and volumes behind. One that runs another component's image
+   is always on that component's server.
+
+An App's private network exists once per server and never crosses to
+another. To reach a database on another server, open its public port on its
+Overview, then link it: the URL gets that server's address and port instead
+of the private name, and the link is refused while the port is closed. That
+traffic crosses the internet, and Roolify does not encrypt it: allow only the
+reader's address in the database server's firewall, and use TLS or a private
+network between the servers when the data needs it.
+
+Deploy all reaches every server of the App before it changes anything; one
+that cannot be reached fails the deploy and the App stays as it was. After
+that, the first component that fails stops the rest. The ones already
+switched keep their new version.
 
 The panel keeps one `ssh` connection per server and reaches the server's
 Docker and Caddy through it, so nothing on the server listens beyond SSH,
@@ -572,21 +591,21 @@ Docker and Caddy through it, so nothing on the server listens beyond SSH,
 waits before it logs in again (15 s, doubling up to 15 minutes), so
 fail2ban on the server does not ban the panel's address; Check on the
 server page tries at once. Deploys pull, build (Git Apps build on their server), start,
-check and switch there; the server's Caddy routes the App's domain and
+check and switch there; the server's Caddy routes the component's domain and
 its sslip.io host, which uses the server's IP when its host is an IPv4
-address (with a host name, give the App a domain). Terminal, status,
-scheduled jobs, backups and restores follow the App to its server: a
+address (with a host name, give it a domain). Terminal, status,
+scheduled jobs, backups and restores follow the component to its server: a
 database dump or a volume tarball is made by the server's Docker and
 streams back to the panel through the same SSH connection, where it is
 encrypted and uploaded as for any App. A backup whose server cannot be
 reached fails and says so; the panel host's Docker never stands in. The
 CPU and memory card reads the server's Docker every 15 s too: CPU is a
 share of the server's CPUs and memory a share of its memory, and the
-panel host's usage card lists only the Apps on the panel host. Clones and
-previews run on the original App's server.
+panel host's usage card lists only what runs on the panel host. In clones
+and previews each component runs on its original's server.
 
 Not on a server yet: Compose Apps and components with config files (the
-panel refuses to place them there). A server an App runs on cannot be deleted.
+panel refuses to place them there). A server a component runs on cannot be deleted.
 Deleting a server removes Roolify's Caddy and network there; the panel's
 key stays in `authorized_keys` until you remove that line. Deleting an App
 on a server removes its containers but leaves its images there; prune them
@@ -768,12 +787,12 @@ and `POST /api/adoptions`, or the MCP tools `adopt_candidates` and
 Roolify manages), the running Postgres and Redis containers Roolify does not
 manage, known by their official image, with their volumes and networks.
 
-You pick the App it joins, which has to run on that server or have no
-components yet. Adopting makes a database component of that App bound to the
+You pick the App it joins; the database stays on the server it is on.
+Adopting makes a database component of that App bound to the
 container as it is:
 nothing restarts, no data moves, and it keeps its networks, so a standby on
 another server keeps replicating. It also joins Roolify's network under the
-component's name, so Apps reach it like any database. Its password (and
+component's name, so Apps on that server reach it like any database. Its password (and
 Postgres's `POSTGRES_USER` and `POSTGRES_DB`) are read from the container's
 environment once and stored encrypted; the connection URL uses them. Status,
 logs, the terminal, start, stop, restart and scheduled backups work on it
@@ -815,7 +834,7 @@ unless you change it), in a project named Dokku:
   deploy branch, built from its build directory. An app deployed with
   `git:from-image` runs that image. Any other app (pushed with
   `git push`, or from an archive) runs `dokku/<app>:latest`, the image
-  Dokku built, which exists only on that server: deploy the App there,
+  Dokku built, which exists only on that server: run the component there,
   push the image to a registry, or switch it to its Git repository.
 - its variables, without Dokku's own (`DOKKU_*`, `GIT_REV`). A variable a
   database link set (`DATABASE_URL`, `REDIS_URL`...) is linked to the
@@ -1400,14 +1419,14 @@ is not Admin, as in the panel.
 | Method | Path | Does |
 | --- | --- | --- |
 | `GET` | `/api/apps` | List components: slug, kind, domain, current deployment |
-| `POST` | `/api/apps` | Create an App with no components yet from `{"name"}`, also its slug, and optionally `project` (a slug), `environment` and `server` (an id from `/api/servers`). Answers `201` with the App. Every component and database belongs to one |
-| `POST` | `/api/components` | Add component `name` to App `app`, both required, from `{"image"}` or `{"git_url", "git_branch"}`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role` and `command`. Its slug is `<app>-<name>`, or the App's when both names match. Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
+| `POST` | `/api/apps` | Create an App with no components yet from `{"name"}`, also its slug, and optionally `project` (a slug) and `environment`. Answers `201` with the App. Every component and database belongs to one |
+| `POST` | `/api/components` | Add component `name` to App `app`, both required, from `{"image"}` or `{"git_url", "git_branch"}`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role`, `command` and `server`. `server` is an id from `/api/servers`, or 0 for the panel's host; without it, where the App's newest component runs. Its slug is `<app>-<name>`, or the App's when both names match. Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
 | `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. `422` while another component runs its image |
 | `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
-| `POST` | `/api/databases` | Add a database to an App from `{"app", "name", "kind"}` (and `image`) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
+| `POST` | `/api/databases` | Add a database to an App from `{"app", "name", "kind"}` (and `image` and `server`, as for a component) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
 | `GET` | `/api/projects` | The projects, by slug and name, to pass as `project` when creating |
-| `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project on the same server; a variable already set answers `409` unless `overwrite` is `true` |
-| `GET` | `/api/servers` | The servers an App can run on: id, name, host, status, Swarm, base domain. An App on none runs on the panel's host |
+| `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project; from another server the URL goes through its public port, and `422` says to open it when it is closed. A variable already set answers `409` unless `overwrite` is `true` |
+| `GET` | `/api/servers` | The servers a component can run on: id, name, host, status, Swarm, base domain. One on none runs on the panel's host |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
 | `POST` | `/api/apps/{slug}/deploy?all=true` | Deploy all for the App of that component (or of an App slug); answers `202` with `app_deployment.id` and the component deployment ids |
 | `POST` | `/api/apps/{slug}/rollback` | Serve the last successful deploy before the live one again, without a rebuild, or `?deployment=<id>`; answers `202` with the new deployment and `from`. `422` when there is none or its image was pruned |
@@ -1449,7 +1468,7 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"blog"}' \
   https://panel.example.com/api/apps
-# {"app":{"slug":"blog","name":"blog","project":"default","server":null}}
+# {"app":{"slug":"blog","name":"blog","project":"default"}}
 
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" \

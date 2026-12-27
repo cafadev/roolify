@@ -1,5 +1,5 @@
 //! A server's Swarm page and a component's replicas.
-use super::fakes::alone::Alone;
+use super::fakes::alone::{place_on, Alone};
 use std::{collections::BTreeMap, sync::Arc};
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -7,7 +7,7 @@ use roolify::{
     app::App,
     engine::{ContainerSpec, Engine},
     models::{
-        _entities::{app_groups, apps, deployments},
+        _entities::{apps, deployments},
         servers::{self, NewServer},
         users::{Model, RegisterParams, Role},
     },
@@ -77,14 +77,7 @@ async fn on_server(
     .insert_alone(&ctx.db)
     .await
     .unwrap();
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(server.id));
-    g.update(&ctx.db).await.unwrap();
+    place_on(&ctx.db, app.group_id, Some(server.id)).await;
     app
 }
 

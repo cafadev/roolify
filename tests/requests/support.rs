@@ -62,3 +62,22 @@ pub async fn database(server: &TestServer, ctx: &AppContext, slug: &str, kind: &
         .await
         .assert_status(axum::http::StatusCode::CREATED);
 }
+
+/// A server named `name`, last checked with `status`.
+pub async fn machine(ctx: &AppContext, name: &str, host: &str, status: &str) -> i64 {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    roolify::models::servers::ActiveModel {
+        name: Set(name.into()),
+        host: Set(host.into()),
+        port: Set(22),
+        user: Set("root".into()),
+        ssh_key: Set(vec![1]),
+        ssh_key_pub: Set("ssh-ed25519 AAAA".into()),
+        status: Set(status.into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+    .id
+}

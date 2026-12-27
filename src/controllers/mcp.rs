@@ -79,7 +79,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "list_servers",
-        description: "The servers an App can run on, by id and name; an App on none runs on the panel's host.",
+        description: "The servers a component can run on, by id and name, besides the panel's host.",
         endpoint: ("GET", "/api/servers"),
         write: false,
         reads_output: false,
@@ -100,7 +100,6 @@ const TOOLS: &[Tool] = &[
             ("name", "string", "Lowercase letters, digits and dashes; also its slug"),
             ("project", "string", "A project slug; the default project without it"),
             ("environment", "string", "An environment of the project, by name; its first without it"),
-            ("server", "integer", "The server it runs on, from list_servers; the panel's host without it"),
         ],
         required: &["name"],
     },
@@ -124,6 +123,7 @@ const TOOLS: &[Tool] = &[
             ("health_path", "string", "An HTTP path the health check calls"),
             ("role", "string", "public (default), internal, worker or job"),
             ("command", "string", "Replaces the image's command"),
+            ("server", "integer", "The server it runs on, from list_servers; 0 is the panel's host. Without it, where the App's newest component runs, or the panel's host in an empty App"),
         ],
         required: &["app", "name"],
     },
@@ -140,6 +140,7 @@ const TOOLS: &[Tool] = &[
             ("name", "string", "Its name in the App"),
             ("kind", "string", "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
             ("image", "string", "The image to run; the engine's default without it"),
+            ("server", "integer", "The server it runs on, from list_servers; 0 is the panel's host. Without it, where the App's newest component runs, or the panel's host in an empty App"),
         ],
         required: &["app", "name", "kind"],
     },
@@ -317,7 +318,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "link_database",
-        description: "Write a database's connection URL, password included, as a variable of a component (or with shared, of its App). The value is never returned; it applies on the next deploy. The database must be in the same project and on the same server.",
+        description: "Write a database's connection URL, password included, as a variable of a component (or with shared, of its App). The value is never returned; it applies on the next deploy. The database must be in the same project. On another server than its reader, its public port must be open: the URL then goes through that server's address.",
         endpoint: ("POST", "/api/apps/{slug}/link"),
         write: true,
         reads_output: false,
@@ -441,7 +442,7 @@ const TOOLS: &[Tool] = &[
         args: &[
             ("server", "integer", "A server's id; this server without it"),
             ("container", "string", "The container's name, from adopt_candidates"),
-            ("app", "string", "The App it joins, on that server or with no components yet"),
+            ("app", "string", "The App it joins"),
             ("name", "string", "The component's name in the App; after the container without it"),
             CONFIRM,
         ],
@@ -508,7 +509,7 @@ const TOOLS: &[Tool] = &[
         args: &[
             ("plan", "string", "The plan's id, from import_plan"),
             ("keys", "array", "The key of each item to make"),
-            ("server", "integer", "Where new Apps run, from list_servers; this server when left out"),
+            ("server", "integer", "Where the made components run, from list_servers; this server when left out"),
             ("apps", "object", "The App an item goes in, by its key, instead of the plan's app: one that exists, or a new one's name"),
             ("adopt", "array", "Keys from the plan's adoptable to adopt in place instead of making"),
             CONFIRM,
@@ -897,7 +898,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, import Apps from another platform (import_plan, then import_apply), delete. Tools that destroy, interrupt or make many things at once (delete_component, delete_variable, rollback, restore_backup, import_dump, import_apply, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
+                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components; each component runs on a server of its own choosing, and only those on the same server share the App's private network. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, import Apps from another platform (import_plan, then import_apply), delete. Tools that destroy, interrupt or make many things at once (delete_component, delete_variable, rollback, restore_backup, import_dump, import_apply, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
             }))
         }
         "ping" => Ok(json!({})),

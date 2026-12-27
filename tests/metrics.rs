@@ -6,7 +6,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use support::alone::Alone;
+use support::alone::{place_on, Alone};
 
 use loco_rs::testing::prelude::*;
 use roolify::{
@@ -478,10 +478,7 @@ async fn place(
     ctx: &loco_rs::app::AppContext,
     app: &apps::Model,
 ) -> roolify::models::servers::Model {
-    use roolify::models::{
-        _entities::app_groups,
-        servers::{self, NewServer},
-    };
+    use roolify::models::servers::{self, NewServer};
     let key = ctx
         .shared_store
         .get::<roolify::secrets::SecretKey>()
@@ -500,14 +497,7 @@ async fn place(
     )
     .await
     .unwrap();
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(s.id));
-    g.update(&ctx.db).await.unwrap();
+    place_on(&ctx.db, app.group_id, Some(s.id)).await;
     s
 }
 

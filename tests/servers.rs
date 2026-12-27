@@ -1,7 +1,7 @@
 mod support;
 
 use std::{path::Path, sync::Arc};
-use support::alone::Alone;
+use support::alone::{place_on, Alone};
 
 use loco_rs::testing::prelude::*;
 use roolify::{
@@ -9,13 +9,13 @@ use roolify::{
     deploy::Deps,
     engine::Engine,
     models::{
-        _entities::{app_groups, apps},
+        _entities::apps,
         servers::{self, NewServer},
     },
     secrets::SecretKey,
     servers::{dial_args, exec_args, tunnel_args, Connector},
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use sea_orm::{ActiveValue::Set, EntityTrait};
 use serial_test::serial;
 use support::{fake_connector::FakeConnector, fake_engine::FakeEngine};
 
@@ -194,14 +194,12 @@ async fn an_app_on_a_server_gets_that_servers_docker_with_its_opened_key() {
     .await
     .unwrap();
     assert_ne!(s.ssh_key, b"-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n");
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
+    place_on(&ctx.db, app.group_id, Some(s.id)).await;
+    let app = apps::Entity::find_by_id(app.id)
         .one(&ctx.db)
         .await
         .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(s.id));
-    g.update(&ctx.db).await.unwrap();
+        .unwrap();
 
     let deps = Deps::from_ctx(&ctx).unwrap();
     let remote = deps.for_app(&app).await.unwrap();
@@ -439,7 +437,7 @@ async fn the_servers_migration_rolls_back_and_runs_again() {
         ctx.db
             .query_one_raw(Statement::from_string(
                 ctx.db.get_database_backend(),
-                "SELECT COUNT(*) AS n FROM pragma_table_info('app_groups') WHERE name = 'server_id'",
+                "SELECT COUNT(*) AS n FROM pragma_table_info('apps') WHERE name = 'server_id'",
             ))
             .await
             .unwrap()
@@ -459,4 +457,71 @@ async fn the_servers_migration_rolls_back_and_runs_again() {
     Migrator::up(&ctx.db, None).await.unwrap();
     assert_eq!(has_column().await, 1);
     assert!(servers::all(&ctx.db).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn services_take_their_apps_server_and_a_split_app_stops_the_rollback() {
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::ConnectionTrait;
+    let (ctx, _, app) = world().await;
+    let key: SecretKey = ctx.shared_store.get().unwrap();
+    let s = servers::create(
+        &ctx.db,
+        &key,
+        &new("edge", "203.0.113.7", 22, "root"),
+        "k",
+        "p",
+    )
+    .await
+    .unwrap();
+    let sql = async |q: String| ctx.db.execute_unprepared(&q).await;
+    let reload = || async {
+        apps::Entity::find_by_id(app.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let applied = Migrator::get_applied_migrations(&ctx.db).await.unwrap();
+    let at = applied
+        .iter()
+        .position(|m| m.name() == "m20261230_000001_service_server")
+        .unwrap();
+    let steps = Some(u32::try_from(applied.len() - at).unwrap());
+
+    // As before the change: the server is the App's.
+    Migrator::down(&ctx.db, steps).await.unwrap();
+    sql(format!("UPDATE app_groups SET server_id = {}", s.id))
+        .await
+        .unwrap();
+    Migrator::up(&ctx.db, None).await.unwrap();
+    assert_eq!(reload().await.server_id, Some(s.id));
+    // Back and forth keeps it.
+    Migrator::down(&ctx.db, steps).await.unwrap();
+    Migrator::up(&ctx.db, None).await.unwrap();
+    assert_eq!(reload().await.server_id, Some(s.id));
+    // A server something runs on still cannot go.
+    assert!(sql(format!("DELETE FROM servers WHERE id = {}", s.id))
+        .await
+        .is_err());
+
+    // One App over two servers has no single server to go back to.
+    let other = apps::ActiveModel {
+        slug: Set("shop-db".into()),
+        image: Set("img:1".into()),
+        port: Set(80),
+        group_id: Set(app.group_id),
+        ..Default::default()
+    };
+    sea_orm::ActiveModelTrait::insert(other, &ctx.db)
+        .await
+        .unwrap();
+    let refused = Migrator::down(&ctx.db, steps)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("more than one server"), "{refused}");
+    assert_eq!(reload().await.server_id, Some(s.id));
+    Migrator::up(&ctx.db, None).await.unwrap();
 }

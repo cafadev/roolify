@@ -8,7 +8,7 @@ use sea_orm::{
 
 pub use super::_entities::servers::{ActiveModel, Column, Entity, Model};
 use super::{
-    _entities::{app_groups, apps},
+    _entities::{app_groups, apps, component_files},
     FieldError,
 };
 use crate::secrets::SecretKey;
@@ -110,13 +110,13 @@ pub async fn all<C: ConnectionTrait>(db: &C) -> Result<Vec<Model>, DbErr> {
 /// # Errors
 /// Database failure.
 pub async fn users_of<C: ConnectionTrait>(db: &C, id: i64) -> Result<Vec<String>, DbErr> {
-    let mut names: Vec<String> = app_groups::Entity::find()
-        .filter(app_groups::Column::ServerId.eq(id))
-        .order_by_asc(app_groups::Column::Name)
+    let mut names: Vec<String> = apps::Entity::find()
+        .filter(apps::Column::ServerId.eq(id))
+        .order_by_asc(apps::Column::Slug)
         .all(db)
         .await?
         .into_iter()
-        .map(|g| g.name)
+        .map(|a| a.slug)
         .collect();
     names.extend(
         apps::Entity::find()
@@ -241,64 +241,133 @@ pub async fn host_refused<C: ConnectionTrait>(
         }))
 }
 
-/// Put App `g` on `server` (`None`: the panel host), or say why not: a
-/// preview follows its App, a deployed App stays where it runs (moving it
-/// would leave its containers and data behind), and a server takes no
-/// Compose component or config file.
+/// The server a service form or a create call means by `typed`, for a new
+/// service of App `group_id`: an id, empty or 0 for the panel host, and
+/// when it says nothing, where the App's newest service runs. The inner
+/// `Err` is a refusal to show.
+///
+/// # Errors
+/// Database failure.
+pub async fn pick<C: ConnectionTrait>(
+    db: &C,
+    typed: Option<&str>,
+    group_id: i64,
+) -> Result<Result<Option<i64>, String>, DbErr> {
+    let Some(typed) = typed else {
+        return Ok(Ok(apps::Entity::find()
+            .filter(apps::Column::GroupId.eq(group_id))
+            .order_by_desc(apps::Column::Id)
+            .one(db)
+            .await?
+            .and_then(|a| a.server_id)));
+    };
+    if matches!(typed.trim(), "" | "0") {
+        return Ok(Ok(None));
+    }
+    let found = match typed.trim().parse::<i64>() {
+        Ok(id) => Entity::find_by_id(id).one(db).await?,
+        Err(_) => None,
+    };
+    Ok(found
+        .map(|s| Some(s.id))
+        .ok_or_else(|| NOT_LISTED.to_string()))
+}
+
+const NOT_LISTED: &str = "Pick a server from the list.";
+
+/// The servers a service form offers, with the one [`pick`] would take
+/// marked. Empty while the panel host is the only one.
+///
+/// # Errors
+/// Database failure.
+pub async fn choices<C: ConnectionTrait>(
+    db: &C,
+    typed: Option<&str>,
+    group_id: Option<i64>,
+) -> Result<Vec<serde_json::Value>, DbErr> {
+    let selected = pick(db, typed, group_id.unwrap_or_default())
+        .await?
+        .ok()
+        .flatten();
+    Ok(all(db)
+        .await?
+        .into_iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id, "name": s.name, "host": s.host, "selected": Some(s.id) == selected,
+            })
+        })
+        .collect())
+}
+
+/// Put component `c` on `server` (`None`: the panel host), and with it the
+/// components that run its image, or say why not: a preview follows its
+/// App, a deployed component stays where it runs (moving it would leave its
+/// container and data behind), and a server takes no Compose component or
+/// config file.
 ///
 /// # Errors
 /// Database failure. The outer `Ok(Err(why))` is a refusal to show.
-pub async fn place_app<C: ConnectionTrait>(
+pub async fn place<C: ConnectionTrait>(
     db: &C,
-    g: &app_groups::Model,
+    c: &apps::Model,
     server: Option<i64>,
 ) -> Result<Result<(), String>, DbErr> {
-    use super::_entities::{apps, component_files};
-    if g.server_id == server {
+    if c.server_id == server {
         return Ok(Ok(()));
-    }
-    if g.preview_of.is_some() {
-        return Ok(Err("A preview runs on its App's server.".into()));
     }
     if let Some(id) = server {
         if Entity::find_by_id(id).one(db).await?.is_none() {
-            return Ok(Err("Pick a server from the list.".into()));
+            return Ok(Err(NOT_LISTED.into()));
         }
     }
-    let members = apps::Entity::find()
-        .filter(apps::Column::GroupId.eq(g.id))
-        .all(db)
-        .await?;
-    // Its port belongs to the server it was opened on.
-    if members.iter().any(|c| c.public_port.is_some()) {
+    let group = match c.group_id {
+        Some(g) => app_groups::Entity::find_by_id(g).one(db).await?,
+        None => None,
+    };
+    if group.is_some_and(|g| g.preview_of.is_some()) {
+        return Ok(Err("A preview runs where its App does.".into()));
+    }
+    if c.image_from.is_some() {
         return Ok(Err(
-            "Close its public port before moving this App to another server.".into(),
+            "It runs another service's image, which stays on that service's server. Move that one instead.".into(),
         ));
     }
-    let live: Vec<&str> = members
+    let mut moving = apps::Entity::find()
+        .filter(apps::Column::ImageFrom.eq(c.id))
+        .all(db)
+        .await?;
+    moving.insert(0, c.clone());
+    // Its port belongs to the server it was opened on.
+    if moving.iter().any(|c| c.public_port.is_some()) {
+        return Ok(Err(
+            "Close its public port before moving it to another server.".into(),
+        ));
+    }
+    let live: Vec<&str> = moving
         .iter()
         .filter(|c| c.current_deployment_id.is_some())
         .map(|c| c.name.as_deref().unwrap_or(&c.slug))
         .collect();
     if !live.is_empty() {
         return Ok(Err(format!(
-            "An App moves only before its first deploy: {} already deployed.",
+            "A service moves only before its first deploy: {} already deployed.",
             live.join(", ")
         )));
     }
+    let ids: Vec<i64> = moving.iter().map(|c| c.id).collect();
     if server.is_some() {
         // `cloudflared` and Caddy's tunnel port run on the panel host.
-        if members.iter().any(|c| c.tunnel_token.is_some()) {
+        if moving.iter().any(|c| c.tunnel_token.is_some()) {
             return Ok(Err(
                 "Cloudflare tunnels run on the panel host only; turn the tunnel off first.".into(),
             ));
         }
-        if members.iter().any(|c| c.kind == "compose") {
+        if c.kind == "compose" {
             return Ok(Err(crate::deploy::REMOTE_COMPOSE.into()));
         }
-        let ids: Vec<i64> = members.iter().map(|c| c.id).collect();
         if component_files::Entity::find()
-            .filter(component_files::Column::AppId.is_in(ids))
+            .filter(component_files::Column::AppId.is_in(ids.clone()))
             .one(db)
             .await?
             .is_some()
@@ -306,12 +375,13 @@ pub async fn place_app<C: ConnectionTrait>(
             return Ok(Err(crate::deploy::REMOTE_FILES.into()));
         }
     }
-    app_groups::ActiveModel {
-        id: Unchanged(g.id),
-        server_id: Set(server),
-        ..Default::default()
-    }
-    .update(db)
-    .await?;
+    apps::Entity::update_many()
+        .col_expr(
+            apps::Column::ServerId,
+            sea_orm::sea_query::Expr::value(server),
+        )
+        .filter(apps::Column::Id.is_in(ids))
+        .exec(db)
+        .await?;
     Ok(Ok(()))
 }

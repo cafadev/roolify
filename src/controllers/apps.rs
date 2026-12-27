@@ -193,10 +193,17 @@ pub async fn component_data(
     group_id: i64,
     editing: Option<i64>,
 ) -> Result<serde_json::Value> {
+    let saved = match editing {
+        Some(id) => apps::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
+    // An image stays on the server that built or pulled it, so a saved
+    // component picks among those of its own.
     let sources: Vec<_> = crate::models::groups::components(&ctx.db, group_id)
         .await?
         .into_iter()
         .filter(|c| Some(c.id) != editing && c.image_from.is_none() && c.role() != Role::Job)
+        .filter(|c| saved.as_ref().is_none_or(|s| s.server_id == c.server_id))
         .map(|c| {
             serde_json::json!({
                 "id": c.id, "name": c.name.unwrap_or(c.slug),
@@ -210,15 +217,10 @@ pub async fn component_data(
     };
     // On a Swarm server, a saved component says whether it runs as a
     // service (then it takes replicas) or why it stays a container.
-    let swarm = match editing {
-        Some(id) if crate::swarm::group_on_swarm(&ctx.db, group_id).await? => {
-            match apps::Entity::find_by_id(id).one(&ctx.db).await? {
-                Some(app) => serde_json::json!({
-                    "reason": crate::swarm::reason_for(&ctx.db, &app).await?,
-                }),
-                None => serde_json::Value::Null,
-            }
-        }
+    let swarm = match &saved {
+        Some(app) if crate::swarm::on_swarm(&ctx.db, app).await? => serde_json::json!({
+            "reason": crate::swarm::reason_for(&ctx.db, app).await?,
+        }),
         _ => serde_json::Value::Null,
     };
     Ok(serde_json::json!({
@@ -258,6 +260,7 @@ pub async fn new_view(
             "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(),
             "compose_text": form.compose, "compose_error": errors.get("compose"),
             "project": project, "group": group, "component": component,
+            "servers": crate::models::servers::choices(&ctx.db, form.server.as_deref(), Some(group.id)).await?,
         }),
     )?;
     Ok((status, html).into_response())
@@ -292,9 +295,6 @@ pub(crate) async fn create_component(
     screen: bool,
 ) -> Result<std::result::Result<apps::Model, FormErrors>> {
     let settings = settings(ctx)?;
-    if let Some(why) = remote_refusal(ctx, form).await? {
-        return Ok(Err(FormErrors::from([("server", why)])));
-    }
     let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
     let row = match form.validate(&ctx.db, &reserved, screen).await {
         Ok(row) => row,
@@ -307,14 +307,6 @@ pub(crate) async fn create_component(
     }
     // Git set its deploy key.
     Ok(Ok(app_or_404(ctx, &app.slug).await?))
-}
-
-/// Why the form's App cannot take it: a server runs no Compose component.
-async fn remote_refusal(ctx: &AppContext, form: &AppForm) -> Result<Option<String>> {
-    let server = crate::models::groups::find_by_slug(&ctx.db, form.group.trim())
-        .await?
-        .and_then(|g| g.server_id);
-    Ok((server.is_some() && form.is_compose()).then(|| crate::deploy::REMOTE_COMPOSE.into()))
 }
 
 /// What every page of an app shares: the app, its project for the way
@@ -402,6 +394,57 @@ pub(crate) async fn connection(
     app: &apps::Model,
     reveal: bool,
 ) -> Result<Option<String>> {
+    connection_at(ctx, app, reveal, None).await
+}
+
+/// The connection URL of database `db`, password included, for services
+/// running on `readers`: its private name when they are all on its server,
+/// else that server's address and its open public port, since no private
+/// network crosses servers. The inner `Err` says why there is none.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn connection_for(
+    ctx: &AppContext,
+    db: &apps::Model,
+    readers: &[Option<i64>],
+) -> Result<std::result::Result<String, String>> {
+    let not_one = || format!("{} is not a database", db.slug);
+    if readers.iter().all(|r| *r == db.server_id) {
+        return Ok(connection(ctx, db, true).await?.ok_or_else(not_one));
+    }
+    let server = crate::deploy::Deps::server_of(&ctx.db, db).await?;
+    let place = server
+        .as_ref()
+        .map_or_else(|| "the panel's host".to_string(), |s| s.name.clone());
+    let Some(port) = db.public_port.and_then(|p| u16::try_from(p).ok()) else {
+        return Ok(Err(if db.adopted_container.is_some() {
+            format!("{} runs on {place}, another server, in an adopted container: set the variable by hand to an address that reaches it", db.slug)
+        } else {
+            format!(
+                "{} runs on {place}, another server: open its public port on its Overview first",
+                db.slug
+            )
+        }));
+    };
+    let Some(host) = crate::proxy::host_of(&settings(ctx)?, server.as_ref()) else {
+        return Ok(Err(format!(
+            "{} runs on {place}, which has no public address set",
+            db.slug
+        )));
+    };
+    Ok(connection_at(ctx, db, true, Some((host, port)))
+        .await?
+        .ok_or_else(not_one))
+}
+
+/// [`connection`] at a host and port, `None` being its private name.
+async fn connection_at(
+    ctx: &AppContext,
+    app: &apps::Model,
+    reveal: bool,
+    at: Option<(String, u16)>,
+) -> Result<Option<String>> {
     let Some(kind) = crate::models::databases::find(&app.kind) else {
         return Ok(None);
     };
@@ -420,17 +463,16 @@ pub(crate) async fn connection(
     } else {
         "••••".to_string()
     };
-    let url = kind.url(&app.slug, &password);
+    let (host, port) = at.unwrap_or_else(|| (app.slug.clone(), kind.port));
+    let url = kind.url_at(&host, port, &password);
     // An adopted Postgres keeps its own user and database.
     if kind.kind != "postgres" {
         return Ok(Some(url));
     }
     let user = var("POSTGRES_USER").unwrap_or_else(|| "postgres".into());
     let db = var("POSTGRES_DB").unwrap_or_else(|| user.clone());
-    let port = kind.port;
     Ok(Some(format!(
-        "postgres://{user}:{password}@{}:{port}/{db}",
-        app.slug
+        "postgres://{user}:{password}@{host}:{port}/{db}"
     )))
 }
 
@@ -466,7 +508,7 @@ pub async fn overview_typed(
     data["revealed"] = serde_json::json!(reveal);
     let deps = crate::deploy::Deps::from_ctx(&ctx)?;
     let server = crate::deploy::Deps::server_of(&ctx.db, &app).await?;
-    // The App's own server answers at its sslip host and published ports.
+    // Its server answers at its sslip host and published ports.
     let public_ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
     // Its name under the server's base domain, else its sslip host.
     let address = match crate::proxy::base_domain(&deps.settings, server.as_ref()) {
@@ -710,6 +752,17 @@ async fn settings_view(
             .collect();
         data["imports"] = serde_json::json!({ "list": list });
     }
+    let server = crate::deploy::Deps::server_of(&ctx.db, app).await?;
+    data["runs"] = serde_json::json!({
+        "server": server.map(|s| serde_json::json!({"name": s.name, "host": s.host})),
+        "servers": crate::models::servers::choices(
+            &ctx.db,
+            Some(&app.server_id.map(|s| s.to_string()).unwrap_or_default()),
+            None,
+        )
+        .await?,
+        "movable": app.current_deployment_id.is_none(),
+    });
     // Moving an App that runs an admin's Compose file is for admins (move_app).
     data["move_role"] = serde_json::json!(role_for(match app.group_id {
         Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
@@ -805,7 +858,7 @@ async fn update(
             }
             if saved.domain != app.domain || saved.domains != app.domains || saved.role != app.role
             {
-                // The Caddy of the server the App runs on.
+                // The Caddy of the server it runs on.
                 crate::deploy::Deps::from_ctx(&ctx)?
                     .for_app(&saved)
                     .await?
@@ -996,7 +1049,7 @@ async fn routing(
     {
         Ok(row) => {
             row.update(&ctx.db).await?;
-            // The Caddy of the server the App runs on.
+            // The Caddy of the server it runs on.
             crate::deploy::Deps::from_ctx(&ctx)?
                 .for_app(&app)
                 .await?
@@ -1104,6 +1157,44 @@ async fn build_settings(
             .await
         }
         Err(Err(db)) => Err(db.into()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerForm {
+    /// A server's id, or empty for the panel host.
+    #[serde(default)]
+    server: String,
+}
+
+/// Run a component on another server, before its first deploy.
+async fn set_server(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<ServerForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    let picked = crate::models::servers::pick(&ctx.db, Some(&form.server), 0).await?;
+    let placed = match picked {
+        Ok(server) => crate::models::servers::place(&ctx.db, &app, server).await?,
+        Err(why) => Err(why),
+    };
+    match placed {
+        Ok(()) => super::navigate(&headers, &format!("/apps/{}/settings#server", app.slug)),
+        Err(why) => {
+            settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({"place_error": why}),
+            )
+            .await
+        }
     }
 }
 
@@ -1542,9 +1633,9 @@ async fn tunnel_token(
         ));
     }
     // `cloudflared` and the tunnel port live on the panel host's Docker.
-    if group.as_ref().is_some_and(|g| g.server_id.is_some()) {
+    if app.server_id.is_some() {
         return Ok(Err(
-            "Cloudflare tunnels run on the panel host only; this App runs on a remote server.",
+            "Cloudflare tunnels run on the panel host only; this service runs on a remote server.",
         ));
     }
     Ok(crate::tunnel::read_token(pasted))
@@ -1618,7 +1709,7 @@ async fn tunnel(
     }
     .update(&ctx.db)
     .await?;
-    // The Caddy of the server the App runs on.
+    // The Caddy of the server it runs on.
     crate::deploy::Deps::from_ctx(&ctx)?
         .for_app(&app)
         .await?
@@ -1715,6 +1806,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/tunnel", post(tunnel))
         .add("/apps/{slug}/build", get(build_settings_form))
         .add("/apps/{slug}/build", post(build_settings))
+        .add("/apps/{slug}/server", post(set_server))
         .add("/apps/{slug}/build-server", get(build_server_form))
         .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))

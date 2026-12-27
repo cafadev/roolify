@@ -17,7 +17,7 @@
 </form>
 {% if error %}<p class="evh-note evh-note--danger" role="alert">{{ error }}</p>{% endif %}
 {% if unreachable %}<p class="evh-note evh-note--danger" role="alert">Could not list its containers: {{ unreachable }}</p>{% endif %}
-<p class="evh-field__help">The database joins the App you pick, which has to run on that server or have no services yet.{% if app_groups | length == 0 %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</p>
+<p class="evh-field__help">The database joins the App you pick and stays on that server. Services on another one reach it only by an address you set.{% if app_groups | length == 0 %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</p>
 <div class="evh-card is-full evh-table-wrap"><table class="evh-table">
   <thead><tr><th>Container</th><th>Engine</th><th>Volumes</th><th>Networks</th><th></th></tr></thead>
   <tbody>

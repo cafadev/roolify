@@ -73,13 +73,7 @@ pub async fn adopted(
         .all(db)
         .await?
         .into_iter()
-        .map(|a| {
-            (
-                a.adopted_server_id,
-                a.adopted_container.unwrap_or_default(),
-                a.id,
-            )
-        })
+        .map(|a| (a.server_id, a.adopted_container.unwrap_or_default(), a.id))
         .collect())
 }
 
@@ -230,13 +224,6 @@ pub async fn adopt(
         )));
     };
     let members = groups::components(&ctx.db, group.id).await?;
-    // An App with nothing in it yet moves to the container's server below.
-    if group.server_id != server_id && !members.is_empty() {
-        return Ok(Err(format!(
-            "App {} runs on another server than {container}. Pick or create an App for that server.",
-            group.slug
-        )));
-    }
     let deps = Deps::from_ctx(ctx)?
         .on(server(ctx, server_id).await?)
         .await?;
@@ -268,7 +255,7 @@ pub async fn adopt(
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
-    // All or nothing: a refused placement leaves no half-adopted component.
+    // All or nothing: a failure leaves no half-adopted component.
     let txn = ctx.db.begin().await?;
     let app = apps::ActiveModel {
         slug: Set(slug.clone()),
@@ -279,7 +266,7 @@ pub async fn adopt(
         port: Set(i64::from(kind.port)),
         project_id: Set(group.project_id),
         adopted_container: Set(Some(container.to_string())),
-        adopted_server_id: Set(server_id),
+        server_id: Set(server_id),
         ..Default::default()
     }
     .insert(&txn)
@@ -298,10 +285,6 @@ pub async fn adopt(
         .one(&txn)
         .await?
         .ok_or(Error::NotFound)?;
-    if let Err(why) = servers::place_app(&txn, group, server_id).await? {
-        txn.rollback().await?;
-        return Ok(Err(why));
-    }
     let now = chrono::Utc::now();
     let d = deployments::ActiveModel {
         app_id: Set(app.id),
@@ -345,7 +328,6 @@ pub async fn adopt(
 pub async fn release(db: &DatabaseConnection, app: apps::Model) -> Result<apps::Model> {
     let mut row: apps::ActiveModel = app.into();
     row.adopted_container = Set(None);
-    row.adopted_server_id = Set(None);
     Ok(row.update(db).await?)
 }
 
@@ -408,7 +390,7 @@ pub async fn import_items(
             slug: None,
             problem: None,
         };
-        let (group, fresh) = match crate::import::home(ctx, item, *server).await? {
+        let (group, fresh) = match crate::import::home(ctx, item).await? {
             Ok(found) => found,
             Err(why) => {
                 o.problem = Some(why);

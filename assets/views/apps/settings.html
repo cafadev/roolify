@@ -56,6 +56,22 @@
     {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/apps/{{ app.slug }}/volumes/new" data-drawer>Add volume</a></div>{% endif %}
   </section>
   {% endif %}
+  {% if runs.servers | length > 0 %}
+  <form class="evh-card is-wide form" id="server" method="post" action="/apps/{{ app.slug }}/server" hx-post="/apps/{{ app.slug }}/server" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    <span class="evh-label">Server</span>
+    {{ csrf_field() | safe }}
+    <p>Runs on {% if runs.server %}<strong>{{ runs.server.name }}</strong> <span class="evh-mono">{{ runs.server.host }}</span>{% else %}<strong>this server</strong>, the panel's{% endif %}.</p>
+    {% if place_error %}<p class="evh-note evh-note--danger" role="alert">{{ place_error }}</p>{% endif %}
+    {% if not runs.movable %}<p class="evh-text">A deployed service stays on its server: moving it would leave its container and volumes behind.</p>
+    {% elif component.reuse %}<p class="evh-text">It runs another service's image, so it stays on that service's server.</p>
+    {% elif can(role="developer") %}<select class="evh-select" name="server" aria-label="Server">
+      <option value="">This server (the panel's)</option>
+      {% for s in runs.servers %}<option value="{{ s.id }}"{% if s.selected %} selected{% endif %}>{{ s.name }}, {{ s.host }}</option>{% endfor %}
+    </select>
+    <p class="evh-field__help">You can move it until its first deploy. Compose services and config files run on this server only.</p>
+    <button class="evh-btn" type="submit">Move</button>{% endif %}
+  </form>
+  {% endif %}
   {% if routing.shown %}
   <form class="evh-card is-full form" id="tunnel" method="post" action="/apps/{{ app.slug }}/tunnel">
     <span class="evh-label">Cloudflare Tunnel</span>

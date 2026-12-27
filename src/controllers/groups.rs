@@ -172,17 +172,6 @@ async fn show_view(
     g: &groups::Model,
     status: StatusCode,
 ) -> Result<Response> {
-    show_view_with(ctx, v, g, status, serde_json::json!({})).await
-}
-
-/// The App page with `extra` merged into its data.
-async fn show_view_with(
-    ctx: &AppContext,
-    v: &Views,
-    g: &groups::Model,
-    status: StatusCode,
-    extra: serde_json::Value,
-) -> Result<Response> {
     let report: CloneReport = g
         .clone_report
         .as_deref()
@@ -195,14 +184,7 @@ async fn show_view_with(
     let settings: Settings = shared(ctx, "settings")?;
     let deps = deploy::Deps::from_ctx(ctx)?;
     let states = crate::status::states_everywhere(&deps, &members).await?;
-    let server = match g.server_id {
-        Some(id) => {
-            crate::models::servers::Entity::find_by_id(id)
-                .one(&ctx.db)
-                .await?
-        }
-        None => None,
-    };
+    let servers = crate::status::servers_by_id(&ctx.db).await?;
     let usage = crate::metrics::latest_by_app(&ctx.db, chrono::Utc::now().timestamp()).await?;
     let components: Vec<_> = members
         .iter()
@@ -216,14 +198,15 @@ async fn show_view_with(
                 "app": c, "name": c.name.clone().unwrap_or_else(|| c.slug.clone()),
                 "source": source, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
                 "latest": s.and_then(|s| s.latest.clone()),
-                "address": super::projects::address(c, &settings, server.as_ref()),
+                "address": super::projects::address(c, &settings, crate::status::server_of(&servers, c)),
+                "server": super::projects::server_name(&servers, c),
                 "mem": usage.get(&c.id).map(|r| crate::metrics::memory(r.mem)),
                 "mem_pct": usage.get(&c.id).map(|r| r.mem_pct),
             })
         })
         .collect();
     let history = history(ctx, g.id, &members).await?;
-    let previews = previews(ctx, g, &settings, server.as_ref()).await?;
+    let previews = previews(ctx, g, &settings, &servers).await?;
     let preview_parent = match g.preview_of {
         Some(id) => groups::Entity::find_by_id(id).one(&ctx.db).await?,
         None => None,
@@ -255,6 +238,7 @@ async fn show_view_with(
         .collect();
     let mut data = serde_json::json!({
         "group": g, "project": project, "components": components, "history": history,
+        "has_servers": !servers.is_empty(),
         "summary": summary,
         "previews": previews, "preview_parent": preview_parent,
         "preview_max": preview::MAX_RUNNING,
@@ -268,28 +252,6 @@ async fn show_view_with(
         (&mut data, env_view(ctx, g).await?)
     {
         d.extend(e);
-    }
-    let servers = crate::models::servers::all(&ctx.db).await?;
-    let server = servers.iter().find(|s| Some(s.id) == g.server_id);
-    let movable = members.iter().all(|c| c.current_deployment_id.is_none());
-    if let serde_json::Value::Object(d) = &mut data {
-        d.insert(
-            "servers".into(),
-            serde_json::json!(servers
-                .iter()
-                .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
-                .collect::<Vec<_>>()),
-        );
-        d.insert(
-            "server".into(),
-            serde_json::json!(
-                server.map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
-            ),
-        );
-        d.insert("server_movable".into(), serde_json::json!(movable));
-        if let serde_json::Value::Object(e) = extra {
-            d.extend(e);
-        }
     }
     let html = format::render().view(v, "groups/show.html", data)?;
     Ok((status, html).into_response())
@@ -365,18 +327,10 @@ async fn clone_app(
     };
 
     let key = shared::<SecretKey>(&ctx, "secret key")?;
-    // The copy runs on the original's server: that is the network and the
+    // Each copy runs on its original's server: that is the network and the
     // sslip addresses it could reach.
     let deps = deploy::Deps::from_ctx(&ctx)?;
-    let server = match g.server_id {
-        Some(id) => {
-            crate::models::servers::Entity::find_by_id(id)
-                .one(&ctx.db)
-                .await?
-        }
-        None => None,
-    };
-    let ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
+    let servers = crate::status::servers_by_id(&ctx.db).await?;
     let open = |sealed: &[u8]| {
         key.open(sealed)
             .map_err(|_| Error::string("an env var could not be decrypted"))
@@ -387,6 +341,7 @@ async fn clone_app(
     let mut rw = crate::clone::Rewrite::default();
     for (c, s) in members.iter().zip(&slugs) {
         rw.sibling(&c.slug, s);
+        let ip = crate::proxy::public_ip(&deps.settings, crate::status::server_of(&servers, c));
         let host = ip.map(|ip| crate::proxy::sslip_host(Some(s), ip));
         if let Some(d) = &c.domain {
             rw.address(d, host.as_deref());
@@ -403,11 +358,15 @@ async fn clone_app(
         }
     }
     let names = match async {
-        deps.on(server)
+        let mut names = Vec::new();
+        for on in deps
+            .for_each(members.iter().map(|c| c.server_id).collect())
             .await?
-            .engine
-            .network_names(deploy::NETWORK)
-            .await
+            .into_values()
+        {
+            names.extend(on.engine.network_names(deploy::NETWORK).await?);
+        }
+        Ok::<_, Error>(names)
     }
     .await
     {
@@ -431,9 +390,11 @@ async fn clone_app(
         .zip(&slugs)
         .map(|(c, s)| (c.slug.as_str(), s.as_str()))
         .collect();
-    // Other Apps answer at the panel's sslip hosts or their server's.
-    let ips: Vec<_> = ip.into_iter().chain(deps.settings.public_ip).collect();
-    outside(&ctx, &mut rw, g.id, &mine, names, &ips).await?;
+    // The original's databases answer at their public ports too.
+    for c in &members {
+        outside_port(&mut rw, &deps.settings, &servers, c);
+    }
+    outside(&ctx, &mut rw, g.id, &mine, names, &servers).await?;
     let fresh = |rw: &mut crate::clone::Rewrite, k: &str, kind: Option<&str>, old: &str| {
         let db_password = kind
             .and_then(databases::find)
@@ -566,7 +527,6 @@ async fn clone_app(
     let copy = groups::ActiveModel {
         project_id: Set(g.project_id),
         environment_id: Set(Some(env.id)),
-        server_id: Set(g.server_id),
         // "shop (staging)": told apart from the original in lists. A copy
         // of a copy drops the old suffix.
         name: Set(format!(
@@ -714,6 +674,20 @@ fn compose_services(c: &app_rows::Model) -> Vec<String> {
     }
 }
 
+/// Teach `rw` the address of `c`'s open public port, if it has one: a copy
+/// that kept it would write to that database.
+fn outside_port(
+    rw: &mut crate::clone::Rewrite,
+    settings: &Settings,
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
+    c: &app_rows::Model,
+) {
+    let host = crate::proxy::host_of(settings, crate::status::server_of(servers, c));
+    if let (Some(port), Some(host)) = (c.public_port, host) {
+        rw.outside_host(&format!("{host}:{port}"));
+    }
+}
+
 /// Teach `rw` every other name the copy of App `group_id` could reach, so
 /// a value naming one is dropped. From Docker: every name and alias on the
 /// shared network; those of a component of the App (`mine`, old slug to
@@ -728,8 +702,9 @@ async fn outside(
     group_id: i64,
     mine: &[(&str, &str)],
     names: Vec<(String, Option<String>)>,
-    ips: &[std::net::Ipv4Addr],
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
 ) -> Result<()> {
+    let settings: Settings = shared(ctx, "settings")?;
     for (name, owner) in names {
         let ours = owner
             .as_deref()
@@ -772,9 +747,11 @@ async fn outside(
         for r in crate::routing::extra_routes(a) {
             rw.outside_address(&r.host);
         }
-        for ip in ips {
-            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), *ip));
+        let on = crate::status::server_of(servers, a);
+        if let Some(ip) = crate::proxy::public_ip(&settings, on) {
+            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), ip));
         }
+        outside_port(rw, &settings, servers, a);
         if let Some(db) = databases::find(&a.kind) {
             for r in env_vars::for_app(&ctx.db, a.id).await? {
                 if r.key == db.password_var {
@@ -806,7 +783,7 @@ async fn previews(
     ctx: &AppContext,
     g: &groups::Model,
     settings: &crate::settings::Settings,
-    server: Option<&crate::models::servers::Model>,
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut out = Vec::new();
     for p in preview::of(&ctx.db, g.id).await? {
@@ -821,7 +798,9 @@ async fn previews(
         out.push(serde_json::json!({
             "slug": p.slug, "number": p.preview_number, "status": status,
             "branch": members.iter().find(|c| c.git_url.is_some()).and_then(|c| c.git_branch.clone()),
-            "link": members.iter().find_map(|c| super::projects::address(c, settings, server)),
+            "link": members.iter().find_map(|c| {
+                super::projects::address(c, settings, crate::status::server_of(servers, c))
+            }),
         }));
     }
     Ok(out)
@@ -921,7 +900,7 @@ async fn env_delete(
     env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
 }
 
-/// The form that makes an App: a name, and where it runs.
+/// The form that makes an App: a name, and the project it is in.
 #[derive(Debug, Default, Deserialize, serde::Serialize)]
 pub(crate) struct NewApp {
     #[serde(default)]
@@ -931,9 +910,6 @@ pub(crate) struct NewApp {
     /// The environment it lands in, by name; empty for the first.
     #[serde(default)]
     pub(crate) environment: String,
-    /// A server's id; empty for the panel's own.
-    #[serde(default)]
-    pub(crate) server: String,
 }
 
 async fn new_app_view(
@@ -945,17 +921,12 @@ async fn new_app_view(
     status: StatusCode,
 ) -> Result<Response> {
     let selected = form.project_id.trim().parse().unwrap_or(DEFAULT_ID);
-    let servers: Vec<_> = crate::models::servers::all(&ctx.db)
-        .await?
-        .into_iter()
-        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
-        .collect();
     let project = projects::Entity::find_by_id(selected).one(&ctx.db).await?;
     let html = format::render().view(
         v,
         "groups/new.html",
         data!({
-            "form": form, "errors": errors, "notice": notice, "servers": servers,
+            "form": form, "errors": errors, "notice": notice,
             "project": project, "projects": super::projects::options(ctx, selected).await?,
         }),
     )?;
@@ -1030,23 +1001,6 @@ pub(crate) async fn create_app(
     if project.is_none() {
         errors.insert("project_id", "Pick a project.".into());
     }
-    let server = match form.server.trim() {
-        "" => None,
-        id => {
-            let found = match id.parse::<i64>() {
-                Ok(id) => {
-                    crate::models::servers::Entity::find_by_id(id)
-                        .one(&ctx.db)
-                        .await?
-                }
-                Err(_) => None,
-            };
-            if found.is_none() {
-                errors.insert("server", "Pick a server from the list.".into());
-            }
-            found.map(|s| s.id)
-        }
-    };
     let env = match (&project, form.environment.trim()) {
         (None, _) | (_, "") => None,
         (Some(p), name) => {
@@ -1068,7 +1022,6 @@ pub(crate) async fn create_app(
         environment_id: Set(env.map(|e| e.id)),
         name: Set(name.to_string()),
         slug: Set(name.to_string()),
-        server_id: Set(server),
         ..Default::default()
     }
     .insert(&ctx.db)
@@ -1121,6 +1074,8 @@ async fn new_component(
     let first = groups::components(&ctx.db, g.id).await?.is_empty();
     let form = AppForm {
         group: g.slug,
+        // Compose runs on the panel's host only.
+        server: (q.source == "compose").then(String::new),
         role: if first { "public" } else { "internal" }.into(),
         source: q.source,
         ..AppForm::default()
@@ -1150,35 +1105,6 @@ struct PreviewsForm {
     /// "on", "true" or "1" means on; anything else, or none, off.
     #[serde(default)]
     previews: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct ServerForm {
-    /// A server's id, or empty for the panel host.
-    #[serde(default)]
-    server: String,
-}
-
-/// Run the App on another server, before its first deploy.
-async fn set_server(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path(slug): Path<String>,
-    headers: HeaderMap,
-    Form(form): Form<ServerForm>,
-) -> Result<Response> {
-    let g = group_or_404(&ctx, &slug).await?;
-    let server = match form.server.trim() {
-        "" => None,
-        id => Some(id.parse().unwrap_or(0)),
-    };
-    match crate::models::servers::place_app(&ctx.db, &g, server).await? {
-        Ok(()) => super::navigate(&headers, &format!("/groups/{}", g.slug)),
-        Err(why) => {
-            let data = serde_json::json!({"server_error": why});
-            show_view_with(&ctx, &v, &g, StatusCode::UNPROCESSABLE_ENTITY, data).await
-        }
-    }
 }
 
 /// Turn pull request previews on or off. Off removes the open ones.
@@ -1269,7 +1195,6 @@ pub fn routes() -> Routes {
             post(dismiss_clone_report),
         )
         .add("/groups/{slug}/previews", post(set_previews))
-        .add("/groups/{slug}/server", post(set_server))
         .add("/groups/{slug}/delete", post(delete_app))
         .add("/groups/{slug}/env", post(env_upsert))
         .add("/groups/{slug}/env/{key}", delete(env_delete))

@@ -114,7 +114,7 @@ async fn tiles(
     let env = only.map(|(_, e)| e);
     let only = only.map(|(p, _)| p);
     let deps = crate::deploy::Deps::from_ctx(ctx)?;
-    let placed = status::placements(&ctx.db).await?;
+    let servers_by_id = status::servers_by_id(&ctx.db).await?;
     let settings = ctx
         .shared_store
         .get::<Settings>()
@@ -151,7 +151,7 @@ async fn tiles(
             .find(|(p, _)| p.id == a.project_id)
             .map(|(p, _)| p.name.as_str());
         serde_json::json!({
-            "app": a, "project": project, "status": s, "address": address(a, &settings, status::server_of(&placed, a)),
+            "app": a, "project": project, "status": s, "address": address(a, &settings, status::server_of(&servers_by_id, a)),
             "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
         })
     };
@@ -221,7 +221,7 @@ async fn tiles(
         .collect();
     // A project lists Apps; an App of one opens its component directly.
     let group_rows = match env {
-        Some(e) => app_rows(ctx, e, &here, &states, &settings, &placed).await?,
+        Some(e) => app_rows(ctx, e, &here, &states, &settings, &servers_by_id).await?,
         None => Vec::new(),
     };
     // A switcher only once there is something to switch to.
@@ -261,25 +261,33 @@ async fn tiles(
 /// The panel host's name wherever a server is named.
 const THIS_SERVER: &str = "This server";
 
+/// The name of the server component `a` runs on.
+pub(super) fn server_name<'a>(
+    servers: &'a std::collections::HashMap<i64, crate::models::servers::Model>,
+    a: &apps::Model,
+) -> &'a str {
+    status::server_of(servers, a).map_or(THIS_SERVER, |s| s.name.as_str())
+}
+
 /// The servers as the Projects page shows them.
 struct OnServers {
     cards: Vec<serde_json::Value>,
-    /// The names of the servers each project's Apps run on, by project id;
+    /// The names of the servers each project's services run on, by its id;
     /// the panel host first.
     by_project: std::collections::HashMap<String, Vec<String>>,
 }
 
-/// Every server with the Apps on it, the panel host first. It counts only
-/// Apps the caller reaches, and tells what the panel last recorded: nothing
+/// Every server with the services on it, the panel host first. It counts
+/// only those the caller reaches, and tells what the panel last recorded: nothing
 /// here connects to a server.
 async fn on_servers(
     ctx: &AppContext,
     gauges: &[crate::metrics::Gauge],
     settings: &Settings,
 ) -> Result<OnServers> {
-    use crate::models::{_entities::alerts, groups, servers};
-    let list = groups::Entity::find()
-        .filter(crate::scope::filter(groups::Column::ProjectId))
+    use crate::models::{_entities::alerts, servers};
+    let list = apps::Entity::find()
+        .filter(crate::scope::filter(apps::Column::ProjectId))
         .all(&ctx.db)
         .await?;
     // The servers with an open out-of-reach alert; `None` is the panel host.
@@ -294,8 +302,8 @@ async fn on_servers(
     let mut by_project: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
     let mut card = |id: Option<i64>, name: &str, address: Option<String>| {
-        let here: Vec<_> = list.iter().filter(|g| g.server_id == id).collect();
-        let projects: std::collections::BTreeSet<i64> = here.iter().map(|g| g.project_id).collect();
+        let here: Vec<_> = list.iter().filter(|a| a.server_id == id).collect();
+        let projects: std::collections::BTreeSet<i64> = here.iter().map(|a| a.project_id).collect();
         for p in &projects {
             by_project
                 .entry(p.to_string())
@@ -303,7 +311,7 @@ async fn on_servers(
                 .push(name.to_string());
         }
         serde_json::json!({
-            "name": name, "address": address, "apps": here.len(), "projects": projects.len(),
+            "name": name, "address": address, "services": here.len(), "projects": projects.len(),
             "lost": lost.contains(&id),
         })
     };
@@ -341,7 +349,7 @@ async fn app_rows(
     here: &[apps::Model],
     states: &std::collections::HashMap<i64, status::AppStatus>,
     settings: &Settings,
-    placed: &std::collections::HashMap<i64, crate::models::servers::Model>,
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
 ) -> Result<Vec<serde_json::Value>> {
     let list = crate::models::groups::Entity::find()
         .filter(crate::models::groups::Column::EnvironmentId.eq(env.id))
@@ -365,14 +373,17 @@ async fn app_rows(
                         "slug": a.slug, "role": a.role, "kind": a.kind, "port": a.port,
                         "schedule": a.schedule, "image": a.image,
                         "git": a.git_url, "branch": a.git_branch,
-                        "address": address(a, settings, placed.get(&g.id)),
+                        "address": address(a, settings, status::server_of(servers, a)),
+                        "server": server_name(servers, a),
                         "latest": s.and_then(|s| s.latest.clone()),
                         "why": s.and_then(|s| s.why.clone()),
                     })
                 })
                 .collect();
+            let on: std::collections::BTreeSet<Option<i64>> =
+                members.iter().map(|a| a.server_id).collect();
             serde_json::json!({
-                "server": placed.get(&g.id).map_or(THIS_SERVER, |s| s.name.as_str()),
+                "servers": on.len(),
                 "group": g, "dots": dots, "redeploy": stale.contains(&g.id),
             })
         })

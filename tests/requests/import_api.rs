@@ -4,7 +4,7 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{app_groups, apps},
+        _entities::apps,
         servers::{self, NewServer},
     },
     secrets::SecretKey,
@@ -41,17 +41,12 @@ async fn server_row(ctx: &AppContext) -> i64 {
 }
 
 async fn server_of(ctx: &AppContext, slug: &str) -> Option<i64> {
-    let c = apps::Entity::find()
+    apps::Entity::find()
         .filter(apps::Column::Slug.eq(slug))
         .one(&ctx.db)
         .await
         .unwrap()
-        .unwrap_or_else(|| panic!("{slug} was not made"));
-    app_groups::Entity::find_by_id(c.group_id.unwrap())
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap()
+        .unwrap_or_else(|| panic!("{slug} was not made"))
         .server_id
 }
 

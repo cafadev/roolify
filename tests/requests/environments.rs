@@ -1,7 +1,7 @@
 //! Environments: a project's Apps split into production, staging and
 //! others, with variables shared by every App in one, and Apps cloned
 //! from one into another.
-use super::fakes::alone::Alone;
+use super::fakes::alone::{place_on, Alone};
 use loco_rs::{app::AppContext, testing::prelude::*};
 use std::sync::Arc;
 
@@ -1537,7 +1537,7 @@ async fn a_clone_drops_a_jobs_schedule() {
 
 #[tokio::test]
 #[serial]
-async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
+async fn each_copy_stays_on_its_originals_server_and_reads_every_servers_names() {
     use roolify::{models::servers, servers::Connector};
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let local = engine(&ctx);
@@ -1564,10 +1564,23 @@ async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
         .await
         .unwrap();
         let shop = component(&ctx, "shop").await;
-        let mut g: app_groups::ActiveModel = group_of(&ctx, &shop).await.into();
-        g.server_id = Set(Some(s.id));
-        g.update(&ctx.db).await.unwrap();
-        // Only the server's Docker knows this name; the panel's knows another.
+        place_on(&ctx.db, shop.group_id, Some(s.id)).await;
+        // Its database stays on the panel host.
+        apps::ActiveModel {
+            slug: Set("shop-db".into()),
+            name: Set(Some("db".into())),
+            kind: Set("postgres".into()),
+            image: Set("postgres:18".into()),
+            port: Set(5432),
+            role: Set("internal".into()),
+            public_port: Set(Some(15432)),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // Each server's Docker knows names the other does not.
         on_network(
             &connector.engine(s.id),
             "roolify-cache-1",
@@ -1576,17 +1589,28 @@ async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
         );
         on_network(&local, "roolify-other-1", None, &["panel-cache"]);
         shared_var(&ctx, &shop, "REDIS_URL", "redis://edge-cache:6379").await;
+        shared_var(&ctx, &shop, "CACHE_URL", "redis://panel-cache:6379").await;
+        // The original's database, by its open port: a copy must not write there.
+        shared_var(
+            &ctx,
+            &shop,
+            "DATABASE_URL",
+            "postgres://x@203.0.113.7:15432/x",
+        )
+        .await;
         shared_var(&ctx, &shop, "MODE", "live").await;
         clone_shop(&server, &t).await;
         assert_eq!(
             copied(&ctx).await,
             [("MODE".to_string(), "live".to_string())]
         );
-        let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(copy.server_id, Some(s.id));
+        for (slug, on) in [("shop-staging", Some(s.id)), ("shop-staging-db", None)] {
+            let copy = apps::Model::find_by_slug(&ctx.db, slug)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(copy.server_id, on, "{slug}");
+        }
     })
     .await;
 }

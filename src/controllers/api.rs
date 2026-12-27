@@ -375,23 +375,28 @@ pub(crate) struct Link {
     pub(crate) overwrite: bool,
 }
 
-/// The project and server (`None`: the panel host) of what `owner` names.
-async fn placement(ctx: &AppContext, owner: &Owner) -> Result<(i64, Option<i64>)> {
+/// The project of what `owner` names, and the servers (`None`: the panel
+/// host) its variables are read on: the component's, or those of every
+/// component of the App.
+async fn placement(ctx: &AppContext, owner: &Owner) -> Result<(i64, Vec<Option<i64>>)> {
     Ok(match owner {
         Owner::Component(id) => {
             let c = apps::Entity::find_by_id(*id)
                 .one(&ctx.db)
                 .await?
                 .ok_or(Error::NotFound)?;
-            let server = deploy::Deps::server_of(&ctx.db, &c).await?;
-            (c.project_id, server.map(|s| s.id))
+            (c.project_id, vec![c.server_id])
         }
         Owner::App(id) => {
             let g = app_groups::Entity::find_by_id(*id)
                 .one(&ctx.db)
                 .await?
                 .ok_or(Error::NotFound)?;
-            (g.project_id, g.server_id)
+            let members = crate::models::groups::components(&ctx.db, g.id).await?;
+            (
+                g.project_id,
+                members.into_iter().map(|c| c.server_id).collect(),
+            )
         }
     })
 }
@@ -399,8 +404,8 @@ async fn placement(ctx: &AppContext, owner: &Owner) -> Result<(i64, Option<i64>)
 /// Write database `l.database`'s connection URL, password included, as
 /// variable `l.variable` (`DATABASE_URL` by default) of `slug`, as
 /// [`set_variable`] does. The URL is built and sealed here and never
-/// returned. Only a database of the same project on the same server: the
-/// App reaches it by name over the server's network.
+/// returned. Only a database of the same project; see
+/// [`super::apps::connection_for`] for one on another server.
 pub(crate) async fn link(
     ctx: &AppContext,
     role: Role,
@@ -426,17 +431,14 @@ pub(crate) async fn link(
     if let Some(r) = locked(role, &db) {
         return Ok(r);
     }
-    let (project, server) = placement(ctx, &owner).await?;
+    let (project, readers) = placement(ctx, &owner).await?;
     if db.project_id != project {
         return unprocessable(format!("{} is in another project", db.slug));
     }
-    let db_server = deploy::Deps::server_of(&ctx.db, &db).await?.map(|s| s.id);
-    if db_server != server {
-        return unprocessable(format!(
-            "{} runs on another server, out of this App's reach",
-            db.slug
-        ));
-    }
+    let url = match super::apps::connection_for(ctx, &db, &readers).await? {
+        Ok(url) => url,
+        Err(why) => return unprocessable(why),
+    };
     let key = match l.variable.trim() {
         "" => "DATABASE_URL",
         k => k,
@@ -454,9 +456,6 @@ pub(crate) async fn link(
             format!("{key} is already set; send overwrite: true to replace it"),
         ));
     }
-    let url = super::apps::connection(ctx, &db, true)
-        .await?
-        .ok_or_else(|| Error::string("database without a connection URL"))?;
     write_variable(ctx, &owner, key, &url).await?;
     Ok((
         StatusCode::OK,
@@ -756,7 +755,6 @@ pub(crate) struct NewApp {
     project: String,
     #[serde(default)]
     environment: String,
-    server: Option<i64>,
 }
 
 /// Create the App its components are then added to.
@@ -777,14 +775,11 @@ pub(crate) async fn new_app(ctx: &AppContext, a: NewApp) -> Result<Reply> {
         name: a.name,
         project_id: project.id.to_string(),
         environment: a.environment,
-        server: a.server.map(|s| s.to_string()).unwrap_or_default(),
     };
     Ok(match super::groups::create_app(ctx, &form).await? {
         Ok(app) => (
             StatusCode::CREATED,
-            json!({"app": {
-                "slug": app.slug, "name": app.name, "project": project.slug, "server": app.server_id,
-            }}),
+            json!({"app": {"slug": app.slug, "name": app.name, "project": project.slug}}),
         ),
         Err(errors) => refused(&errors),
     })
@@ -832,6 +827,8 @@ pub(crate) struct NewComponent {
     role: String,
     #[serde(default)]
     command: String,
+    /// See [`crate::models::servers::pick`].
+    server: Option<i64>,
 }
 
 /// Create a component as the panel's Add service form does, Compose aside:
@@ -864,6 +861,7 @@ pub(crate) async fn new_component(ctx: &AppContext, role: Role, a: NewComponent)
         name: a.name,
         role: a.role,
         command: a.command,
+        server: a.server.map(|s| s.to_string()),
         ..Default::default()
     };
     match super::apps::create_component(ctx, &form, role < Role::Admin).await? {
@@ -885,6 +883,8 @@ pub(crate) struct NewDatabase {
     kind: String,
     #[serde(default)]
     image: String,
+    /// See [`crate::models::servers::pick`].
+    server: Option<i64>,
 }
 
 /// Create a database and queue its first deploy. Its password stays
@@ -899,6 +899,7 @@ pub(crate) async fn new_database(ctx: &AppContext, d: NewDatabase) -> Result<Rep
         kind: d.kind,
         project_id: app.project_id.to_string(),
         group: app.slug,
+        server: d.server.map(|s| s.to_string()),
         image: d.image,
     };
     let (c, id) = match super::databases::create_database(ctx, &form).await? {
@@ -2065,7 +2066,6 @@ const ENDPOINTS: &[Endpoint] = &[
             ("name", "string", true, "Lowercase letters, digits and dashes; also its slug"),
             ("project", "string", false, "A project slug; the default project without it"),
             ("environment", "string", false, "An environment of the project, by name; its first without it"),
-            ("server", "integer", false, "The server it runs on, from list_servers; the panel's host without it"),
         ],
         ok: 201,
         route: || post(create_app),
@@ -2089,6 +2089,7 @@ const ENDPOINTS: &[Endpoint] = &[
             ("health_path", "string", false, "An HTTP path the health check calls"),
             ("role", "string", false, "public (default), internal, worker or job"),
             ("command", "string", false, "Replaces the image's command"),
+            ("server", "integer", false, "The server it runs on, from list_servers; 0 is the panel's host. Without it, where the App's newest component runs, or the panel's host in an empty App"),
         ],
         ok: 201,
         route: || post(create_component),
@@ -2361,7 +2362,7 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[
             ("server", "integer", false, "A server's id; this server without it"),
             ("container", "string", true, "The container's name, from adopt_candidates"),
-            ("app", "string", true, "The App it joins, on that server or with no components yet"),
+            ("app", "string", true, "The App it joins"),
             ("name", "string", false, "The component's name in `app`; after the container without it"),
         ],
         ok: 201,
@@ -2425,7 +2426,7 @@ const ENDPOINTS: &[Endpoint] = &[
         query: &[],
         body: &[
             ("keys", "array", true, "The `key` of each item to make"),
-            ("server", "integer", false, "Where new Apps run, from list_servers; this server when left out"),
+            ("server", "integer", false, "Where the made components run, from list_servers; this server when left out"),
             ("apps", "object", false, "The App an item goes in, by its key, instead of the plan's `app`: one that exists, or a new one's name"),
             ("adopt", "array", false, "Keys from the plan's `adoptable` to adopt in place instead of making: the running container becomes the database, untouched"),
         ],
@@ -2444,6 +2445,7 @@ const ENDPOINTS: &[Endpoint] = &[
             ("name", "string", true, "Its name in the App"),
             ("kind", "string", true, "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
             ("image", "string", false, "The image to run; the engine's default without it"),
+            ("server", "integer", false, "The server it runs on, from list_servers; 0 is the panel's host. Without it, where the App's newest component runs, or the panel's host in an empty App"),
         ],
         ok: 201,
         route: || post(create_database),
@@ -2456,7 +2458,7 @@ const ENDPOINTS: &[Endpoint] = &[
         role: DEV,
         query: &[VARIABLES_OF_APP],
         body: &[
-            ("database", "string", true, "The database component's slug, in the same project and on the same server"),
+            ("database", "string", true, "The database component's slug, in the same project. On another server than its reader, its public port must be open: the URL then goes through that server's address"),
             ("variable", "string", false, "The variable to write; DATABASE_URL by default"),
             ("overwrite", "boolean", false, "Replace the variable if it is set; without it a set variable answers 409"),
         ],
@@ -2492,7 +2494,7 @@ const ENDPOINTS: &[Endpoint] = &[
         method: "get",
         path: "/api/servers",
         id: "list_servers",
-        summary: "The servers an App can run on; an App on none runs on the panel's host",
+        summary: "The servers a component can run on, besides the panel's host",
         role: ANY,
         query: &[],
         body: &[],

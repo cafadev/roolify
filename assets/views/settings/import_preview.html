@@ -41,7 +41,7 @@
   <datalist id="app-names">{% for a in app_groups %}<option value="{{ a }}"></option>{% endfor %}</datalist>
   {% if items | length > 0 and servers | length > 0 %}
   <label class="evh-field"><span>Make them on</span><select class="evh-select" name="server"><option value="">This server</option>{% for s in servers %}<option value="{{ s.id }}"{% if picked == s.id %} selected{% endif %}>{{ s.name }} ({{ s.host }})</option>{% endfor %}</select>
-    <span class="evh-field__help">Each new App runs there. Compose stacks run on this server only.</span></label>
+    <span class="evh-field__help">Compose stacks run on this server only.</span></label>
   {% endif %}
   {% if items | length > 0 %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit" data-busy="Importing…">Import the picked ones</button><a class="evh-btn evh-btn--ghost" href="/settings/import">Cancel</a></div>{% endif %}
 </form>

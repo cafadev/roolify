@@ -20,7 +20,7 @@ use crate::{
     listen::Listen,
     localhttp::{self, Target},
     models::{
-        _entities::{app_groups, apps, deployments},
+        _entities::{apps, deployments},
         apps::Role,
         servers,
     },
@@ -285,6 +285,21 @@ pub fn public_ip(settings: &Settings, server: Option<&servers::Model>) -> Option
     }
 }
 
+/// The host part of a URL that reaches a port published on `server`
+/// (`None`: the panel host): its address, or its name when it was saved by
+/// name.
+#[must_use]
+pub fn host_of(settings: &Settings, server: Option<&servers::Model>) -> Option<String> {
+    match server {
+        // An IPv6 address needs brackets before a port.
+        Some(s) if s.host.contains(':') && !s.host.starts_with('[') => {
+            Some(format!("[{}]", s.host))
+        }
+        Some(s) => Some(s.host.clone()),
+        None => settings.public_ip.map(|ip| ip.to_string()),
+    }
+}
+
 /// The sites one Caddy should serve: on the panel host (`server` None),
 /// the panel, every App with no server and, after a handoff, the domains
 /// the other platform's proxy still answers; on a server, its own Apps
@@ -365,13 +380,6 @@ async fn routed<C: ConnectionTrait>(
         Listen::Tcp(a) => Upstream::Dial(a.to_string()),
     };
     let here = server.map(|s| s.id);
-    let placed: std::collections::HashMap<i64, i64> = app_groups::Entity::find()
-        .filter(app_groups::Column::ServerId.is_not_null())
-        .all(db)
-        .await?
-        .into_iter()
-        .filter_map(|g| Some((g.id, g.server_id?)))
-        .collect();
     let ip = public_ip(settings, server);
     let base = base_domain(settings, server);
     // Names under the base domain, added last: a typed one wins.
@@ -421,7 +429,7 @@ async fn routed<C: ConnectionTrait>(
     for (app, dep) in live.into_iter().filter(|(a, _)| {
         a.role() == Role::Public
             && (a.kind != "compose" || a.compose_service.is_some())
-            && a.group_id.and_then(|g| placed.get(&g).copied()) == here
+            && a.server_id == here
     }) {
         // find_also_related joins on app_id; keep only the current deployment.
         let Some(dep) = dep.filter(|d| Some(d.id) == app.current_deployment_id) else {

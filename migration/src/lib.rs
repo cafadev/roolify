@@ -47,6 +47,7 @@ mod m20261228_000001_proxy_handoff;
 mod m20261228_000003_migration_copies;
 mod m20261229_000001_proxy_handoff_server;
 mod m20261229_000002_adopted_containers;
+mod m20261230_000001_service_server;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -98,6 +99,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261228_000003_migration_copies::Migration),
             Box::new(m20261229_000001_proxy_handoff_server::Migration),
             Box::new(m20261229_000002_adopted_containers::Migration),
+            Box::new(m20261230_000001_service_server::Migration),
             // inject-above (do not remove this comment)
         ]
     }

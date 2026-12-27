@@ -19,6 +19,7 @@
     </select>
     {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">Its services join the App's private network. What already runs there is not redeployed.{% if app_groups | length == 0 and project %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</span>{% endif %}
   </label>
+  {% include "apps/_server.html" %}
   <p class="evh-field__help">{{ components | length }} service{% if components | length != 1 %}s{% endif %}, deployed one at a time. Change an image to pick another version.</p>
   {% for c in components %}<label class="evh-field"><span>{{ c.name }} · {{ c.role }}{% if c.port %} · port {{ c.port }}{% endif %}</span>
     <input class="evh-input evh-mono" name="image:{{ c.name }}" value="{{ c.image }}"{% if errors.images %} aria-invalid="true"{% endif %}>

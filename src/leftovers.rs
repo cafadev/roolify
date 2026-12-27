@@ -330,14 +330,14 @@ pub async fn check(shell: &dyn Shell, known: &Known) -> Report {
 }
 
 /// `(container, app_id)` of every container Roolify adopted on `server`,
-/// read from `apps.adopted_server_id` (NULL: the panel host).
+/// NULL being the panel host.
 async fn adopted(
     db: &DatabaseConnection,
     server: Option<i64>,
 ) -> Result<Vec<(String, i64)>, sea_orm::DbErr> {
     let on = match server {
-        Some(id) => apps::Column::AdoptedServerId.eq(id),
-        None => apps::Column::AdoptedServerId.is_null(),
+        Some(id) => apps::Column::ServerId.eq(id),
+        None => apps::Column::ServerId.is_null(),
     };
     Ok(apps::Entity::find()
         .filter(apps::Column::AdoptedContainer.is_not_null())

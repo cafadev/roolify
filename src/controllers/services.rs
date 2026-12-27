@@ -204,6 +204,9 @@ pub struct ServiceForm {
     /// The App of the project its components join, by slug.
     #[serde(default)]
     pub group: String,
+    /// Where they run; see [`crate::models::servers::pick`].
+    #[serde(default)]
+    pub server: Option<String>,
     /// `image:<service>` fields: the image each component runs.
     #[serde(flatten)]
     pub images: std::collections::HashMap<String, String>,
@@ -231,6 +234,10 @@ async fn form_view(
         .await?;
     let project_id = p.as_ref().map_or(DEFAULT_ID, |p| p.id);
     let app_groups = groups::choices(&ctx.db, project_id, form.group.trim()).await?;
+    let group = app_of(ctx, project_id, &form.group).await?;
+    let servers =
+        crate::models::servers::choices(&ctx.db, form.server.as_deref(), group.map(|g| g.id))
+            .await?;
     let (components, ignored, blocked) = match convert::convert(t, None) {
         Ok(plan) => (
             plan.components
@@ -253,7 +260,7 @@ async fn form_view(
         data!({
             "project": p, "section": "apps", "template": card(t), "components": components,
             "ignored": ignored, "blocked": blocked, "form": form, "errors": errors,
-            "app_groups": app_groups,
+            "app_groups": app_groups, "servers": servers, "server_error": errors.get("server"),
         }),
     )?;
     Ok((status, html).into_response())
@@ -284,14 +291,14 @@ async fn check(
     form: &ServiceForm,
     g: &groups::Model,
     settings: &Settings,
+    server: Option<&crate::models::servers::Model>,
     errors: &mut FormErrors,
 ) -> Result<Option<Plan>> {
     let slug = g.slug.as_str();
     let members = groups::components(&ctx.db, g.id).await?;
     let public = catalog::public(t).map(|(s, _)| format!("{slug}-{}", s.replace('_', "-")));
     let url = public.and_then(|p| {
-        settings
-            .public_ip
+        crate::proxy::public_ip(settings, server)
             .map(|ip| format!("http://{}", crate::proxy::sslip_host(Some(&p), ip)))
     });
     let mut plan = match convert::convert(t, url.as_deref()) {
@@ -301,6 +308,9 @@ async fn check(
             return Ok(None);
         }
     };
+    if server.is_some() && plan.components.iter().any(|c| !c.files.is_empty()) {
+        errors.insert("server", deploy::REMOTE_FILES.into());
+    }
     // The App's variables reach every component, so a second value for one
     // would change what already runs.
     let set = group_env_vars::Entity::find()
@@ -378,8 +388,24 @@ async fn create(
         Some(p) => app_of(&ctx, p.id, &form.group).await?,
         None => None,
     };
+    let server = match &group {
+        Some(g) => crate::models::servers::pick(&ctx.db, form.server.as_deref(), g.id).await?,
+        None => Ok(None),
+    };
+    let server = match server {
+        Ok(Some(id)) => {
+            crate::models::servers::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        Ok(None) => None,
+        Err(why) => {
+            errors.insert("server", why);
+            None
+        }
+    };
     let plan = match &group {
-        Some(g) => check(&ctx, &t, &form, g, &settings, &mut errors).await?,
+        Some(g) => check(&ctx, &t, &form, g, &settings, server.as_ref(), &mut errors).await?,
         None => {
             errors
                 .entry("group")
@@ -435,6 +461,7 @@ async fn create(
             slug: Set(format!("{slug}-{}", c.name.replace('_', "-"))),
             name: Set(Some(c.name.clone())),
             group_id: Set(Some(g.id)),
+            server_id: Set(server.as_ref().map(|s| s.id)),
             role: Set(c.role.as_str().into()),
             image: Set(c.image),
             port: Set(i64::from(c.port)),

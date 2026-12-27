@@ -1,15 +1,12 @@
 //! Settings > Servers: add a server, check it, delete it.
-use super::fakes::alone::Alone;
+use super::fakes::alone::{place_on, Alone};
 use std::sync::Arc;
 
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
     builder::Builder,
-    models::{
-        _entities::{app_groups, apps},
-        servers,
-    },
+    models::{_entities::apps, servers},
     servers::Connector,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
@@ -92,13 +89,21 @@ async fn an_admin_adds_a_server_and_sees_only_its_public_key() {
 }
 
 async fn add_server(ctx: &loco_rs::app::AppContext) -> servers::Model {
+    add_server_named(ctx, "edge", "198.51.100.9").await
+}
+
+async fn add_server_named(
+    ctx: &loco_rs::app::AppContext,
+    name: &str,
+    host: &str,
+) -> servers::Model {
     let key: roolify::secrets::SecretKey = ctx.shared_store.get().unwrap();
     servers::create(
         &ctx.db,
         &key,
         &servers::NewServer {
-            name: "edge".into(),
-            host: "198.51.100.9".into(),
+            name: name.into(),
+            host: host.into(),
             port: 22,
             user: "root".into(),
         },
@@ -188,14 +193,7 @@ async fn a_server_an_app_runs_on_cannot_be_deleted() {
         .insert_alone(&ctx.db)
         .await
         .unwrap();
-        let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(c.group_id.unwrap())
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .into();
-        g.server_id = Set(Some(s.id));
-        let g = g.update(&ctx.db).await.unwrap();
+        place_on(&ctx.db, c.group_id, Some(s.id)).await;
 
         let delete = || {
             server
@@ -206,9 +204,7 @@ async fn a_server_an_app_runs_on_cannot_be_deleted() {
         assert_eq!(refused.status_code(), 422);
         assert!(refused.text().contains("shop use it"), "{}", refused.text());
 
-        let mut g: app_groups::ActiveModel = g.into();
-        g.server_id = Set(None);
-        g.update(&ctx.db).await.unwrap();
+        place_on(&ctx.db, c.group_id, None).await;
         // The host key SSH recorded goes with the server: a new machine at
         // that address later is trusted on first use again.
         let known = ctx
@@ -263,8 +259,8 @@ fn servers_are_for_admins_only() {
     }
 }
 
-async fn app_on(ctx: &loco_rs::app::AppContext, slug: &str) -> (apps::Model, app_groups::Model) {
-    let c = apps::ActiveModel {
+async fn app_on(ctx: &loco_rs::app::AppContext, slug: &str) -> apps::Model {
+    apps::ActiveModel {
         slug: Set(slug.into()),
         image: Set("img:1".into()),
         port: Set(80),
@@ -272,37 +268,63 @@ async fn app_on(ctx: &loco_rs::app::AppContext, slug: &str) -> (apps::Model, app
     }
     .insert_alone(&ctx.db)
     .await
-    .unwrap();
-    let g = app_groups::Entity::find_by_id(c.group_id.unwrap())
+    .unwrap()
+}
+
+async fn server_id_of(ctx: &loco_rs::app::AppContext, slug: &str) -> Option<i64> {
+    apps::Model::find_by_slug(&ctx.db, slug)
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("no {slug}"))
+        .server_id
+}
+
+async fn reload(ctx: &loco_rs::app::AppContext, c: &apps::Model) -> apps::Model {
+    apps::Entity::find_by_id(c.id)
         .one(&ctx.db)
         .await
         .unwrap()
-        .unwrap();
-    (c, g)
+        .unwrap()
 }
 
 #[tokio::test]
 #[serial]
-async fn an_app_picks_its_server_before_its_first_deploy() {
+async fn a_service_moves_to_a_server_before_its_first_deploy() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
         let s = add_server(&ctx).await;
-        let (c, g) = app_on(&ctx, "shop").await;
+        let c = app_on(&ctx, "shop").await;
+        // One that runs its image goes where it goes.
+        let worker = apps::ActiveModel {
+            slug: Set("shop-w".into()),
+            name: Set(Some("w".into())),
+            role: Set("worker".into()),
+            image: Set(String::new()),
+            port: Set(0),
+            image_from: Set(Some(c.id)),
+            group_id: Set(c.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
         let move_to = |to: String| {
             server
-                .post("/groups/shop/server")
+                .post("/apps/shop/server")
                 .form(&[("authenticity_token", t.clone()), ("server", to)])
         };
         move_to(s.id.to_string()).await.assert_status_see_other();
-        let after = app_groups::Entity::find_by_id(g.id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(after.server_id, Some(s.id));
-        let page = server.get("/groups/shop?view=app").await.text();
+        assert_eq!(reload(&ctx, &c).await.server_id, Some(s.id));
+        assert_eq!(reload(&ctx, &worker).await.server_id, Some(s.id));
+        let page = server.get("/apps/shop/settings").await.text();
         assert!(page.contains("Runs on <strong>edge</strong>"), "{page}");
+        let alone = server
+            .post("/apps/shop-w/server")
+            .form(&[("authenticity_token", t.as_str()), ("server", "")])
+            .await;
+        assert_eq!(alone.status_code(), 422);
+        assert!(alone.text().contains("Move that one instead"));
 
         assert_eq!(move_to("999".into()).await.status_code(), 422);
 
@@ -324,9 +346,9 @@ async fn an_app_picks_its_server_before_its_first_deploy() {
         assert!(refused
             .text()
             .contains("moves only before its first deploy"));
-        let page = server.get("/groups/shop?view=app").await.text();
+        let page = server.get("/apps/shop/settings").await.text();
         assert!(
-            page.contains("Deployed Apps stay on their server"),
+            page.contains("A deployed service stays on its server"),
             "{page}"
         );
 
@@ -343,7 +365,7 @@ async fn an_app_picks_its_server_before_its_first_deploy() {
         .await
         .unwrap();
         let refused = server
-            .post("/groups/stack/server")
+            .post("/apps/stack/server")
             .form(&[
                 ("authenticity_token", t.clone()),
                 ("server", s.id.to_string()),
@@ -359,44 +381,200 @@ async fn an_app_picks_its_server_before_its_first_deploy() {
 
 #[tokio::test]
 #[serial]
-async fn a_new_app_can_start_on_a_server_but_not_as_compose() {
+async fn each_new_service_picks_its_server() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "web").await;
+        let before = server.get("/groups/web/components/new").await.text();
+        assert!(!before.contains("name=\"server\""), "nothing to pick from");
         let s = add_server(&ctx).await;
-        let page = server.get("/apps/new").await.text();
-        assert!(page.contains("edge, 198.51.100.9"), "{page}");
         let sid = s.id.to_string();
-        server
-            .post("/groups")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("name", "web"),
-                ("project_id", "1"),
-                ("server", sid.as_str()),
-            ])
-            .await
-            .assert_status_see_other();
-        let g = roolify::models::groups::find_by_slug(&ctx.db, "web")
+        let add = |name: &'static str, server_id: Option<&str>, more: &[(&str, &str)]| {
+            let mut form = vec![
+                ("authenticity_token".to_string(), t.clone()),
+                ("group".into(), "web".into()),
+                ("name".into(), name.into()),
+                ("image".into(), "img:1".into()),
+                ("role".into(), "internal".into()),
+                ("port".into(), "80".into()),
+            ];
+            form.extend(server_id.map(|s| ("server".to_string(), s.to_string())));
+            for (k, v) in more {
+                form.retain(|(f, _)| f != k);
+                form.push(((*k).into(), (*v).into()));
+            }
+            server.post("/apps").form(&form)
+        };
+        add("site", Some(&sid), &[]).await.assert_status_see_other();
+        add("cache", Some(""), &[]).await.assert_status_see_other();
+        assert_eq!(server_id_of(&ctx, "web-site").await, Some(s.id));
+        assert_eq!(server_id_of(&ctx, "web-cache").await, None);
+
+        // Unsaid, it goes beside the App's newest service.
+        add("near", None, &[]).await.assert_status_see_other();
+        assert_eq!(server_id_of(&ctx, "web-near").await, None);
+        add("far", Some(&sid), &[]).await.assert_status_see_other();
+        add("next", None, &[]).await.assert_status_see_other();
+        assert_eq!(server_id_of(&ctx, "web-next").await, Some(s.id));
+        let page = server.get("/groups/web/components/new").await.text();
+        assert!(
+            page.contains(&format!("value=\"{sid}\" selected>edge, 198.51.100.9")),
+            "{page}"
+        );
+
+        // A worker runs where the image it takes is, whatever the form says.
+        let site = apps::Model::find_by_slug(&ctx.db, "web-site")
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(g.server_id, Some(s.id));
-
-        let refused = server
-            .post("/apps")
+        let from = site.id.to_string();
+        add(
+            "worker",
+            Some(""),
+            &[
+                ("source", "reuse"),
+                ("image_from", &from),
+                ("role", "worker"),
+            ],
+        )
+        .await
+        .assert_status_see_other();
+        assert_eq!(server_id_of(&ctx, "web-worker").await, Some(s.id));
+        // Nor can it take an image from another server later.
+        let cache = apps::Model::find_by_slug(&ctx.db, "web-cache")
+            .await
+            .unwrap()
+            .unwrap();
+        let cross = server
+            .post("/apps/web-worker/settings")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("group", "web"),
-                ("name", "stack"),
-                ("source", "compose"),
-                ("compose", "services:\n  web:\n    image: nginx\n"),
+                ("source", "reuse"),
+                ("image_from", &cache.id.to_string()),
+                ("role", "worker"),
+                ("name", "worker"),
             ])
             .await;
+        assert_eq!(cross.status_code(), 422);
+        assert!(cross.text().contains("runs on another server"));
+
+        let compose = [
+            ("source", "compose"),
+            ("compose", "services:\n  web:\n    image: nginx\n"),
+        ];
+        let refused = add("stack", Some(&sid), &compose).await;
         assert_eq!(refused.status_code(), 422);
         assert!(refused
             .text()
             .contains("Compose Apps run on the panel host only"));
+        assert_eq!(add("ghost", Some("999"), &[]).await.status_code(), 422);
+
+        // A database picks its own too, and the App page names each server.
+        let db = server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("project_id", "1"),
+                ("group", "web"),
+                ("kind", "postgres"),
+                ("slug", "db"),
+                ("server", sid.as_str()),
+            ])
+            .await;
+        db.assert_status_see_other();
+        assert_eq!(server_id_of(&ctx, "web-db").await, Some(s.id));
+        let page = server.get("/groups/web").await.text();
+        assert!(page.contains("<td>edge</td>") && page.contains("<td>This server</td>"));
+    })
+    .await;
+}
+
+/// Databases and services of one project, on and off server edge.
+#[tokio::test]
+#[serial]
+async fn a_database_on_another_server_is_linked_through_its_open_port() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        fakes(&ctx);
+        ctx.shared_store
+            .insert::<Arc<dyn roolify::engine::Engine>>(Arc::new(
+                super::fakes::fake_engine::FakeEngine::default(),
+            ));
+        let t = signed_in(&mut server, &ctx).await;
+        let s = add_server(&ctx).await;
+        let tok = super::api::token_as(&server, &t, "agent", "admin").await;
+        let post = |path: &str, body: serde_json::Value| {
+            server.post(path).authorization_bearer(&tok).json(&body)
+        };
+        for (path, body) in [
+            ("/api/apps", serde_json::json!({"name": "shop"})),
+            (
+                "/api/databases",
+                serde_json::json!({"app": "shop", "name": "db", "kind": "postgres", "server": s.id}),
+            ),
+            (
+                "/api/components",
+                serde_json::json!({"app": "shop", "name": "web", "image": "x:1", "port": 80, "server": 0}),
+            ),
+        ] {
+            let made = post(path, body).await;
+            assert_eq!(made.status_code(), 201, "{path}: {}", made.text());
+        }
+        assert_eq!(server_id_of(&ctx, "shop-db").await, Some(s.id));
+        assert_eq!(server_id_of(&ctx, "shop-web").await, None);
+
+        let link = |path: &'static str, overwrite: bool| {
+            post(
+                path,
+                serde_json::json!({"database": "shop-db", "overwrite": overwrite}),
+            )
+        };
+        for path in ["/api/apps/shop-web/link", "/api/apps/shop/link?app=true"] {
+            let closed = link(path, false).await;
+            assert_eq!(closed.status_code(), 422, "{}", closed.text());
+            let text = closed.text();
+            assert!(
+                text.contains("runs on edge") && text.contains("open its public port"),
+                "{text}"
+            );
+        }
+
+        let mut row: apps::ActiveModel = apps::Model::find_by_slug(&ctx.db, "shop-db")
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        row.public_port = Set(Some(15432));
+        let db = row.update(&ctx.db).await.unwrap();
+        link("/api/apps/shop-web/link", false)
+            .await
+            .assert_status_ok();
+        let key: roolify::secrets::SecretKey = ctx.shared_store.get().unwrap();
+        let url = || async {
+            let web = apps::Model::find_by_slug(&ctx.db, "shop-web")
+                .await
+                .unwrap()
+                .unwrap();
+            let v = roolify::models::env_vars::for_app(&ctx.db, web.id)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|v| v.key == "DATABASE_URL")
+                .unwrap();
+            key.open(&v.value_sealed).unwrap()
+        };
+        assert!(
+            url().await.ends_with("@198.51.100.9:15432/postgres"),
+            "{}",
+            url().await
+        );
+
+        // Beside it, the private name does.
+        place_on(&ctx.db, db.group_id, Some(s.id)).await;
+        link("/api/apps/shop-web/link", true)
+            .await
+            .assert_status_ok();
+        assert!(url().await.ends_with("@shop-db:5432/postgres"));
     })
     .await;
 }
@@ -408,10 +586,8 @@ async fn deployed_on_server(
     connector: &FakeConnector,
 ) -> (servers::Model, apps::Model) {
     let s = add_server(ctx).await;
-    let (c, g) = app_on(ctx, "shop").await;
-    let mut g: app_groups::ActiveModel = g.into();
-    g.server_id = Set(Some(s.id));
-    g.update(&ctx.db).await.unwrap();
+    let c = app_on(ctx, "shop").await;
+    place_on(&ctx.db, c.group_id, Some(s.id)).await;
     let d = roolify::models::_entities::deployments::ActiveModel {
         app_id: Set(c.id),
         status: Set("succeeded".into()),
@@ -556,11 +732,11 @@ async fn deleting_an_apps_last_component_removes_its_network_where_it_ran() {
         };
 
         // On the panel host: "shop" with two components.
-        let (web, g) = app_on(&ctx, "shop").await;
+        let web = app_on(&ctx, "shop").await;
         apps::ActiveModel {
             slug: Set("shop-worker".into()),
             name: Set(Some("worker".into())),
-            group_id: Set(Some(g.id)),
+            group_id: Set(web.group_id),
             image: Set("img:1".into()),
             port: Set(0),
             role: Set("worker".into()),
@@ -569,11 +745,36 @@ async fn deleting_an_apps_last_component_removes_its_network_where_it_ran() {
         .insert(&ctx.db)
         .await
         .unwrap();
-        let net = format!("roolify-app-{}", g.id);
+        let net = format!("roolify-app-{}", web.group_id.unwrap());
         delete("shop-worker").await.assert_status_see_other();
         assert!(!local.calls().contains(&format!("remove_network {net}")));
         delete(&web.slug).await.assert_status_see_other();
         assert!(local.calls().contains(&format!("remove_network {net}")));
+
+        // An App over two servers: each loses the network with its last
+        // component there.
+        let near = app_on(&ctx, "pair").await;
+        let far = apps::ActiveModel {
+            slug: Set("pair-far".into()),
+            name: Set(Some("far".into())),
+            group_id: Set(near.group_id),
+            image: Set("img:1".into()),
+            port: Set(80),
+            server_id: Set(Some(
+                add_server_named(&ctx, "far", "198.51.100.10").await.id,
+            )),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        let net = format!("roolify-app-{}", near.group_id.unwrap());
+        delete("pair-far").await.assert_status_see_other();
+        assert!(connector
+            .engine(far.server_id.unwrap())
+            .calls()
+            .contains(&format!("remove_network {net}")));
+        assert!(!local.calls().contains(&format!("remove_network {net}")));
 
         // On a server: removed there, never on the panel host.
         let (s, c) = deployed_on_server(&ctx, &connector).await;
@@ -644,14 +845,14 @@ async fn a_tunnelled_app_does_not_move_to_a_server() {
         fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
         let s = add_server(&ctx).await;
-        let (c, g) = app_on(&ctx, "shop").await;
+        let c = app_on(&ctx, "shop").await;
         // A tunnel needs a domain, not a deploy: an App can have one
         // before it ever runs.
         let mut a: apps::ActiveModel = c.into();
         a.tunnel_token = Set(Some(vec![1, 2, 3]));
         a.update(&ctx.db).await.unwrap();
         let refused = server
-            .post("/groups/shop/server")
+            .post("/apps/shop/server")
             .form(&[
                 ("authenticity_token", t.clone()),
                 ("server", s.id.to_string()),
@@ -661,12 +862,7 @@ async fn a_tunnelled_app_does_not_move_to_a_server() {
         assert!(refused
             .text()
             .contains("Cloudflare tunnels run on the panel host only; turn the tunnel off first."));
-        let after = app_groups::Entity::find_by_id(g.id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(after.server_id, None);
+        assert_eq!(server_id_of(&ctx, "shop").await, None);
     })
     .await;
 }

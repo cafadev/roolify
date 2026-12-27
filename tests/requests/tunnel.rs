@@ -467,7 +467,6 @@ async fn a_component_on_a_remote_server_cannot_have_a_tunnel() {
             slug: Set("shop-app".into()),
             previews: Set(false),
             preview_closing: Set(false),
-            server_id: Set(Some(remote.id)),
             ..Default::default()
         }
         .insert(&ctx.db)
@@ -475,6 +474,7 @@ async fn a_component_on_a_remote_server_cannot_have_a_tunnel() {
         .unwrap();
         let mut a: apps::ActiveModel = shop(&ctx).await.into();
         a.group_id = Set(Some(g.id));
+        a.server_id = Set(Some(remote.id));
         a.update(&ctx.db).await.unwrap();
         let configs = proxy.configs().len();
 

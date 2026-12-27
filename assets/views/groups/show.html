@@ -34,12 +34,13 @@
   {% else %}
   <div class="evh-card is-full">
     <div class="evh-table-wrap"><table class="evh-table">
-      <thead><tr><th>Service</th><th>Role</th><th>Image</th><th>State</th><th>Memory</th><th>Last deploy</th></tr></thead>
+      <thead><tr><th>Service</th><th>Role</th>{% if has_servers %}<th>Server</th>{% endif %}<th>Image</th><th>State</th><th>Memory</th><th>Last deploy</th></tr></thead>
       <tbody>
         {% for c in components %}
         <tr>
           <td><a href="/apps/{{ c.app.slug }}">{{ c.name }}</a></td>
           <td><span class="evh-tag{% if c.app.role == "public" %} is-pub{% else %} evh-tag--muted{% endif %}">{{ c.app.role }}</span>{% if c.app.one_at_a_time %} <span class="evh-muted">one at a time</span>{% endif %}</td>
+          {% if has_servers %}<td>{{ c.server }}</td>{% endif %}
           <td class="evh-mono">{% if c.source %}image of {{ c.source }}{% elif c.app.git_url %}{{ c.app.git_url }} · {{ c.app.git_branch }}{% else %}{{ c.app.image }}{% endif %}</td>
           <td>{% if c.deploying %}<span class="evh-status status-deploying">Deploying</span>{% else %}{% set st = c.state %}{% set role = c.app.role %}{% set scheduled = c.app.schedule %}{% include "apps/_state.html" %}{% endif %}{% if c.address %} · <a class="evh-mono" href="{{ c.address }}">{{ c.address }}</a>{% endif %}</td>
           <td class="tone-mem">{% if c.mem %}<div class="bar"><span><em>{{ c.mem }}</em></span><i style="--w:{{ c.mem_pct }}%"></i></div>{% else %}<span class="evh-muted">—</span>{% endif %}</td>
@@ -57,26 +58,6 @@
     <form method="post" action="/groups/{{ group.slug }}/delete" hx-post="/groups/{{ group.slug }}/delete" hx-confirm="Remove the preview {{ group.slug }}, its containers and its volumes?">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="evh-btn evh-btn--danger" type="submit">Remove preview</button>{% endif %}</form>
   </section>
   {% else %}
-  {% if servers | length > 0 or server %}
-  <section class="evh-card is-full" id="server">
-    <span class="evh-label">Server</span>
-    <p>Runs on {% if server %}<strong>{{ server.name }}</strong> <span class="evh-mono">{{ server.host }}</span>{% else %}<strong>this server</strong>, the panel's{% endif %}.</p>
-    {% if server_error %}<p class="evh-note evh-note--danger" role="alert">{{ server_error }}</p>{% endif %}
-    {% if server_movable %}
-    <form class="evh-actions" method="post" action="/groups/{{ group.slug }}/server" hx-post="/groups/{{ group.slug }}/server" hx-target="main" hx-select="main" hx-swap="outerHTML">
-      {{ csrf_field() | safe }}
-      <select class="evh-select" name="server" aria-label="Server">
-        <option value=""{% if not server %} selected{% endif %}>This server (the panel's)</option>
-        {% for s in servers %}<option value="{{ s.id }}"{% if server and server.id == s.id %} selected{% endif %}>{{ s.name }} · {{ s.host }}</option>{% endfor %}
-      </select>
-      <button class="evh-btn" type="submit">Move</button>
-    </form>
-    <p class="evh-text">An App picks its server before its first deploy. Compose components and config files run on this server only.</p>
-    {% else %}
-    <p class="evh-text">Deployed Apps stay on their server: moving one would leave its containers and volumes behind.</p>
-    {% endif %}
-  </section>
-  {% endif %}
   <section class="evh-card is-full">
     <span class="evh-label">Pull request previews</span>
     <p class="evh-field__help"><strong>Previews run the pull request's code with a copy of this App's variables</strong>, jobs included. A variable that points outside the App, like a <span class="evh-mono">DATABASE_URL</span> for an external database, lets a pull request's migrations run against that database. Point such variables at a component of the App before turning previews on.</p>

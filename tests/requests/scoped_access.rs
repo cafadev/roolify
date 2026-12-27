@@ -5,7 +5,7 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{app_groups, apps, invites as invite_rows, metrics, projects, servers},
+        _entities::{apps, invites as invite_rows, metrics, projects, servers},
         api_tokens, invites,
         users::{Model, RegisterParams, Role},
     },
@@ -448,14 +448,15 @@ async fn a_scoped_member_sees_only_the_servers_of_their_apps() {
             .await
             .unwrap();
             for p in projects {
-                app_groups::ActiveModel {
+                apps::ActiveModel {
                     project_id: Set(p),
-                    name: Set(format!("{name}-{p}")),
                     slug: Set(format!("{name}-{p}")),
+                    image: Set("img:1".into()),
+                    port: Set(80),
                     server_id: Set(Some(s.id)),
                     ..Default::default()
                 }
-                .insert(&ctx.db)
+                .insert_alone(&ctx.db)
                 .await
                 .unwrap();
             }
@@ -469,12 +470,12 @@ async fn a_scoped_member_sees_only_the_servers_of_their_apps() {
             let card = html
                 .split("aria-label=\"Server shared\"")
                 .nth(1)
-                .expect("the server of their App")
+                .expect("the server of their service")
                 .split("</article>")
                 .next()
                 .unwrap();
-            // Another project's App on it is not counted.
-            assert!(card.contains("1 App in 1 project"), "{card}");
+            // Another project's service on it is not counted.
+            assert!(card.contains("1 service in 1 project"), "{card}");
             assert!(!card.contains("/settings/servers"), "{card}");
             assert!(!html.contains("secret"), "{path}");
             assert!(!html.contains("203.0.113."), "{path}: an address");

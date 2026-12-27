@@ -437,14 +437,11 @@ async fn delete_now(
     if deps.server.as_ref().is_some_and(|s| s.swarm) {
         deps.engine.remove_service(&app.slug).await?;
     }
-    // The App's own network goes with its last component, on the server it
-    // ran on. Best effort: Docker keeps a network a container still uses.
+    // The App's own network goes from a server with its last component there.
+    // Best effort: Docker keeps a network a container still uses.
     if let Some(g) = app.group_id {
-        if crate::models::groups::Entity::find_by_id(g)
-            .one(&ctx.db)
-            .await?
-            .is_none()
-        {
+        let left = crate::models::groups::components(&ctx.db, g).await?;
+        if left.iter().all(|c| c.server_id != app.server_id) {
             let net = crate::models::groups::network(g);
             if let Err(e) = deps.engine.remove_network(&net).await {
                 tracing::warn!(network = net, error = %e, "could not remove the App's network");

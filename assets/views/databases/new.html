@@ -12,7 +12,7 @@
       <option value="">Pick an App</option>
       {% for g in app_groups %}<option value="{{ g.slug }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
     </select>
-    {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">Its other services reach the database by its name.{% if app_groups | length == 0 and project %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</span>{% endif %}
+    {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">Its services on the same server reach the database by its name.{% if app_groups | length == 0 and project %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</span>{% endif %}
   </label>
   {% if engine %}<input type="hidden" name="kind" value="{{ engine.kind }}">
   <label class="evh-field"><span>Image</span>
@@ -29,6 +29,7 @@
     <input class="evh-input" name="slug" value="{{ form.slug }}" placeholder="db"{% if errors.slug %} aria-invalid="true"{% endif %}>
     {% if errors.slug %}<span class="evh-field__error">{{ errors.slug }}</span>{% else %}<span class="evh-field__help">The App's services reach it by this name. It gets no public address.</span>{% endif %}
   </label>
+  {% include "apps/_server.html" %}
   <p class="evh-field__help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
   {% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Create database</button>{% endif %}
   {% if project and can(role="admin") %}<p class="evh-field__help">Already running in a container, Coolify's say? <a href="/projects/{{ project.slug }}/databases/adopt?app={{ form.group }}">Adopt it in place</a>.</p>{% endif %}

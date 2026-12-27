@@ -149,22 +149,23 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
             .await
             .is_err());
 
-        // Its server is the one it was adopted on, whatever its App says.
+        // It is taken on its own server only.
         assert_eq!(
             roolify::adopt::adopted(&ctx.db).await.unwrap(),
             vec![(None, PG.to_string(), app.id)]
         );
+        let edge = super::support::machine(&ctx, "edge", "203.0.113.7", "ok").await;
         let mut moved: apps::ActiveModel = app.clone().into();
-        moved.adopted_server_id = sea_orm::ActiveValue::Set(Some(7));
+        moved.server_id = sea_orm::ActiveValue::Set(Some(edge));
         sea_orm::ActiveModelTrait::update(moved, &ctx.db)
             .await
             .unwrap();
         assert_eq!(
             roolify::adopt::adopted(&ctx.db).await.unwrap(),
-            vec![(Some(7), PG.to_string(), app.id)]
+            vec![(Some(edge), PG.to_string(), app.id)]
         );
         let mut back: apps::ActiveModel = app.clone().into();
-        back.adopted_server_id = sea_orm::ActiveValue::Set(None);
+        back.server_id = sea_orm::ActiveValue::Set(None);
         sea_orm::ActiveModelTrait::update(back, &ctx.db)
             .await
             .unwrap();

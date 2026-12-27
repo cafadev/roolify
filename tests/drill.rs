@@ -4,7 +4,7 @@
 mod support;
 
 use std::sync::Arc;
-use support::alone::Alone;
+use support::alone::{place_on, Alone};
 
 use chrono::{TimeZone, Utc};
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -13,7 +13,7 @@ use roolify::{
     backup::{self, Dumper, TestStore},
     drill,
     models::{
-        _entities::{app_groups, app_volumes, apps, backup_jobs, backups, deployments},
+        _entities::{app_volumes, apps, backup_jobs, backups, deployments},
         servers::{self, NewServer},
     },
     servers::Connector,
@@ -416,14 +416,7 @@ async fn on_server(w: &World, db: &apps::Model) -> (servers::Model, FakeConnecto
     )
     .await
     .unwrap();
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(db.group_id.unwrap())
-        .one(&w.ctx.db)
-        .await
-        .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(s.id));
-    g.update(&w.ctx.db).await.unwrap();
+    place_on(&w.ctx.db, db.group_id, Some(s.id)).await;
     (s, connector)
 }
 

@@ -3,7 +3,7 @@
 {% block body %}
 <header class="evh-page-head">
   <div><h1 class="evh-title">Servers</h1>
-  <p class="evh-subtitle">Other machines Apps can run on. The panel reaches each one over SSH with a key it makes; paste the public key into the user's <code>~/.ssh/authorized_keys</code>, then Check. The server needs Docker installed, and the user must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code> (root does). An App with no server runs on this one.</p></div>
+  <p class="evh-subtitle">Other machines your services can run on. The panel reaches each one over SSH with a key it makes; paste the public key into the user's <code>~/.ssh/authorized_keys</code>, then Check. The server needs Docker installed, and the user must reach <code>/var/run/docker.sock</code> and <code>/run/roolify</code> (root does). An App with no server runs on this one.</p></div>
   <div class="evh-actions"><a class="evh-btn evh-btn--primary" href="/settings/servers/new" data-drawer>Add a server</a></div>
 </header>
 {% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
@@ -31,7 +31,7 @@
     </div>
   </div>
   {% else %}
-  <div class="evh-card is-wide"><span class="evh-label">Servers</span><span class="v v--none">None yet</span><span class="foot">Every App runs on this server until you add one.</span></div>
+  <div class="evh-card is-wide"><span class="evh-label">Servers</span><span class="v v--none">None yet</span><span class="foot">Every service runs on this server until you add one.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}

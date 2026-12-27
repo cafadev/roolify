@@ -238,14 +238,13 @@ impl Sampler {
                 });
             }
         }
-        // An App placed on a server is read there, even if a container of
+        // A component on a server is read there, even if a container of
         // its from before the move still runs here.
-        let placed = crate::status::placements(db).await?;
         let ids: HashMap<String, i64> = apps::Entity::find()
             .all(db)
             .await?
             .into_iter()
-            .filter(|a| crate::status::server_of(&placed, a).is_none())
+            .filter(|a| a.server_id.is_none())
             .map(|a| (a.slug, a.id))
             .collect();
         // Docker being down or slow costs this tick its app rows, not the
@@ -317,12 +316,12 @@ impl Sampler {
         deps: &crate::deploy::Deps,
         at: i64,
     ) -> Result<Vec<Reading>> {
-        let placed = crate::status::placements(&deps.db).await?;
+        let servers = crate::status::servers_by_id(&deps.db).await?;
         // The Apps each server runs, by slug: a container there of an App
         // placed elsewhere is not counted.
         let mut by_server: BTreeMap<i64, (servers::Model, HashMap<String, i64>)> = BTreeMap::new();
         for a in apps::Entity::find().all(&deps.db).await? {
-            if let Some(s) = crate::status::server_of(&placed, &a) {
+            if let Some(s) = crate::status::server_of(&servers, &a) {
                 by_server
                     .entry(s.id)
                     .or_insert_with(|| (s.clone(), HashMap::new()))
@@ -641,7 +640,6 @@ pub async fn latest_by_app(db: &DatabaseConnection, now: i64) -> Result<HashMap<
 /// a remote server use that server's CPU and memory, not this host's.
 async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows::Model)>> {
     let latest = latest_by_app(db, now).await?;
-    let placed = crate::status::placements(db).await?;
     let names: HashMap<i64, String> = apps::Entity::find()
         .filter(apps::Column::Id.is_in(latest.keys().copied()))
         // Only Apps the member's projects hold: the card must not name others.
@@ -649,7 +647,7 @@ async fn top_apps(db: &DatabaseConnection, now: i64) -> Result<Vec<(String, rows
         .all(db)
         .await?
         .into_iter()
-        .filter(|a| crate::status::server_of(&placed, a).is_none())
+        .filter(|a| a.server_id.is_none())
         .map(|a| (a.id, a.name.unwrap_or(a.slug)))
         .collect();
     Ok(latest

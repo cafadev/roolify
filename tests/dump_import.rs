@@ -4,7 +4,7 @@
 mod support;
 
 use std::{io::Write, sync::Arc, time::Duration};
-use support::alone::Alone;
+use support::alone::{place_on, Alone};
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -12,7 +12,7 @@ use roolify::{
     backup::{self, Dumper, Restoring, TestStore},
     dump_import::{self as import, Format, Import, Source},
     models::{
-        _entities::{app_groups, apps, deployments, dump_imports},
+        _entities::{apps, deployments, dump_imports},
         servers::{self, NewServer},
     },
     servers::Connector,
@@ -486,14 +486,12 @@ async fn a_database_on_a_server_loads_through_its_docker() {
     )
     .await
     .unwrap();
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(db.group_id.unwrap())
+    place_on(&w.ctx.db, db.group_id, Some(s.id)).await;
+    let db = apps::Entity::find_by_id(db.id)
         .one(&w.ctx.db)
         .await
         .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(s.id));
-    g.update(&w.ctx.db).await.unwrap();
+        .unwrap();
 
     let row = upload(&w, &db, b"select 1;").await;
     assert_eq!(row.status, "done", "{:?}", row.error);

@@ -347,6 +347,9 @@ pub struct AppForm {
     /// The App this component belongs to, by slug.
     #[serde(default)]
     pub group: String,
+    /// Where a new component runs; see [`super::servers::pick`].
+    #[serde(default)]
+    pub server: Option<String>,
     /// The short name inside the App.
     #[serde(default)]
     pub name: String,
@@ -424,6 +427,7 @@ impl Model {
             compose_service: self.compose_service.clone().unwrap_or_default(),
             project_id: self.project_id.to_string(),
             group: String::new(),
+            server: self.server_id.map(|s| s.to_string()),
             name: self.name.clone().unwrap_or_default(),
             role: self.role.clone(),
             command: self.command.clone().unwrap_or_default(),
@@ -571,7 +575,10 @@ impl AppForm {
         let source = self.image_from.trim().parse::<i64>().ok();
         match (source, group_id) {
             (Some(src), Some(g)) => match validate_image_from(db, g, editing, src).await {
-                Ok(()) => row.image_from = Set(Some(src)),
+                Ok(source) => {
+                    row.image_from = Set(Some(src));
+                    row.server_id = Set(source.server_id);
+                }
                 Err(e) => {
                     errors.insert("image_from", e.to_string());
                 }
@@ -753,6 +760,22 @@ impl AppForm {
         }
         self.check_component(db, Some(group.id), None, &mut row, &mut errors)
             .await;
+        // One that runs another's image is where that image is, whatever
+        // the form says: `check_component` put it there.
+        if !self.is_reuse() {
+            match super::servers::pick(db, self.server.as_deref(), group.id)
+                .await
+                .map_err(Err)?
+            {
+                Ok(Some(_)) if self.is_compose() => {
+                    errors.insert("server", crate::deploy::REMOTE_COMPOSE.into());
+                }
+                Ok(server) => row.server_id = Set(server),
+                Err(why) => {
+                    errors.insert("server", why);
+                }
+            }
+        }
         refuse_unrouted(&row, row_role(&row, None), false, &mut errors);
         if !errors.is_empty() {
             return Err(Ok(errors));
@@ -831,6 +854,13 @@ impl AppForm {
         }
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
+        // An image stays on the server that built or pulled it.
+        if matches!(&row.server_id, sea_orm::ActiveValue::Set(s) if *s != app.server_id) {
+            errors.insert(
+                "image_from",
+                "That service runs on another server, and its image stays there.".into(),
+            );
+        }
         refuse_unrouted(
             &row,
             row_role(&row, Some(app.role())),
@@ -997,12 +1027,6 @@ pub fn valid_name(name: &str) -> bool {
 static LABEL: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").unwrap());
 
-/// A component may run the image of another component of its App that
-/// has a source of its own: not itself, not a job, not a dependent.
-///
-/// # Errors
-/// The reason, shown next to the field. A database failure reads as an
-/// unknown component.
 /// An image reference as typed: present and free of spaces.
 ///
 /// # Errors
@@ -1017,12 +1041,18 @@ pub fn validate_image(image: &str) -> Result<(), &'static str> {
     }
 }
 
+/// The component `source_id`, when another of its App may run its image: it
+/// has a source of its own, so not itself, not a job, not a dependent.
+///
+/// # Errors
+/// The reason, shown next to the field. A database failure reads as an
+/// unknown component.
 pub async fn validate_image_from(
     db: &DatabaseConnection,
     group_id: i64,
     self_id: Option<i64>,
     source_id: i64,
-) -> Result<(), FieldError> {
+) -> Result<Model, FieldError> {
     let source = Entity::find_by_id(source_id).one(db).await.ok().flatten();
     match source {
         None => Err(FieldError("Pick a component of this App.")),
@@ -1033,7 +1063,7 @@ pub async fn validate_image_from(
         Some(s) if s.image_from.is_some() || s.role() == Role::Job => Err(FieldError(
             "Pick a component that builds or pulls its own image.",
         )),
-        Some(_) => Ok(()),
+        Some(s) => Ok(s),
     }
 }
 

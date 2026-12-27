@@ -172,7 +172,12 @@ impl Kind {
     /// How an app on the Roolify network connects, with `password` in it.
     #[must_use]
     pub fn url(&self, host: &str, password: &str) -> String {
-        let port = self.port;
+        self.url_at(host, self.port, password)
+    }
+
+    /// The same through `port`, as it is published on the host.
+    #[must_use]
+    pub fn url_at(&self, host: &str, port: u16, password: &str) -> String {
         match self.kind {
             "postgres" => format!("postgres://postgres:{password}@{host}:{port}/postgres"),
             "mysql" | "mariadb" => format!("mysql://root:{password}@{host}:{port}/mysql"),
@@ -272,7 +277,7 @@ pub fn public_port(
 }
 
 /// What the database says when a server's port is already published; see
-/// migration `m20261212_000009_public_port_per_server`.
+/// migration `m20261230_000001_service_server`.
 pub const PORT_TAKEN: &str = "public port taken on this server";
 
 /// Whether `e` is the database refusing a port already published on the
@@ -292,29 +297,19 @@ pub async fn public_port_holder(
     app: &super::apps::Model,
     port: i64,
 ) -> Result<Option<String>, sea_orm::DbErr> {
-    use super::_entities::{app_groups, apps};
+    use super::_entities::apps;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-    let server_of = |group: Option<i64>| async move {
-        Ok::<_, sea_orm::DbErr>(match group {
-            Some(g) => app_groups::Entity::find_by_id(g)
-                .one(db)
-                .await?
-                .and_then(|g| g.server_id),
-            None => None,
-        })
+    let here = match app.server_id {
+        Some(id) => apps::Column::ServerId.eq(id),
+        None => apps::Column::ServerId.is_null(),
     };
-    let mine = server_of(app.group_id).await?;
-    for other in apps::Entity::find()
+    Ok(apps::Entity::find()
         .filter(apps::Column::PublicPort.eq(port))
         .filter(apps::Column::Id.ne(app.id))
-        .all(db)
+        .filter(here)
+        .one(db)
         .await?
-    {
-        if server_of(other.group_id).await? == mine {
-            return Ok(Some(other.slug));
-        }
-    }
-    Ok(None)
+        .map(|other| other.slug))
 }
 
 /// A database component to make.
@@ -324,6 +319,8 @@ pub struct New<'a> {
     pub name: &'a str,
     /// The App it belongs to.
     pub group_id: i64,
+    /// The server it runs on; `None` is the panel host.
+    pub server_id: Option<i64>,
     pub kind: &'static Kind,
     pub image: &'a str,
     pub project_id: i64,
@@ -348,6 +345,7 @@ pub async fn insert(
         slug: Set(new.slug.to_string()),
         name: Set(Some(new.name.to_string())),
         group_id: Set(Some(new.group_id)),
+        server_id: Set(new.server_id),
         kind: Set(new.kind.kind.to_string()),
         image: Set(new.image.to_string()),
         port: Set(i64::from(new.kind.port)),

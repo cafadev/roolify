@@ -8,7 +8,6 @@
   {{ csrf_field() | safe }}
   <input type="hidden" name="group" value="{{ group.slug }}">
   {% set f = fields.name %}{% include "apps/_field.html" %}
-  {% if server_error %}<p class="evh-note evh-note--danger" role="alert">{{ server_error }}</p>{% endif %}
   <fieldset class="source">
     <legend>Source</legend>
     <label><input type="radio" name="source" value="image"{% if not git and not compose %} checked{% endif %}> Docker image</label>
@@ -28,6 +27,7 @@
     {% if small_host %}<p class="evh-note evh-note--danger">This server is tight for building from Git. Builds need at least 1 GB of memory and 25 GB of disk. You can also build the image in CI, push it to a registry and deploy it here as a Docker image.</p>{% endif %}
     {% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}
   </div>
+  {% include "apps/_server.html" %}
   {% include "apps/_component.html" %}
   <div class="when-port">
   {% set f = fields.port %}{% include "apps/_field.html" %}
