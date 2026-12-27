@@ -136,18 +136,32 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
    Dashboard: the projects, and the server's numbers beside them.
    ============================================================ */
 .dash { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--evh-gap) 32px; align-items: start; }
-.dash > aside { grid-column: 2; grid-row: 1; }
-.dash-main { grid-column: 1; grid-row: 1; display: grid; gap: var(--evh-gap); min-width: 0; }
+.dash > .servers { grid-column: 1 / -1; }
+.dash > aside { grid-column: 2; grid-row: 2; }
+.dash-main { grid-column: 1; grid-row: 2; display: grid; gap: var(--evh-gap); min-width: 0; }
 .dash .evh-facts { padding: 0 var(--evh-pad) 8px; }
 .dash .evh-facts dd { font-variant-numeric: tabular-nums; }
 .dash .evh-facts dd small { display: block; color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
 .dash .evh-facts dd.is-bad, .dash .evh-facts dd.is-bad a { color: var(--evh-error-ink); }
 /* The server's charts stack in the narrow panel, a hairline between them. */
-.dash aside .stats { grid-auto-flow: row; gap: 18px; padding: 16px var(--evh-pad) var(--evh-pad); border-top: 1px solid var(--evh-border); }
+.dash aside .stats { grid-auto-flow: row; gap: 18px; padding: 12px var(--evh-pad) var(--evh-pad); }
 .dash aside .stat { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--evh-border); }
 .dash aside .stat:first-child { padding-top: 0; border-top: 0; }
 .dash aside .num b { font-size: 34px; }
-.dash aside > .evh-card { padding: 14px var(--evh-pad) var(--evh-pad); border-top: 1px solid var(--evh-border); border-radius: 0; background: none; }
+.dash aside > .evh-card { padding: 8px var(--evh-pad) var(--evh-pad); border-radius: 0; background: none; }
+.dash-of { margin: 0; padding: 14px var(--evh-pad) 0; border-top: 1px solid var(--evh-border); font-size: var(--evh-text-xs); }
+/* The servers: a card each, across the page. */
+.servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--evh-gap); }
+.server { gap: 12px; align-content: start; }
+.server-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.server .node-id a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.server-runs { color: var(--evh-text-heading); font-size: var(--evh-text-sm); }
+.server-use { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.server-use dt { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.server-use dd { margin: 0; color: var(--evh-text-heading); font-size: var(--evh-text-sm); font-variant-numeric: tabular-nums; }
+/* The server, or servers, something runs on. */
+.on-server { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--evh-text-body); font-size: var(--evh-text-xs); overflow-wrap: anywhere; }
+.on-server .ic { flex: none; width: 14px; height: 14px; color: var(--evh-text-subtle); }
 .projs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--evh-gap); }
 .proj { gap: 10px; min-height: 168px; }
 .proj[hidden] { display: none; }
@@ -170,7 +184,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
 .evh-card.map { align-content: start; }
 .map > .evh-text { grid-column: 1 / -1; }
 .map-app { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px dashed var(--evh-border-strong); border-radius: var(--evh-radius-lg); }
-.map-app header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.map-app header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .map-app header a { color: var(--evh-text-heading); font-weight: 500; }
 .map-app header a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .map-app header .map-add { margin-left: auto; color: var(--evh-text-body); font-size: var(--evh-text-sm); font-weight: 500; }

@@ -3,7 +3,7 @@ use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
     models::{
-        _entities::{apps, deployments, env_vars, projects},
+        _entities::{alerts, app_groups, apps, deployments, env_vars, metrics, projects, servers},
         projects::Model as Project,
     },
 };
@@ -507,6 +507,143 @@ async fn down_apps_with_the_same_failure_share_one_alert() {
             "href=\"/deployments/{}\">Open the latest deploy",
             last - 1
         )));
+    })
+    .await;
+}
+
+/// A server named `name`, last checked with `status`.
+async fn machine(ctx: &loco_rs::app::AppContext, name: &str, host: &str, status: &str) -> i64 {
+    servers::ActiveModel {
+        name: Set(name.into()),
+        host: Set(host.into()),
+        port: Set(22),
+        user: Set("root".into()),
+        ssh_key: Set(vec![1]),
+        ssh_key_pub: Set("ssh-ed25519 AAAA".into()),
+        status: Set(status.into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap()
+    .id
+}
+
+/// An App with no services, on `server` (`None`: the panel host).
+async fn empty_app(ctx: &loco_rs::app::AppContext, slug: &str, project: i64, server: Option<i64>) {
+    app_groups::ActiveModel {
+        project_id: Set(project),
+        name: Set(slug.into()),
+        slug: Set(slug.into()),
+        server_id: Set(server),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+}
+
+/// The card of server `name` on the Projects page.
+fn server_card(html: &str, name: &str) -> String {
+    html.split(&format!("aria-label=\"Server {name}\""))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no card for {name}: {html}"))
+        .split("</article>")
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+#[serial]
+async fn the_projects_page_shows_each_server_and_what_runs_on_it() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let shop = shop(&server, &t, &ctx).await;
+        let edge = machine(&ctx, "edge", "203.0.113.7", "ok").await;
+        let lost = machine(&ctx, "lost", "203.0.113.8", "ok").await;
+        machine(&ctx, "broken", "203.0.113.9", "error").await;
+        machine(&ctx, "fresh", "203.0.113.10", "unknown").await;
+        // One project on two servers; edge holds Apps of two projects.
+        empty_app(&ctx, "web", shop, Some(edge)).await;
+        empty_app(&ctx, "api", shop, Some(edge)).await;
+        empty_app(&ctx, "jobs", shop, None).await;
+        empty_app(&ctx, "tools", 1, Some(edge)).await;
+        alerts::ActiveModel {
+            metric: Set("unreachable".into()),
+            value: Set(1.0),
+            threshold: Set(1.0),
+            subject_id: Set(Some(lost)),
+            open_sent: Set(true),
+            resolve_sent: Set(false),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+
+        let html = server.get("/projects").await.text();
+        let card = server_card(&html, "edge");
+        assert!(card.contains("3 Apps in 2 projects"), "{card}");
+        assert!(card.contains("203.0.113.7") && card.contains("Reachable"));
+        assert!(card.contains("href=\"/settings/servers\""), "{card}");
+        // An open alert beats the last good check.
+        let card = server_card(&html, "lost");
+        assert!(card.contains("Out of reach") && !card.contains("Reachable"));
+        assert!(card.contains("No Apps yet"), "{card}");
+        assert!(server_card(&html, "broken").contains("Check failed"));
+        assert!(server_card(&html, "fresh").contains("Not checked yet"));
+        // No sample was taken: the panel's own server says so.
+        let here = server_card(&html, "This server");
+        assert!(here.contains("1 App in 1 project"), "{here}");
+        assert!(here.contains("No readings yet"), "{here}");
+        // The project names every server its Apps run on.
+        assert!(
+            html.contains("Runs on</span> This server, edge</span>"),
+            "{html}"
+        );
+
+        // A fresh sample gives its numbers; an old one is not passed off as
+        // current.
+        let now = chrono::Utc::now().timestamp();
+        for (at, says, shows) in [
+            (now - 600, "Not reporting", false),
+            (now, "Reporting", true),
+        ] {
+            metrics::ActiveModel {
+                at: Set(at),
+                app_id: Set(None),
+                cpu: Set(42.0),
+                mem: Set(1 << 30),
+                mem_pct: Set(50.0),
+                disk_pct: Set(Some(61.0)),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            let tick = server.get("/tiles").await.text();
+            let here = server_card(&tick, "This server");
+            assert!(here.contains(says), "{here}");
+            assert_eq!(here.contains("42.0 %"), shows, "{here}");
+            assert_eq!(here.contains("61 %"), shows, "{here}");
+        }
+
+        // On the map every App names its server, with or without services.
+        let map = server.get("/projects/shop").await.text();
+        for (app, on) in [("web", "edge"), ("jobs", "This server")] {
+            let frame = map
+                .split(&format!("aria-label=\"{app}\""))
+                .nth(1)
+                .unwrap()
+                .split("</section>")
+                .next()
+                .unwrap();
+            assert!(
+                frame.contains(&format!("Runs on</span> {on}</span>")),
+                "{app}: {frame}"
+            );
+        }
     })
     .await;
 }

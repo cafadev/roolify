@@ -5,7 +5,7 @@ use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{apps, invites as invite_rows, metrics, projects},
+        _entities::{app_groups, apps, invites as invite_rows, metrics, projects, servers},
         api_tokens, invites,
         users::{Model, RegisterParams, Role},
     },
@@ -420,6 +420,64 @@ async fn the_sidebar_lists_only_the_members_projects_and_marks_the_current_one()
                 usize::from(current == "page"),
                 "{path}"
             );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_scoped_member_sees_only_the_servers_of_their_apps() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (shop, blog) = two_projects(&ctx).await;
+        for (name, host, projects) in [
+            ("shared", "203.0.113.7", vec![shop, blog]),
+            ("secret", "203.0.113.8", vec![blog]),
+        ] {
+            let s = servers::ActiveModel {
+                name: Set(name.into()),
+                host: Set(host.into()),
+                port: Set(22),
+                user: Set("root".into()),
+                ssh_key: Set(vec![1]),
+                ssh_key_pub: Set("ssh-ed25519 AAAA".into()),
+                status: Set("ok".into()),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            for p in projects {
+                app_groups::ActiveModel {
+                    project_id: Set(p),
+                    name: Set(format!("{name}-{p}")),
+                    slug: Set(format!("{name}-{p}")),
+                    server_id: Set(Some(s.id)),
+                    ..Default::default()
+                }
+                .insert(&ctx.db)
+                .await
+                .unwrap();
+            }
+        }
+        let dev = shop_developer(&ctx, shop).await;
+        sign_in(&mut server, &ctx, dev.pid.to_string())
+            .await
+            .unwrap();
+        for path in ["/projects", "/tiles"] {
+            let html = server.get(path).await.text();
+            let card = html
+                .split("aria-label=\"Server shared\"")
+                .nth(1)
+                .expect("the server of their App")
+                .split("</article>")
+                .next()
+                .unwrap();
+            // Another project's App on it is not counted.
+            assert!(card.contains("1 App in 1 project"), "{card}");
+            assert!(!card.contains("/settings/servers"), "{card}");
+            assert!(!html.contains("secret"), "{path}");
+            assert!(!html.contains("203.0.113."), "{path}: an address");
         }
     })
     .await;

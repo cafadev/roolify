@@ -1,14 +1,17 @@
-{#- The dashboard: the server's numbers beside the projects. The numbers
-    come first in the markup, so a phone and a screen reader meet them first. -#}
+{#- The dashboard: the servers, then the projects with the panel's numbers
+    beside them. What needs a look comes first in the markup, so a phone and a
+    screen reader meet it first. -#}
 <div class="dash" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  <aside class="evh-panel" id="server" aria-label="This server">
-    <div class="evh-panel__head"><h2 class="evh-panel__title">This server</h2>{% if can(role="admin") %}<a class="evh-btn evh-btn--sm" href="/settings/servers">Servers</a>{% endif %}</div>
+  {% include "projects/_servers.html" %}
+  <aside class="evh-panel" id="server" aria-label="Activity">
+    <div class="evh-panel__head"><h2 class="evh-panel__title">Activity</h2></div>
     <dl class="evh-facts">
       <div><dt>Apps up</dt><dd>{{ summary.apps_up }} <span class="evh-muted">/ {{ summary.apps_total }}</span></dd></div>
       <div><dt>Apps down</dt><dd{% if summary.apps_down > 0 %} class="is-bad"{% endif %}>{{ summary.apps_down }}</dd></div>
       <div><dt>Deploys today</dt><dd>{{ summary.deploys_today }}</dd></div>
       {% if can(role="admin") %}{% set n = open_alerts() %}<div><dt>Open alerts</dt><dd{% if n > 0 %} class="is-bad"{% endif %}>{% if n > 0 %}<a href="/settings/alerts">{{ n }}</a>{% else %}0{% endif %}</dd></div>{% endif %}
     </dl>
+    <p class="dash-of evh-muted">This server, last hour</p>
     {% set gauges_of = "Server" %}{% set gauges_named = true %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
   </aside>
   <div class="dash-main">
@@ -29,6 +32,7 @@
         <span class="proj-app"><span class="evh-dot dot-{% if a.deploying %}deploying{% else %}{{ a.state }}{% endif %}"></span><span class="evh-mono">{{ a.app.slug }}</span><span class="evh-muted">{{ label }}</span></span>{% endif %}{% endfor %}
         {% if n > 4 %}<span class="evh-muted">and {{ n - 4 }} more</span>{% endif %}</span>
       {% endif %}
+      {% set on = runs_on | get(key=row.project.id ~ "", default=[]) %}{% if on | length > 0 %}<span class="on-server"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><span class="evh-sr-only">Runs on</span> {{ on | join(sep=", ") }}</span>{% endif %}
       {% if n > 0 %}<span class="foot">{{ n }} service{% if n != 1 %}s{% endif %}{% if row.latest %}, last deploy #{{ row.latest.id }} {{ row.latest.status }}, {{ row.latest.at }} UTC{% endif %}</span>{% endif %}
     </a>
     {% endfor %}

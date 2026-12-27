@@ -205,6 +205,10 @@ async fn tiles(
         Some(_) => Vec::new(),
     };
     let ids: Vec<i64> = here.iter().map(|a| a.id).collect();
+    let servers = match only {
+        None => Some(on_servers(ctx, &gauges, &settings).await?),
+        Some(_) => None,
+    };
     let metric_alerts: Vec<_> = crate::alerts::open(&ctx.db)
         .await?
         .into_iter()
@@ -238,6 +242,8 @@ async fn tiles(
     Ok(serde_json::json!({
         "app_groups": group_rows,
         "gauges": gauges,
+        "servers": servers.as_ref().map(|s| &s.cards),
+        "runs_on": servers.as_ref().map(|s| &s.by_project),
         "metric_alerts": metric_alerts,
         "down_by_cause": status::down_by_cause(&accents),
         "accents": accents,
@@ -250,6 +256,80 @@ async fn tiles(
         "environments": envs,
         "env_q": env_q,
     }))
+}
+
+/// The panel host's name wherever a server is named.
+const THIS_SERVER: &str = "This server";
+
+/// The servers as the Projects page shows them.
+struct OnServers {
+    cards: Vec<serde_json::Value>,
+    /// The names of the servers each project's Apps run on, by project id;
+    /// the panel host first.
+    by_project: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// Every server with the Apps on it, the panel host first. It counts only
+/// Apps the caller reaches, and tells what the panel last recorded: nothing
+/// here connects to a server.
+async fn on_servers(
+    ctx: &AppContext,
+    gauges: &[crate::metrics::Gauge],
+    settings: &Settings,
+) -> Result<OnServers> {
+    use crate::models::{_entities::alerts, groups, servers};
+    let list = groups::Entity::find()
+        .filter(crate::scope::filter(groups::Column::ProjectId))
+        .all(&ctx.db)
+        .await?;
+    // The servers with an open out-of-reach alert; `None` is the panel host.
+    let lost: Vec<Option<i64>> = alerts::Entity::find()
+        .filter(alerts::Column::ResolvedAt.is_null())
+        .filter(alerts::Column::Metric.eq(crate::health::UNREACHABLE))
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|a| a.subject_id)
+        .collect();
+    let mut by_project: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let mut card = |id: Option<i64>, name: &str, address: Option<String>| {
+        let here: Vec<_> = list.iter().filter(|g| g.server_id == id).collect();
+        let projects: std::collections::BTreeSet<i64> = here.iter().map(|g| g.project_id).collect();
+        for p in &projects {
+            by_project
+                .entry(p.to_string())
+                .or_default()
+                .push(name.to_string());
+        }
+        serde_json::json!({
+            "name": name, "address": address, "apps": here.len(), "projects": projects.len(),
+            "lost": lost.contains(&id),
+        })
+    };
+    let mut own = card(
+        None,
+        THIS_SERVER,
+        settings.public_ip.map(|ip| ip.to_string()),
+    );
+    own["own"] = true.into();
+    own["state"] = match gauges.first() {
+        None => "unread",
+        Some(g) if g.stale => "stale",
+        Some(_) => "ok",
+    }
+    .into();
+    let mut cards = vec![own];
+    for s in servers::all(&ctx.db).await? {
+        let mut c = card(Some(s.id), &s.name, Some(s.host.clone()));
+        c["state"] = s.status.into();
+        c["checked"] = s
+            .checked_at
+            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+            .into();
+        cards.push(c);
+    }
+    Ok(OnServers { cards, by_project })
 }
 
 /// One row per App of an environment: a state dot per component, its
@@ -288,11 +368,11 @@ async fn app_rows(
                         "address": address(a, settings, placed.get(&g.id)),
                         "latest": s.and_then(|s| s.latest.clone()),
                         "why": s.and_then(|s| s.why.clone()),
-                        "server": placed.get(&g.id).map(|s| s.name.clone()),
                     })
                 })
                 .collect();
             serde_json::json!({
+                "server": placed.get(&g.id).map_or(THIS_SERVER, |s| s.name.as_str()),
                 "group": g, "dots": dots, "redeploy": stale.contains(&g.id),
             })
         })
