@@ -85,7 +85,7 @@ async fn renames_a_project() {
             .form(&with_token(&t, &[("name", "Store"), ("slug", "store")]))
             .await;
         res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/projects/store/settings");
+        assert_eq!(res.header("location"), "/projects/store");
         let p = projects::Entity::find_by_id(id)
             .one(&ctx.db)
             .await
@@ -312,7 +312,7 @@ async fn the_delete_panel_follows_the_default_project_not_its_slug() {
 
 #[tokio::test]
 #[serial]
-async fn project_lists_apps_as_a_table_or_grid() {
+async fn a_project_is_a_map_of_its_components() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let id = shop(&server, &t, &ctx).await;
@@ -327,66 +327,69 @@ async fn project_lists_apps_as_a_table_or_grid() {
         .insert(&ctx.db)
         .await
         .unwrap();
-        let list = server.get("/projects/shop").await.text();
-        assert!(
-            list.contains("<table class=\"evh-table\""),
-            "a table by default"
-        );
-        assert!(list.contains("href=\"/apps/blog\""));
-        assert!(list.contains("https://blog.example.com"), "address column");
-        assert!(
-            list.contains("aria-current=\"true\" href=\"?\""),
-            "List marked"
-        );
-        let grid = server.get("/projects/shop?view=grid").await.text();
-        assert!(!grid.contains("<table class=\"evh-table\""));
-        assert!(grid.contains("class=\"evh-card\" href=\"/apps/blog\""));
-        assert!(
-            grid.contains("aria-current=\"true\" href=\"?view=grid\""),
-            "Grid marked"
-        );
-        // The 15 s refresh keeps the view.
-        assert!(grid.contains("hx-get=\"/projects/shop/tiles?view=grid\""));
-        let tick = server.get("/projects/shop/tiles?view=grid").await.text();
-        assert!(!tick.contains("<table"));
+        // By default the project is a map: one node per component, and a
+        // public one says where it answers.
+        let map = server.get("/projects/shop").await.text();
+        assert!(!map.contains("<table class=\"evh-table\""), "no table");
+        let node = map
+            .split("class=\"node is-public\" href=\"/apps/blog\"")
+            .nth(1)
+            .expect("a public node for blog")
+            .split("</a>")
+            .next()
+            .unwrap();
+        assert!(node.contains("blog.example.com"), "{node}");
+        assert!(node.contains("Not deployed"), "{node}");
+        assert!(map.contains("hx-get=\"/projects/shop/tiles\""));
+        // The map is the only view: an old link to a list or a grid shows it.
+        for old in ["?view=list", "?view=grid"] {
+            let page = server.get(&format!("/projects/shop{old}")).await.text();
+            assert!(page.contains("class=\"evh-card map\""), "{old}");
+            assert!(!page.contains("<table"), "{old}");
+        }
+        assert!(!map.contains(">List</a>") && !map.contains(">Grid</a>"));
+        // The 15 s refresh brings the map again.
+        let tick = server.get("/projects/shop/tiles").await.text();
+        assert!(tick.contains("class=\"evh-card map\""));
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn a_project_has_its_own_bar() {
+async fn a_project_opens_its_settings_in_the_drawer() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         shop(&server, &t, &ctx).await;
-        for (url, current) in [
-            ("/projects/shop", "/projects/shop"),
-            ("/projects/shop/settings", "/projects/shop/settings"),
-            ("/projects/shop/apps/new", "/projects/shop"),
-        ] {
-            let page = server.get(url).await;
-            page.assert_status_ok();
-            let body = page.text();
-            assert!(body.contains("class=\"evh-tabs\""), "{url}: no project bar");
-            assert!(
-                body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
-                "{url}: {current} not current"
-            );
-        }
-        // The apps page lists apps; editing lives under Settings.
-        let apps = server.get("/projects/shop").await.text();
-        assert!(!apps.contains("Edit project"));
-        let settings = server.get("/projects/shop/settings").await.text();
+        // The project page is the map alone: no tabs, and Settings opens in
+        // the drawer from a button.
+        let page = server.get("/projects/shop").await.text();
+        assert!(!page.contains("class=\"evh-tabs\""), "tabs on the project");
+        assert!(
+            page.contains("href=\"/projects/shop/settings\" data-drawer=\"page\">Settings</a>"),
+            "{page}"
+        );
+        assert!(!page.contains("Edit project"));
+        // Settings is still a page of its own, for the drawer and a plain link.
+        let settings = server.get("/projects/shop/settings").await;
+        settings.assert_status_ok();
+        let settings = settings.text();
+        assert!(!settings.contains("class=\"evh-tabs\""));
         assert!(settings.contains("Edit project") && settings.contains("Delete project"));
-        // A failed edit stays on Settings.
+        server
+            .get("/projects/shop/apps/new")
+            .await
+            .assert_status_ok();
+        // A failed edit shows its form again.
         let bad = server
             .post("/projects/shop")
             .form(&with_token(&t, &[("name", ""), ("slug", "shop")]))
             .await;
         assert!(bad.text().contains("Name is required."));
-        assert!(bad
-            .text()
-            .contains("aria-current=\"page\" href=\"/projects/shop/settings\""));
+        assert!(
+            bad.text().contains("action=\"/projects/shop\""),
+            "the edit form"
+        );
         server
             .get("/projects/nope/settings")
             .await

@@ -4,7 +4,6 @@
 <header class="evh-page-head">
   <div><p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p><h1 class="evh-title">Adopt a database</h1></div>
 </header>
-{% include "projects/_bar.html" %}
 <form class="evh-card form" method="get" action="/projects/{{ project.slug }}/databases/adopt">
   <label class="evh-field"><span>Server</span>
     <select class="evh-select" name="server" onchange="this.form.submit()">

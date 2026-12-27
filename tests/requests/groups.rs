@@ -271,7 +271,7 @@ async fn a_component_others_run_cannot_be_deleted() {
 
 #[tokio::test]
 #[serial]
-async fn the_project_page_lists_apps_with_a_dot_per_component() {
+async fn the_project_map_frames_each_app_with_a_node_per_component() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         signed_in(&mut server, &ctx).await;
@@ -286,24 +286,21 @@ async fn the_project_page_lists_apps_with_a_dot_per_component() {
         .insert(&ctx.db)
         .await
         .unwrap();
-        let html = server.get("/projects/default").await.text();
-        assert!(html.contains("href=\"/groups/shop\""), "{html}");
-        assert!(html.contains("href=\"/apps/solo\""), "{html}");
-        // The sidebar links the App too; the row is in the page.
-        let shop_row = html
-            .split("<main")
+        // The map frames each App and draws a node per component.
+        let map = server.get("/projects/default").await.text();
+        let frame = map
+            .split("aria-label=\"shop\"")
             .nth(1)
-            .unwrap()
-            .split("/groups/shop")
-            .nth(1)
-            .unwrap()
-            .split("</tr>")
+            .expect("a frame for shop")
+            .split("</section>")
             .next()
             .unwrap();
-        assert_eq!(
-            shop_row.matches("class=\"evh-dot dot-").count(),
-            2,
-            "{shop_row}"
+        assert_eq!(frame.matches("data-drawer=\"page\"").count(), 2, "{frame}");
+        assert!(frame.contains("2 components, one private network"));
+        // A single-component App is a frame of one node.
+        assert!(
+            map.contains("href=\"/apps/solo\" data-drawer=\"page\""),
+            "{map}"
         );
     })
     .await;

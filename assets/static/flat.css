@@ -161,6 +161,37 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
 }
 
 /* ============================================================
+   Project map: a canvas of frames, one per App, each holding a node per
+   component.
+   ============================================================ */
+.evh-card.map { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 20px; align-items: start; min-height: 320px; padding: 24px; background-image: radial-gradient(var(--evh-border) 1px, transparent 1px); background-size: 20px 20px; }
+.map > .evh-text { grid-column: 1 / -1; }
+.map-app { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px dashed var(--evh-border-strong); border-radius: var(--evh-radius-lg); }
+.map-app header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.map-app header a { color: var(--evh-text-heading); font-weight: 500; }
+.map-app header a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.map-app header small { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.node { position: relative; display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); font-size: var(--evh-text-sm); }
+a.node { transition: border-color var(--evh-duration-fast); }
+a.node:hover { border-color: var(--evh-text-heading); }
+/* A node that needs a look takes the color of its state on its edge. */
+.node.is-down { border-color: var(--evh-error-ink); }
+.node.is-deploying { border-color: var(--evh-warning-ink); }
+.node-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.node-ic { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--evh-radius-sm); background: var(--evh-track); color: var(--evh-text-heading); }
+.node-ic .ic { width: 18px; height: 18px; }
+.node-id { display: grid; gap: 2px; min-width: 0; }
+.node-id b { color: var(--evh-text-heading); font-weight: 500; font-size: var(--evh-text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-id small { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.node-why { color: var(--evh-error-ink); font-size: var(--evh-text-xs); line-height: 1.4; overflow-wrap: anywhere; }
+/* What the component is made of: a name and a value per line. */
+.node-facts { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--evh-border); font-size: var(--evh-text-xs); }
+.node-facts > span { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
+.node-facts i { color: var(--evh-text-subtle); font-style: normal; }
+.node-facts > span > span { color: var(--evh-text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--evh-text-xs); }
+@media (max-width: 760px) { .evh-card.map { padding: 16px; } }
+
+/* ============================================================
    Tile grid
    ============================================================ */
 /* A tile grid always closes as a full rectangle. Tiles wrap in rows of four
@@ -439,6 +470,27 @@ dialog.drawer.is-loading { opacity: .6; }
   .drawer-body .form-acts { margin: auto -18px 0; padding: 12px 18px 18px; }
   .drawer-x { top: 12px; right: 12px; }
 }
+/* A drawer that holds a whole page, such as an App opened from the project
+   map: wider, and its cards keep their look. */
+dialog.drawer.drawer--page { width: min(920px, 100vw); }
+.drawer--page .drawer-body { gap: var(--evh-gap); padding-bottom: 32px; }
+.drawer--page .drawer-body .evh-card.form { max-width: none; }
+/* Tabs sit on the head's hairline; a head without them keeps its padding. */
+.drawer--page .drawer-body .evh-page-head:has(> .evh-tabs) { padding-bottom: 0; }
+/* The drawer is a lighter plane than the page, and what sits on it steps up
+   again: the system's tint is mixed on the page and would read darker here,
+   so a card, a note and a state mix on the drawer's own surface. */
+.drawer--page .drawer-body .evh-card { padding: var(--evh-pad); background: var(--evh-wash); }
+.drawer-body .evh-card .evh-card { background: var(--evh-wash); }
+.drawer-body .evh-note { background: color-mix(in srgb, var(--evh-note-color) 14%, var(--evh-surface)); }
+.drawer-body .is-run { background: color-mix(in srgb, var(--evh-warning) 14%, var(--evh-surface)); }
+.drawer-body .is-down { background: color-mix(in srgb, var(--evh-error) 14%, var(--evh-surface)); }
+.drawer-body .is-ok { background: color-mix(in srgb, var(--evh-success) 14%, var(--evh-surface)); }
+.drawer-body .alert { background: var(--evh-wash); }
+.drawer-body .alert--down { background: color-mix(in srgb, var(--evh-error) 14%, var(--evh-surface)); }
+.drawer-body .alert--run { background: color-mix(in srgb, var(--evh-warning) 14%, var(--evh-surface)); }
+.drawer-body :is(.logo, .node-ic) { background: var(--evh-wash-strong); }
+.drawer-body .bar i, .drawer-body .evh-meter__track { background: var(--evh-wash-strong); }
 @media (prefers-reduced-motion: reduce) { dialog.drawer, dialog.drawer[open] { animation: none; transition: none; } }
 /* The confirm box for destructive actions, in place of the browser's. */
 dialog.confirm { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); }

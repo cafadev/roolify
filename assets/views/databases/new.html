@@ -4,7 +4,6 @@
 <header class="evh-page-head">
   <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="evh-title">{% if engine %}{{ engine.label }}{% else %}New database{% endif %}</h1></div>
 </header>
-{% if project %}{% include "projects/_bar.html" %}{% endif %}
 <form class="evh-card form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">

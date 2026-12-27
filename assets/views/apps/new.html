@@ -4,7 +4,6 @@
 <header class="evh-page-head">
   <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="evh-title">{% if group %}New component in {{ group.name }}{% else %}New app{% endif %}</h1></div>
 </header>
-{% if project %}{% set section = "apps" %}{% include "projects/_bar.html" %}{% endif %}
 <form class="evh-card form" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   {% if group %}

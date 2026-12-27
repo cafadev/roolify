@@ -5,7 +5,6 @@
   <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="evh-title">{% include "services/_logo.html" %}{{ template.name }}</h1>
   <p class="evh-subtitle">{{ template.slogan }}</p></div>
 </header>
-{% if project %}{% include "projects/_bar.html" %}{% endif %}
 {% if blocked %}<p class="evh-note evh-note--danger" role="alert">{{ blocked }} Roolify does not install it: on a shared server it could reach the server itself.</p>
 {% else %}{% if not template.tested %}<p class="evh-note evh-note--danger" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}
 <form class="evh-card form" method="post" action="/services" hx-post="/services" hx-target="main" hx-select="main" hx-swap="outerHTML">

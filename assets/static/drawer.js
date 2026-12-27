@@ -2,6 +2,9 @@
 // the drawer; a form inside submits with fetch. A redirect navigates the
 // page behind; anything else (a form with errors) renders in the drawer.
 // Without JavaScript the link opens the page, as before.
+// data-drawer="page" opens a whole page, such as an App from the project
+// map: the drawer is wider, and the page's own tabs load inside it. Logs
+// and Terminal need the live page, so those two tabs leave the drawer.
 (() => {
   const dlg = document.getElementById('drawer');
   if (!dlg) return;
@@ -43,12 +46,34 @@
     if (busy) return;
     busy = true;
     try {
+      const page = a.dataset.drawer === 'page';
       if (await load(a.href)) {
+        dlg.classList.toggle('drawer--page', page);
         dlg.showModal();
-        body.querySelector('input:not([type=hidden]), select, textarea')?.focus();
+        // A form starts at its first field; a page starts at the top.
+        if (page) dlg.querySelector('[data-close]')?.focus();
+        else body.querySelector('input:not([type=hidden]), select, textarea')?.focus();
       }
     } catch {
       location.href = a.href; // no drawer, the page still works
+    } finally {
+      busy = false;
+    }
+  });
+  // In a page drawer a tab loads in place.
+  dlg.addEventListener('click', async (e) => {
+    const tab = e.target.closest('.evh-tabs a');
+    if (!tab || !dlg.classList.contains('drawer--page')) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    if (/\/(logs|terminal)$/.test(new URL(tab.href).pathname)) return;
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    try {
+      await load(tab.href);
+      body.scrollTop = 0;
+    } catch {
+      location.href = tab.href;
     } finally {
       busy = false;
     }

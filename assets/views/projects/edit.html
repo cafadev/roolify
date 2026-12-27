@@ -3,7 +3,6 @@
 {% block body %}
 <header class="evh-page-head">
   <div><p class="evh-label"><a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/settings">Settings</a></p><h1 class="evh-title">Edit project</h1></div>
-{% include "projects/_bar.html" %}
 </header>
 <form class="evh-card form" method="post" action="/projects/{{ project.slug }}">
   {{ csrf_field() | safe }}

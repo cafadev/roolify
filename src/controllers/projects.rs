@@ -68,18 +68,11 @@ pub async fn options(ctx: &AppContext, selected: i64) -> Result<Vec<serde_json::
         .collect())
 }
 
-/// How a project shows its apps: `?view=grid` for tiles, a table
-/// otherwise; `?env=staging` for one environment, the first otherwise.
+/// Which of a project's environments to show: `?env=staging`, the first
+/// otherwise.
 #[derive(Debug, Default, Deserialize)]
 pub struct ViewQuery {
-    pub view: Option<String>,
     pub env: Option<String>,
-}
-
-impl ViewQuery {
-    fn grid(&self) -> bool {
-        self.view.as_deref() == Some("grid")
-    }
 }
 
 /// The environment `name` of project `p`, or its first one.
@@ -117,7 +110,6 @@ pub fn address(
 async fn tiles(
     ctx: &AppContext,
     only: Option<(&Project, &Environment)>,
-    grid: bool,
 ) -> Result<serde_json::Value> {
     let env = only.map(|(_, e)| e);
     let only = only.map(|(p, _)| p);
@@ -254,7 +246,6 @@ async fn tiles(
         "summary": summary,
         "project": only,
         "is_default": only.is_some_and(|p| p.id == DEFAULT_ID),
-        "grid": grid,
         "environment": env,
         "environments": envs,
         "env_q": env_q,
@@ -296,6 +287,14 @@ async fn app_rows(
                     serde_json::json!({
                         "name": a.name.clone().unwrap_or_else(|| a.slug.clone()),
                         "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
+                        // For the map: where the component is, and how it is reached.
+                        "slug": a.slug, "role": a.role, "kind": a.kind, "port": a.port,
+                        "schedule": a.schedule, "image": a.image,
+                        "git": a.git_url, "branch": a.git_branch,
+                        "address": address(a, settings, placed.get(&g.id)),
+                        "latest": s.and_then(|s| s.latest.clone()),
+                        "why": s.and_then(|s| s.why.clone()),
+                        "server": placed.get(&g.id).map(|s| s.name.clone()),
                     })
                 })
                 .collect();
@@ -333,7 +332,7 @@ async fn index(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
-    let data = tiles(&ctx, None, false).await?;
+    let data = tiles(&ctx, None).await?;
     format::render().view(&v, "projects/index.html", data)
 }
 
@@ -341,7 +340,7 @@ async fn index_tiles(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
 ) -> Result<Response> {
-    let data = tiles(&ctx, None, false).await?;
+    let data = tiles(&ctx, None).await?;
     format::render().view(&v, "projects/_overview_tiles.html", data)
 }
 
@@ -353,7 +352,7 @@ async fn project_tiles(
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, q.env.as_deref()).await?;
-    let data = tiles(&ctx, Some((&p, &e)), q.grid()).await?;
+    let data = tiles(&ctx, Some((&p, &e))).await?;
     format::render().view(&v, "projects/_project_tiles.html", data)
 }
 
@@ -431,7 +430,7 @@ fn form_of(p: &Project) -> ProjectForm {
     }
 }
 
-/// A project's apps, as a table or a grid.
+/// A project's Apps, as a map of their components.
 async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -440,7 +439,7 @@ async fn show(
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, q.env.as_deref()).await?;
-    let mut data = tiles(&ctx, Some((&p, &e)), q.grid()).await?;
+    let mut data = tiles(&ctx, Some((&p, &e))).await?;
     data["section"] = serde_json::json!("apps");
     format::render().view(&v, "projects/show.html", data)
 }
@@ -500,7 +499,8 @@ async fn update(
         Ok(mut row) => {
             row.id = sea_orm::ActiveValue::Unchanged(p.id);
             let saved = row.update(&ctx.db).await?;
-            super::navigate(&headers, &format!("/projects/{}/settings", saved.slug))
+            // Settings opens over the project, so saving goes back to it.
+            super::navigate(&headers, &format!("/projects/{}", saved.slug))
         }
         Err(Ok(errors)) => edit_page(&v, &p, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY),
         Err(Err(db)) => Err(db.into()),

@@ -5,8 +5,8 @@
   <div>
     <p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p>
     <h1 class="evh-title">{{ project.name }}</h1>
+    <p class="evh-subtitle">Project settings</p>
   </div>
-{% include "projects/_bar.html" %}
 </header>
 {% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">

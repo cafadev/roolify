@@ -1424,14 +1424,8 @@ async fn a_context_shows_its_sections_as_tabs_under_its_title() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
         blog(&ctx).await;
-        for (url, label, section) in [
-            (
-                "/projects/default",
-                "Project sections",
-                "/projects/default/settings",
-            ),
-            ("/apps/blog/logs", "App sections", "/apps/blog/deployments"),
-        ] {
+        for (url, label, section) in [("/apps/blog/logs", "App sections", "/apps/blog/deployments")]
+        {
             let body = server.get(url).await.text();
             let (rail, main) = body.split_once("<main").expect("a main");
             // The tabs sit in the page, under the title, not in the rail.

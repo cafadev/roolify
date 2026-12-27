@@ -181,8 +181,14 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         assert!(busy.contains("Its container stopped"));
         assert!(busy.contains("Deploying up #"));
         assert!(busy.contains("the previous version is still serving"));
+        // The project map carries no alert: the nodes say it.
         let project = server.get("/projects/default/tiles").await.text();
-        assert!(project.contains("alert--down") && project.contains("alert--run"));
+        assert!(!project.contains("alert--down") && !project.contains("alert--run"));
+        assert!(project.contains("class=\"node is-public is-down\" href=\"/apps/gone\""));
+        assert!(
+            project.contains("is-deploying\" href=\"/apps/up\""),
+            "{project}"
+        );
         // The app's own page carries its alert too.
         let page = server.get("/apps/gone").await.text();
         assert!(page.contains("gone is down</b>"));
