@@ -96,7 +96,7 @@ async fn deploy_all_queues_every_component() {
         assert!(rows.iter().all(|d| d.group_deployment_id == Some(g[0].id)));
         // The App page says the deploy is under way and keeps itself fresh.
         fakes(&ctx);
-        let page = server.get("/groups/shop?view=app").await.text();
+        let page = server.get("/groups/shop").await.text();
         assert!(
             page.contains("class=\"evh-note evh-note--warn live\" role=\"status\" data-live"),
             "{page}"
@@ -185,8 +185,9 @@ async fn a_component_joins_an_app_under_its_name() {
 async fn a_compose_file_may_not_name_a_service_after_another_app() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "store").await;
         apps::ActiveModel {
-            slug: Set("store-w".into()),
+            slug: Set("store-file-w".into()),
             image: Set("img".into()),
             port: Set(80),
             ..Default::default()
@@ -194,19 +195,20 @@ async fn a_compose_file_may_not_name_a_service_after_another_app() {
         .insert(&ctx.db)
         .await
         .unwrap();
-        // Service `w` of App `store` would answer as `store-w`.
+        // Service `w` of `store-file` would answer as `store-file-w`.
         let res = server
             .post("/apps")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "store"),
+                ("group", "store"),
+                ("name", "file"),
                 ("source", "compose"),
                 ("compose", "services:\n  w:\n    image: x\n"),
             ])
             .await;
         assert_eq!(res.status_code(), 422);
         assert!(
-            res.text().contains("store-w is already taken."),
+            res.text().contains("store-file-w is already taken."),
             "{}",
             res.text()
         );
@@ -234,7 +236,7 @@ async fn app_env_vars_are_sealed_and_never_shown() {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].group_id, shop.group_id.unwrap());
         assert!(!String::from_utf8_lossy(&rows[0].value_sealed).contains("s3cret"));
-        let page = server.get("/groups/shop?view=app").await;
+        let page = server.get("/groups/shop").await;
         page.assert_status_ok();
         let html = page.text();
         assert!(html.contains("API_KEY") && !html.contains("s3cret"));
@@ -296,7 +298,7 @@ async fn the_project_map_frames_each_app_with_a_node_per_component() {
             .next()
             .unwrap();
         assert_eq!(frame.matches("data-drawer=\"page\"").count(), 2, "{frame}");
-        assert!(frame.contains("2 components, one private network"));
+        assert!(frame.contains("2 services, one private network"));
         // A single-component App is a frame of one node.
         assert!(
             map.contains("href=\"/apps/solo\" data-drawer=\"page\""),
@@ -312,10 +314,12 @@ async fn a_database_takes_the_image_it_is_given() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "shop").await;
         let bad = server
             .post("/databases")
             .form(&[
                 ("authenticity_token", t.as_str()),
+                ("group", "shop"),
                 ("slug", "pg"),
                 ("kind", "postgres"),
                 ("project_id", "1"),
@@ -332,6 +336,7 @@ async fn a_database_takes_the_image_it_is_given() {
             .post("/databases")
             .form(&[
                 ("authenticity_token", t.as_str()),
+                ("group", "shop"),
                 ("slug", "pg"),
                 ("kind", "postgres"),
                 ("project_id", "1"),
@@ -340,7 +345,7 @@ async fn a_database_takes_the_image_it_is_given() {
             .await
             .assert_status_see_other();
         let db = apps::Entity::find()
-            .filter(apps::Column::Slug.eq("pg"))
+            .filter(apps::Column::Slug.eq("shop-pg"))
             .one(&ctx.db)
             .await
             .unwrap()
@@ -457,7 +462,7 @@ async fn a_component_page_links_to_its_app() {
         signed_in(&mut server, &ctx).await;
         shop(&ctx).await;
         let html = server.get("/apps/shop/settings").await.text();
-        assert!(html.contains("href=\"/groups/shop?view=app\""), "{html}");
+        assert!(html.contains("href=\"/groups/shop\""), "{html}");
     })
     .await;
 }
@@ -479,28 +484,15 @@ async fn an_app_slug_left_by_a_deleted_component_is_still_taken() {
             .await
             .assert_status_see_other();
         let res = server
-            .post("/apps")
+            .post("/groups")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "shop"),
-                ("source", "image"),
-                ("image", "img"),
-                ("port", "80"),
+                ("name", "shop"),
                 ("project_id", "1"),
             ])
             .await;
         assert_eq!(res.status_code(), 422);
-        assert!(res.text().contains("already taken"));
-        let db = server
-            .post("/databases")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("slug", "shop"),
-                ("kind", "postgres"),
-                ("project_id", "1"),
-            ])
-            .await;
-        assert_eq!(db.status_code(), 422);
+        assert!(res.text().contains("shop is already taken."));
     })
     .await;
 }
@@ -520,8 +512,24 @@ async fn creation_links_open_in_a_drawer_and_still_work_as_pages() {
             );
             server.get(href).await.assert_status_ok();
         }
-        let app = server.get("/groups/shop?view=app").await.text();
-        assert!(app.contains("href=\"/groups/shop/components/new\" data-drawer"));
+        let app = server.get("/groups/shop").await.text();
+        assert!(app.contains("href=\"/projects/default/services/new?app=shop\""));
+        let catalog = server
+            .get("/projects/default/services/new?app=shop")
+            .await
+            .text();
+        for source in ["image", "git", "compose"] {
+            let href = format!("/groups/shop/components/new?source={source}");
+            assert!(
+                catalog.contains(&format!("href=\"{href}\" data-drawer")),
+                "{href}"
+            );
+            let form = server.get(&href).await.text();
+            assert!(
+                form.contains(&format!("value=\"{source}\" checked")),
+                "{source}: {form}"
+            );
+        }
         let home = server.get("/projects").await.text();
         assert!(home.contains("href=\"/projects/new\" data-drawer"));
         assert!(home.contains("<dialog class=\"drawer\""));
@@ -778,7 +786,7 @@ async fn a_job_that_ran_reads_as_idle_and_names_the_image_it_runs() {
             shop.image
         );
         assert!(page.contains(&image_of), "{page}");
-        let group = server.get("/groups/shop?view=app").await.text();
+        let group = server.get("/groups/shop").await.text();
         assert!(group.contains("last run succeeded"), "{group}");
     })
     .await;
@@ -843,39 +851,28 @@ async fn run_now_explains_why_a_job_did_not_start() {
 
 #[tokio::test]
 #[serial]
-async fn an_app_of_one_component_opens_on_that_component() {
+async fn an_app_of_one_service_has_its_own_page() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         signed_in(&mut server, &ctx).await;
         shop(&ctx).await;
-        let res = server.get("/groups/shop").await;
-        assert_eq!(res.status_code(), 303);
-        assert_eq!(res.header("location"), "/apps/shop");
-        let page = server.get("/apps/shop").await.text();
-        // The sidebar may still link the App page; the tab strip must not.
-        let tabs = page
-            .split("<nav class=\"evh-tabs\"")
-            .nth(1)
-            .and_then(|t| t.split("</nav>").next())
-            .unwrap_or_else(|| panic!("no tab strip: {page}"));
-        assert!(!tabs.contains("/groups/shop"), "{tabs}");
-        assert!(!tabs.contains(">Components</a>"), "{tabs}");
-        // The App-level actions stay one link away, from Settings.
-        let settings = server.get("/apps/shop/settings").await.text();
-        assert!(
-            settings.contains("href=\"/groups/shop?view=app\""),
-            "{settings}"
-        );
-        let app = server.get("/groups/shop?view=app").await;
+        // One service or ten, an App opens on the App.
+        let app = server.get("/groups/shop").await;
         app.assert_status_ok();
         let app = app.text();
         for action in [
             "/groups/shop/deploy",
-            "/groups/shop/components/new",
+            "/projects/default/services/new?app=shop",
             "/groups/shop/env",
         ] {
             assert!(app.contains(action), "{action}");
         }
+        // And its service leads back to it.
+        let page = server.get("/apps/shop").await.text();
+        assert!(
+            page.contains("<a class=\"evh-tab\" href=\"/groups/shop\">shop</a>"),
+            "{page}"
+        );
     })
     .await;
 }
@@ -893,7 +890,7 @@ async fn an_app_of_several_components_shares_one_tab_strip() {
         let group = group.text();
         assert!(
             group.contains(
-                "class=\"evh-tab on\" aria-current=\"page\" href=\"/groups/shop\">Components</a>"
+                "class=\"evh-tab on\" aria-current=\"page\" href=\"/groups/shop\">Services</a>"
             ),
             "{group}"
         );
@@ -901,7 +898,7 @@ async fn an_app_of_several_components_shares_one_tab_strip() {
         assert!(group.contains("href=\"/apps/shop-worker\""));
         let page = server.get("/apps/shop-worker").await.text();
         assert!(
-            page.contains("<a class=\"evh-tab\" href=\"/groups/shop\">Components</a>"),
+            page.contains("<a class=\"evh-tab\" href=\"/groups/shop\">shop</a>"),
             "{page}"
         );
         assert!(page.contains("aria-current=\"page\" href=\"/apps/shop-worker\">Overview"));

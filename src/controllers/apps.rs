@@ -12,7 +12,7 @@ use crate::{
     models::{
         _entities::projects as project_rows,
         apps::{self, AppForm, FormErrors, Role},
-        env_vars, projects, users,
+        env_vars, users,
     },
     proxy::sslip_host,
     routing::RoutingForm,
@@ -109,7 +109,7 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "name",
             "Name in the App",
             "text",
-            "Other components reach this one by it, as in http://name:port.",
+            "Other services reach this one by it, as in http://name:port.",
             &form.name,
         ),
         (
@@ -230,75 +230,37 @@ pub async fn component_data(
     }))
 }
 
-fn selected_project(form: &AppForm) -> i64 {
-    form.project_id
-        .trim()
-        .parse()
-        .unwrap_or(projects::DEFAULT_ID)
-}
-
+/// The form that adds a service to the App `form` names.
+///
+/// # Errors
+/// Not found when it names none; database failure.
 pub async fn new_view(
     ctx: &AppContext,
     v: &Views,
     form: &AppForm,
     errors: &FormErrors,
     status: StatusCode,
-    from: Option<&projects::Model>,
 ) -> Result<Response> {
-    let options = super::projects::options(ctx, selected_project(form)).await?;
     let small_host = crate::metrics::host_capacity(&settings(ctx)?)
         .is_some_and(|(mem, disk)| !crate::metrics::fits_builds(mem, disk));
-    let group = match form.group.trim() {
-        "" => None,
-        g => crate::models::groups::find_by_slug(&ctx.db, g).await?,
-    };
-    let component = match &group {
-        Some(g) => component_data(ctx, form, errors, g.id, None).await?,
-        None => serde_json::Value::Null,
-    };
+    let group = crate::models::groups::find_by_slug(&ctx.db, form.group.trim())
+        .await?
+        .ok_or(Error::NotFound)?;
+    let project = project_rows::Entity::find_by_id(group.project_id)
+        .one(&ctx.db)
+        .await?;
+    let component = component_data(ctx, form, errors, group.id, None).await?;
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"servers": crate::models::servers::all(&ctx.db).await?.into_iter().map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host})).collect::<Vec<_>>(), "server": form.server.trim(), "server_error": errors.get("server"), "small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component, "environment": form.environment.trim()}),
+        data!({
+            "server_error": errors.get("server"), "small_host": small_host,
+            "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(),
+            "compose_text": form.compose, "compose_error": errors.get("compose"),
+            "project": project, "group": group, "component": component,
+        }),
     )?;
     Ok((status, html).into_response())
-}
-
-async fn new(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    new_view(
-        &ctx,
-        &v,
-        &AppForm::default(),
-        &FormErrors::new(),
-        StatusCode::OK,
-        None,
-    )
-    .await
-}
-
-async fn new_in_project(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path(slug): Path<String>,
-    Query(q): Query<super::projects::ViewQuery>,
-) -> Result<Response> {
-    let p = projects::Model::find_by_slug(&ctx.db, &slug)
-        .await?
-        .ok_or(Error::NotFound)?;
-    let form = AppForm {
-        project_id: p.id.to_string(),
-        environment: q.env.unwrap_or_default(),
-        ..AppForm::default()
-    };
-    new_view(
-        &ctx,
-        &v,
-        &form,
-        &FormErrors::new(),
-        StatusCode::OK,
-        Some(&p),
-    )
-    .await
 }
 
 async fn create(
@@ -308,19 +270,14 @@ async fn create(
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
+    // A service lives in an App someone made: the panel never makes one for it.
+    let app = crate::models::groups::find_by_slug(&ctx.db, form.group.trim()).await?;
+    if app.is_none() {
+        return super::groups::app_first(&ctx, &v, &form.project_id).await;
+    }
     match create_component(&ctx, &form, me.role() < users::Role::Admin).await? {
         Ok(app) => super::navigate(&headers, &format!("/apps/{}", app.slug)),
-        Err(errors) => {
-            new_view(
-                &ctx,
-                &v,
-                &form,
-                &errors,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                None,
-            )
-            .await
-        }
+        Err(errors) => new_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await,
     }
 }
 
@@ -416,15 +373,8 @@ pub async fn frame(
         None => None,
     };
     let migrating = crate::migrate::origin(ctx, app.id).await?.is_some();
-    let group_size = match &group {
-        Some(g) => crate::models::groups::components(&ctx.db, g.id)
-            .await?
-            .len(),
-        None => 0,
-    };
     Ok(serde_json::json!({
         "app": app, "project": project, "group": group, "section": section,
-        "group_size": group_size,
         "migrating": migrating,
     }))
 }
@@ -1786,11 +1736,9 @@ async fn move_app(
 
 pub fn routes() -> Routes {
     Routes::new()
-        .add("/projects/{slug}/apps/new", get(new_in_project))
         .add("/apps/{slug}/project", post(move_app))
         .add("/apps", get(index))
         .add("/apps", post(create))
-        .add("/apps/new", get(new))
         .add("/apps/{slug}", get(show))
         .add("/apps/{slug}/environment", get(environment))
         .add("/apps/{slug}/reveal", post(reveal))

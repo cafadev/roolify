@@ -271,15 +271,9 @@ async fn app_rows(
     let stale = environments::needs_redeploy(&ctx.db, env).await?;
     Ok(list
         .into_iter()
-        .filter_map(|g| {
+        .map(|g| {
             let members: Vec<&apps::Model> =
                 here.iter().filter(|a| a.group_id == Some(g.id)).collect();
-            let first = members.first()?;
-            let link = if members.len() == 1 {
-                format!("/apps/{}", first.slug)
-            } else {
-                format!("/groups/{}", g.slug)
-            };
             let dots: Vec<_> = members
                 .iter()
                 .map(|a| {
@@ -298,18 +292,9 @@ async fn app_rows(
                     })
                 })
                 .collect();
-            let address = members
-                .iter()
-                .find_map(|a| address(a, settings, placed.get(&g.id)));
-            let latest = members
-                .iter()
-                .filter_map(|a| states.get(&a.id).and_then(|s| s.latest.clone()))
-                .max_by_key(|l| l.id);
-            Some(serde_json::json!({
-                "group": g, "link": link, "dots": dots, "address": address, "latest": latest,
-                "single": members.len() == 1, "app": first,
-                "redeploy": stale.contains(&g.id),
-            }))
+            serde_json::json!({
+                "group": g, "dots": dots, "redeploy": stale.contains(&g.id),
+            })
         })
         .collect())
 }
@@ -515,8 +500,9 @@ async fn delete(
 ) -> Result<Response> {
     use sea_orm::{ColumnTrait, QueryFilter};
     let p = project_or_404(&ctx, &slug).await?;
-    let count = apps::Entity::find()
-        .filter(apps::Column::ProjectId.eq(p.id))
+    // An App with no services still belongs to the project.
+    let count = crate::models::groups::Entity::find()
+        .filter(crate::models::groups::Column::ProjectId.eq(p.id))
         .count(&ctx.db)
         .await?;
     let refusal = if p.id == DEFAULT_ID {

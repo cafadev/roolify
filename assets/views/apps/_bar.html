@@ -1,5 +1,5 @@
 <nav class="evh-tabs" aria-label="App sections">
-  {% if group and group_size > 1 %}<a class="evh-tab" href="/groups/{{ group.slug }}">Components</a>{% endif %}
+  {% if group %}<a class="evh-tab" href="/groups/{{ group.slug }}">{{ group.name }}</a>{% endif %}
   <a class="evh-tab{% if section == "overview" %} on" aria-current="page{% endif %}" href="/apps/{{ app.slug }}">Overview</a>
   <a class="evh-tab{% if section == "deployments" %} on" aria-current="page{% endif %}" href="/apps/{{ app.slug }}/deployments">Deployments</a>
   <a class="evh-tab{% if section == "environment" %} on" aria-current="page{% endif %}" href="/apps/{{ app.slug }}/environment">Environment</a>

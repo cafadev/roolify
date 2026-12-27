@@ -24,12 +24,12 @@
         {%- elif row.up == 0 %}<span class="evh-tag evh-tag--muted">Not deployed</span>
         {%- else %}<span class="evh-tag evh-tag--muted">{{ row.up }} of {{ n }} up</span>{% endif %}</span>
       {% if row.project.description %}<span class="evh-text">{{ row.project.description }}</span>{% endif %}
-      {% if n == 0 %}<span class="evh-muted">No apps yet</span>{% else %}
+      {% if n == 0 %}<span class="evh-muted">No services yet</span>{% else %}
       <span class="proj-apps">{% for a in row.apps %}{% if loop.index <= 4 %}{% set label = "Up" %}{% if a.deploying %}{% set label = "Deploying" %}{% elif a.app.role == "job" and a.state == "up" %}{% set label = "Last run succeeded" %}{% elif a.app.role == "job" and a.state == "down" %}{% set label = "Last run failed" %}{% elif a.app.role == "job" and a.state == "not-deployed" %}{% set label = "No run yet" %}{% elif a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}
         <span class="proj-app"><span class="evh-dot dot-{% if a.deploying %}deploying{% else %}{{ a.state }}{% endif %}"></span><span class="evh-mono">{{ a.app.slug }}</span><span class="evh-muted">{{ label }}</span></span>{% endif %}{% endfor %}
         {% if n > 4 %}<span class="evh-muted">and {{ n - 4 }} more</span>{% endif %}</span>
       {% endif %}
-      {% if n > 0 %}<span class="foot">{{ n }} component{% if n != 1 %}s{% endif %}{% if row.latest %}, last deploy #{{ row.latest.id }} {{ row.latest.status }}, {{ row.latest.at }} UTC{% endif %}</span>{% endif %}
+      {% if n > 0 %}<span class="foot">{{ n }} service{% if n != 1 %}s{% endif %}{% if row.latest %}, last deploy #{{ row.latest.id }} {{ row.latest.status }}, {{ row.latest.at }} UTC{% endif %}</span>{% endif %}
     </a>
     {% endfor %}
     </div>

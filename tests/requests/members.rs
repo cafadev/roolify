@@ -467,11 +467,21 @@ async fn save_compose(
     slug: &str,
     file: &str,
 ) -> axum_test::TestResponse {
+    // Its App first; a second call finds it made.
+    server
+        .post("/groups")
+        .form(&[
+            ("authenticity_token", t),
+            ("name", slug),
+            ("project_id", "1"),
+        ])
+        .await;
     server
         .post("/apps")
         .form(&[
             ("authenticity_token", t),
-            ("slug", slug),
+            ("group", slug),
+            ("name", "app"),
             ("source", "compose"),
             ("compose", file),
             ("port", "80"),
@@ -508,7 +518,7 @@ async fn a_developer_cannot_save_a_compose_file_that_reaches_the_host() {
             .assert_status_see_other();
         let t = as_member(&mut server, &ctx, &dev).await;
         let edit = server
-            .post("/apps/stack/settings")
+            .post("/apps/stack-app/settings")
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("source", "compose"),
@@ -517,7 +527,7 @@ async fn a_developer_cannot_save_a_compose_file_that_reaches_the_host() {
             ])
             .await;
         assert_eq!(edit.status_code(), 422);
-        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack")
+        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack-app")
             .await
             .unwrap()
             .unwrap();
@@ -540,7 +550,7 @@ async fn only_an_admin_changes_the_variables_of_an_admins_compose_file() {
         let dev = member(&ctx, "dev@example.com", Role::Developer).await;
         let t = as_member(&mut server, &ctx, &dev).await;
         let res = server
-            .post("/apps/stack/env")
+            .post("/apps/stack-app/env")
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("key", "DATA"),
@@ -548,7 +558,7 @@ async fn only_an_admin_changes_the_variables_of_an_admins_compose_file() {
             ])
             .await;
         assert_eq!(res.status_code(), 403);
-        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack")
+        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack-app")
             .await
             .unwrap()
             .unwrap();
@@ -683,13 +693,13 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
         let dev = member(&ctx, "dev@example.com", Role::Developer).await;
         let tok = token_for(&ctx, &dev).await;
         let put = server
-            .put("/api/apps/stack/variables")
+            .put("/api/apps/stack-app/variables")
             .authorization_bearer(&tok)
             .json(&serde_json::json!({"key": "DATA", "value": "/"}))
             .await;
         assert_eq!(put.status_code(), 403);
         let del = server
-            .delete("/api/apps/stack/variables/DATA")
+            .delete("/api/apps/stack-app/variables/DATA")
             .authorization_bearer(&tok)
             .await;
         assert_eq!(del.status_code(), 403);
@@ -699,12 +709,12 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
             .json(
                 &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": "set_variable",
-                    "arguments": {"app": "stack", "key": "DATA", "value": "/"}}}),
+                    "arguments": {"app": "stack-app", "key": "DATA", "value": "/"}}}),
             )
             .await
             .json();
         assert_eq!(mcp["result"]["isError"], true, "{mcp}");
-        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack")
+        let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack-app")
             .await
             .unwrap()
             .unwrap();
@@ -725,7 +735,7 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
         g.slug = Set("stackapp".into());
         g.update(&ctx.db).await.unwrap();
         for path in [
-            "/api/apps/stack/variables?app=true",
+            "/api/apps/stack-app/variables?app=true",
             "/api/apps/stackapp/variables",
         ] {
             let put = server
@@ -736,7 +746,7 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
             assert_eq!(put.status_code(), 403, "{path}");
         }
         for path in [
-            "/api/apps/stack/variables/DATA?app=true",
+            "/api/apps/stack-app/variables/DATA?app=true",
             "/api/apps/stackapp/variables/DATA",
         ] {
             let del = server.delete(path).authorization_bearer(&tok).await;
@@ -760,7 +770,7 @@ async fn a_developer_token_cannot_change_the_variables_of_an_admins_compose_file
         // The admin's own token still may.
         let own = token_for(&ctx, &admin).await;
         server
-            .put("/api/apps/stack/variables")
+            .put("/api/apps/stack-app/variables")
             .authorization_bearer(&own)
             .json(&serde_json::json!({"key": "DATA", "value": "/srv"}))
             .await
@@ -882,8 +892,8 @@ async fn an_admin_sees_every_control() {
 async fn stack_pages(server: &TestServer) -> String {
     let mut html = String::new();
     for page in [
-        "/apps/stack/environment",
-        "/apps/stack/settings",
+        "/apps/stack-app/environment",
+        "/apps/stack-app/settings",
         "/groups/stack?view=app",
     ] {
         let res = server.get(page).await;
@@ -906,9 +916,9 @@ async fn a_developer_sees_no_control_an_admins_compose_file_keeps_for_admins() {
             .await
             .assert_status_see_other();
         let admin_only = [
-            "hx-post=\"/apps/stack/env\"",
+            "hx-post=\"/apps/stack-app/env\"",
             "hx-post=\"/groups/stack/env\"",
-            "action=\"/apps/stack/project\"",
+            "action=\"/apps/stack-app/project\"",
             ">Turn previews on</button>",
         ];
         let html = stack_pages(&server).await;
@@ -959,11 +969,21 @@ async fn image_app(
     slug: &str,
     advanced: &str,
 ) -> axum_test::TestResponse {
+    // Its App first; a second call finds it made.
+    server
+        .post("/groups")
+        .form(&[
+            ("authenticity_token", t),
+            ("name", slug),
+            ("project_id", "1"),
+        ])
+        .await;
     server
         .post("/apps")
         .form(&[
             ("authenticity_token", t),
-            ("slug", slug),
+            ("group", slug),
+            ("name", "app"),
             ("image", "traefik/whoami:v1.11.0"),
             ("port", "80"),
             ("advanced", advanced),
@@ -981,6 +1001,7 @@ async fn only_an_admin_publishes_host_ports() {
         let compose = "services:\n  x:\n    image: alpine\n    ports: ['8080:80']\n";
         let dev = member(&ctx, "dev@example.com", Role::Developer).await;
         let t = as_member(&mut server, &ctx, &dev).await;
+        super::support::app(&ctx, "mail").await;
         let res = image_app(&server, &t, "web", ports).await;
         assert_eq!(res.status_code(), 422);
         let res = save_compose(&server, &t, "stack", compose).await;
@@ -993,7 +1014,7 @@ async fn only_an_admin_publishes_host_ports() {
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("template", "mailpit"),
-                ("slug", "mail"),
+                ("group", "mail"),
                 ("project_id", "1"),
             ])
             .await;
@@ -1015,14 +1036,14 @@ async fn only_an_admin_publishes_host_ports() {
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("template", "mailpit"),
-                ("slug", "mail"),
+                ("group", "mail"),
                 ("project_id", "1"),
             ])
             .await
             .assert_status_see_other();
         let t = as_member(&mut server, &ctx, &dev).await;
         server
-            .post("/apps/web/settings")
+            .post("/apps/web-app/settings")
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("image", "traefik/whoami:v1.11.1"),
@@ -1032,7 +1053,7 @@ async fn only_an_admin_publishes_host_ports() {
             .await
             .assert_status_see_other();
         let res = server
-            .post("/apps/web/settings")
+            .post("/apps/web-app/settings")
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("image", "traefik/whoami:v1.11.1"),

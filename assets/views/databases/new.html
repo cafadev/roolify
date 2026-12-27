@@ -7,13 +7,12 @@
 <form class="evh-card form" method="post" action="/databases" hx-post="/databases" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
-  {% if form.environment %}<input type="hidden" name="environment" value="{{ form.environment }}">{% endif %}
   <label class="evh-field"><span>App</span>
-    <select class="evh-select" name="group"{% if errors.group %} aria-invalid="true"{% endif %}>
-      <option value="">A new App</option>
+    <select class="evh-select" name="group" required{% if errors.group %} aria-invalid="true"{% endif %}>
+      <option value="">Pick an App</option>
       {% for g in app_groups %}<option value="{{ g.slug }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
     </select>
-    {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">In an existing App, its components reach the database by its name.</span>{% endif %}
+    {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">Its other services reach the database by its name.{% if app_groups | length == 0 and project %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</span>{% endif %}
   </label>
   {% if engine %}<input type="hidden" name="kind" value="{{ engine.kind }}">
   <label class="evh-field"><span>Image</span>
@@ -28,7 +27,7 @@
   {% if errors.kind %}<span class="evh-field__error">{{ errors.kind }}</span>{% endif %}{% endif %}
   <label class="evh-field"><span>Name</span>
     <input class="evh-input" name="slug" value="{{ form.slug }}" placeholder="db"{% if errors.slug %} aria-invalid="true"{% endif %}>
-    {% if errors.slug %}<span class="evh-field__error">{{ errors.slug }}</span>{% else %}<span class="evh-field__help">Apps on this server reach it by this name. It gets no public address.</span>{% endif %}
+    {% if errors.slug %}<span class="evh-field__error">{{ errors.slug }}</span>{% else %}<span class="evh-field__help">The App's services reach it by this name. It gets no public address.</span>{% endif %}
   </label>
   <p class="evh-field__help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
   {% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Create database</button>{% endif %}

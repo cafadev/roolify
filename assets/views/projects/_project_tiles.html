@@ -5,7 +5,9 @@
   {% if app_groups | length == 0 %}<p class="evh-text">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</p>{% endif %}
   {% for g in app_groups %}
   <section class="map-app" aria-label="{{ g.group.name }}">
-    <header><a href="{{ g.link }}">{{ g.group.name }}</a>{% if g.redeploy %}<span class="evh-tag evh-tag--muted" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}<small>{% if g.single %}1 component{% else %}{{ g.dots | length }} components, one private network{% endif %}</small></header>
+    <header><a href="/groups/{{ g.group.slug }}">{{ g.group.name }}</a>{% if g.redeploy %}<span class="evh-tag evh-tag--muted" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}<small>{% set n = g.dots | length %}{% if n == 0 %}No services yet{% elif n == 1 %}1 service{% else %}{{ n }} services, one private network{% endif %}</small>
+      {% if can(role="developer") and not g.group.preview_of %}<a class="map-add" href="/projects/{{ project.slug }}/services/new?app={{ g.group.slug }}">Add service</a>{% endif %}</header>
+    {% if n == 0 %}<p class="map-empty">Add a Docker image, a Git repository, a Compose file, a database or a template from the catalog.</p>{% endif %}
     {% for d in g.dots %}{% set data = d.kind != "app" and d.kind != "compose" %}
     <a class="node{% if d.address %} is-public{% endif %}{% if d.deploying %} is-deploying{% elif d.state == "down" %} is-down{% endif %}" href="/apps/{{ d.slug }}" data-drawer="page">
       <span class="node-top">

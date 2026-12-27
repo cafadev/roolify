@@ -3,6 +3,7 @@
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use sea_orm::QueryOrder;
+use serde::Deserialize;
 
 use crate::{
     deploy,
@@ -11,8 +12,9 @@ use crate::{
             app_volumes, apps as app_rows, component_files, deployments, group_deployments,
             group_env_vars, projects,
         },
-        apps::{validate_slug, AppForm},
+        apps::{validate_slug, AppForm, FormErrors},
         databases, env_vars, environments, groups,
+        projects::DEFAULT_ID,
     },
     preview,
     secrets::SecretKey,
@@ -92,16 +94,8 @@ async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
-    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
-    // An App of one component opens on that component; its App-level
-    // actions stay at ?view=app, linked from the component's Settings.
-    if q.get("view").map(String::as_str) != Some("app") {
-        if let [only] = groups::components(&ctx.db, g.id).await?.as_slice() {
-            return format::redirect(&format!("/apps/{}", only.slug));
-        }
-    }
     show_view(&ctx, &v, &g, StatusCode::OK).await
 }
 
@@ -117,7 +111,7 @@ async fn dismiss_clone_report(
     }
     .update(&ctx.db)
     .await?;
-    format::redirect(&format!("/groups/{}?view=app", g.slug))
+    format::redirect(&format!("/groups/{}", g.slug))
 }
 
 /// The clone form on a page of its own, which the App page opens in the
@@ -700,7 +694,7 @@ async fn clone_app(
         .await?;
     }
     txn.commit().await?;
-    super::navigate(&headers, &format!("/groups/{}?view=app", copy.slug))
+    super::navigate(&headers, &format!("/groups/{}", copy.slug))
 }
 
 /// The value of a catalog-generated variable named `k`, fresh, or `None`
@@ -927,18 +921,175 @@ async fn env_delete(
     env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
 }
 
+/// The form that makes an App: a name, and where it runs.
+#[derive(Debug, Default, Deserialize, serde::Serialize)]
+struct NewApp {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    project_id: String,
+    /// The environment it lands in, by name; empty for the first.
+    #[serde(default)]
+    environment: String,
+    /// A server's id; empty for the panel's own.
+    #[serde(default)]
+    server: String,
+}
+
+async fn new_app_view(
+    ctx: &AppContext,
+    v: &Views,
+    form: &NewApp,
+    errors: &FormErrors,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let selected = form.project_id.trim().parse().unwrap_or(DEFAULT_ID);
+    let servers: Vec<_> = crate::models::servers::all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
+        .collect();
+    let project = projects::Entity::find_by_id(selected).one(&ctx.db).await?;
+    let html = format::render().view(
+        v,
+        "groups/new.html",
+        data!({
+            "form": form, "errors": errors, "notice": notice, "servers": servers,
+            "project": project, "projects": super::projects::options(ctx, selected).await?,
+        }),
+    )?;
+    Ok((status, html).into_response())
+}
+
+/// The New app form in answer to a service sent without an App.
+///
+/// # Errors
+/// Database or template failure.
+pub async fn app_first(ctx: &AppContext, v: &Views, project_id: &str) -> Result<Response> {
+    let form = NewApp {
+        project_id: project_id.into(),
+        ..NewApp::default()
+    };
+    new_app_view(
+        ctx,
+        v,
+        &form,
+        &FormErrors::new(),
+        Some("A service belongs to an App. Create the App first, then add the service to it."),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
+}
+
+async fn new(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    let form = NewApp::default();
+    new_app_view(&ctx, &v, &form, &FormErrors::new(), None, StatusCode::OK).await
+}
+
+async fn new_in_project(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    Query(q): Query<super::projects::ViewQuery>,
+) -> Result<Response> {
+    let p = crate::models::projects::Model::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let form = NewApp {
+        project_id: p.id.to_string(),
+        environment: q.env.unwrap_or_default(),
+        ..NewApp::default()
+    };
+    new_app_view(&ctx, &v, &form, &FormErrors::new(), None, StatusCode::OK).await
+}
+
+/// Make an App with no services yet, and go to its project's map.
+async fn create(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    headers: HeaderMap,
+    Form(form): Form<NewApp>,
+) -> Result<Response> {
+    let name = form.name.trim();
+    let mut errors = FormErrors::new();
+    // The name is also the slug its services start with, unique on the host.
+    if let Err(e) = validate_slug(name) {
+        errors.insert("name", e.to_string());
+    } else if groups::find_by_slug(&ctx.db, name).await?.is_some()
+        || crate::models::apps::Model::slug_taken(&ctx.db, name, None).await?
+    {
+        errors.insert("name", format!("{name} is already taken."));
+    }
+    let project = match form.project_id.trim().parse::<i64>() {
+        Ok(id) => projects::Entity::find_by_id(id).one(&ctx.db).await?,
+        Err(_) => None,
+    };
+    if project.is_none() {
+        errors.insert("project_id", "Pick a project.".into());
+    }
+    let server = match form.server.trim() {
+        "" => None,
+        id => {
+            let found = match id.parse::<i64>() {
+                Ok(id) => {
+                    crate::models::servers::Entity::find_by_id(id)
+                        .one(&ctx.db)
+                        .await?
+                }
+                Err(_) => None,
+            };
+            if found.is_none() {
+                errors.insert("server", "Pick a server from the list.".into());
+            }
+            found.map(|s| s.id)
+        }
+    };
+    let (Some(project), true) = (project, errors.is_empty()) else {
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return new_app_view(&ctx, &v, &form, &errors, None, status).await;
+    };
+    let env = environments::find(&ctx.db, project.id, form.environment.trim()).await?;
+    groups::ActiveModel {
+        project_id: Set(project.id),
+        environment_id: Set(env.as_ref().map(|e| e.id)),
+        name: Set(name.to_string()),
+        slug: Set(name.to_string()),
+        server_id: Set(server),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await?;
+    let to = match env {
+        Some(e) => format!("/projects/{}?env={}", project.slug, e.name),
+        None => format!("/projects/{}", project.slug),
+    };
+    super::navigate(&headers, &to)
+}
+
+/// Which source the service form opens on: `image`, `git` or `compose`.
+#[derive(Debug, Default, Deserialize)]
+struct SourceQuery {
+    #[serde(default)]
+    source: String,
+}
+
 async fn new_component(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Query(q): Query<SourceQuery>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    // The first service is the one people open; the next ones support it.
+    let first = groups::components(&ctx.db, g.id).await?.is_empty();
     let form = AppForm {
         group: g.slug,
-        role: "internal".into(),
+        role: if first { "public" } else { "internal" }.into(),
+        source: q.source,
         ..AppForm::default()
     };
-    super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK, None).await
+    super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK).await
 }
 
 async fn deploy_all(
@@ -955,7 +1106,7 @@ async fn deploy_all(
         return Ok(r);
     }
     deploy::enqueue_group(&ctx, g.id).await?;
-    format::redirect(&format!("/groups/{}?view=app", g.slug))
+    format::redirect(&format!("/groups/{}", g.slug))
 }
 
 #[derive(serde::Deserialize)]
@@ -986,7 +1137,7 @@ async fn set_server(
         id => Some(id.parse().unwrap_or(0)),
     };
     match crate::models::servers::place_app(&ctx.db, &g, server).await? {
-        Ok(()) => super::navigate(&headers, &format!("/groups/{}?view=app", g.slug)),
+        Ok(()) => super::navigate(&headers, &format!("/groups/{}", g.slug)),
         Err(why) => {
             let data = serde_json::json!({"server_error": why});
             show_view_with(&ctx, &v, &g, StatusCode::UNPROCESSABLE_ENTITY, data).await
@@ -1028,20 +1179,32 @@ async fn set_previews(
             preview::retire(&ctx, &p).await?;
         }
     }
-    super::navigate(&headers, &format!("/groups/{}?view=app", g.slug))
+    super::navigate(&headers, &format!("/groups/{}", g.slug))
 }
 
 /// Remove a preview by hand, then let a waiting one start.
-async fn delete_preview(
+/// Remove a preview, or an App with no services left in it.
+async fn delete_app(
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
     let Some(parent) = g.preview_of else {
+        if groups::components(&ctx.db, g.id).await?.is_empty() {
+            groups::delete_if_empty(&ctx.db, g.id).await?;
+            let to = projects::Entity::find_by_id(g.project_id)
+                .one(&ctx.db)
+                .await?
+                .map_or_else(
+                    || "/projects".to_string(),
+                    |p| format!("/projects/{}", p.slug),
+                );
+            return super::navigate(&headers, &to);
+        }
         return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Only a preview is removed here: delete an App's components from their Settings.",
+            "Delete the App's services first, each from its Settings.",
         )
             .into_response());
     };
@@ -1051,13 +1214,16 @@ async fn delete_preview(
         .await?
         .map_or_else(
             || "/projects".to_string(),
-            |p| format!("/groups/{}?view=app", p.slug),
+            |p| format!("/groups/{}", p.slug),
         );
     super::navigate(&headers, &to)
 }
 
 pub fn routes() -> Routes {
     Routes::new()
+        .add("/projects/{slug}/apps/new", get(new_in_project))
+        .add("/apps/new", get(new))
+        .add("/groups", post(create))
         .add("/groups/{slug}", get(show))
         .add("/groups/{slug}/deploy", post(deploy_all))
         .add("/groups/{slug}/clone", get(clone_form))
@@ -1068,7 +1234,7 @@ pub fn routes() -> Routes {
         )
         .add("/groups/{slug}/previews", post(set_previews))
         .add("/groups/{slug}/server", post(set_server))
-        .add("/groups/{slug}/delete", post(delete_preview))
+        .add("/groups/{slug}/delete", post(delete_app))
         .add("/groups/{slug}/env", post(env_upsert))
         .add("/groups/{slug}/env/{key}", delete(env_delete))
         .add("/groups/{slug}/components/new", get(new_component))

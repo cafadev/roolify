@@ -1,54 +1,34 @@
 {% extends "layout.html" %}
-{% block title %}New app · Roolify{% endblock title %}
+{% block title %}New service · Roolify{% endblock title %}
 {% block body %}
 <header class="evh-page-head">
-  <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /{% endif %}</p><h1 class="evh-title">{% if group %}New component in {{ group.name }}{% else %}New app{% endif %}</h1></div>
+  <div><p class="evh-label"><a href="/projects">Projects</a>{% if project %} / <a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %} / <a href="/groups/{{ group.slug }}">{{ group.name }}</a></p><h1 class="evh-title">New service in {{ group.name }}</h1></div>
 </header>
 <form class="evh-card form" method="post" action="/apps" hx-post="/apps" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
-  {% if group %}
   <input type="hidden" name="group" value="{{ group.slug }}">
   {% set f = fields.name %}{% include "apps/_field.html" %}
-  {% else %}
-  {% if environment %}<input type="hidden" name="environment" value="{{ environment }}">{% endif %}
-  <label class="evh-field"><span>Project</span>
-    <select class="evh-select" name="project_id"{% if project_error %} aria-invalid="true"{% endif %}>
-      {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
-    </select>
-    {% if project_error %}<span class="evh-field__error">{{ project_error }}</span>{% endif %}
-  </label>
-  {% set f = fields.slug %}{% include "apps/_field.html" %}
-  {% if servers | length > 0 %}
-  <label class="evh-field"><span>Server</span>
-    <select class="evh-select" name="server"{% if server_error %} aria-invalid="true"{% endif %}>
-      <option value="">This server (the panel's)</option>
-      {% for s in servers %}<option value="{{ s.id }}"{% if server == s.id ~ "" %} selected{% endif %}>{{ s.name }} · {{ s.host }}</option>{% endfor %}
-    </select>
-    {% if server_error %}<span class="evh-field__error">{{ server_error }}</span>{% endif %}
-  </label>
-  {% endif %}
-  {% endif %}
-  {% if group and server_error %}<p class="evh-note evh-note--danger" role="alert">{{ server_error }}</p>{% endif %}
+  {% if server_error %}<p class="evh-note evh-note--danger" role="alert">{{ server_error }}</p>{% endif %}
   <fieldset class="source">
     <legend>Source</legend>
     <label><input type="radio" name="source" value="image"{% if not git and not compose %} checked{% endif %}> Docker image</label>
     <label><input type="radio" name="source" value="git"{% if git %} checked{% endif %}> Git repository</label>
     <label><input type="radio" name="source" value="compose"{% if compose %} checked{% endif %}> Docker Compose</label>
-    {% if group and component.sources %}<label><input type="radio" name="source" value="reuse"{% if component.reuse %} checked{% endif %}> Image of another component</label>{% endif %}
+    {% if component.sources %}<label><input type="radio" name="source" value="reuse"{% if component.reuse %} checked{% endif %}> Image of another service</label>{% endif %}
   </fieldset>
-  {% if group %}<div class="src src-reuse"><label class="evh-field"><span>Run the image of</span>
+  <div class="src src-reuse"><label class="evh-field"><span>Run the image of</span>
     <select class="evh-select" name="image_from"{% if component.image_from_error %} aria-invalid="true"{% endif %}>
       {% for c in component.sources %}<option value="{{ c.id }}"{% if c.selected %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
     </select>
-    {% if component.image_from_error %}<span class="evh-field__error">{{ component.image_from_error }}</span>{% else %}<span class="evh-field__help">When that component deploys a new image, this one deploys it right after.</span>{% endif %}
-  </label></div>{% endif %}
+    {% if component.image_from_error %}<span class="evh-field__error">{{ component.image_from_error }}</span>{% else %}<span class="evh-field__help">When that service deploys a new image, this one deploys it right after.</span>{% endif %}
+  </label></div>
   <div class="src src-image">{% set f = fields.image %}{% include "apps/_field.html" %}</div>
   <div class="src src-compose">{% include "apps/_compose.html" %}{% set f = fields.compose_service %}{% include "apps/_field.html" %}</div>
   <div class="src src-git">
     {% if small_host %}<p class="evh-note evh-note--danger">This server is tight for building from Git. Builds need at least 1 GB of memory and 25 GB of disk. You can also build the image in CI, push it to a registry and deploy it here as a Docker image.</p>{% endif %}
     {% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}
   </div>
-  {% if group %}{% include "apps/_component.html" %}{% endif %}
+  {% include "apps/_component.html" %}
   <div class="when-port">
   {% set f = fields.port %}{% include "apps/_field.html" %}
   {% set f = fields.domain %}{% include "apps/_field.html" %}
@@ -58,6 +38,6 @@
     {% if f.error %}<span class="evh-field__error">{{ f.error }}</span>{% else %}<span class="evh-field__help">{{ f.hint }}</span>{% endif %}
   </label>
   </div>
-  {% if can(role="developer") %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit">{% if group %}Add component{% else %}Create app{% endif %}</button></div>{% endif %}
+  {% if can(role="developer") %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit">Add service</button></div>{% endif %}
 </form>
 {% endblock body %}

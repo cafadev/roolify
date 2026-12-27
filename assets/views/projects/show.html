@@ -7,7 +7,7 @@
     <h1 class="evh-title">{{ project.name }}</h1>
     {% if project.description %}<p class="evh-subtitle">{{ project.description }}</p>{% endif %}
   </div>
-  <div class="evh-actions">{% if environments %}<nav class="evh-segment" aria-label="Environment">{% for e in environments %}<a {% if e.id == environment.id %}aria-current="true" {% endif %}href="?env={{ e.name }}">{{ e.name }}</a>{% endfor %}</nav><a class="evh-btn evh-btn--ghost" href="/projects/{{ project.slug }}/environments/{{ environment.name }}">Variables</a>{% endif %}<a class="evh-btn evh-btn--ghost" href="/projects/{{ project.slug }}/settings" data-drawer="page">Settings</a>{% if can(role="developer") %}<a class="evh-btn" href="/projects/{{ project.slug }}/services/new{% if env_q %}?{{ env_q }}{% endif %}">New service</a><a class="evh-btn evh-btn--primary" href="/projects/{{ project.slug }}/apps/new{% if env_q %}?{{ env_q }}{% endif %}" data-drawer>New app</a>{% endif %}</div>
+  <div class="evh-actions">{% if environments %}<nav class="evh-segment" aria-label="Environment">{% for e in environments %}<a {% if e.id == environment.id %}aria-current="true" {% endif %}href="?env={{ e.name }}">{{ e.name }}</a>{% endfor %}</nav><a class="evh-btn evh-btn--ghost" href="/projects/{{ project.slug }}/environments/{{ environment.name }}">Variables</a>{% endif %}<a class="evh-btn evh-btn--ghost" href="/projects/{{ project.slug }}/settings" data-drawer="page">Settings</a>{% if can(role="developer") %}<a class="evh-btn evh-btn--primary" href="/projects/{{ project.slug }}/apps/new{% if env_q %}?{{ env_q }}{% endif %}" data-drawer>New app</a>{% endif %}</div>
 </header>
 {% include "projects/_project_tiles.html" %}
 {% endblock body %}

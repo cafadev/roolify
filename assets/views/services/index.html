@@ -2,15 +2,15 @@
 {% block title %}New service · Roolify{% endblock title %}
 {% block body %}
 <header class="evh-page-head">
-  <div><p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p><h1 class="evh-title">New service</h1>
-  <p class="evh-subtitle">Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
-  <div class="evh-actions"><nav class="evh-segment" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
+  <div><p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% if app %} / <a href="/groups/{{ app.slug }}">{{ app.name }}</a>{% endif %}</p><h1 class="evh-title">{% if app %}New service in {{ app.name }}{% else %}New service{% endif %}</h1>
+  <p class="evh-subtitle">{% if app %}Run your own code or image, or pick from the catalog: {% endif %}Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
+  <div class="evh-actions">{% if app and can(role="developer") %}<a class="evh-btn" href="/groups/{{ app.slug }}/components/new?source=image" data-drawer>Docker image</a><a class="evh-btn" href="/groups/{{ app.slug }}/components/new?source=git" data-drawer>Git repository</a><a class="evh-btn" href="/groups/{{ app.slug }}/components/new?source=compose" data-drawer>Docker Compose</a>{% endif %}<nav class="evh-segment" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
 </header>
 <form class="search" method="get" action="/projects/{{ project.slug }}/services/new" role="search">
   <label class="evh-field"><span class="evh-sr-only">Search templates</span><input class="evh-input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates and 4 databases"></label>
   {% if list %}<input type="hidden" name="view" value="list">{% endif %}
   {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
-  {% if env %}<input type="hidden" name="env" value="{{ env }}">{% endif %}
+  {% if app %}<input type="hidden" name="app" value="{{ app.slug }}">{% endif %}
   <button class="evh-btn" type="submit">Search</button>
 </form>
 <nav class="chiprow" aria-label="Categories">

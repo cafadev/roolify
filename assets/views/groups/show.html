@@ -6,11 +6,11 @@
     <p class="evh-label"><a href="/projects">Projects</a> / {% if project %}<a href="/projects/{{ project.slug }}">{{ project.name }}</a> / {% endif %}{% if environment %}<a href="/projects/{{ project.slug }}?env={{ environment.name }}">{{ environment.name }}</a> / {% endif %}App</p>
     <h1 class="evh-title">{{ group.name }}</h1>
   </div>
-  <nav class="evh-tabs" aria-label="App sections"><a class="evh-tab on" aria-current="page" href="/groups/{{ group.slug }}">Components</a></nav>
+  <nav class="evh-tabs" aria-label="App sections"><a class="evh-tab on" aria-current="page" href="/groups/{{ group.slug }}">Services</a></nav>
   <div class="evh-actions">
     {% if clone_targets and can(role="developer") %}<a class="evh-btn evh-btn--ghost" href="/groups/{{ group.slug }}/clone" data-drawer>Clone</a>{% endif %}
-    {% if can(role="developer") %}<a class="evh-btn" href="/groups/{{ group.slug }}/components/new" data-drawer>Add component</a>{% endif %}
-    <form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Deploy all</button>{% endif %}</form>
+    {% if can(role="developer") %}{% if project and not preview_parent %}<a class="evh-btn" href="/projects/{{ project.slug }}/services/new?app={{ group.slug }}">Add service</a>{% endif %}{% endif %}
+    {% if components | length > 0 %}<form method="post" action="/groups/{{ group.slug }}/deploy">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Deploy all</button>{% endif %}</form>{% endif %}
   </div>
 </header>
 {% if clone_unset %}<div class="evh-note evh-note--danger" role="alert"><p>Set these for the new environment. They pointed at the original's address or at another App, so they were not copied:</p><p>{% for k in clone_unset %}<code>{{ k }}</code> {% endfor %}</p></div>{% endif %}
@@ -21,14 +21,20 @@
 {% if redeploy %}<p class="evh-note evh-note--danger" role="status">The variables of {% if environment %}{{ environment.name }}{% else %}this environment{% endif %} changed since this App's last deploy. Deploy all to apply them.</p>{% endif %}
 <div class="grid">
   <div class="stats stats--plain is-full">
-    <div class="stat"><div class="num"><b>{{ summary.count }}</b><span>Components<br>{{ summary.up }} up</span></div></div>
+    <div class="stat"><div class="num"><b>{{ summary.count }}</b><span>Services<br>{{ summary.up }} up</span></div></div>
     {% set m = summary.memory | split(pat=" ") %}
-    <div class="stat tone-mem"><div class="num"><b>{{ m | first }}<small>{{ m | last }}</small></b><span>Memory<br>all components</span></div></div>
+    <div class="stat tone-mem"><div class="num"><b>{{ m | first }}<small>{{ m | last }}</small></b><span>Memory<br>all services</span></div></div>
     <div class="stat{% if summary.last and summary.last.status == "failed" %} tone-down{% endif %}"><div class="num"><b>{% if summary.last %}{{ summary.last.status }}{% else %}—{% endif %}</b><span>Last App deploy<br>{% if summary.last %}{{ summary.last.created_at }}{% else %}none yet{% endif %}</span></div></div>
   </div>
+  {% if components | length == 0 %}
+  <section class="evh-card is-full">
+    <p class="evh-text">No services yet. Add a Docker image, a Git repository, a Compose file, a database or a template from the catalog.</p>
+    <form method="post" action="/groups/{{ group.slug }}/delete" hx-post="/groups/{{ group.slug }}/delete" hx-confirm="Delete the App {{ group.name }} and its variables?">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="evh-btn evh-btn--danger" type="submit">Delete app</button>{% endif %}</form>
+  </section>
+  {% else %}
   <div class="evh-card is-full">
     <div class="evh-table-wrap"><table class="evh-table">
-      <thead><tr><th>Component</th><th>Role</th><th>Image</th><th>State</th><th>Memory</th><th>Last deploy</th></tr></thead>
+      <thead><tr><th>Service</th><th>Role</th><th>Image</th><th>State</th><th>Memory</th><th>Last deploy</th></tr></thead>
       <tbody>
         {% for c in components %}
         <tr>
@@ -43,6 +49,7 @@
       </tbody>
     </table></div>
   </div>
+  {% endif %}
   {% if preview_parent %}
   <section class="evh-card is-full">
     <span class="evh-label">Preview</span>

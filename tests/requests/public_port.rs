@@ -40,21 +40,8 @@ async fn admin_with_database_on(
         .insert::<Arc<dyn Proxy>>(Arc::new(FakeProxy::default()));
     let admin = member(ctx, "admin@example.com", Role::Admin).await;
     let t = as_member(server, ctx, &admin).await;
-    new_database(server, &t, slug).await;
+    super::support::database(server, ctx, slug, "postgres").await;
     t
-}
-
-async fn new_database(server: &TestServer, t: &str, slug: &str) {
-    server
-        .post("/databases")
-        .form(&[
-            ("authenticity_token", t),
-            ("slug", slug),
-            ("kind", "postgres"),
-            ("project_id", "1"),
-        ])
-        .await
-        .assert_status_see_other();
 }
 
 async fn db(ctx: &AppContext, slug: &str) -> apps::Model {
@@ -135,7 +122,7 @@ async fn an_admin_opens_and_closes_a_database_port_after_a_warning() {
         assert!(server.get("/apps/db").await.text().contains(":15432"));
 
         // Another database cannot take the same port.
-        new_database(&server, &t, "db2").await;
+        super::support::database(&server, &ctx, "db2", "postgres").await;
         let res = open(&server, &t, "db2", "15432", true).await;
         assert_eq!(res.status_code(), 422);
         assert!(res.text().contains("already published by db"));
@@ -247,26 +234,8 @@ async fn a_database_takes_no_ports_in_its_advanced_settings() {
 async fn a_database_with_a_custom_command_or_entrypoint_keeps_its_port_closed() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = admin_with_database(&mut server, &ctx, "pg").await;
-        server
-            .post("/databases")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("slug", "cache"),
-                ("kind", "redis"),
-                ("project_id", "1"),
-            ])
-            .await
-            .assert_status_see_other();
-        server
-            .post("/databases")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("slug", "kv"),
-                ("kind", "keydb"),
-                ("project_id", "1"),
-            ])
-            .await
-            .assert_status_see_other();
+        super::support::database(&server, &ctx, "cache", "redis").await;
+        super::support::database(&server, &ctx, "kv", "keydb").await;
         let cases = [
             ("cache", Some("redis-server"), None),
             ("kv", Some("keydb-server --protected-mode no"), None),
@@ -410,8 +379,8 @@ async fn the_card_stays_open_when_the_port_cannot_be_unpublished() {
 #[serial]
 async fn two_databases_cannot_hold_the_same_public_port() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = admin_with_database(&mut server, &ctx, "db").await;
-        new_database(&server, &t, "db2").await;
+        admin_with_database(&mut server, &ctx, "db").await;
+        super::support::database(&server, &ctx, "db2", "postgres").await;
         for (slug, ok) in [("db", true), ("db2", false)] {
             let mut row: apps::ActiveModel = db(&ctx, slug).await.into();
             row.public_port = Set(Some(15432));
@@ -684,8 +653,8 @@ async fn edge(ctx: &AppContext) -> roolify::models::servers::Model {
 }
 
 /// A new database on server `s`, moved there before its first deploy.
-async fn database_on(server: &TestServer, t: &str, slug: &str, s: i64) {
-    new_database(server, t, slug).await;
+async fn database_on(server: &TestServer, ctx: &AppContext, t: &str, slug: &str, s: i64) {
+    super::support::database(server, ctx, slug, "postgres").await;
     server
         .post(&format!("/groups/{slug}/server"))
         .form(&[("authenticity_token", t), ("server", &s.to_string())])
@@ -699,8 +668,8 @@ async fn a_public_port_is_unique_on_its_server_only() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = admin_with_database(&mut server, &ctx, "db-a").await;
         let s = edge(&ctx).await;
-        database_on(&server, &t, "db-b", s.id).await;
-        database_on(&server, &t, "db-c", s.id).await;
+        database_on(&server, &ctx, &t, "db-b", s.id).await;
+        database_on(&server, &ctx, &t, "db-c", s.id).await;
         open(&server, &t, "db-a", "15432", true)
             .await
             .assert_status_see_other();
@@ -718,7 +687,7 @@ async fn a_public_port_is_unique_on_its_server_only() {
         row.public_port = Set(Some(15432));
         assert!(row.update(&ctx.db).await.is_err());
         // An App with an open port stays on its server.
-        new_database(&server, &t, "db-d").await;
+        super::support::database(&server, &ctx, "db-d", "postgres").await;
         open(&server, &t, "db-d", "15433", true)
             .await
             .assert_status_see_other();
@@ -741,7 +710,7 @@ async fn the_card_shows_the_address_of_the_apps_server() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = admin_with_database(&mut server, &ctx, "db-a").await;
         let s = edge(&ctx).await;
-        database_on(&server, &t, "db-b", s.id).await;
+        database_on(&server, &ctx, &t, "db-b", s.id).await;
         open(&server, &t, "db-b", "15432", true)
             .await
             .assert_status_see_other();
@@ -758,8 +727,8 @@ async fn the_card_shows_the_address_of_the_apps_server() {
 #[serial]
 async fn the_database_refusal_of_a_taken_port_reads_as_taken() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = admin_with_database(&mut server, &ctx, "db-a").await;
-        new_database(&server, &t, "db-b").await;
+        admin_with_database(&mut server, &ctx, "db-a").await;
+        super::support::database(&server, &ctx, "db-b", "postgres").await;
         // Past the form's own check, as when two Admins open it at once.
         let mut row: apps::ActiveModel = db(&ctx, "db-a").await.into();
         row.public_port = Set(Some(15432));
@@ -798,7 +767,7 @@ async fn rolling_back_per_server_ports_keeps_them_while_two_servers_share_one() 
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = admin_with_database(&mut server, &ctx, "db-a").await;
         let s = edge(&ctx).await;
-        database_on(&server, &t, "db-b", s.id).await;
+        database_on(&server, &ctx, &t, "db-b", s.id).await;
         for slug in ["db-a", "db-b"] {
             open(&server, &t, slug, "15432", true)
                 .await

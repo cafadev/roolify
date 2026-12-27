@@ -47,6 +47,32 @@ pub async fn find_by_slug(db: &DatabaseConnection, slug: &str) -> Result<Option<
     Entity::find().filter(Column::Slug.eq(slug)).one(db).await
 }
 
+/// Why a form that adds a service came back without an App.
+pub const PICK_ONE: &str = "Pick the App it belongs to, or create one first.";
+
+/// The Apps of a project a service can join, for a form's select. A preview
+/// is a copy that comes and goes, so it takes none.
+///
+/// # Errors
+/// Database failure.
+pub async fn choices(
+    db: &DatabaseConnection,
+    project_id: i64,
+    selected: &str,
+) -> Result<Vec<serde_json::Value>, DbErr> {
+    Ok(Entity::find()
+        .filter(Column::ProjectId.eq(project_id))
+        .filter(Column::PreviewOf.is_null())
+        .order_by_asc(Column::Name)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(
+            |g| serde_json::json!({"slug": g.slug, "name": g.name, "selected": g.slug == selected}),
+        )
+        .collect())
+}
+
 /// The App's components, by name.
 ///
 /// # Errors

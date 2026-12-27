@@ -364,16 +364,14 @@ async fn a_new_app_can_start_on_a_server_but_not_as_compose() {
         let t = signed_in(&mut server, &ctx).await;
         let s = add_server(&ctx).await;
         let page = server.get("/apps/new").await.text();
-        assert!(page.contains("edge · 198.51.100.9"), "{page}");
+        assert!(page.contains("edge, 198.51.100.9"), "{page}");
         let sid = s.id.to_string();
         server
-            .post("/apps")
+            .post("/groups")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "web"),
-                ("source", "image"),
-                ("image", "nginx:1"),
-                ("port", "80"),
+                ("name", "web"),
+                ("project_id", "1"),
                 ("server", sid.as_str()),
             ])
             .await
@@ -388,10 +386,10 @@ async fn a_new_app_can_start_on_a_server_but_not_as_compose() {
             .post("/apps")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "stack"),
+                ("group", "web"),
+                ("name", "stack"),
                 ("source", "compose"),
                 ("compose", "services:\n  web:\n    image: nginx\n"),
-                ("server", sid.as_str()),
             ])
             .await;
         assert_eq!(refused.status_code(), 422);

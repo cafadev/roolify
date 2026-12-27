@@ -120,6 +120,7 @@ async fn more_domains_route_paths_and_stay_within_one_app() {
             f
         };
         // Another App never takes a name of shop's, a path of its host included.
+        super::support::app(&ctx, "blog").await;
         for (field, value, why) in [
             (
                 "domain",
@@ -145,7 +146,10 @@ async fn more_domains_route_paths_and_stay_within_one_app() {
         ] {
             let res = server
                 .post("/apps")
-                .form(&form(&t, &new(&[("slug", "blog"), (field, value)])))
+                .form(&form(
+                    &t,
+                    &new(&[("group", "blog"), ("name", "web"), (field, value)]),
+                ))
                 .await;
             if value == "example.net/" {
                 // A trailing slash is the host itself: that one is free.
@@ -242,12 +246,14 @@ async fn a_servers_base_domain_names_its_apps_and_is_kept_for_them() {
             .any(|r| r["match"][0]["host"] == json!(["shop.apps.example.com"])));
 
         // Names one label under it are kept for the components there.
+        super::support::app(&ctx, "blog").await;
         let res = server
             .post("/apps")
             .form(&form(
                 &t,
                 &[
-                    ("slug", "blog"),
+                    ("group", "blog"),
+                    ("name", "web"),
                     ("image", "img"),
                     ("port", "80"),
                     ("domain", "blog.apps.example.com"),

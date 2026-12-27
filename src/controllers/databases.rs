@@ -55,14 +55,7 @@ async fn form_view(
         .iter()
         .map(|k| serde_json::json!({"kind": k.kind, "label": k.label, "selected": k.kind == form.kind}))
         .collect();
-    let app_groups: Vec<_> = crate::models::groups::Entity::find()
-        .filter(crate::models::groups::Column::ProjectId.eq(project_id))
-        .order_by_asc(crate::models::groups::Column::Name)
-        .all(&ctx.db)
-        .await?
-        .into_iter()
-        .map(|g| serde_json::json!({"slug": g.slug, "name": g.name, "selected": g.slug == form.group}))
-        .collect();
+    let app_groups = crate::models::groups::choices(&ctx.db, project_id, form.group.trim()).await?;
     // A known engine gets a page of its own: its name, its image and the
     // tags to switch to; otherwise the person picks the engine first.
     let engine = databases::find(&form.kind).map(|k| {
@@ -85,8 +78,9 @@ async fn form_view(
 struct KindQuery {
     #[serde(default)]
     kind: String,
+    /// The App it joins, by slug.
     #[serde(default)]
-    env: String,
+    app: String,
 }
 
 async fn new(
@@ -101,7 +95,7 @@ async fn new(
     let form = DatabaseForm {
         kind: q.kind.trim().into(),
         project_id: p.id.to_string(),
-        environment: q.env.trim().into(),
+        group: q.app.trim().into(),
         ..DatabaseForm::default()
     };
     form_view(&ctx, &v, &form, &FormErrors::new(), StatusCode::OK).await
@@ -113,6 +107,10 @@ async fn create(
     headers: HeaderMap,
     Form(form): Form<DatabaseForm>,
 ) -> Result<Response> {
+    if form.group.trim().is_empty() {
+        let errors = FormErrors::from([("group", crate::models::groups::PICK_ONE.into())]);
+        return form_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
     match create_database(&ctx, &form).await? {
         Ok((app, _)) => super::navigate(&headers, &format!("/apps/{}", app.slug)),
         Err(errors) => form_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await,

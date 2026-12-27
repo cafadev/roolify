@@ -103,16 +103,12 @@ async fn deleting_a_project_with_apps_is_refused() {
         let t = signed_in(&mut server, &ctx).await;
         let id = shop(&server, &t, &ctx).await;
         let pid = id.to_string();
+        // An App with no services counts: it belongs to the project.
         server
-            .post("/apps")
+            .post("/groups")
             .form(&with_token(
                 &t,
-                &[
-                    ("slug", "blog"),
-                    ("image", "img"),
-                    ("port", "80"),
-                    ("project_id", pid.as_str()),
-                ],
+                &[("name", "blog"), ("project_id", pid.as_str())],
             ))
             .await
             .assert_status_see_other();
@@ -127,7 +123,10 @@ async fn deleting_a_project_with_apps_is_refused() {
             .await
             .unwrap()
             .is_some());
-        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 1);
+        assert!(roolify::models::groups::find_by_slug(&ctx.db, "blog")
+            .await
+            .unwrap()
+            .is_some());
     })
     .await;
 }
@@ -161,7 +160,7 @@ async fn deleting_an_empty_project() {
 
 #[tokio::test]
 #[serial]
-async fn app_created_inside_a_project() {
+async fn an_app_comes_first_then_its_services() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let id = shop(&server, &t, &ctx).await;
@@ -169,23 +168,62 @@ async fn app_created_inside_a_project() {
         form.assert_status_ok();
         assert!(form.text().contains(&format!("value=\"{id}\" selected")));
         let pid = id.to_string();
+        // The App is a name: it holds nothing yet, and the map says so.
+        let made = server
+            .post("/groups")
+            .form(&with_token(
+                &t,
+                &[("name", "blog"), ("project_id", pid.as_str())],
+            ))
+            .await;
+        made.assert_status_see_other();
+        assert_eq!(made.header("location"), "/projects/shop");
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        let map = server.get("/projects/shop").await.text();
+        assert!(map.contains("aria-label=\"blog\""), "{map}");
+        assert!(map.contains("No services yet"), "{map}");
+        assert!(map.contains("href=\"/projects/shop/services/new?app=blog\">Add service</a>"));
+        assert!(!map.contains(">New service</a>"), "none outside an App");
+        // A service sent without an App is refused, with the way forward.
+        for (path, fields) in [
+            (
+                "/apps",
+                vec![("slug", "web"), ("image", "img"), ("port", "80")],
+            ),
+            ("/databases", vec![("slug", "db"), ("kind", "postgres")]),
+        ] {
+            let loose = server.post(path).form(&with_token(&t, &fields)).await;
+            assert_eq!(loose.status_code(), 422, "{path}");
+            assert!(
+                loose.text().contains("belongs to"),
+                "{path}: {}",
+                loose.text()
+            );
+        }
+        assert_eq!(apps::Entity::find().count(&ctx.db).await.unwrap(), 0);
+        // The first service answers on an address unless told otherwise; the
+        // ones that join it stay inside.
+        let first = server.get("/groups/blog/components/new").await.text();
+        assert!(first.contains("value=\"public\" selected"), "{first}");
         server
             .post("/apps")
             .form(&with_token(
                 &t,
                 &[
-                    ("slug", "blog"),
+                    ("group", "blog"),
+                    ("name", "web"),
                     ("image", "img"),
                     ("port", "80"),
-                    ("project_id", pid.as_str()),
                 ],
             ))
             .await
             .assert_status_see_other();
+        let next = server.get("/groups/blog/components/new").await.text();
+        assert!(next.contains("value=\"internal\" selected"), "{next}");
         let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(app.project_id, id);
         let page = server.get("/projects/shop").await.text();
-        assert!(page.contains("href=\"/apps/blog\""));
+        assert!(page.contains("href=\"/apps/blog-web\""));
         // The dashboard is the list of projects: it has no list beside the
         // rail, and each card names its Apps with their state.
         let home = server.get("/projects").await.text();
@@ -197,11 +235,11 @@ async fn app_created_inside_a_project() {
             .split("</a>")
             .next()
             .unwrap();
-        assert!(card.contains(">blog</span>"), "{card}");
+        assert!(card.contains(">blog-web</span>"), "{card}");
         assert!(card.contains("Not deployed"), "{card}");
-        assert!(card.contains("1 component"), "{card}");
+        assert!(card.contains("1 service"), "{card}");
         // A project with nothing in it says so.
-        assert!(home.contains("No apps yet"), "{home}");
+        assert!(home.contains("No services yet"), "{home}");
         // The server's numbers sit beside the cards.
         let side = home
             .split("id=\"server\"")
@@ -210,20 +248,41 @@ async fn app_created_inside_a_project() {
         for label in ["Apps up", "Apps down", "Deploys today"] {
             assert!(side.contains(label), "{label}");
         }
-        let bad = server
-            .post("/apps")
-            .form(&with_token(
-                &t,
-                &[
-                    ("slug", "other"),
-                    ("image", "img"),
-                    ("port", "80"),
-                    ("project_id", "999"),
-                ],
-            ))
+        for (name, project, why) in [
+            ("other", "999", "Pick a project."),
+            ("Other", "1", "Use 2 to 32 lowercase letters"),
+            ("blog", "1", "blog is already taken."),
+        ] {
+            let bad = server
+                .post("/groups")
+                .form(&with_token(&t, &[("name", name), ("project_id", project)]))
+                .await;
+            assert_eq!(bad.status_code(), 422, "{name}");
+            assert!(bad.text().contains(why), "{name}: {why}");
+        }
+        // An App goes once its services are gone.
+        let full = server
+            .post("/groups/blog/delete")
+            .form(&with_token(&t, &[]))
             .await;
-        assert_eq!(bad.status_code(), 422);
-        assert!(bad.text().contains("Pick a project."));
+        assert_eq!(full.status_code(), 422);
+        server
+            .post("/groups")
+            .form(&with_token(&t, &[("name", "empty"), ("project_id", "1")]))
+            .await
+            .assert_status_see_other();
+        let page = server.get("/groups/empty").await.text();
+        assert!(page.contains("Delete app</button>") && !page.contains("Deploy all</button>"));
+        let gone = server
+            .post("/groups/empty/delete")
+            .form(&with_token(&t, &[]))
+            .await;
+        gone.assert_status_see_other();
+        assert_eq!(gone.header("location"), "/projects/default");
+        assert!(roolify::models::groups::find_by_slug(&ctx.db, "empty")
+            .await
+            .unwrap()
+            .is_none());
     })
     .await;
 }
@@ -233,14 +292,15 @@ async fn app_created_inside_a_project() {
 async fn moving_an_app_keeps_its_env_and_deployments() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
-        server
-            .post("/apps")
-            .form(&with_token(
-                &t,
-                &[("slug", "blog"), ("image", "img"), ("port", "80")],
-            ))
-            .await
-            .assert_status_see_other();
+        apps::ActiveModel {
+            slug: Set("blog".into()),
+            image: Set("img".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
         let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(app.project_id, 1);
         env_vars::ActiveModel {

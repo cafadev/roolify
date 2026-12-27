@@ -157,15 +157,7 @@ async fn coolify_apps_and_databases_are_previewed_then_the_picked_ones_made() {
         let base = fake_coolify().await;
         let t = signed_in(&mut server, &ctx).await;
         // A component named like Coolify's redis takes the plain name.
-        server
-            .post("/apps")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("slug", "cache"),
-                ("image", "nginx:1.27"),
-                ("port", "80"),
-            ])
-            .await;
+        super::support::app(&ctx, "cache").await;
         let before = apps::Entity::find().count(&ctx.db).await.unwrap();
 
         let page = server.get("/settings/import").await.text();

@@ -103,7 +103,7 @@ async fn every_app_lands_in_production_and_one_environment_looks_like_before() {
         assert!(html.contains(">shop<"));
         assert!(!html.contains("aria-label=\"Environment\""));
         assert!(!html.contains("production"));
-        let page = server.get("/groups/shop?view=app").await.text();
+        let page = server.get("/groups/shop").await.text();
         assert!(!page.contains("Clone into another environment"));
     })
     .await;
@@ -190,61 +190,69 @@ async fn a_new_app_lands_in_the_environment_it_was_made_from() {
             .text();
         assert!(form.contains("name=\"environment\" value=\"staging\""));
         server
-            .post("/apps")
+            .post("/groups")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "cart"),
-                ("image", "img:1"),
-                ("port", "80"),
+                ("name", "cart"),
+                ("project_id", "1"),
                 ("environment", "staging"),
             ])
             .await
             .assert_status_see_other();
-        let cart = apps::Model::find_by_slug(&ctx.db, "cart")
+        let cart = roolify::models::groups::find_by_slug(&ctx.db, "cart")
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            group_of(&ctx, &cart).await.environment_id,
-            Some(staging(&ctx).await.id)
-        );
+        assert_eq!(cart.environment_id, Some(staging(&ctx).await.id));
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn services_and_databases_made_from_staging_land_in_staging() {
+async fn services_and_databases_land_in_the_environment_of_their_app() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
         add_env(&server, &t, "staging")
             .await
             .assert_status_see_other();
-        let catalog = server
-            .get("/projects/default/services/new?env=staging")
-            .await
-            .text();
-        assert!(catalog.contains("href=\"/projects/default/services/new/n8n?env=staging\""));
-        assert!(catalog
-            .contains("href=\"/projects/default/databases/new?kind=postgres&amp;env=staging\""));
-        let form = server
-            .get("/projects/default/databases/new?kind=postgres&env=staging")
-            .await
-            .text();
-        assert!(form.contains("name=\"environment\" value=\"staging\""));
         server
-            .post("/databases")
+            .post("/groups")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "db"),
-                ("kind", "postgres"),
+                ("name", "cart"),
                 ("project_id", "1"),
                 ("environment", "staging"),
             ])
             .await
             .assert_status_see_other();
-        let db = apps::Model::find_by_slug(&ctx.db, "db")
+        // The catalog opened from an App carries it into every link.
+        let catalog = server
+            .get("/projects/default/services/new?app=cart")
+            .await
+            .text();
+        assert!(catalog.contains("href=\"/projects/default/services/new/n8n?app=cart\""));
+        assert!(
+            catalog.contains("href=\"/projects/default/databases/new?kind=postgres&amp;app=cart\"")
+        );
+        let form = server
+            .get("/projects/default/databases/new?kind=postgres&app=cart")
+            .await
+            .text();
+        assert!(form.contains("<option value=\"cart\" selected>"), "{form}");
+        server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("group", "cart"),
+                ("slug", "db"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+            ])
+            .await
+            .assert_status_see_other();
+        let db = apps::Model::find_by_slug(&ctx.db, "cart-db")
             .await
             .unwrap()
             .unwrap();
@@ -328,12 +336,12 @@ async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
         let after = server.get("/projects/default").await.text();
         assert_eq!(after.matches("Redeploy to apply").count(), 1, "{after}");
         assert!(server
-            .get("/groups/shop?view=app")
+            .get("/groups/shop")
             .await
             .text()
             .contains("Deploy all to apply them"));
         assert!(!server
-            .get("/groups/fresh?view=app")
+            .get("/groups/fresh")
             .await
             .text()
             .contains("Deploy all to apply them"));
@@ -438,7 +446,7 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .unwrap();
         }
 
-        let app_page = server.get("/groups/shop?view=app").await.text();
+        let app_page = server.get("/groups/shop").await.text();
         assert!(app_page.contains("href=\"/groups/shop/clone\" data-drawer"));
         let page = server.get("/groups/shop/clone").await.text();
         assert!(page.contains("Clone into another environment"));
@@ -453,7 +461,7 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .await;
         res.assert_status_see_other();
         // The report lives with the copy, not in the URL.
-        assert_eq!(res.header("location"), "/groups/shop-staging?view=app");
+        assert_eq!(res.header("location"), "/groups/shop-staging");
 
         let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
             .await
@@ -1144,7 +1152,7 @@ async fn a_clone_maps_container_names_and_drops_its_own_public_bare_service_name
                 "http://roolify-shop-staging-3:80".to_string()
             )]
         );
-        assert_eq!(to, "/groups/shop-staging?view=app");
+        assert_eq!(to, "/groups/shop-staging");
         let page = server.get(&to).await.text();
         assert!(page.contains("Set these for the new environment") && page.contains("CACHE_HOST"));
         // It stays across reloads until dismissed.
@@ -1197,7 +1205,7 @@ async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
         sign_in(&mut server, &ctx, dev.pid.to_string())
             .await
             .unwrap();
-        let html = server.get("/groups/shop?view=app").await.text();
+        let html = server.get("/groups/shop").await.text();
         let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
         let dt = html[start..].split('"').next().unwrap().to_string();
         let res = server

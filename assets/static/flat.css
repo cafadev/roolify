@@ -170,6 +170,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
 .map-app header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .map-app header a { color: var(--evh-text-heading); font-weight: 500; }
 .map-app header a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.map-app header .map-add { margin-left: auto; color: var(--evh-text-body); font-size: var(--evh-text-sm); font-weight: 500; }
+.map-app header .map-add:hover { color: var(--evh-text-heading); }
+.map-empty { padding: 20px 14px; border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); font-size: var(--evh-text-sm); }
 .map-app header small { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
 .node { position: relative; display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); font-size: var(--evh-text-sm); }
 a.node { transition: border-color var(--evh-duration-fast); }

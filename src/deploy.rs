@@ -344,12 +344,29 @@ fn in_deploy_order<T>(items: Vec<T>, app: impl Fn(&T) -> &apps::Model) -> Vec<T>
         .collect()
 }
 
+/// Queue the first deploy of `added`, services that just joined an App, in
+/// deploy order. The App's other services keep running untouched.
+///
+/// # Errors
+/// Database or queue failure.
+pub async fn enqueue_added(ctx: &AppContext, added: Vec<apps::Model>) -> Result<()> {
+    for a in in_deploy_order(added, |a| a) {
+        enqueue(ctx, a.id, None).await?;
+    }
+    Ok(())
+}
+
 /// Record a deploy of every component of an App and queue it. Returns
 /// the App deploy's id and its component deployments, in swap order.
 ///
 /// # Errors
 /// Database or queue failure.
 pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<i64>)> {
+    if groups::components(&ctx.db, group_id).await?.is_empty() {
+        return Err(Error::BadRequest(
+            "This App has no services yet: add one, then deploy.".into(),
+        ));
+    }
     let members = in_deploy_order(
         groups::components(&ctx.db, group_id)
             .await?

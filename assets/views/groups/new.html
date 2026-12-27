@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block title %}New app · Roolify{% endblock title %}
+{% block body %}
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="/projects">Projects</a>{% if project %} / <a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}</p><h1 class="evh-title">New app</h1>
+  <p class="evh-subtitle">An App holds the services that work together, such as a site, its worker and its database. They share a private network and variables. Add the services after you create it.</p></div>
+</header>
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
+<form class="evh-card form" method="post" action="/groups" hx-post="/groups" hx-target="main" hx-select="main" hx-swap="outerHTML">
+  {{ csrf_field() | safe }}
+  {% if form.environment %}<input type="hidden" name="environment" value="{{ form.environment }}">{% endif %}
+  <label class="evh-field"><span>Name</span>
+    <input class="evh-input" name="name" value="{{ form.name }}" placeholder="shop" required{% if errors.name %} aria-invalid="true"{% endif %}>
+    {% if errors.name %}<span class="evh-field__error">{{ errors.name }}</span>{% else %}<span class="evh-field__help">Lowercase letters, digits and dashes. Its services are named after it, as in shop-web.</span>{% endif %}
+  </label>
+  <label class="evh-field"><span>Project</span>
+    <select class="evh-select" name="project_id"{% if errors.project_id %} aria-invalid="true"{% endif %}>
+      {% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    {% if errors.project_id %}<span class="evh-field__error">{{ errors.project_id }}</span>{% endif %}
+  </label>
+  {% if servers | length > 0 %}
+  <label class="evh-field"><span>Server</span>
+    <select class="evh-select" name="server"{% if errors.server %} aria-invalid="true"{% endif %}>
+      <option value="">This server (the panel's)</option>
+      {% for s in servers %}<option value="{{ s.id }}"{% if form.server == s.id ~ "" %} selected{% endif %}>{{ s.name }}, {{ s.host }}</option>{% endfor %}
+    </select>
+    {% if errors.server %}<span class="evh-field__error">{{ errors.server }}</span>{% endif %}
+  </label>
+  {% endif %}
+  {% if can(role="developer") %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit">Create app</button></div>{% endif %}
+</form>
+{% endblock body %}

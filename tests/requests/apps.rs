@@ -10,7 +10,14 @@ use sea_orm::{
 };
 use serial_test::serial;
 
-use super::support::{config, signed_in};
+use super::support::{app, config};
+
+/// Signed in as an admin, with an empty App named blog to add services to.
+async fn signed_in(server: &mut axum_test::TestServer, ctx: &loco_rs::app::AppContext) -> String {
+    let t = super::support::signed_in(server, ctx).await;
+    app(ctx, "blog").await;
+    t
+}
 
 fn form<'a>(token: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     let mut f = vec![("authenticity_token", token)];
@@ -18,8 +25,9 @@ fn form<'a>(token: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a 
     f
 }
 
-const BLOG: [(&str, &str); 3] = [
-    ("slug", "blog"),
+const BLOG: [(&str, &str); 4] = [
+    ("group", "blog"),
+    ("name", "web"),
     ("image", "traefik/whoami:v1.11.0"),
     ("port", "80"),
 ];
@@ -31,15 +39,15 @@ async fn creates_an_app_and_redirects() {
         let t = signed_in(&mut server, &ctx).await;
         let res = server.post("/apps").form(&form(&t, &BLOG)).await;
         res.assert_status_see_other();
-        assert_eq!(res.header("location"), "/apps/blog");
+        assert_eq!(res.header("location"), "/apps/blog-web");
         let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(
             (app.slug.as_str(), app.image.as_str(), app.port),
-            ("blog", "traefik/whoami:v1.11.0", 80)
+            ("blog-web", "traefik/whoami:v1.11.0", 80)
         );
         let index = server.get("/apps").await;
         index.assert_status_ok();
-        assert!(index.text().contains("/apps/blog"));
+        assert!(index.text().contains("/apps/blog-web"));
     })
     .await;
 }
@@ -51,15 +59,30 @@ async fn invalid_input_rerenders_with_422() {
         let t = signed_in(&mut server, &ctx).await;
         for (fields, msg) in [
             (
-                [("slug", "Blog"), ("image", "img"), ("port", "80")],
-                "Use 2 to 32 lowercase letters, digits or dashes, starting with a letter.",
+                [
+                    ("group", "blog"),
+                    ("name", "Web"),
+                    ("image", "img"),
+                    ("port", "80"),
+                ],
+                "Use lowercase letters, digits, - or _.",
             ),
             (
-                [("slug", "blog"), ("image", "img"), ("port", "0")],
+                [
+                    ("group", "blog"),
+                    ("name", "web"),
+                    ("image", "img"),
+                    ("port", "0"),
+                ],
                 "Port must be between 1 and 65535.",
             ),
             (
-                [("slug", "blog"), ("image", "bad image"), ("port", "80")],
+                [
+                    ("group", "blog"),
+                    ("name", "web"),
+                    ("image", "bad image"),
+                    ("port", "80"),
+                ],
                 "Image must not contain spaces.",
             ),
         ] {
@@ -84,7 +107,7 @@ async fn slug_already_taken_is_refused() {
             .assert_status_see_other();
         let res = server.post("/apps").form(&form(&t, &BLOG)).await;
         assert_eq!(res.status_code(), 422);
-        assert!(res.text().contains("blog is already taken."));
+        assert!(res.text().contains("web is already used in this App."));
     })
     .await;
 }
@@ -98,7 +121,7 @@ async fn domain_taken_by_another_app_or_the_panel_is_refused() {
         ctx.shared_store.insert(settings);
         let t = signed_in(&mut server, &ctx).await;
         let a = [
-            ("slug", "a"),
+            ("name", "web"),
             ("image", "img"),
             ("port", "80"),
             ("domain", "x.example.com"),
@@ -106,20 +129,34 @@ async fn domain_taken_by_another_app_or_the_panel_is_refused() {
         let a = [a[0], a[1], a[2], a[3]];
         server
             .post("/apps")
-            .form(&form(&t, &[("slug", "aa"), a[1], a[2], a[3]]))
+            .form(&form(
+                &t,
+                &[("group", "blog"), ("name", "aa"), a[1], a[2], a[3]],
+            ))
             .await
             .assert_status_see_other();
         let res = server
             .post("/apps")
-            .form(&form(&t, &[("slug", "bb"), a[1], a[2], a[3]]))
+            .form(&form(
+                &t,
+                &[("group", "blog"), ("name", "bb"), a[1], a[2], a[3]],
+            ))
             .await;
         assert_eq!(res.status_code(), 422);
-        assert!(res.text().contains("x.example.com is already used by aa."));
+        assert!(res
+            .text()
+            .contains("x.example.com is already used by blog-aa."));
         let res = server
             .post("/apps")
             .form(&form(
                 &t,
-                &[("slug", "bb"), a[1], a[2], ("domain", "panel.example.com")],
+                &[
+                    ("group", "blog"),
+                    ("name", "bb"),
+                    a[1],
+                    a[2],
+                    ("domain", "panel.example.com"),
+                ],
             ))
             .await;
         assert_eq!(res.status_code(), 422);
@@ -140,7 +177,7 @@ async fn env_values_are_never_rendered() {
             .await
             .assert_status_see_other();
         let res = server
-            .post("/apps/blog/env")
+            .post("/apps/blog-web/env")
             .add_header("HX-Request", "true")
             .form(&form(
                 &t,
@@ -150,7 +187,7 @@ async fn env_values_are_never_rendered() {
         res.assert_status_ok();
         assert!(res.text().contains("API_TOKEN"));
         assert!(!res.text().contains("s3cr3t-value"));
-        let page = server.get("/apps/blog/environment").await.text();
+        let page = server.get("/apps/blog-web/environment").await.text();
         assert!(page.contains("API_TOKEN"));
         assert!(!page.contains("s3cr3t-value"));
     })
@@ -168,7 +205,7 @@ async fn invalid_env_key_is_refused() {
             .await
             .assert_status_see_other();
         let res = server
-            .post("/apps/blog/env")
+            .post("/apps/blog-web/env")
             .form(&form(&t, &[("key", "api-token"), ("value", "v")]))
             .await;
         assert_eq!(res.status_code(), 422);
@@ -192,7 +229,7 @@ async fn env_upsert_and_delete() {
             .assert_status_see_other();
         for v in ["first", "a=b\n\"c\" 🚀"] {
             server
-                .post("/apps/blog/env")
+                .post("/apps/blog-web/env")
                 .form(&form(&t, &[("key", "WEIRD"), ("value", v)]))
                 .await
                 .assert_status_ok();
@@ -203,7 +240,7 @@ async fn env_upsert_and_delete() {
         assert_eq!(key.open(&rows[0].value_sealed).unwrap(), "a=b\n\"c\" 🚀");
 
         let res = server
-            .delete("/apps/blog/env/WEIRD")
+            .delete("/apps/blog-web/env/WEIRD")
             .add_header("X-CSRF-Token", &t)
             .await;
         res.assert_status_ok();
@@ -228,9 +265,9 @@ async fn show_lists_the_default_address() {
             .form(&form(&t, &BLOG))
             .await
             .assert_status_see_other();
-        let page = server.get("/apps/blog").await;
+        let page = server.get("/apps/blog-web").await;
         page.assert_status_ok();
-        assert!(page.text().contains("http://blog.203-0-113-7.sslip.io"));
+        assert!(page.text().contains("http://blog-web.203-0-113-7.sslip.io"));
         server.get("/apps/nope").await.assert_status_not_found();
     })
     .await;
@@ -247,7 +284,7 @@ async fn htmx_create_navigates_with_hx_redirect() {
             .form(&form(&t, &BLOG))
             .await;
         res.assert_status_ok();
-        assert_eq!(res.header("hx-redirect"), "/apps/blog");
+        assert_eq!(res.header("hx-redirect"), "/apps/blog-web");
     })
     .await;
 }
@@ -264,7 +301,7 @@ async fn textarea_line_breaks_are_stored_as_lf() {
             .assert_status_see_other();
         let pem = "-----BEGIN KEY-----\r\nabc\r\n-----END KEY-----";
         server
-            .post("/apps/blog/env")
+            .post("/apps/blog-web/env")
             .form(&form(&t, &[("key", "PEM"), ("value", pem)]))
             .await
             .assert_status_ok();
@@ -293,13 +330,13 @@ async fn volumes_are_added_and_removed_on_settings() {
             .await
             .assert_status_see_other();
         let bad = server
-            .post("/apps/blog/volumes")
+            .post("/apps/blog-web/volumes")
             .form(&form(&t, &[("name", "data"), ("mount_path", "data")]))
             .await;
         assert_eq!(bad.status_code(), 422);
         assert!(bad.text().contains("Use an absolute path like /data."));
         server
-            .post("/apps/blog/volumes")
+            .post("/apps/blog-web/volumes")
             .form(&form(
                 &t,
                 &[("name", "data"), ("mount_path", "/var/lib/data")],
@@ -307,14 +344,14 @@ async fn volumes_are_added_and_removed_on_settings() {
             .await
             .assert_status_see_other();
         let dup = server
-            .post("/apps/blog/volumes")
+            .post("/apps/blog-web/volumes")
             .form(&form(&t, &[("name", "data"), ("mount_path", "/other")]))
             .await;
-        assert!(dup.text().contains("data is already a volume of blog."));
-        let page = server.get("/apps/blog/settings").await.text();
-        assert!(page.contains("roolify-blog_data") && page.contains("/var/lib/data"));
+        assert!(dup.text().contains("data is already a volume of blog-web."));
+        let page = server.get("/apps/blog-web/settings").await.text();
+        assert!(page.contains("roolify-blog-web_data") && page.contains("/var/lib/data"));
         let twice = server
-            .post("/apps/blog/volumes")
+            .post("/apps/blog-web/volumes")
             .form(&form(
                 &t,
                 &[("name", "logs"), ("mount_path", "/var/lib/data")],
@@ -322,11 +359,11 @@ async fn volumes_are_added_and_removed_on_settings() {
             .await;
         assert!(twice.text().contains("/var/lib/data is already mounted."));
         server
-            .post("/apps/blog/volumes/data/delete")
+            .post("/apps/blog-web/volumes/data/delete")
             .form(&form(&t, &[]))
             .await
             .assert_status_see_other();
-        let page = server.get("/apps/blog/settings").await.text();
+        let page = server.get("/apps/blog-web/settings").await.text();
         assert!(!page.contains("/var/lib/data"));
     })
     .await;
@@ -355,7 +392,10 @@ async fn the_git_source_warns_on_a_server_too_small_to_build() {
             .unwrap();
         s.proc_root = dir.path().into();
         ctx.shared_store.insert(s.clone());
-        let page = server.get("/apps/new").await.text();
+        let page = server
+            .get("/groups/blog/components/new?source=git")
+            .await
+            .text();
         assert!(
             page.contains("at least 1 GB of memory and 25 GB of disk"),
             "{page}"
@@ -368,7 +408,10 @@ async fn the_git_source_warns_on_a_server_too_small_to_build() {
         .unwrap();
         let big_disk =
             roolify::metrics::host_capacity(&s).map_or(0, |c| c.1) >= 20 * 1024 * 1024 * 1024;
-        let page = server.get("/apps/new").await.text();
+        let page = server
+            .get("/groups/blog/components/new?source=git")
+            .await
+            .text();
         assert_eq!(page.contains("at least 1 GB of memory"), !big_disk);
     })
     .await;
@@ -387,13 +430,13 @@ async fn settings_saves_advanced() {
         let mut fields = BLOG.to_vec();
         fields.push(("advanced", "init: true\r\nshm_size: 256m"));
         server
-            .post("/apps/blog/settings")
+            .post("/apps/blog-web/settings")
             .form(&form(&t, &fields))
             .await
             .assert_status_see_other();
         let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
         assert_eq!(app.advanced.as_deref(), Some("init: true\nshm_size: 256m"));
-        let page = server.get("/apps/blog/settings").await.text();
+        let page = server.get("/apps/blog-web/settings").await.text();
         assert!(page.contains("name=\"advanced\""));
     })
     .await;
@@ -412,7 +455,7 @@ async fn settings_refuses_privileged() {
         let mut fields = BLOG.to_vec();
         fields.push(("advanced", "privileged: true"));
         let res = server
-            .post("/apps/blog/settings")
+            .post("/apps/blog-web/settings")
             .form(&form(&t, &fields))
             .await;
         assert_eq!(res.status_code(), 422);
@@ -429,7 +472,8 @@ async fn an_internal_component_needs_no_port() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         let fields = [
-            ("slug", "db"),
+            ("group", "blog"),
+            ("name", "db"),
             ("image", "postgres:17-alpine"),
             ("role", "internal"),
             ("port", ""),
@@ -440,10 +484,10 @@ async fn an_internal_component_needs_no_port() {
             .await
             .assert_status_see_other();
         // Its Settings show no port, and save as they are.
-        let page = server.get("/apps/db/settings").await.text();
+        let page = server.get("/apps/blog-db/settings").await.text();
         assert!(page.contains("name=\"port\" value=\"\""), "{page}");
         server
-            .post("/apps/db/settings")
+            .post("/apps/blog-db/settings")
             .form(&form(
                 &t,
                 &[
@@ -455,7 +499,8 @@ async fn an_internal_component_needs_no_port() {
             .await
             .assert_status_see_other();
         let web = [
-            ("slug", "web"),
+            ("group", "blog"),
+            ("name", "web"),
             ("image", "nginx:1"),
             ("role", "public"),
             ("port", ""),
@@ -488,19 +533,19 @@ async fn settings_edits_a_component_file() {
         .insert(&ctx.db)
         .await
         .unwrap();
-        let page = server.get("/apps/blog/settings").await.text();
+        let page = server.get("/apps/blog-web/settings").await.text();
         assert!(page.contains("/etc/app.conf"));
         assert!(page.contains(&format!(
-            "href=\"/apps/blog/files/{}\" data-drawer",
+            "href=\"/apps/blog-web/files/{}\" data-drawer",
             file.id
         )));
         let file_page = server
-            .get(&format!("/apps/blog/files/{}", file.id))
+            .get(&format!("/apps/blog-web/files/{}", file.id))
             .await
             .text();
         assert!(file_page.contains("a = 1"));
         server
-            .post(&format!("/apps/blog/files/{}", file.id))
+            .post(&format!("/apps/blog-web/files/{}", file.id))
             .form(&form(&t, &[("content", "a = 2\r\n")]))
             .await
             .assert_status_see_other();
@@ -524,14 +569,14 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
             .form(&form(&t, &BLOG))
             .await
             .assert_status_see_other();
-        let page = server.get("/apps/blog/settings").await.text();
+        let page = server.get("/apps/blog-web/settings").await.text();
         assert!(page.contains("name=\"cpu_limit\"") && page.contains("name=\"mem_limit\""));
         assert!(page.contains("Wins over cpus and mem_limit in Advanced"));
 
         let mut bad = BLOG.to_vec();
         bad.extend([("cpu_limit", "half"), ("mem_limit", "lots")]);
         let res = server
-            .post("/apps/blog/settings")
+            .post("/apps/blog-web/settings")
             .form(&form(&t, &bad))
             .await;
         assert_eq!(res.status_code(), 422);
@@ -542,7 +587,7 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
             let mut bad = BLOG.to_vec();
             bad.push(("mem_limit", huge));
             let res = server
-                .post("/apps/blog/settings")
+                .post("/apps/blog-web/settings")
                 .form(&form(&t, &bad))
                 .await;
             assert_eq!(res.status_code(), 422, "{huge} was accepted");
@@ -551,7 +596,7 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
         let mut fields = BLOG.to_vec();
         fields.extend([("cpu_limit", "0.5"), ("mem_limit", "512m")]);
         server
-            .post("/apps/blog/settings")
+            .post("/apps/blog-web/settings")
             .form(&form(&t, &fields))
             .await
             .assert_status_see_other();
@@ -560,7 +605,7 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
             (app.cpu_limit.as_deref(), app.mem_limit.as_deref()),
             (Some("0.5"), Some("512m"))
         );
-        let page = server.get("/apps/blog/settings").await.text();
+        let page = server.get("/apps/blog-web/settings").await.text();
         assert!(page.contains("value=\"512m\""));
     })
     .await;
@@ -570,7 +615,7 @@ async fn settings_saves_resource_limits_and_says_they_win_over_advanced() {
 #[serial]
 async fn a_skipped_deploy_is_not_painted_as_running() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        signed_in(&mut server, &ctx).await;
+        super::support::signed_in(&mut server, &ctx).await;
         let app = apps::ActiveModel {
             slug: Set("blog".into()),
             image: Set("img:1".into()),
