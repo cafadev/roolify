@@ -804,7 +804,7 @@ const CHANGES: [&str; 6] = [
 const ADMIN_TABS: [&str; 3] = [
     "href=\"/settings\"",
     "href=\"/settings/members\"",
-    "href=\"/settings/sign-in\"",
+    "href=\"/settings/servers\"",
 ];
 
 async fn pages(server: &axum_test::TestServer) -> String {

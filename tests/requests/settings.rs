@@ -113,7 +113,11 @@ const DRAWER_FORMS: [(&str, &str, &str); 14] = [
         "/settings/log-drains/new",
         "/settings/log-drains",
     ),
-    ("/settings", "/settings/bucket", "/settings/backups/target"),
+    (
+        "/settings/backups",
+        "/settings/bucket",
+        "/settings/backups/target",
+    ),
     ("/settings", "/settings/github", "/settings/github"),
     (
         "/settings/import",
@@ -204,45 +208,94 @@ async fn every_drawer_form_is_a_page_of_its_own() {
     .await;
 }
 
-const SECTIONS: [&str; 14] = [
-    "/settings/servers",
-    "/settings/disk",
-    "/settings/registries",
-    "/settings/members",
-    "/settings/sign-in",
-    "/settings/api",
-    "/settings/security",
-    "/settings/alerts",
-    "/settings/log-drains",
-    "/settings/audit",
-    "/settings/terminal",
-    "/settings/import",
-    "/settings",
-    "/settings/update",
+/// The rail's places an Admin sees beside Apps: the page its icon opens,
+/// the name of its list, and the pages that list links.
+const PLACES: [(&str, &str, &[&str]); 6] = [
+    (
+        "/settings/servers",
+        "Servers",
+        &[
+            "/settings/servers",
+            "/settings/proxy",
+            "/settings/disk",
+            "/settings/registries",
+        ],
+    ),
+    ("/settings/backups", "Backups", &["/settings/backups"]),
+    (
+        "/settings/alerts",
+        "Activity",
+        &[
+            "/settings/alerts",
+            "/settings/audit",
+            "/settings/terminal",
+            "/settings/log-drains",
+        ],
+    ),
+    (
+        "/settings/members",
+        "Team",
+        &["/settings/members", "/settings/sign-in", "/settings/api"],
+    ),
+    (
+        "/settings",
+        "Panel",
+        &["/settings", "/settings/update", "/settings/import"],
+    ),
+    ("/settings/security", "You", &["/settings/security"]),
 ];
 
-/// The Settings part of the sidebar on `page`.
+/// The list beside the rail on `page`.
 fn sidebar(page: &str) -> &str {
-    let start = page.find("aria-label=\"Settings\"").expect("settings nav");
+    let start = page.find("class=\"menu\"").expect("the list");
+    &page[start..start + page[start..].find("</aside>").unwrap()]
+}
+
+/// The rail on `page`.
+fn rail(page: &str) -> &str {
+    let start = page.find("class=\"rail\"").expect("the rail");
     &page[start..start + page[start..].find("</nav>").unwrap()]
 }
 
 #[tokio::test]
 #[serial]
-async fn an_admin_reaches_every_setting_from_the_settings_menu() {
+async fn an_admin_reaches_every_setting_through_a_place_of_the_rail() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
-        // Outside Settings the menu lists projects; the gear opens Settings.
+        // On an App page the list holds projects; the rail holds the places.
         let projects = server.get("/projects").await.text();
-        assert!(!projects.contains("aria-label=\"Settings\""));
+        assert!(sidebar(&projects).contains("aria-label=\"Projects\""));
         assert!(projects.contains("class=\"to-sets\" href=\"/settings\""));
-        let page = server.get("/settings/update").await.text();
-        let nav = sidebar(&page);
-        for href in SECTIONS {
-            assert!(nav.contains(&format!("href=\"{href}\"")), "{href} missing");
-        }
-        for heading in ["Infrastructure", "Access", "Operations", "System"] {
-            assert!(nav.contains(heading), "{heading} missing");
+        for (first, name, links) in PLACES {
+            assert!(
+                rail(&projects).contains(&format!("href=\"{first}\" title=\"{name}\"")),
+                "the rail misses {name}"
+            );
+            // A place's icon opens its first page, whose list is that place's.
+            let page = server.get(first).await.text();
+            let list = sidebar(&page);
+            assert!(list.contains(&format!("aria-label=\"{name}\"")), "{name}");
+            for href in links {
+                assert!(list.contains(&format!("href=\"{href}\"")), "{name}: {href}");
+            }
+            // And nothing of another place.
+            for (_, other, theirs) in PLACES.iter().filter(|p| p.1 != name) {
+                for href in theirs.iter() {
+                    assert!(
+                        !list.contains(&format!("href=\"{href}\"")),
+                        "{name} lists {href} of {other}"
+                    );
+                }
+            }
+            // The rail marks the place, and only it.
+            let rail = rail(&page);
+            assert_eq!(rail.matches("aria-current=\"true\"").count(), 1, "{name}");
+            let mark = if name == "Panel" {
+                format!("class=\"to-sets on\" aria-current=\"true\" href=\"{first}\"")
+            } else {
+                format!("class=\"on\" aria-current=\"true\" href=\"{first}\"")
+            };
+            assert!(rail.contains(&mark), "{name} is not marked: {rail}");
         }
     })
     .await;
@@ -255,9 +308,11 @@ async fn the_open_setting_is_marked_current_and_only_it() {
         signed_in(&mut server, &ctx).await;
         for (path, current) in [
             ("/settings", "/settings"),
+            ("/settings/general", "/settings"),
             ("/settings/alerts", "/settings/alerts"),
             ("/settings/servers/new", "/settings/servers"),
             ("/settings/import", "/settings/import"),
+            ("/settings/bucket", "/settings/backups"),
         ] {
             let page = server.get(path).await.text();
             let nav = sidebar(&page);
@@ -273,7 +328,66 @@ async fn the_open_setting_is_marked_current_and_only_it() {
 
 #[tokio::test]
 #[serial]
-async fn members_below_admin_see_only_security() {
+async fn the_activity_icon_counts_the_open_alerts() {
+    use roolify::models::_entities::alerts;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let page = server.get("/projects").await.text();
+        assert!(
+            !rail(&page).contains("class=\"count\""),
+            "no alert, no count"
+        );
+        let at = chrono::Utc::now();
+        for resolved in [None, None, Some(at)] {
+            alerts::ActiveModel {
+                metric: Set("cpu".into()),
+                value: Set(95.0),
+                threshold: Set(90.0),
+                resolved_at: Set(resolved.map(Into::into)),
+                open_sent: Set(true),
+                resolve_sent: Set(resolved.is_some()),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+        }
+        // Two are open; the resolved one is not counted.
+        let page = server.get("/projects").await.text();
+        assert!(
+            rail(&page).contains("class=\"count\" aria-label=\"2 open alerts\">2</span>"),
+            "{}",
+            rail(&page)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn backups_have_a_page_of_their_own() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        signed_in(&mut server, &ctx).await;
+        let backups = server.get("/settings/backups").await;
+        backups.assert_status_ok();
+        let backups = backups.text();
+        assert!(backups.contains("id=\"bucket\""), "the storage block");
+        assert!(backups.contains("id=\"backups\""), "the backups block");
+        let general = server.get("/settings").await.text();
+        assert!(
+            !general.contains("id=\"bucket\""),
+            "General keeps none of it"
+        );
+        assert!(!general.contains("id=\"backups\""));
+        assert!(general.contains("id=\"server\""));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn members_below_admin_see_only_apps_and_their_own_place() {
     use roolify::models::users::Role;
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         for (email, role) in [
@@ -283,16 +397,20 @@ async fn members_below_admin_see_only_security() {
             let m = super::members::member(&ctx, email, role).await;
             super::members::as_member(&mut server, &ctx, &m).await;
             let page = server.get("/settings/security").await.text();
-            let nav = sidebar(&page);
+            let nav = page.split("<main").next().unwrap();
             assert!(nav.contains("href=\"/settings/security\""));
-            for href in SECTIONS.iter().filter(|h| **h != "/settings/security") {
+            assert!(nav.contains("title=\"Apps\""));
+            for (first, name, links) in PLACES.iter().filter(|p| p.1 != "You") {
                 assert!(
-                    !nav.contains(&format!("href=\"{href}\"")),
-                    "{email} sees {href}"
+                    !nav.contains(&format!("title=\"{name}\"")),
+                    "{email} sees {name}"
                 );
-            }
-            for heading in ["Infrastructure", "Operations", "System"] {
-                assert!(!nav.contains(heading), "{email} sees {heading}");
+                for href in links.iter().chain([first]) {
+                    assert!(
+                        !nav.contains(&format!("href=\"{href}\"")),
+                        "{email} sees {href}"
+                    );
+                }
             }
         }
     })

@@ -969,7 +969,7 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
             ))
             .await
             .assert_status_see_other();
-        let settings = server.get("/settings").await.text();
+        let settings = server.get("/settings/backups").await.text();
         assert!(settings.contains("https://s3.example.com") && !settings.contains("SK-s3cr3t"));
 
         // From here on, an in-memory bucket and a fake dumper.

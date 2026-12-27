@@ -288,7 +288,7 @@ async fn save_target(
     row.bucket = Set(form.bucket.trim().to_string());
     row.access_key = Set(user.to_string());
     row.save(&ctx.db).await?;
-    super::navigate(&headers, "/settings#backups")
+    super::navigate(&headers, "/settings/backups")
 }
 
 /// Write and delete a tiny object, so a wrong key shows up now, not at 3 am.
@@ -339,7 +339,7 @@ async fn owner(ctx: &AppContext, slug: &str) -> Result<(Option<apps::Model>, Str
         if !access.allows(crate::scope::NO_PROJECT) {
             return Err(Error::NotFound);
         }
-        return Ok((None, "/settings#backups".into()));
+        return Ok((None, "/settings/backups".into()));
     }
     let app = crate::models::apps::Model::find_by_slug(&ctx.db, slug)
         .await?

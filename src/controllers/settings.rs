@@ -11,9 +11,19 @@ use crate::{
 };
 
 const NOT_SET: &str = "Not set";
+const GENERAL: &str = "settings/show.html";
+const BACKUPS: &str = "settings/backups.html";
 
 async fn show(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    view(&ctx, &v, None, axum::http::StatusCode::OK).await
+    page(&ctx, &v, GENERAL, None, axum::http::StatusCode::OK).await
+}
+
+/// The Backups page: where backups go, their schedule and restore drill.
+async fn backups(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+) -> Result<Response> {
+    page(&ctx, &v, BACKUPS, None, axum::http::StatusCode::OK).await
 }
 
 /// A settings form on a page of its own (`settings/_form.html`), which its
@@ -100,7 +110,7 @@ pub async fn view(
     notice: Option<&str>,
     status: axum::http::StatusCode,
 ) -> Result<Response> {
-    page(ctx, v, notice, status).await
+    page(ctx, v, BACKUPS, notice, status).await
 }
 
 fn key(ctx: &AppContext) -> Result<SecretKey> {
@@ -112,6 +122,7 @@ fn key(ctx: &AppContext) -> Result<SecretKey> {
 async fn page(
     ctx: &AppContext,
     v: &Views,
+    template: &str,
     notice: Option<&str>,
     status: axum::http::StatusCode,
 ) -> Result<Response> {
@@ -125,11 +136,12 @@ async fn page(
         .ok_or_else(|| Error::string("settings missing"))?;
     let html = format::render().view(
         v,
-        "settings/show.html",
+        template,
         data!({
             "section": "general",
             "backups": backups,
             "backup_notice": notice,
+            "notice": notice,
             "panel_domain": s.panel_domain.as_deref().unwrap_or(NOT_SET),
             "has_panel_domain": s.panel_domain.is_some(),
             "public_ip": s.public_ip.map_or_else(|| NOT_SET.to_string(), |ip| ip.to_string()),
@@ -247,7 +259,7 @@ async fn save_general(
         Err(e) => {
             let msg =
                 format!("Saved. Caddy has not taken it yet: {e}. It does on the next deploy.");
-            page(&ctx, &v, Some(&msg), axum::http::StatusCode::OK).await
+            page(&ctx, &v, GENERAL, Some(&msg), axum::http::StatusCode::OK).await
         }
     }
 }
@@ -255,6 +267,7 @@ async fn save_general(
 pub fn routes() -> Routes {
     Routes::new()
         .add("/settings", get(show))
+        .add("/settings/backups", get(backups))
         .add("/settings/general", get(general))
         .add("/settings/general", post(save_general))
         .add("/settings/bucket", get(bucket))

@@ -1,7 +1,6 @@
-// The shell's three small behaviours:
+// The shell's small behaviours:
 // - a project's chevron shows or hides its Apps (the name stays a plain link);
-// - the Backups icon is current when the page opened at the backup storage;
-// - on a phone the Projects icon opens the project menu instead of leaving;
+// - on a phone the Apps icon, when current, opens the project list;
 // - an htmx swap of the page on the same URL keeps its scroll position,
 //   since the page, not the window, is the scroller.
 (() => {
@@ -21,13 +20,6 @@
       menu.setAttribute('aria-expanded', String(shell.classList.toggle('menu-open')));
     }
   });
-  const mark = () => {
-    const b = document.querySelector('[data-backups]');
-    if (!b) return;
-    const here = location.pathname === '/settings' && location.hash === '#bucket';
-    b.classList.toggle('on', here);
-    if (here) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
-  };
   let kept = null;
   document.addEventListener('htmx:before:swap', () => {
     const page = document.getElementById('page');
@@ -38,6 +30,4 @@
     if (page && kept && kept.path === location.pathname) page.scrollTop = kept.top;
     kept = null;
   });
-  document.addEventListener('DOMContentLoaded', mark);
-  window.addEventListener('hashchange', mark);
 })();

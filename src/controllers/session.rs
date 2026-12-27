@@ -329,6 +329,8 @@ tokio::task_local! {
     static PATH: String;
     /// The first projects the member can see, by name, for the sidebar.
     static PROJECTS: Vec<SideProject>;
+    /// How many alerts are open, for the mark on the rail's Activity icon.
+    static ALERTS: u64;
 }
 
 /// How many projects the sidebar lists before "All projects".
@@ -377,6 +379,12 @@ pub fn register_template_functions(tera: &mut tera::Tera) {
                     })
                     .collect::<Vec<_>>(),
             ))
+        },
+    );
+    tera.register_function(
+        "open_alerts",
+        |_: tera::Kwargs, _: &tera::State<'_>| -> tera::TeraResult<tera::Value> {
+            Ok(tera::Value::from(ALERTS.try_with(|n| *n).unwrap_or(0)))
         },
     );
     tera.register_function(
@@ -498,12 +506,21 @@ async fn gate(ctx: AppContext, req: Request, next: Next) -> Response {
     super::audit::actor(user.email.clone());
     let path = parts.uri.path().to_string();
     let sidebar = sidebar_projects(&ctx).await;
+    // Only an Admin reaches Activity, so only an Admin's page counts them.
+    let alerts = if role >= Role::Admin {
+        open_alerts(&ctx).await
+    } else {
+        0
+    };
     parts.extensions.insert(user);
     ROLE.scope(
         role,
         PATH.scope(
             path,
-            PROJECTS.scope(sidebar, next.run(Request::from_parts(parts, body))),
+            PROJECTS.scope(
+                sidebar,
+                ALERTS.scope(alerts, next.run(Request::from_parts(parts, body))),
+            ),
         ),
     )
     .await
@@ -550,6 +567,17 @@ async fn sidebar_projects(ctx: &AppContext) -> Vec<SideProject> {
             (p.slug, p.name, apps)
         })
         .collect()
+}
+
+/// Open alerts, counted. Zero when the query fails, so a page still renders.
+async fn open_alerts(ctx: &AppContext) -> u64 {
+    use crate::models::_entities::alerts;
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    alerts::Entity::find()
+        .filter(alerts::Column::ResolvedAt.is_null())
+        .count(&ctx.db)
+        .await
+        .unwrap_or(0)
 }
 
 /// False for a session signed in before the member's 2FA was reset or

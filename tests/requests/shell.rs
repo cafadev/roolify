@@ -11,13 +11,15 @@ async fn side_menu_marks_the_active_section() {
         signed_in(&mut server, &ctx).await;
         let page = server.get("/apps").await.text();
         assert!(page.contains("class=\"rail\""), "no rail");
-        // One sidebar: Projects on top, the settings in the middle, the
-        // rest at the bottom, each with its name in words.
+        // The rail: the places on top, Panel, You and Sign out at the
+        // bottom, each with its name in words for a screen reader.
         for part in ["rail-top", "rail-end"] {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
         assert!(page.contains(">Dashboard</a>"), "no Dashboard link");
-        for name in ["Projects", "Settings", "Sign out"] {
+        for name in [
+            "Apps", "Servers", "Backups", "Activity", "Team", "Panel", "You", "Sign out",
+        ] {
             assert!(page.contains(&format!(">{name}</span>")), "no {name} label");
         }
         assert!(
