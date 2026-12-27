@@ -1,20 +1,37 @@
-<div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  <div class="stats stats--plain is-full">
-    <div class="stat"><div class="num"><b>{{ summary.apps_up }}<small>/ {{ summary.apps_total }}</small></b><span>Apps<br>up</span></div></div>
-    <div class="stat{% if summary.apps_down > 0 %} tone-down{% endif %}"><div class="num"><b>{{ summary.apps_down }}</b><span>Apps<br>down</span></div></div>
-    <div class="stat"><div class="num"><b>{{ summary.deploys_today }}</b><span>Deploys<br>today</span></div></div>
-    <div class="stat"><div class="num"><b>{{ projects | length }}</b><span>Projects</span></div></div>
+{#- The dashboard: the server's numbers beside the projects. The numbers
+    come first in the markup, so a phone and a screen reader meet them first. -#}
+<div class="dash" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
+  <aside class="evh-panel" id="server" aria-label="This server">
+    <div class="evh-panel__head"><h2 class="evh-panel__title">This server</h2>{% if can(role="admin") %}<a class="evh-btn evh-btn--sm" href="/settings/servers">Servers</a>{% endif %}</div>
+    <dl class="evh-facts">
+      <div><dt>Apps up</dt><dd>{{ summary.apps_up }} <span class="evh-muted">/ {{ summary.apps_total }}</span></dd></div>
+      <div><dt>Apps down</dt><dd{% if summary.apps_down > 0 %} class="is-bad"{% endif %}>{{ summary.apps_down }}</dd></div>
+      <div><dt>Deploys today</dt><dd>{{ summary.deploys_today }}</dd></div>
+      {% if can(role="admin") %}{% set n = open_alerts() %}<div><dt>Open alerts</dt><dd{% if n > 0 %} class="is-bad"{% endif %}>{% if n > 0 %}<a href="/settings/alerts">{{ n }}</a>{% else %}0{% endif %}</dd></div>{% endif %}
+    </dl>
+    {% set gauges_of = "Server" %}{% set gauges_named = true %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
+  </aside>
+  <div class="dash-main">
+    {% include "projects/_alerts.html" %}
+    <div class="projs">
+    {% for row in projects %}{% set n = row.apps | length %}
+    <a class="evh-card proj" href="/projects/{{ row.project.slug }}" data-filter-item="{{ row.project.name | lower }}">
+      <span class="proj-h"><span class="name">{{ row.project.name }}</span>
+        {%- if n == 0 %}
+        {%- elif row.down > 0 %}<span class="evh-tag evh-tag--danger">{{ row.down }} down</span>
+        {%- elif row.deploying > 0 %}<span class="evh-tag evh-tag--warn">Deploying</span>
+        {%- elif row.up == n %}<span class="evh-tag evh-tag--success">All up</span>
+        {%- elif row.up == 0 %}<span class="evh-tag evh-tag--muted">Not deployed</span>
+        {%- else %}<span class="evh-tag evh-tag--muted">{{ row.up }} of {{ n }} up</span>{% endif %}</span>
+      {% if row.project.description %}<span class="evh-text">{{ row.project.description }}</span>{% endif %}
+      {% if n == 0 %}<span class="evh-muted">No apps yet</span>{% else %}
+      <span class="proj-apps">{% for a in row.apps %}{% if loop.index <= 4 %}{% set label = "Up" %}{% if a.deploying %}{% set label = "Deploying" %}{% elif a.app.role == "job" and a.state == "up" %}{% set label = "Last run succeeded" %}{% elif a.app.role == "job" and a.state == "down" %}{% set label = "Last run failed" %}{% elif a.app.role == "job" and a.state == "not-deployed" %}{% set label = "No run yet" %}{% elif a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}
+        <span class="proj-app"><span class="evh-dot dot-{% if a.deploying %}deploying{% else %}{{ a.state }}{% endif %}"></span><span class="evh-mono">{{ a.app.slug }}</span><span class="evh-muted">{{ label }}</span></span>{% endif %}{% endfor %}
+        {% if n > 4 %}<span class="evh-muted">and {{ n - 4 }} more</span>{% endif %}</span>
+      {% endif %}
+      {% if n > 0 %}<span class="foot">{{ n }} component{% if n != 1 %}s{% endif %}{% if row.latest %}, last deploy #{{ row.latest.id }} {{ row.latest.status }}, {{ row.latest.at }} UTC{% endif %}</span>{% endif %}
+    </a>
+    {% endfor %}
+    </div>
   </div>
-  <p class="evh-label is-full">Server</p>
-  {% set gauges_of = "Server" %}{% set gauges_named = true %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
-  {% include "projects/_alerts.html" %}
-  <p class="evh-label is-full">Projects</p>
-  {% for row in projects %}
-  <a class="evh-card" href="/projects/{{ row.project.slug }}">
-    <span class="name">{{ row.project.name }}</span>
-    {% if row.project.description %}<span class="evh-text">{{ row.project.description }}</span>{% endif %}
-    <span class="evh-text">{{ row.apps | length }} component{% if row.apps | length != 1 %}s{% endif %}{% if row.apps | length > 0 %}, {% if row.up == 0 %}none{% elif row.up == row.apps | length %}all{% else %}{{ row.up }}{% endif %} up{% endif %}</span>
-    <span class="dotrow">{% for a in row.apps %}{% set label = "Up" %}{% if a.app.role == "job" and a.state == "up" %}{% set label = "Job, last run succeeded" %}{% elif a.app.role == "job" and a.state == "down" %}{% set label = "Job, last run failed" %}{% elif a.app.role == "job" and a.state == "not-deployed" %}{% set label = "Job, no run yet" %}{% elif a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}<span class="evh-dot dot-{{ a.state }}" title="{{ a.app.slug }}: {{ label }}"><span class="evh-sr-only">{{ a.app.slug }} ({{ label }})</span></span>{% else %}<span class="evh-muted">No apps yet</span>{% endfor %}</span>
-  </a>
-  {% endfor %}
 </div>

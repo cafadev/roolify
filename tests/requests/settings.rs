@@ -262,9 +262,11 @@ fn rail(page: &str) -> &str {
 async fn an_admin_reaches_every_setting_through_a_place_of_the_rail() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
-        // On an App page the list holds projects; the rail holds the places.
+        // In Apps the bar switches project and no list sits beside the
+        // rail; the rail holds the places.
         let projects = server.get("/projects").await.text();
-        assert!(sidebar(&projects).contains("aria-label=\"Projects\""));
+        assert!(projects.contains("aria-controls=\"pick-project\""));
+        assert!(!projects.contains("class=\"menu\""));
         assert!(projects.contains("class=\"to-sets\" href=\"/settings\""));
         for (first, name, links) in PLACES {
             assert!(

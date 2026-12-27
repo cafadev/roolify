@@ -153,7 +153,10 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         running(&engine, "roolify-up-1", "up");
         let calm = server.get("/projects").await.text();
         assert!(!calm.contains("alert--run") && !calm.contains("alert--down"));
-        assert!(calm.contains("1<small>/ 1</small>"), "apps up / total");
+        assert!(
+            calm.contains("1 <span class=\"evh-muted\">/ 1</span>"),
+            "apps up / total"
+        );
 
         let gone = app(&ctx, "gone").await;
         let d = deployment(&ctx, gone.id, "succeeded", Some("roolify-gone-1")).await;
@@ -162,15 +165,18 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         let busy = server.get("/tiles").await.text();
         assert_eq!(busy.matches("alert--run").count(), 1);
         assert_eq!(busy.matches("alert--down").count(), 1);
-        assert!(busy.contains("1<small>/ 2</small>"));
+        assert!(busy.contains("1 <span class=\"evh-muted\">/ 2</span>"));
         // The counts lead, then the alerts; projects follow.
         let (alert, stats, projects) = (
             busy.find("alert--down").unwrap(),
-            busy.find("Apps<br>up").unwrap(),
-            busy.find("class=\"evh-label is-full\">Projects").unwrap(),
+            busy.find("<dt>Apps up</dt>").unwrap(),
+            busy.find("class=\"projs\"").unwrap(),
         );
         assert!(stats < alert && alert < projects);
-        assert!(busy.contains("<b>1</b><span>Apps<br>down</span>"), "{busy}");
+        assert!(
+            busy.contains("<dt>Apps down</dt><dd class=\"is-bad\">1</dd>"),
+            "{busy}"
+        );
         assert!(busy.contains("gone is down</b>"), "{busy}");
         assert!(busy.contains("Its container stopped"));
         assert!(busy.contains("Deploying up #"));
@@ -264,7 +270,7 @@ async fn project_tiles_check_only_that_projects_apps() {
         let page = server.get("/projects").await.text();
         assert!(page.contains("every 15s [document.visibilityState=='visible']"));
         // State is readable without color.
-        assert!(page.contains("(Down)</span>"), "{page}");
+        assert!(page.contains(">Down</span>"), "{page}");
     })
     .await;
 }

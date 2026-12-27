@@ -13,10 +13,10 @@ async fn side_menu_marks_the_active_section() {
         assert!(page.contains("class=\"rail\""), "no rail");
         // The rail: the places on top, Panel, You and Sign out at the
         // bottom, each with its name in words for a screen reader.
-        for part in ["rail-top", "rail-end"] {
+        for part in ["topbar", "rail-end"] {
             assert!(page.contains(&format!("class=\"{part}\"")), "no {part}");
         }
-        assert!(page.contains(">Dashboard</a>"), "no Dashboard link");
+        assert!(page.contains(">All projects</a>"), "no All projects link");
         for name in [
             "Apps", "Servers", "Backups", "Activity", "Team", "Panel", "You", "Sign out",
         ] {
@@ -28,12 +28,15 @@ async fn side_menu_marks_the_active_section() {
         );
         assert!(
             !page.contains("aria-current=\"page\" href=\"/projects\""),
-            "Dashboard is current only on /projects"
+            "All projects is current only on /projects"
         );
+        // The dashboard lists the projects itself: no list beside the rail,
+        // and the rail's Apps is the current place.
         let dash = server.get("/projects").await.text();
+        assert!(!dash.contains("class=\"menu\""), "a list on the dashboard");
         assert!(
-            dash.contains("class=\"on\" aria-current=\"page\" href=\"/projects\""),
-            "Dashboard not active on /projects"
+            dash.contains("class=\"on\" aria-current=\"true\" href=\"/projects\" title=\"Apps\""),
+            "Apps not current on /projects"
         );
         assert!(page.contains("/static/vendor/evoheim-2.0.0.css"));
         assert!(page.contains("data-theme=\"dark\""));
@@ -89,34 +92,35 @@ async fn sidebar_lists_projects_with_their_apps_and_marks_the_current_app() {
         .insert(&ctx.db)
         .await
         .unwrap();
+        // The bar on top: where you are, and its two switchers.
         let menu = |html: &str| {
-            let s = html.find("class=\"menu\"").unwrap();
-            html[s..s + html[s..].find("</aside>").unwrap()].to_string()
+            let s = html.find("class=\"topbar\"").unwrap();
+            html[s..s + html[s..].find("</header>").unwrap()].to_string()
         };
         let page = menu(&server.get("/apps/chat-api-web").await.text());
         assert!(
-            page.contains("<div class=\"proj open\"><a class=\"on\""),
+            page.contains(
+                "class=\"evh-menu__item on\" aria-current=\"true\" href=\"/projects/evoheim\""
+            ),
             "{page}"
         );
-        // The name only navigates; a separate button only toggles.
+        // Inside a project a second switcher lists its Apps.
+        assert!(page.contains("aria-controls=\"pick-app\""), "{page}");
         assert!(
-            page.contains("data-apps-toggle aria-controls=\"apps-evoheim\" aria-expanded=\"true\""),
+            page.contains(
+                "class=\"evh-menu__item app on\" aria-current=\"true\" href=\"/groups/chat-api\""
+            ),
             "{page}"
         );
         assert!(
-            page.contains("class=\"app on\" aria-current=\"true\" href=\"/groups/chat-api\""),
-            "{page}"
-        );
-        assert!(
-            page.contains("class=\"app\" href=\"/groups/crm\""),
+            page.contains("class=\"evh-menu__item app\" href=\"/groups/crm\""),
             "{page}"
         );
         assert!(!page.contains("chat-api-pr-5"), "previews stay out: {page}");
-        // Elsewhere the project is listed, closed, with its Apps.
+        // Outside a project only the project switcher shows.
         let dash = menu(&server.get("/projects").await.text());
-        assert!(dash.contains("aria-expanded=\"false\""), "{dash}");
-        assert!(dash.contains("id=\"apps-evoheim\" hidden"), "{dash}");
-        assert!(!dash.contains("class=\"app on\""), "{dash}");
+        assert!(dash.contains("href=\"/projects/evoheim\""), "{dash}");
+        assert!(!dash.contains("pick-app"), "{dash}");
     })
     .await;
 }
@@ -155,18 +159,20 @@ async fn sidebar_lists_an_app_once_from_the_first_environment() {
             .await
             .unwrap();
         }
-        let html = server.get("/projects").await.text();
-        let s = html.find("class=\"menu\"").unwrap();
-        let menu = &html[s..s + html[s..].find("</aside>").unwrap()];
+        let html = server.get("/projects/default").await.text();
+        let s = html.find("class=\"topbar\"").unwrap();
+        let menu = &html[s..s + html[s..].find("</header>").unwrap()];
         assert_eq!(menu.matches(">web</a>").count(), 1, "{menu}");
         assert!(menu.contains("href=\"/groups/web\""), "{menu}");
         assert!(!menu.contains("/groups/web-staging"), "{menu}");
         // Staging's copy is the same App: its one link reads as current.
         let html = server.get("/groups/web-staging").await.text();
-        let s = html.find("class=\"menu\"").unwrap();
-        let menu = &html[s..s + html[s..].find("</aside>").unwrap()];
+        let s = html.find("class=\"topbar\"").unwrap();
+        let menu = &html[s..s + html[s..].find("</header>").unwrap()];
         assert!(
-            menu.contains("class=\"app on\" aria-current=\"page\" href=\"/groups/web\""),
+            menu.contains(
+                "class=\"evh-menu__item app on\" aria-current=\"page\" href=\"/groups/web\""
+            ),
             "{menu}"
         );
     })

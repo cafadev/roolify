@@ -179,7 +179,24 @@ async fn tiles(
                 .iter()
                 .filter(|a| states.get(&a.id).is_some_and(|s| s.state == AppState::Up))
                 .count();
-            serde_json::json!({"project": p, "up": up, "apps": a.iter().map(row).collect::<Vec<_>>()})
+            let of = |a: &apps::Model| states.get(&a.id);
+            let down = a
+                .iter()
+                .filter(|a| of(a).is_some_and(|s| s.state == AppState::Down))
+                .count();
+            let deploying = a
+                .iter()
+                .filter(|a| of(a).is_some_and(|s| s.deploying.is_some()))
+                .count();
+            // The newest deploy of any of its components.
+            let latest = a
+                .iter()
+                .filter_map(|a| of(a).and_then(|s| s.latest.clone()))
+                .max_by_key(|l| l.id);
+            serde_json::json!({
+                "project": p, "up": up, "down": down, "deploying": deploying, "latest": latest,
+                "apps": a.iter().map(row).collect::<Vec<_>>(),
+            })
         })
         .collect();
     let summary = status::summary(&ctx.db, &states).await?;

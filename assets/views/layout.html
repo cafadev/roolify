@@ -26,10 +26,37 @@
 {% elif here(path="/settings/members") or here(path="/settings/sign-in") or here(path="/settings/api") %}{% set_global place = "team" %}
 {% elif here(path="/settings/security") %}{% set_global place = "you" %}
 {% elif here(path="/settings") %}{% set_global place = "panel" %}{% endif %}
-<div class="shell{% if place != "apps" %} in-sets{% endif %}">
-  <nav class="rail" aria-label="Places">
+{# Apps has no list beside the rail: the bar on top says where you are and
+   switches project and App. The other places keep their short list. #}
+{% set_global listed = place != "apps" %}
+<div class="shell{% if place != "apps" %} in-sets{% endif %}{% if not listed %} no-list{% endif %}">
+  <header class="topbar">
     <a class="rail-brand" href="/projects" aria-label="Roolify home"><span class="rail-mark">R</span></a>
-    <a {% if place == "apps" %}class="on" aria-current="true" data-menu-toggle aria-controls="menu" aria-expanded="false" {% endif %}href="/projects" title="Apps"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">Apps</span></a>
+    <nav class="crumbs" aria-label="Where you are">
+      <span class="sep" aria-hidden="true">/</span>
+      {% if place == "apps" %}
+      <div class="evh-dropdown">
+        <button class="pick" type="button" data-dropdown aria-expanded="false" aria-controls="pick-project"><span>{% if project is defined and project %}{{ project.name }}{% else %}All projects{% endif %}</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4-4 4 4M8 14l4 4 4-4"/></svg></button>
+        <div class="evh-popover" id="pick-project"><ul class="evh-menu" aria-label="Projects">
+          <li><a class="evh-menu__item{% if here(path="/projects", exact=true) %} on" aria-current="page{% endif %}" href="/projects">All projects</a></li>
+          <li class="evh-menu__separator" role="separator"></li>
+          {% for p in sidebar_projects() %}{% set cur = project is defined and project and project.slug == p[0] %}<li><a class="evh-menu__item{% if cur %} on" aria-current="{% if here(path="/projects/" ~ p[0]) %}page{% else %}true{% endif %}{% endif %}" href="/projects/{{ p[0] }}">{{ p[1] }}</a></li>
+          {% endfor %}</ul></div>
+      </div>
+      {% if project is defined and project %}{% for p in sidebar_projects() %}{% if p[0] == project.slug and p[2] %}
+      <span class="sep" aria-hidden="true">/</span>
+      <div class="evh-dropdown">
+        <button class="pick" type="button" data-dropdown aria-expanded="false" aria-controls="pick-app"><span>{% if group is defined and group %}{{ group.name }}{% else %}Apps{% endif %}</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4-4 4 4M8 14l4 4 4-4"/></svg></button>
+        <div class="evh-popover" id="pick-app"><ul class="evh-menu" aria-label="Apps of {{ p[1] }}">
+          {% for a in p[2] %}<li><a class="evh-menu__item app{% if group is defined and group and group.name == a[1] %} on" aria-current="{% if here(path="/groups/" ~ group.slug) %}page{% else %}true{% endif %}{% endif %}" href="/groups/{{ a[0] }}">{{ a[1] }}</a></li>
+          {% endfor %}</ul></div>
+      </div>
+      {% endif %}{% endfor %}{% endif %}
+      {% else %}<span class="here">{{ place | capitalize }}</span>{% endif %}
+    </nav>
+  </header>
+  <nav class="rail" aria-label="Places">
+    <a {% if place == "apps" %}class="on" aria-current="true" {% endif %}href="/projects" title="Apps"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span class="t">Apps</span></a>
     {% if can(role="admin") %}
     <a {% if place == "servers" %}class="on" aria-current="true" {% endif %}href="/settings/servers" title="Servers"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6"/><rect x="3" y="14" width="18" height="6"/></svg><span class="t">Servers</span></a>
     <a {% if place == "backups" %}class="on" aria-current="true" {% endif %}href="/settings/backups" title="Backups"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg><span class="t">Backups</span></a>
@@ -42,18 +69,8 @@
       <form class="out" method="post" action="/logout">{{ csrf_field() | safe }}<button type="submit" title="Sign out"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg><span class="t">Sign out</span></button></form>
     </div>
   </nav>
-  <aside class="menu" id="menu">
-    {% if place == "apps" %}
-    <h2 class="menu-h">Apps</h2><p class="menu-q">What is running?</p>
-    <nav class="rail-top" aria-label="Projects">
-      <a {% if here(path="/projects", exact=true) %}class="on" aria-current="page" {% endif %}href="/projects">Dashboard</a>
-      <p class="h" aria-hidden="true">Projects</p>
-      {% for p in sidebar_projects() %}{% set cur = project is defined and project and project.slug == p[0] %}<div class="proj{% if cur %} open{% endif %}"><a {% if cur %}class="on" aria-current="{% if here(path="/projects/" ~ p[0]) %}page{% else %}true{% endif %}" {% endif %}href="/projects/{{ p[0] }}">{{ p[1] }}</a>{% if p[2] %}<button class="tog" type="button" data-apps-toggle aria-controls="apps-{{ p[0] }}" aria-expanded="{% if cur %}true{% else %}false{% endif %}" aria-label="Apps of {{ p[1] }}"></button>{% endif %}</div>
-      {% if p[2] %}<div class="apps" id="apps-{{ p[0] }}"{% if not cur %} hidden{% endif %}>
-        {% for a in p[2] %}<a class="app{% if cur and group is defined and group and group.name == a[1] %} on" aria-current="{% if here(path="/groups/" ~ group.slug) %}page{% else %}true{% endif %}{% endif %}" href="/groups/{{ a[0] }}">{{ a[1] }}</a>
-        {% endfor %}</div>{% endif %}
-      {% endfor %}</nav>
-    {% elif place == "servers" %}
+  {% if listed %}<aside class="menu" id="menu">
+    {% if place == "servers" %}
     <h2 class="menu-h">Servers</h2><p class="menu-q">Where does it run?</p>
     <nav class="rail-sets" aria-label="Servers">
       <a {% if here(path="/settings/servers") %}class="on" aria-current="page" {% endif %}href="/settings/servers">Servers</a>
@@ -94,7 +111,7 @@
       <a {% if here(path="/settings/security") %}class="on" aria-current="page" {% endif %}href="/settings/security">Security</a>
     </nav>
     {% endif %}
-  </aside>
+  </aside>{% endif %}
   <div class="sheet">
     <main class="page" id="page">
 {% block body %}{% endblock body %}

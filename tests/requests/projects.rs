@@ -186,10 +186,30 @@ async fn app_created_inside_a_project() {
         assert_eq!(app.project_id, id);
         let page = server.get("/projects/shop").await.text();
         assert!(page.contains("href=\"/apps/blog\""));
-        // The dashboard says in words how many of a project's components are up.
+        // The dashboard is the list of projects: it has no list beside the
+        // rail, and each card names its Apps with their state.
         let home = server.get("/projects").await.text();
-        assert!(home.contains("1 component, none up"), "{home}");
-        assert!(home.contains("0 components</span>"), "{home}");
+        assert!(!home.contains("class=\"menu\""), "no list on the dashboard");
+        let card = home
+            .split("class=\"evh-card proj\" href=\"/projects/shop\"")
+            .nth(1)
+            .expect("the project's card")
+            .split("</a>")
+            .next()
+            .unwrap();
+        assert!(card.contains(">blog</span>"), "{card}");
+        assert!(card.contains("Not deployed"), "{card}");
+        assert!(card.contains("1 component"), "{card}");
+        // A project with nothing in it says so.
+        assert!(home.contains("No apps yet"), "{home}");
+        // The server's numbers sit beside the cards.
+        let side = home
+            .split("id=\"server\"")
+            .nth(1)
+            .expect("the server panel");
+        for label in ["Apps up", "Apps down", "Deploys today"] {
+            assert!(side.contains(label), "{label}");
+        }
         let bad = server
             .post("/apps")
             .form(&with_token(
