@@ -165,6 +165,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
    component.
    ============================================================ */
 .evh-card.map { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 20px; align-items: start; min-height: 320px; padding: 24px; background-image: radial-gradient(var(--evh-border) 1px, transparent 1px); background-size: 20px 20px; }
+/* The map takes the rest of the screen, and grows past it with its Apps. */
+.page:has(> .map) { grid-template-rows: auto minmax(min-content, 1fr); align-content: stretch; padding-bottom: 32px; }
+.evh-card.map { align-content: start; }
 .map > .evh-text { grid-column: 1 / -1; }
 .map-app { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px dashed var(--evh-border-strong); border-radius: var(--evh-radius-lg); }
 .map-app header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -192,7 +195,7 @@ a.node:hover { border-color: var(--evh-text-heading); }
 .node-facts > span { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
 .node-facts i { color: var(--evh-text-subtle); font-style: normal; }
 .node-facts > span > span { color: var(--evh-text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--evh-text-xs); }
-@media (max-width: 760px) { .evh-card.map { padding: 16px; } }
+@media (max-width: 760px) { .evh-card.map { padding: 16px; } .page:has(> .map) { padding-bottom: 16px; } }
 
 /* ============================================================
    Tile grid
