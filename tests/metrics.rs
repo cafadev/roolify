@@ -6,6 +6,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use support::alone::Alone;
 
 use loco_rs::testing::prelude::*;
 use roolify::{
@@ -102,7 +103,7 @@ async fn a_tick_records_host_and_app_rows() {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&db)
+    .insert_alone(&db)
     .await
     .unwrap();
 
@@ -323,8 +324,8 @@ async fn host_gauges_split_the_number_and_name_the_busiest_apps() {
         port: Set(80),
         ..Default::default()
     };
-    let api = mk("api").insert(db).await.unwrap();
-    let web = mk("web").insert(db).await.unwrap();
+    let api = mk("api").insert_alone(db).await.unwrap();
+    let web = mk("web").insert_alone(db).await.unwrap();
     row(db, now - 20, Some(api.id), 2.0, 300, 29.0).await;
     row(db, now - 20, Some(web.id), 5.0, 100, 10.0).await;
     let g = metrics::gauges(db, None, now, Some(25 * gib))
@@ -403,7 +404,7 @@ async fn apps_on_a_server_are_sampled_through_its_docker() {
         port: Set(80),
         ..Default::default()
     };
-    let api = mk("api").insert(db).await.unwrap();
+    let api = mk("api").insert_alone(db).await.unwrap();
     let s = place(&ctx, &api).await;
 
     let remote = connector.engine(s.id);
@@ -414,7 +415,7 @@ async fn apps_on_a_server_are_sampled_through_its_docker() {
         ..ContainerSpec::default()
     });
     // A container of an App that runs elsewhere is not this server's.
-    let web = mk("web").insert(db).await.unwrap();
+    let web = mk("web").insert_alone(db).await.unwrap();
     remote.add(ContainerSpec {
         name: "roolify-web-1".into(),
         labels: BTreeMap::from([("roolify.app".into(), "web".into())]),
@@ -521,7 +522,7 @@ async fn the_panel_hosts_tick_skips_apps_placed_on_a_server() {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     place(&ctx, &app).await;

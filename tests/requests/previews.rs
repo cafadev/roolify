@@ -1,5 +1,6 @@
 //! Preview deploys: pull request webhooks open, update and remove a copy
 //! of the App; the App page turns them on and lists them.
+use super::fakes::alone::Alone;
 use std::{collections::BTreeMap, sync::Arc};
 
 use axum_test::TestServer;
@@ -54,7 +55,7 @@ async fn web(ctx: &AppContext, previews: bool) -> apps::Model {
         webhook_secret: Set(Some(key.seal("s3cret"))),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let mut g = app_groups::Entity::find_by_id(app.group_id.unwrap())

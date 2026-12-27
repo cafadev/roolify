@@ -1,4 +1,5 @@
 //! Settings > Servers: add a server, check it, delete it.
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use loco_rs::testing::prelude::*;
@@ -184,7 +185,7 @@ async fn a_server_an_app_runs_on_cannot_be_deleted() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(c.group_id.unwrap())
@@ -269,7 +270,7 @@ async fn app_on(ctx: &loco_rs::app::AppContext, slug: &str) -> (apps::Model, app
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let g = app_groups::Entity::find_by_id(c.group_id.unwrap())
@@ -338,7 +339,7 @@ async fn an_app_picks_its_server_before_its_first_deploy() {
             compose: Set(Some("services:\n  web:\n    image: nginx\n".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let refused = server

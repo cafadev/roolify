@@ -515,3 +515,10 @@ dialog.confirm .evh-btn--danger { border-color: transparent; background: var(--e
 .catalog .logo { width: 26px; height: 26px; }
 .catalog td { vertical-align: middle; height: 56px; }
 .catalog .cat-name, .catalog .evh-tag, .catalog td:last-child { white-space: nowrap; }
+
+/* A field in a table row: wide enough to read an App's name. */
+td > .evh-input { min-width: 18rem; }
+.row-pick { flex-wrap: nowrap; }
+.row-pick .evh-select { min-width: 10rem; }
+/* An address used as a title breaks instead of widening the page. */
+.evh-title { overflow-wrap: anywhere; }

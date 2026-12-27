@@ -20,7 +20,7 @@ mod dump_import;
 mod environments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]
-mod fakes;
+pub mod fakes;
 mod groups;
 mod import_api;
 mod log_drains;

@@ -1,5 +1,6 @@
 //! The Routing card: redirects, basic auth and uploaded certificates reach
 //! Caddy when saved.
+use super::fakes::alone::Alone;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use std::sync::Arc;
 
@@ -34,7 +35,7 @@ async fn live_shop(ctx: &AppContext) -> FakeProxy {
         domain: Set(Some("shop.example.com".into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -426,7 +427,7 @@ async fn the_api_runs_the_same_redirect_checks_as_the_form() {
                 domain: Set(domain.map(String::from)),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
         }

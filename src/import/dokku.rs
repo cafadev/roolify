@@ -538,6 +538,7 @@ pub fn plan(inv: Inventory) -> Plan {
                 links,
             },
             project_name: "Dokku".into(),
+            app: String::new(),
             joins: None,
             imported: None,
         });
@@ -586,6 +587,7 @@ pub fn plan(inv: Inventory) -> Plan {
                 image,
             },
             project_name: "Dokku".into(),
+            app: String::new(),
             joins: None,
             imported: None,
         });

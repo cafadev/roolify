@@ -3,6 +3,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -41,7 +42,7 @@ async fn component(ctx: &AppContext, slug: &str, kind: &str, role: &str) -> apps
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -306,7 +307,7 @@ async fn world(swarm_on: bool) -> World {
         replicas: Set(3),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     place(&ctx, &app, &server).await;

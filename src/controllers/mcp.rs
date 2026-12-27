@@ -90,16 +90,31 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "create_app",
-        description: "Create a component from an image or a Git repository: a new App named slug, or component name of App app. Deploy it next. A Git SSH URL answers with a deploy_key to add to the repository.",
+        description: "Create an App with no components yet. Every component and database belongs to one: create it first, then add them with create_component and create_database.",
         endpoint: ("POST", "/api/apps"),
         write: true,
         reads_output: false,
         confirm: None,
         confirm_if: None,
         args: &[
-            ("slug", "string", "A new App's name: lowercase letters, digits and dashes"),
-            ("app", "string", "An existing App to add the component to, with name"),
-            ("name", "string", "The component's name in app"),
+            ("name", "string", "Lowercase letters, digits and dashes; also its slug"),
+            ("project", "string", "A project slug; the default project without it"),
+            ("environment", "string", "An environment of the project, by name; its first without it"),
+            ("server", "integer", "The server it runs on, from list_servers; the panel's host without it"),
+        ],
+        required: &["name"],
+    },
+    Tool {
+        name: "create_component",
+        description: "Add a component to an App, from an image or a Git repository. Deploy it next. A Git SSH URL answers with a deploy_key to add to the repository.",
+        endpoint: ("POST", "/api/components"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("app", "string", "The slug of the App it belongs to, made with create_app"),
+            ("name", "string", "Its name in the App"),
             ("image", "string", "A Docker image such as ghcr.io/acme/web:1.2; or give git_url"),
             ("git_url", "string", "A repository to build instead of an image"),
             ("git_branch", "string", "The branch that deploys; main by default"),
@@ -109,29 +124,24 @@ const TOOLS: &[Tool] = &[
             ("health_path", "string", "An HTTP path the health check calls"),
             ("role", "string", "public (default), internal, worker or job"),
             ("command", "string", "Replaces the image's command"),
-            ("project", "string", "A project slug; the default project without it"),
-            ("environment", "string", "The environment of a new App, by name"),
-            ("server", "integer", "A new App's server id, from list_servers"),
         ],
-        required: &[],
+        required: &["app", "name"],
     },
     Tool {
         name: "create_database",
-        description: "Create a database with a volume and a generated password, and queue its first deploy. The password stays sealed in the variable the answer names.",
+        description: "Add a database to an App, with a volume and a generated password, and queue its first deploy. The password stays sealed in the variable the answer names.",
         endpoint: ("POST", "/api/databases"),
         write: true,
         reads_output: false,
         confirm: None,
         confirm_if: None,
         args: &[
-            ("name", "string", "A new App's name, or the database's name in app"),
+            ("app", "string", "The slug of the App it belongs to, made with create_app"),
+            ("name", "string", "Its name in the App"),
             ("kind", "string", "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
             ("image", "string", "The image to run; the engine's default without it"),
-            ("app", "string", "An existing App to add the database to"),
-            ("project", "string", "A project slug"),
-            ("environment", "string", "The environment of a new App, by name"),
         ],
-        required: &["name", "kind"],
+        required: &["app", "name", "kind"],
     },
     Tool {
         name: "delete_component",
@@ -426,16 +436,16 @@ const TOOLS: &[Tool] = &[
         endpoint: ("POST", "/api/adoptions"),
         write: true,
         reads_output: false,
-        confirm: Some("adopt_database would bind a new database component of project {project} to the running container {container}. Nothing restarts. If Coolify created it, switch Coolify off rather than deleting the resource there: that deletes the container and its volume."),
+        confirm: Some("adopt_database would bind a new database component of App {app} to the running container {container}. Nothing restarts. If Coolify created it, switch Coolify off rather than deleting the resource there: that deletes the container and its volume."),
         confirm_if: None,
         args: &[
             ("server", "integer", "A server's id; this server without it"),
             ("container", "string", "The container's name, from adopt_candidates"),
-            ("project", "string", "The project's slug"),
-            ("slug", "string", "The component's slug; after the container without it"),
+            ("app", "string", "The App it joins, on that server or with no components yet"),
+            ("name", "string", "The component's name in the App; after the container without it"),
             CONFIRM,
         ],
-        required: &["container", "project"],
+        required: &["container", "app"],
     },
     Tool {
         name: "import_copy",
@@ -499,6 +509,7 @@ const TOOLS: &[Tool] = &[
             ("plan", "string", "The plan's id, from import_plan"),
             ("keys", "array", "The key of each item to make"),
             ("server", "integer", "Where new Apps run, from list_servers; this server when left out"),
+            ("apps", "object", "The App an item goes in, by its key, instead of the plan's app: one that exists, or a new one's name"),
             ("adopt", "array", "Keys from the plan's adoptable to adopt in place instead of making"),
             CONFIRM,
         ],
@@ -529,10 +540,14 @@ fn listing(t: &Tool) -> Value {
         .args
         .iter()
         .map(|(n, ty, d)| {
-            let schema = if *ty == "array" {
-                json!({"type": "array", "items": {"type": "string"}, "description": d})
-            } else {
-                json!({"type": ty, "description": d})
+            let schema = match *ty {
+                "array" => {
+                    json!({"type": "array", "items": {"type": "string"}, "description": d})
+                }
+                "object" => {
+                    json!({"type": "object", "additionalProperties": {"type": "string"}, "description": d})
+                }
+                _ => json!({"type": ty, "description": d}),
             };
             ((*n).to_string(), schema)
         })
@@ -591,7 +606,11 @@ async fn run(
         "list_components" => api::components(ctx, Some(s("app")).filter(|x| !x.is_empty())).await,
         "list_servers" => api::servers_list(ctx).await,
         "create_app" => match serde_json::from_value(a.clone()) {
-            Ok(new) => api::new_app(ctx, role, new).await,
+            Ok(new) => api::new_app(ctx, new).await,
+            Err(e) => refused(e),
+        },
+        "create_component" => match serde_json::from_value(a.clone()) {
+            Ok(new) => api::new_component(ctx, role, new).await,
             Err(e) => refused(e),
         },
         "create_database" => match serde_json::from_value(a.clone()) {
@@ -660,7 +679,7 @@ async fn run(
         }
         "adopt_database" => {
             let server = a.get("server").and_then(Value::as_i64);
-            api::adopt_database(ctx, role, server, s("container"), s("project"), s("slug")).await
+            api::adopt_database(ctx, role, server, s("container"), s("app"), s("name")).await
         }
         "import_copy" => api::import_copy(ctx, role, s("source"), s("target"), b("replace")).await,
         "coolify_leftovers" => match serde_json::from_value(a.clone()) {
@@ -673,8 +692,10 @@ async fn run(
         },
         "import_apply" => {
             let keys = a.get("keys").cloned().unwrap_or_else(|| json!([]));
+            let apps = a.get("apps").cloned().unwrap_or_else(|| json!({}));
             let adopt = a.get("adopt").cloned().unwrap_or_else(|| json!([]));
-            let body = json!({"keys": keys, "server": a.get("server"), "adopt": adopt});
+            let body =
+                json!({"keys": keys, "server": a.get("server"), "adopt": adopt, "apps": apps});
             match serde_json::from_value(body) {
                 Ok(p) => {
                     let owner = owner.ok_or(Error::NotFound)?;
@@ -756,6 +777,9 @@ async fn call(
         "array" => v
             .as_array()
             .is_some_and(|items| items.iter().all(Value::is_string)),
+        "object" => v
+            .as_object()
+            .is_some_and(|o| o.values().all(Value::is_string)),
         _ => v.is_string(),
     };
     if let Some((name, ty, _)) = tool

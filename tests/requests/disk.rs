@@ -1,5 +1,6 @@
 //! Settings > Disk: Docker's usage on each server, and a cleanup that
 //! keeps every image a deployment names.
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use loco_rs::testing::prelude::*;
@@ -58,7 +59,7 @@ async fn the_disk_page_shows_usage_and_cleans_up_keeping_deployed_images() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let d = deployments::ActiveModel {

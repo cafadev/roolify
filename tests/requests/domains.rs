@@ -1,5 +1,6 @@
 //! More domains and path routing per component, and a server's base
 //! domain: each reaches Caddy, and no two Apps answer on one name.
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -34,7 +35,7 @@ async fn live_shop(ctx: &AppContext) -> (FakeProxy, apps::Model) {
         domain: Set(Some("shop.example.com".into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {

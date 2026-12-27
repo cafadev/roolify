@@ -1,4 +1,5 @@
 use super::fakes as support;
+use super::fakes::alone::Alone;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -39,7 +40,7 @@ async fn blog(ctx: &AppContext) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -537,7 +538,7 @@ async fn editing_an_app_updates_it_and_its_route() {
             domain: Set(Some("taken.example.com".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let taken = server
@@ -600,7 +601,7 @@ async fn git_app(ctx: &AppContext) -> apps::Model {
         webhook_secret: Set(Some(key.seal("s3cret"))),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }

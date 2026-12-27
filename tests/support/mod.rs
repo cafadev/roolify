@@ -1,3 +1,4 @@
+pub mod alone;
 pub mod fake_builder;
 pub mod fake_compose;
 pub mod fake_connector;

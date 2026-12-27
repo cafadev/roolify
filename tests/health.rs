@@ -3,6 +3,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -51,7 +52,7 @@ async fn live(ctx: &AppContext, engine: &FakeEngine, slug: &str) -> apps::Model 
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let name = format!("roolify-{slug}-1");
@@ -194,7 +195,7 @@ async fn a_server_out_of_reach_for_two_checks_alerts_and_its_apps_stay_quiet() {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&w.ctx.db)
+    .insert_alone(&w.ctx.db)
     .await
     .unwrap();
     let server = remote(&w.ctx, &app).await;

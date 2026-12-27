@@ -1,4 +1,5 @@
 //! Runtime logs and start / stop / restart, in the panel, the API and MCP.
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -46,7 +47,7 @@ async fn blog_as(ctx: &AppContext, role: &str) -> FakeEngine {
         grace_secs: Set(7),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {

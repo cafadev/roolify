@@ -1,6 +1,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -77,7 +78,7 @@ async fn world(port: u16) -> World {
         port: Set(i64::from(port)),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d1 = deployments::ActiveModel {

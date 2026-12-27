@@ -495,8 +495,7 @@ A project starts with one environment, `production`, and every App lands
 in it; with only one, the project page looks as it always did. Add more,
 such as `staging`, under the project's Settings. Names follow the App name
 rules and are unique in their project. The project page then switches
-between them, and New app, New service and new databases land in the one
-shown.
+between them, and New app lands in the one shown.
 
 - **Environment variables.** Set once per environment, under Settings or
   Variables on the project page. Every App in it receives them, sealed like
@@ -693,8 +692,10 @@ one read and never stored or shown again.
 
 Roolify reads Coolify's API v4 (projects, environments, applications with
 their variables, databases) and shows what it would make; you tick what to
-bring. Each picked item becomes an App of its own in a project and
-environment named like Coolify's, made when missing:
+bring, and the App each one goes in. It starts with a new App named like the
+item, in a project and environment named like Coolify's, made when missing.
+Type the same App on several items to keep them together, or one that
+already exists to join it. Each picked item becomes a component:
 
 - an application from an image or a Git repository (Nixpacks, Railpack,
   static or Dockerfile), with its port, domains, health check path, base
@@ -767,7 +768,9 @@ and `POST /api/adoptions`, or the MCP tools `adopt_candidates` and
 Roolify manages), the running Postgres and Redis containers Roolify does not
 manage, known by their official image, with their volumes and networks.
 
-Adopting makes a database component bound to that container as it is:
+You pick the App it joins, which has to run on that server or have no
+components yet. Adopting makes a database component of that App bound to the
+container as it is:
 nothing restarts, no data moves, and it keeps its networks, so a standby on
 another server keeps replicating. It also joins Roolify's network under the
 component's name, so Apps reach it like any database. Its password (and
@@ -805,7 +808,8 @@ user with sudo to the `dokku` user). Names that are not Dokku app names
 are never passed to a command; they show as skipped. Nothing changes on
 the Dokku server.
 
-Each picked item becomes an App in a project named Dokku:
+Each picked item becomes a component in the App you name (one of its own
+unless you change it), in a project named Dokku:
 
 - an app synced with `git:sync` becomes a Git App on its repository and
   deploy branch, built from its build directory. An app deployed with
@@ -900,8 +904,9 @@ Roolify logs in once, reads the app definitions and projects, and drops the
 password and CapRover's login token right after. Neither is stored, logged
 or shown again.
 
-Each picked app becomes an App in a project named like its CapRover
-project (`default` when it has none), with the same preview, re-import and
+Each picked app becomes a component in the App you name (one of its own
+unless you change it), in a project named like its CapRover project
+(`default` when it has none), with the same preview, re-import and
 audit rules as Coolify:
 
 - an app deployed from a Git repository (its push webhook) becomes a Git
@@ -1014,7 +1019,7 @@ Roolify 0.9.0, one run each:
   set as in [Unattended install](#unattended-install): the time from
   starting the install command until `/login` answered `200`. It includes
   installing Docker, and it depends on the network of the day.
-- **Deploy.** Each image is a new App made with `POST /api/apps`, then
+- **Deploy.** Each image is an App of its own made over the API, then
   deployed with `POST /api/apps/{slug}/deploy`. The time is `finished_at`
   minus `created_at` of the deployment, as `GET /api/deployments/{id}`
   gives them, so it counts the wait in the queue, the pull, the start, the
@@ -1395,10 +1400,11 @@ is not Admin, as in the panel.
 | Method | Path | Does |
 | --- | --- | --- |
 | `GET` | `/api/apps` | List components: slug, kind, domain, current deployment |
-| `POST` | `/api/apps` | Create a component from `{"image"}` or `{"git_url", "git_branch"}`: a new App named `slug`, or component `name` of App `app`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role`, `command`, `project` (a slug), `environment` and `server` (an id from `/api/servers`). Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
+| `POST` | `/api/apps` | Create an App with no components yet from `{"name"}`, also its slug, and optionally `project` (a slug), `environment` and `server` (an id from `/api/servers`). Answers `201` with the App. Every component and database belongs to one |
+| `POST` | `/api/components` | Add component `name` to App `app`, both required, from `{"image"}` or `{"git_url", "git_branch"}`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role` and `command`. Its slug is `<app>-<name>`, or the App's when both names match. Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
 | `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. `422` while another component runs its image |
 | `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
-| `POST` | `/api/databases` | Create a database from `{"name", "kind"}` (and `image`, `app`, `project`, `environment`) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
+| `POST` | `/api/databases` | Add a database to an App from `{"app", "name", "kind"}` (and `image`) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
 | `GET` | `/api/projects` | The projects, by slug and name, to pass as `project` when creating |
 | `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project on the same server; a variable already set answers `409` unless `overwrite` is `true` |
 | `GET` | `/api/servers` | The servers an App can run on: id, name, host, status, Swarm, base domain. An App on none runs on the panel's host |
@@ -1422,7 +1428,7 @@ is not Admin, as in the panel.
 | `POST` | `/api/apps/{slug}/import/upload` | The same, with the dump as the request body |
 | `GET` | `/api/imports/{id}` | An import's status, error and log. Needs a Developer token |
 | `POST` | `/api/import-plans` | Read another platform from `{"source", ...}` (see [Moving to Roolify](#moving-to-roolify)) and answer the plan: its `id`, the `items` to pick by `key` (an earlier import's are marked `imported`), what is `skipped` and why, and for Coolify the `adoptable` databases (`key`, `server`). With `"server"` (an id) a Coolify read keeps the Apps' sslip.io names for that server as domains. Makes nothing. Needs an Admin token that reaches every project |
-| `POST` | `/api/import-plans/{plan}/apply` | Make the plan's items named in `{"keys": [...]}`, on `"server"` (an id) or this server, once; keys also listed in `"adopt"` are adopted in place instead of made: each outcome is `made`, `already` or `failed` with its `problem`. Only the token owner that read the plan applies it, within 30 minutes |
+| `POST` | `/api/import-plans/{plan}/apply` | Make the plan's items named in `{"keys": [...]}`, on `"server"` (an id) or this server, once; keys also listed in `"adopt"` are adopted in place instead of made. Each item goes in the App its `app` names in the plan, or the one `"apps"` gives its key (`{"<key>": "shop"}`): one that exists, or a new one. Each outcome is `made`, `already` or `failed` with its `problem`. Only the token owner that read the plan applies it, within 30 minutes |
 | `POST` | `/api/mcp` | The MCP server, below |
 | `GET` | `/api/openapi.json` | This API as an OpenAPI 3.1 document, built from the same table that routes the calls. Needs no token |
 
@@ -1441,8 +1447,14 @@ the cause goes to the panel's log only.
 ```sh
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"slug":"blog","image":"ghcr.io/acme/blog:1","port":8080,"domain":"blog.example.com"}' \
+  -d '{"name":"blog"}' \
   https://panel.example.com/api/apps
+# {"app":{"slug":"blog","name":"blog","project":"default","server":null}}
+
+curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"app":"blog","name":"blog","image":"ghcr.io/acme/blog:1","port":8080,"domain":"blog.example.com"}' \
+  https://panel.example.com/api/components
 # {"component":{"slug":"blog","app":"blog","url":"https://blog.example.com",...}}
 
 curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" \
@@ -1498,7 +1510,8 @@ curl -X POST -H "Authorization: Bearer $ROOLIFY_TOKEN" --data-binary @app.dump.g
 ### MCP server
 
 `/api/mcp` lets an AI agent work the panel: list Apps, components and
-servers, create components from an image or Git and databases, deploy, roll
+servers, create Apps and add components (from an image or Git) and
+databases to them, deploy, roll
 back or cancel a deploy, read a deploy's status and logs, read what a
 component prints, start, stop or restart it, set variables, domains and More
 domains, back up, restore, import a database dump, import Apps from another
@@ -1524,6 +1537,7 @@ take no `confirm`.
 | `list_components` | `GET /api/components` |
 | `list_servers` | `GET /api/servers` |
 | `create_app` | `POST /api/apps` |
+| `create_component` | `POST /api/components` |
 | `create_database` | `POST /api/databases` |
 | `list_projects` | `GET /api/projects` |
 | `link_database` (confirm to overwrite) | `POST /api/apps/{slug}/link` |

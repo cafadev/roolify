@@ -1,5 +1,8 @@
 //! Self-update: signature check, version compare, and the file swap with a
 //! database snapshot and a marker the rollback unit reads.
+#[path = "support/alone.rs"]
+mod alone;
+use alone::Alone;
 use std::{path::Path, sync::Arc};
 
 use loco_rs::testing::prelude::*;
@@ -248,14 +251,14 @@ async fn a_tampered_release_changes_nothing() {
 
 async fn app(db: &sea_orm::DatabaseConnection) -> i64 {
     use roolify::models::_entities::apps;
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use sea_orm::ActiveValue::Set;
     apps::ActiveModel {
         slug: Set("blog".into()),
         image: Set("img".into()),
         port: Set(80),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap()
     .id

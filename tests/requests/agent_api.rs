@@ -1,13 +1,14 @@
 //! What an agent needs to go from nothing to a running App over the API
 //! and MCP: create Apps and databases, More domains, rollback, backups,
 //! delete, servers, the confirm guard, and the OpenAPI spec.
+use super::fakes::alone::Alone;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use loco_rs::{app::AppContext, app::Hooks, testing::prelude::*};
 use roolify::{
     app::App,
     engine::Engine,
-    models::_entities::{apps, deployments, env_vars, servers},
+    models::_entities::{app_groups, apps, deployments, env_vars, servers},
     proxy::Proxy,
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
@@ -48,15 +49,38 @@ async fn an_agent_creates_apps_from_an_image_and_from_git() {
         let t = signed_in(&mut server, &ctx).await;
         fakes(&ctx);
         let tok = token(&server, &t, "agent").await;
-        let post = |body: Value| {
-            server
-                .post("/api/apps")
-                .authorization_bearer(&tok)
-                .json(&body)
+        let send = |path: &'static str, body: Value| {
+            server.post(path).authorization_bearer(&tok).json(&body)
         };
+        let post = |body: Value| send("/api/components", body);
 
+        // Without an App there is no component, and the answer says what to do.
+        let loose = post(json!({"name": "shop", "image": "x:1", "port": 80})).await;
+        assert_eq!(loose.status_code(), 422);
+        assert!(loose.text().contains("POST /api/apps"), "{}", loose.text());
+
+        let app = send("/api/apps", json!({"name": "shop"})).await;
+        assert_eq!(app.status_code(), 201, "{}", app.text());
+        let body: Value = app.json();
+        assert_eq!(body["app"]["slug"], "shop");
+        assert_eq!(body["app"]["project"], "default");
+        for bad in [
+            json!({"name": "shop"}),
+            json!({"name": "a!"}),
+            json!({"name": "blog", "project": "nope"}),
+            json!({"name": "blog", "environment": "nope"}),
+            json!({"name": "blog", "server": 99}),
+            // What made an App and its component in one call before.
+            json!({"slug": "blog", "image": "x:1", "port": 80}),
+        ] {
+            let r = send("/api/apps", bad.clone()).await;
+            assert!(r.status_code().is_client_error(), "{bad}: {}", r.text());
+        }
+        assert_eq!(app_groups::Entity::find().count(&ctx.db).await.unwrap(), 1);
+
+        // Named like its App, a component takes the App's slug.
         let made = post(json!({
-            "slug": "shop", "image": "ghcr.io/acme/shop:1", "port": 8080,
+            "app": "shop", "name": "shop", "image": "ghcr.io/acme/shop:1", "port": 8080,
             "domain": "shop.example.com", "domains": ["shop.example.com/api", "shop.example.org"],
         }))
         .await;
@@ -85,7 +109,7 @@ async fn an_agent_creates_apps_from_an_image_and_from_git() {
 
         // Git over SSH gets a deploy key; only its public half comes back.
         let git = post(json!({
-            "slug": "web", "git_url": "git@github.com:acme/web.git", "port": 3000,
+            "app": "shop", "name": "web", "git_url": "git@github.com:acme/web.git", "port": 3000,
         }))
         .await;
         assert_eq!(git.status_code(), 201, "{}", git.text());
@@ -95,22 +119,20 @@ async fn an_agent_creates_apps_from_an_image_and_from_git() {
             .unwrap()
             .starts_with("ssh-ed25519"));
         assert_eq!(
-            component(&ctx, "web").await.unwrap().git_branch.as_deref(),
+            component(&ctx, "shop-web").await.unwrap().git_branch.as_deref(),
             Some("main")
         );
 
         // Refusals name the field and change nothing.
-        let taken = post(json!({"slug": "shop", "image": "x:1", "port": 80})).await;
+        let taken = post(json!({"app": "shop", "name": "shop", "image": "x:1", "port": 80})).await;
         assert_eq!(taken.status_code(), 422);
         let body: Value = taken.json();
-        assert_eq!(body["errors"]["slug"], "shop is already taken.");
-        assert!(body["error"].as_str().unwrap().contains("already taken"));
+        assert_eq!(body["errors"]["name"], "shop is already used in this App.");
+        assert!(body["error"].as_str().unwrap().contains("already used"));
         for bad in [
-            json!({"slug": "a", "port": 80}),
-            json!({"slug": "a", "image": "x:1", "git_url": "https://github.com/a/b", "port": 80}),
-            json!({"slug": "a", "image": "x:1", "port": 80, "project": "nope"}),
-            json!({"slug": "a", "image": "x:1", "port": 80, "server": 99}),
-            json!({"slug": "a", "image": "x:1", "port": 80, "compose": "services: {}"}),
+            json!({"app": "shop", "name": "a", "port": 80}),
+            json!({"app": "shop", "name": "a", "image": "x:1", "git_url": "https://github.com/a/b", "port": 80}),
+            json!({"app": "shop", "name": "a", "image": "x:1", "port": 80, "compose": "services: {}"}),
         ] {
             let r = post(bad.clone()).await;
             assert!(
@@ -137,7 +159,7 @@ async fn an_agent_creates_a_database_without_seeing_its_password() {
         server
             .post("/api/apps")
             .authorization_bearer(&tok)
-            .json(&json!({"slug": "shop", "image": "x:1", "port": 80}))
+            .json(&json!({"name": "shop"}))
             .await
             .assert_status(axum::http::StatusCode::CREATED);
 
@@ -173,10 +195,18 @@ async fn an_agent_creates_a_database_without_seeing_its_password() {
         let password = key.open(&sealed.value_sealed).unwrap();
         assert!(!res.text().contains(&password));
 
+        let loose = server
+            .post("/api/databases")
+            .authorization_bearer(&tok)
+            .json(&json!({"name": "db2", "kind": "postgres"}))
+            .await;
+        assert_eq!(loose.status_code(), 422);
+        assert!(loose.text().contains("POST /api/apps"), "{}", loose.text());
+
         let odd = server
             .post("/api/databases")
             .authorization_bearer(&tok)
-            .json(&json!({"name": "db2", "kind": "oracle"}))
+            .json(&json!({"app": "shop", "name": "db2", "kind": "oracle"}))
             .await;
         assert_eq!(odd.status_code(), 422);
         assert!(odd.json::<Value>()["errors"]["kind"].is_string());
@@ -192,7 +222,7 @@ async fn live_blog(ctx: &AppContext) -> (apps::Model, i64, i64) {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let mut ids = Vec::new();
@@ -312,12 +342,7 @@ async fn an_agent_backs_up_lists_and_restores() {
         let t = signed_in(&mut server, &ctx).await;
         fakes(&ctx);
         let tok = token(&server, &t, "agent").await;
-        let made = server
-            .post("/api/databases")
-            .authorization_bearer(&tok)
-            .json(&json!({"name": "db", "kind": "postgres"}))
-            .await;
-        assert_eq!(made.status_code(), 201, "{}", made.text());
+        super::support::database(&server, &ctx, "db", "postgres").await;
 
         // Without a bucket the call says where to set one up.
         let none = server
@@ -505,10 +530,13 @@ async fn new_calls_need_a_token_and_writes_need_a_developer() {
             };
             let writes = [
                 auth(server.post("/api/apps"))
-                    .json(&json!({"slug": "x", "image": "x:1", "port": 80}))
+                    .json(&json!({"name": "x"}))
+                    .await,
+                auth(server.post("/api/components"))
+                    .json(&json!({"app": "blog", "name": "x", "image": "x:1", "port": 80}))
                     .await,
                 auth(server.post("/api/databases"))
-                    .json(&json!({"name": "db", "kind": "postgres"}))
+                    .json(&json!({"app": "blog", "name": "db", "kind": "postgres"}))
                     .await,
                 auth(server.post("/api/apps/blog/rollback")).await,
                 auth(server.put("/api/apps/blog/domains"))
@@ -599,9 +627,13 @@ async fn destructive_tools_say_what_they_would_do_until_confirmed() {
         assert!(component(&ctx, "blog").await.is_none());
 
         // Creating takes arrays and integers, and needs no confirm.
+        let app = call("create_app", json!({"name": "shop"})).await;
+        assert_eq!(app["result"]["isError"], false, "{app}");
+        let loose = call("create_component", json!({"name": "web", "image": "x:1"})).await;
+        assert_eq!(loose["result"]["isError"], true, "{loose}");
         let made = call(
-            "create_app",
-            json!({"slug": "shop", "image": "x:1", "port": 80, "domains": ["shop.example.org"]}),
+            "create_component",
+            json!({"app": "shop", "name": "shop", "image": "x:1", "port": 80, "domains": ["shop.example.org"]}),
         )
         .await;
         assert_eq!(made["result"]["isError"], false, "{made}");
@@ -614,6 +646,7 @@ async fn destructive_tools_say_what_they_would_do_until_confirmed() {
         let names = tool_names(&list);
         for n in [
             "create_app",
+            "create_component",
             "create_database",
             "set_domains",
             "backup_now",

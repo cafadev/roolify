@@ -51,13 +51,14 @@ pub async fn database(server: &TestServer, ctx: &AppContext, slug: &str, kind: &
         .await
         .unwrap()
         .unwrap();
+    app(ctx, slug).await;
     let (_, token) = roolify::models::api_tokens::issue(&ctx.db, "test", "admin", admin.id)
         .await
         .unwrap();
     server
         .post("/api/databases")
         .authorization_bearer(&token)
-        .json(&serde_json::json!({"name": slug, "kind": kind}))
+        .json(&serde_json::json!({"app": slug, "name": slug, "kind": kind}))
         .await
         .assert_status(axum::http::StatusCode::CREATED);
 }

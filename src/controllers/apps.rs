@@ -281,8 +281,7 @@ async fn create(
     }
 }
 
-/// Make the component `form` describes, in a new App or in the one it
-/// names, for the panel and the API alike; `Err` holds why not, by field.
+/// Make the component `form` describes in the App it names, for the panel and the API alike; `Err` holds why not, by field.
 /// `screen` as in [`AppForm::validate`].
 ///
 /// # Errors
@@ -303,51 +302,18 @@ pub(crate) async fn create_component(
         Err(Err(db)) => return Err(db.into()),
     };
     let app = row.insert(&ctx.db).await?;
-    if form.group.trim().is_empty() {
-        crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
-        if let (Some(g), Ok(server)) = (app.group_id, form.server.trim().parse::<i64>()) {
-            let g = crate::models::groups::Entity::find_by_id(g)
-                .one(&ctx.db)
-                .await?
-                .ok_or(Error::NotFound)?;
-            // Checked above: a new App with no deploy may move.
-            if let Err(why) = crate::models::servers::place_app(&ctx.db, &g, Some(server)).await? {
-                tracing::warn!(app = app.slug, why, "new App stays on the panel host");
-            }
-        }
-    }
     if app.is_git() {
         git_credentials(ctx, &app, true).await?;
     }
-    // Placing it set its App, and Git its deploy key.
+    // Git set its deploy key.
     Ok(Ok(app_or_404(ctx, &app.slug).await?))
 }
 
-/// Why the form's App cannot go where it asks: an unknown server, or a
-/// Compose component on a server.
+/// Why the form's App cannot take it: a server runs no Compose component.
 async fn remote_refusal(ctx: &AppContext, form: &AppForm) -> Result<Option<String>> {
-    let server = match form.group.trim() {
-        "" => match form.server.trim() {
-            "" => None,
-            id => {
-                let found = match id.parse::<i64>() {
-                    Ok(id) => {
-                        crate::models::servers::Entity::find_by_id(id)
-                            .one(&ctx.db)
-                            .await?
-                    }
-                    Err(_) => None,
-                };
-                if found.is_none() {
-                    return Ok(Some("Pick a server from the list.".into()));
-                }
-                found.map(|s| s.id)
-            }
-        },
-        g => crate::models::groups::find_by_slug(&ctx.db, g)
-            .await?
-            .and_then(|g| g.server_id),
-    };
+    let server = crate::models::groups::find_by_slug(&ctx.db, form.group.trim())
+        .await?
+        .and_then(|g| g.server_id);
     Ok((server.is_some() && form.is_compose()).then(|| crate::deploy::REMOTE_COMPOSE.into()))
 }
 

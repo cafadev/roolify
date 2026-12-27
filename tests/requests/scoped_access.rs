@@ -1,4 +1,5 @@
 //! Project-scoped members and API tokens.
+use super::fakes::alone::Alone;
 use axum_test::TestServer;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -35,7 +36,7 @@ async fn two_projects(ctx: &AppContext) -> (i64, i64) {
             project_id: Set(p.id),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         ids.push(p.id);
@@ -297,7 +298,7 @@ async fn a_scoped_token_reaches_only_its_projects() {
         let res = server
             .post("/api/apps")
             .authorization_bearer(&tok)
-            .json(&json!({"slug": "sneaky", "image": "nginx:1", "port": 80, "project": "blog"}))
+            .json(&json!({"name": "sneaky", "project": "blog"}))
             .await;
         assert_eq!(res.status_code(), 404, "{}", res.text());
 

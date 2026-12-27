@@ -4,6 +4,7 @@
 mod support;
 
 use std::{io::Write, sync::Arc, time::Duration};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -47,7 +48,7 @@ async fn live(ctx: &AppContext, slug: &str, kind: &str) -> apps::Model {
         port: Set(5432),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {

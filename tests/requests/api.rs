@@ -1,4 +1,5 @@
 //! API tokens and the JSON API: list apps, deploy, read a deploy.
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -55,7 +56,7 @@ async fn a_token_drives_the_api_until_it_is_revoked() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let tok = token(&server, &t, "ci").await;
@@ -152,7 +153,7 @@ async fn an_app_slug_deploys_every_component() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         apps::ActiveModel {
@@ -232,7 +233,7 @@ async fn blog(ctx: &loco_rs::app::AppContext) -> (apps::Model, FakeProxy) {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     (app, proxy)
@@ -937,7 +938,7 @@ async fn a_failure_the_caller_can_fix_keeps_its_words() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         // A component of `blog` runs the image of a component outside it.

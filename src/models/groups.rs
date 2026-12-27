@@ -50,6 +50,18 @@ pub async fn find_by_slug(db: &DatabaseConnection, slug: &str) -> Result<Option<
 /// Why a form that adds a service came back without an App.
 pub const PICK_ONE: &str = "Pick the App it belongs to, or create one first.";
 
+/// The slug of the service `name` of App `app`, unique on the host:
+/// `<app>-<name>`, or the App's own slug for a service named like it.
+#[must_use]
+pub fn component_slug(app: &str, name: &str) -> String {
+    let name = name.replace('_', "-");
+    if name == app {
+        name
+    } else {
+        format!("{app}-{name}")
+    }
+}
+
 /// The Apps of a project a service can join, for a form's select. A preview
 /// is a copy that comes and goes, so it takes none.
 ///
@@ -193,30 +205,5 @@ pub async fn env_remove(db: &DatabaseConnection, group_id: i64, key: &str) -> Re
         .filter(group_env_vars::Column::Key.eq(key))
         .exec(db)
         .await?;
-    Ok(())
-}
-
-/// Put the App of `component` in its project's environment `name`. An
-/// empty or unknown name leaves it in the project's first one.
-///
-/// # Errors
-/// Database failure.
-pub async fn place(
-    db: &DatabaseConnection,
-    component: &apps::Model,
-    name: &str,
-) -> Result<(), DbErr> {
-    let (Some(group_id), false) = (component.group_id, name.is_empty()) else {
-        return Ok(());
-    };
-    if let Some(env) = super::environments::find(db, component.project_id, name).await? {
-        ActiveModel {
-            id: sea_orm::ActiveValue::Unchanged(group_id),
-            environment_id: Set(Some(env.id)),
-            ..Default::default()
-        }
-        .update(db)
-        .await?;
-    }
     Ok(())
 }

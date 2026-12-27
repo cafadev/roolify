@@ -1,6 +1,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -20,7 +21,7 @@ async fn app(ctx: &AppContext, slug: &str) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -259,7 +260,7 @@ async fn project_tiles_check_only_that_projects_apps() {
                 project_id: Set(project),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
             let d = deployment(&ctx, a.id, "succeeded", Some(&format!("roolify-{slug}-1"))).await;
@@ -397,7 +398,7 @@ async fn a_job_reads_from_its_last_finished_run_and_runs_are_not_deploys() {
         role: Set("job".into()),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
     .id;

@@ -322,8 +322,8 @@ pub struct New<'a> {
     pub slug: &'a str,
     /// The short name inside its App.
     pub name: &'a str,
-    /// The App to join; `None` makes an App of one.
-    pub group_id: Option<i64>,
+    /// The App it belongs to.
+    pub group_id: i64,
     pub kind: &'static Kind,
     pub image: &'a str,
     pub project_id: i64,
@@ -347,7 +347,7 @@ pub async fn insert(
     let app = apps::ActiveModel {
         slug: Set(new.slug.to_string()),
         name: Set(Some(new.name.to_string())),
-        group_id: Set(new.group_id),
+        group_id: Set(Some(new.group_id)),
         kind: Set(new.kind.kind.to_string()),
         image: Set(new.image.to_string()),
         port: Set(i64::from(new.kind.port)),

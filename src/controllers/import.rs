@@ -367,10 +367,18 @@ async fn preview(
         .into_iter()
         .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
         .collect();
+    let app_groups: Vec<String> = crate::models::groups::Entity::find()
+        .filter(crate::models::groups::Column::PreviewOf.is_null())
+        .order_by_asc(crate::models::groups::Column::Slug)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|g| g.slug)
+        .collect();
     format::render().view(
         &v,
         "settings/import_preview.html",
-        data!({
+        data!({"app_groups": app_groups,
             "section": "import", "id": id, "source": source, "label": plan.source.label(),
             "host": plan.host, "items": plan.items, "skipped": plan.skipped, "servers": servers,
             "copyable": copyable, "adoptable": adoptable, "picked": picked,
@@ -382,6 +390,11 @@ async fn preview(
 struct Picks {
     #[serde(default)]
     pick: Vec<String>,
+    /// Every item that picks its App, by key, and beside it that App.
+    #[serde(default)]
+    item: Vec<String>,
+    #[serde(default)]
+    app: Vec<String>,
     /// Where to make them, by id; empty: this server.
     #[serde(default)]
     server: String,
@@ -432,7 +445,8 @@ async fn run(
                 .map_err(|_| Error::BadRequest("server".into()))?,
         ),
     };
-    let plan = plan_of(me.id, &source, &id, true)?;
+    let mut plan = plan_of(me.id, &source, &id, true)?;
+    plan.assign(&picks.item.into_iter().zip(picks.app).collect());
     let (mut outcomes, adopted_keys) = make(&ctx, &plan, &picks.pick, &picks.adopt, server).await?;
     // A picked database that was made, not adopted: it starts empty.
     let new_db = plan.items.iter().any(|i| {

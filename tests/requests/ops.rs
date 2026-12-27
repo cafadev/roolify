@@ -1,4 +1,5 @@
 //! Metrics, alerts and notification channels as the admin sees them.
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -35,7 +36,7 @@ async fn overviews_say_no_data_before_the_first_sample() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let home = server.get("/projects").await.text();
@@ -57,7 +58,7 @@ async fn overviews_show_the_latest_sample() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         sample(&ctx, None, 12.34).await;
@@ -88,7 +89,7 @@ async fn open_alerts_show_on_the_overview_and_the_app() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         for (app_id, metric) in [(None, "disk"), (Some(app.id), "mem")] {
@@ -400,7 +401,7 @@ async fn the_overview_shows_the_limits_next_to_the_charts() {
             mem_limit: Set(Some("256m".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         sample(&ctx, Some(app.id), 3.0).await;

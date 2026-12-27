@@ -1,5 +1,6 @@
 //! The Cloudflare Tunnel card: an Admin turns a public component's tunnel
 //! on and off; `cloudflared` and Caddy follow.
+use super::fakes::alone::Alone;
 use std::{collections::BTreeMap, sync::Arc};
 
 use base64::Engine as _;
@@ -44,7 +45,7 @@ async fn live_shop(ctx: &AppContext, domain: Option<&str>) -> (FakeEngine, FakeP
         domain: Set(domain.map(Into::into)),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {

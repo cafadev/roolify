@@ -1,4 +1,5 @@
 //! A server's Swarm page and a component's replicas.
+use super::fakes::alone::Alone;
 use std::{collections::BTreeMap, sync::Arc};
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -73,7 +74,7 @@ async fn on_server(
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())

@@ -535,6 +535,7 @@ pub fn plan_on(inv: Inventory, here: Option<std::net::Ipv4Addr>) -> Plan {
                 links: Vec::new(),
             },
             project_name,
+            app: String::new(),
             joins: None,
             imported: None,
         });
@@ -585,6 +586,7 @@ pub fn plan_on(inv: Inventory, here: Option<std::net::Ipv4Addr>) -> Plan {
                 image,
             },
             project_name,
+            app: String::new(),
             joins: None,
             imported: None,
         });

@@ -1,3 +1,4 @@
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -622,7 +623,7 @@ async fn a_skipped_deploy_is_not_painted_as_running() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let d = deployments::ActiveModel {

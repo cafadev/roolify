@@ -873,6 +873,7 @@ fn application(a: Application, hosts: &[(String, String, String)]) -> Result<Ite
             links,
         },
         project_name,
+        app: String::new(),
         joins: None,
         imported: None,
     })
@@ -934,6 +935,7 @@ fn compose(c: Compose) -> Result<Item, Skipped> {
         notes,
         make: Make::Compose { yaml, env },
         project_name,
+        app: String::new(),
         joins: None,
         imported: None,
     })
@@ -977,6 +979,7 @@ fn database(kind: &'static str, d: Database) -> Result<Item, Skipped> {
             image,
         },
         project_name,
+        app: String::new(),
         joins: None,
         imported: None,
     })

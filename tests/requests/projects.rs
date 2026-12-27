@@ -1,3 +1,4 @@
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -298,7 +299,7 @@ async fn moving_an_app_keeps_its_env_and_deployments() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
@@ -384,7 +385,7 @@ async fn a_project_is_a_map_of_its_components() {
             project_id: Set(id),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         // By default the project is a map: one node per component, and a
@@ -475,7 +476,7 @@ async fn down_apps_with_the_same_failure_share_one_alert() {
                 port: Set(80),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
             last = deployments::ActiveModel {

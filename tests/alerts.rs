@@ -1,6 +1,7 @@
 //! Alerts open once a threshold holds for 5 minutes and resolve once it does not.
 mod support;
 use std::collections::HashSet;
+use support::alone::Alone;
 
 use loco_rs::testing::prelude::*;
 use roolify::{
@@ -254,8 +255,8 @@ async fn an_uploaded_certificate_warns_14_days_before_it_expires() {
         tls_not_after: Set(Some(not_after)),
         ..Default::default()
     };
-    let shop = app("shop", now + 10 * day).insert(&db).await.unwrap();
-    let blog = app("blog", now + 15 * day).insert(&db).await.unwrap();
+    let shop = app("shop", now + 10 * day).insert_alone(&db).await.unwrap();
+    let blog = app("blog", now + 15 * day).insert_alone(&db).await.unwrap();
 
     let opened = alerts::evaluate(&db, now, &HashSet::new()).await.unwrap();
     assert_eq!(

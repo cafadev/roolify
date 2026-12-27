@@ -1,4 +1,5 @@
 //! The service catalog: browse, search and install a template.
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -322,7 +323,7 @@ async fn install_reports_slug_collision() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         app(&ctx, "stats").await;

@@ -1,4 +1,5 @@
 //! Members, roles and invites: who may read, change and manage the panel.
+use super::fakes::alone::Alone;
 use axum_test::TestServer;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -796,7 +797,7 @@ async fn blog(ctx: &AppContext) {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
 }

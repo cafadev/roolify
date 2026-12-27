@@ -1,5 +1,6 @@
 //! A Git component's Build settings, and cancelling a deploy from the
 //! panel and the API.
+use super::fakes::alone::Alone;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
@@ -25,7 +26,7 @@ async fn world(ctx: &AppContext) -> apps::Model {
         git_branch: Set(Some("main".into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }

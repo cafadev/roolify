@@ -1,6 +1,7 @@
 //! Environments: a project's Apps split into production, staging and
 //! others, with variables shared by every App in one, and Apps cloned
 //! from one into another.
+use super::fakes::alone::Alone;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use std::sync::Arc;
 
@@ -41,7 +42,7 @@ async fn component(ctx: &AppContext, slug: &str) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -606,7 +607,7 @@ async fn a_clone_drops_what_reaches_outside_it_and_lists_what_it_kept() {
             port: Set(5432),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let pw = "fedcba9876543210fedcba9876543210";
@@ -850,7 +851,7 @@ async fn a_clone_drops_names_only_the_engine_or_compose_knows_and_outside_domain
             compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         // An App with a public domain.
@@ -945,7 +946,7 @@ async fn a_clone_is_refused_when_a_text_reaches_outside_it() {
             compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         apps::ActiveModel {
@@ -959,7 +960,7 @@ async fn a_clone_is_refused_when_a_text_reaches_outside_it() {
             )),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let res = server
@@ -1075,7 +1076,7 @@ async fn compose_apps_sharing_service_names_and_images_still_clone() {
                 compose_service: Set(Some("web".into())),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
             // Both public services answer as `web` on the shared network.
@@ -1188,7 +1189,7 @@ async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
             )),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let dev = roolify::models::users::Model::create_member(
@@ -1280,7 +1281,7 @@ async fn admin_compose(ctx: &AppContext) -> apps::Model {
         )),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }

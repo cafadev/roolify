@@ -1,6 +1,7 @@
 //! The `roolify` client subcommands, run against the real API served on a
 //! local port.
 
+use super::fakes::alone::Alone;
 use std::time::Duration;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -25,7 +26,7 @@ async fn panel() -> (AppContext, String, String) {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let owner = users::Model::create_admin_with_password(
@@ -223,7 +224,7 @@ async fn deploy_wait_follows_every_component_of_an_app() {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     apps::ActiveModel {

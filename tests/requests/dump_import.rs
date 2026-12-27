@@ -1,4 +1,5 @@
 //! Dump import from the panel's drawer, the API and MCP.
+use super::fakes::alone::Alone;
 use std::{sync::Arc, time::Duration};
 
 use axum_test::multipart::{MultipartForm, Part};
@@ -37,7 +38,7 @@ async fn db(ctx: &AppContext) -> (FakeDumper, opendal::Operator) {
         port: Set(5432),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {

@@ -746,14 +746,71 @@ async fn component_or_404(
         .ok_or_else(|| fail(StatusCode::NOT_FOUND, "no such component")))
 }
 
-/// A new component, from an image or a Git repository: a new App named
-/// `slug`, or component `name` of App `app`. Unknown fields are refused,
-/// so a typo never drops a setting silently.
+/// A new App, with no components yet. Unknown fields are refused, so a
+/// typo never drops a setting silently.
 #[derive(serde::Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewApp {
+    name: String,
     #[serde(default)]
-    slug: String,
+    project: String,
+    #[serde(default)]
+    environment: String,
+    server: Option<i64>,
+}
+
+/// Create the App its components are then added to.
+pub(crate) async fn new_app(ctx: &AppContext, a: NewApp) -> Result<Reply> {
+    use crate::models::projects;
+    let project = match a.project.trim() {
+        "" => {
+            projects::Entity::find_by_id(projects::DEFAULT_ID)
+                .one(&ctx.db)
+                .await?
+        }
+        p => projects::Model::find_by_slug(&ctx.db, p).await?,
+    };
+    let Some(project) = project else {
+        return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "no such project"));
+    };
+    let form = super::groups::NewApp {
+        name: a.name,
+        project_id: project.id.to_string(),
+        environment: a.environment,
+        server: a.server.map(|s| s.to_string()).unwrap_or_default(),
+    };
+    Ok(match super::groups::create_app(ctx, &form).await? {
+        Ok(app) => (
+            StatusCode::CREATED,
+            json!({"app": {
+                "slug": app.slug, "name": app.name, "project": project.slug, "server": app.server_id,
+            }}),
+        ),
+        Err(errors) => refused(&errors),
+    })
+}
+
+/// The App `slug` a component is to join, or how to get one.
+async fn app_to_join(
+    ctx: &AppContext,
+    slug: &str,
+) -> Result<std::result::Result<crate::models::groups::Model, Reply>> {
+    if slug.trim().is_empty() {
+        return Ok(Err(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "app is required: create the App first with POST /api/apps (the MCP tool create_app), then give its slug as app",
+        )));
+    }
+    Ok(crate::models::groups::find_by_slug(&ctx.db, slug.trim())
+        .await?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "no such app")))
+}
+
+/// Component `name` of App `app`. Unknown fields are refused, so a typo
+/// never drops a setting silently.
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewComponent {
     #[serde(default)]
     app: String,
     #[serde(default)]
@@ -775,50 +832,26 @@ pub(crate) struct NewApp {
     role: String,
     #[serde(default)]
     command: String,
-    #[serde(default)]
-    project: String,
-    #[serde(default)]
-    environment: String,
-    server: Option<i64>,
 }
 
-/// The id of project `slug` as the forms take it: empty for the default.
-async fn project_id(ctx: &AppContext, slug: &str) -> Result<Option<String>> {
-    Ok(match slug.trim() {
-        "" => Some(String::new()),
-        p => crate::models::projects::Model::find_by_slug(&ctx.db, p)
-            .await?
-            .map(|p| p.id.to_string()),
-    })
-}
-
-/// Create a component as the panel's New app form does, Compose aside:
+/// Create a component as the panel's Add service form does, Compose aside:
 /// an admin's Compose file skips the screening, so it stays in the panel.
-pub(crate) async fn new_app(ctx: &AppContext, role: Role, a: NewApp) -> Result<Reply> {
-    let unprocessable = |m: &str| Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, m));
+pub(crate) async fn new_component(ctx: &AppContext, role: Role, a: NewComponent) -> Result<Reply> {
+    let app = match app_to_join(ctx, &a.app).await? {
+        Ok(app) => app,
+        Err(r) => return Ok(r),
+    };
     let source = match (a.image.trim().is_empty(), a.git_url.trim().is_empty()) {
         (false, true) => "image",
         (true, false) => "git",
-        _ => return unprocessable("give either image or git_url"),
-    };
-    if !a.app.trim().is_empty() {
-        if !a.slug.trim().is_empty() || a.server.is_some() {
-            return unprocessable(
-                "a component of an App takes a name, not a slug, and runs on its App's server",
-            );
+        _ => {
+            return Ok(fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "give either image or git_url",
+            ))
         }
-        if crate::models::groups::find_by_slug(&ctx.db, a.app.trim())
-            .await?
-            .is_none()
-        {
-            return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
-        }
-    }
-    let Some(project_id) = project_id(ctx, &a.project).await? else {
-        return unprocessable("no such project");
     };
     let form = crate::models::apps::AppForm {
-        slug: a.slug,
         source: source.into(),
         image: a.image,
         git_url: a.git_url,
@@ -827,10 +860,7 @@ pub(crate) async fn new_app(ctx: &AppContext, role: Role, a: NewApp) -> Result<R
         domain: a.domain,
         domains: a.domains.join("\n"),
         health_path: a.health_path,
-        project_id,
-        group: a.app,
-        server: a.server.map(|s| s.to_string()).unwrap_or_default(),
-        environment: a.environment,
+        group: app.slug,
         name: a.name,
         role: a.role,
         command: a.command,
@@ -845,47 +875,31 @@ pub(crate) async fn new_app(ctx: &AppContext, role: Role, a: NewApp) -> Result<R
     }
 }
 
-/// A new database component: a new App named `name`, or component `name`
-/// of App `app`.
+/// A new database component, `name` of App `app`.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewDatabase {
+    #[serde(default)]
+    app: String,
     name: String,
     kind: String,
     #[serde(default)]
     image: String,
-    #[serde(default)]
-    project: String,
-    #[serde(default)]
-    app: String,
-    #[serde(default)]
-    environment: String,
 }
 
 /// Create a database and queue its first deploy. Its password stays
 /// sealed: the answer names the variable that holds it, never its value.
 pub(crate) async fn new_database(ctx: &AppContext, d: NewDatabase) -> Result<Reply> {
-    let group = match d.app.trim() {
-        "" => None,
-        g => match crate::models::groups::find_by_slug(&ctx.db, g).await? {
-            Some(g) => Some(g),
-            None => return Ok(fail(StatusCode::NOT_FOUND, "no such app")),
-        },
-    };
-    let project_id = match (d.project.trim(), &group) {
-        ("", Some(g)) => g.project_id.to_string(),
-        (p, _) => match project_id(ctx, p).await? {
-            Some(id) => id,
-            None => return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "no such project")),
-        },
+    let app = match app_to_join(ctx, &d.app).await? {
+        Ok(app) => app,
+        Err(r) => return Ok(r),
     };
     let form = super::databases::DatabaseForm {
         slug: d.name,
         kind: d.kind,
-        project_id,
-        group: d.app,
+        project_id: app.project_id.to_string(),
+        group: app.slug,
         image: d.image,
-        environment: d.environment,
     };
     let (c, id) = match super::databases::create_database(ctx, &form).await? {
         Ok(made) => made,
@@ -1424,11 +1438,22 @@ async fn create_app(
     headers: HeaderMap,
     Body(a): Body<NewApp>,
 ) -> Result<Response> {
+    if let Err(r) = authorized(&ctx, &headers, true).await {
+        return Ok(r);
+    }
+    Ok(send(answer(new_app(&ctx, a).await)))
+}
+
+async fn create_component(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    Body(c): Body<NewComponent>,
+) -> Result<Response> {
     let role = match authorized(&ctx, &headers, true).await {
         Ok(role) => role,
         Err(r) => return Ok(r),
     };
-    Ok(send(answer(new_app(&ctx, role, a).await)))
+    Ok(send(answer(new_component(&ctx, role, c).await)))
 }
 
 async fn create_database(
@@ -1634,23 +1659,24 @@ pub(crate) async fn adopt_candidates(
     }
 }
 
-/// Adopt `container` on `server` as a database component of `project`.
+/// Adopt `container` on `server` as the database component `name` of `app`.
 pub(crate) async fn adopt_database(
     ctx: &AppContext,
     role: Role,
     server: Option<i64>,
     container: &str,
-    project: &str,
-    slug: &str,
+    app: &str,
+    name: &str,
 ) -> Result<Reply> {
     if let Some(r) = import_refusal(role) {
         return Ok(r);
     }
-    let Some(p) = crate::models::projects::Model::find_by_slug(&ctx.db, project).await? else {
-        return Ok(fail(StatusCode::NOT_FOUND, "no such project"));
+    let group = match app_to_join(ctx, app).await? {
+        Ok(app) => app,
+        Err(r) => return Ok(r),
     };
     Ok(
-        match crate::adopt::adopt(ctx, server, container, p.id, slug).await? {
+        match crate::adopt::adopt(ctx, server, container, &group, name).await? {
             Ok(app) => {
                 super::audit::target(format!("{container} -> {}", app.slug));
                 (
@@ -1683,11 +1709,13 @@ async fn list_adopt_candidates(
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewAdoption {
+    #[serde(default)]
     server: Option<i64>,
     container: String,
-    project: String,
     #[serde(default)]
-    slug: String,
+    app: String,
+    #[serde(default)]
+    name: String,
 }
 
 async fn start_adoption(
@@ -1700,7 +1728,7 @@ async fn start_adoption(
         Err(r) => return Ok(r),
     };
     Ok(send(answer(
-        adopt_database(&ctx, role, a.server, &a.container, &a.project, &a.slug).await,
+        adopt_database(&ctx, role, a.server, &a.container, &a.app, &a.name).await,
     )))
 }
 
@@ -1904,6 +1932,9 @@ pub(crate) struct ApplyPlan {
     /// Keys of the plan's `adoptable` databases to adopt instead of making.
     #[serde(default)]
     pub(crate) adopt: Vec<String>,
+    /// The App an item goes in, by key, when not the plan's.
+    #[serde(default)]
+    pub(crate) apps: std::collections::HashMap<String, String>,
 }
 
 pub(crate) async fn import_apply(
@@ -1925,12 +1956,13 @@ pub(crate) async fn import_apply(
             return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, "no such server"));
         }
     }
-    let Some(plan) = crate::import::take(owner, id) else {
+    let Some(mut plan) = crate::import::take(owner, id) else {
         return Ok(fail(
             StatusCode::NOT_FOUND,
             "no such plan: a plan runs once and waits 30 minutes",
         ));
     };
+    plan.assign(&a.apps);
     let (outcomes, _) = super::import::make(ctx, &plan, &a.keys, &a.adopt, a.server).await?;
     // As the panel does: Coolify keeps serving each App's domains until moved.
     crate::migrate::list_domains(ctx, &plan, &outcomes, a.server).await;
@@ -2026,13 +2058,28 @@ const ENDPOINTS: &[Endpoint] = &[
         method: "post",
         path: "/api/apps",
         id: "create_app",
-        summary: "Create a component from an image or a Git repository: a new App named `slug`, or component `name` of App `app`. Deploy it next",
+        summary: "Create an App with no components yet; add them with POST /api/components and POST /api/databases",
         role: DEV,
         query: &[],
         body: &[
-            ("slug", "string", false, "A new App's name: lowercase letters, digits and dashes"),
-            ("app", "string", false, "An existing App to add the component to, with `name`"),
-            ("name", "string", false, "The component's name in `app`"),
+            ("name", "string", true, "Lowercase letters, digits and dashes; also its slug"),
+            ("project", "string", false, "A project slug; the default project without it"),
+            ("environment", "string", false, "An environment of the project, by name; its first without it"),
+            ("server", "integer", false, "The server it runs on, from list_servers; the panel's host without it"),
+        ],
+        ok: 201,
+        route: || post(create_app),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/components",
+        id: "create_component",
+        summary: "Add a component to an App, from an image or a Git repository. Deploy it next",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("app", "string", true, "The App it belongs to, made with POST /api/apps"),
+            ("name", "string", true, "Its name in the App. Its slug is `<app>-<name>`, or the App's slug when both names match"),
             ("image", "string", false, "A Docker image such as ghcr.io/acme/web:1.2; or give git_url"),
             ("git_url", "string", false, "A repository to build; SSH URLs get a deploy key, returned as deploy_key"),
             ("git_branch", "string", false, "The branch that deploys; main by default"),
@@ -2042,12 +2089,9 @@ const ENDPOINTS: &[Endpoint] = &[
             ("health_path", "string", false, "An HTTP path the health check calls"),
             ("role", "string", false, "public (default), internal, worker or job"),
             ("command", "string", false, "Replaces the image's command"),
-            ("project", "string", false, "A project slug; the default project without it"),
-            ("environment", "string", false, "The environment of a new App, by name"),
-            ("server", "integer", false, "A new App's server id, from list_servers; the panel's host without it"),
         ],
         ok: 201,
-        route: || post(create_app),
+        route: || post(create_component),
     },
     Endpoint {
         method: "delete",
@@ -2317,8 +2361,8 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[
             ("server", "integer", false, "A server's id; this server without it"),
             ("container", "string", true, "The container's name, from adopt_candidates"),
-            ("project", "string", true, "The project's slug"),
-            ("slug", "string", false, "The component's slug; after the container without it"),
+            ("app", "string", true, "The App it joins, on that server or with no components yet"),
+            ("name", "string", false, "The component's name in `app`; after the container without it"),
         ],
         ok: 201,
         route: || post(start_adoption),
@@ -2382,6 +2426,7 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[
             ("keys", "array", true, "The `key` of each item to make"),
             ("server", "integer", false, "Where new Apps run, from list_servers; this server when left out"),
+            ("apps", "object", false, "The App an item goes in, by its key, instead of the plan's `app`: one that exists, or a new one's name"),
             ("adopt", "array", false, "Keys from the plan's `adoptable` to adopt in place instead of making: the running container becomes the database, untouched"),
         ],
         ok: 200,
@@ -2395,12 +2440,10 @@ const ENDPOINTS: &[Endpoint] = &[
         role: DEV,
         query: &[],
         body: &[
-            ("name", "string", true, "A new App's name, or the component's name in `app`"),
+            ("app", "string", true, "The App it belongs to, made with POST /api/apps"),
+            ("name", "string", true, "Its name in the App"),
             ("kind", "string", true, "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
             ("image", "string", false, "The image to run; the engine's default without it"),
-            ("app", "string", false, "An existing App to add the database to"),
-            ("project", "string", false, "A project slug; the App's, or the default project, without it"),
-            ("environment", "string", false, "The environment of a new App, by name"),
         ],
         ok: 201,
         route: || post(create_database),
@@ -2488,6 +2531,7 @@ const ENDPOINTS: &[Endpoint] = &[
 fn schema(ty: &str) -> Value {
     match ty {
         "array" => json!({"type": "array", "items": {"type": "string"}}),
+        "object" => json!({"type": "object", "additionalProperties": {"type": "string"}}),
         t => json!({"type": t}),
     }
 }

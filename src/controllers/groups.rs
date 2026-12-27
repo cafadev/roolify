@@ -923,17 +923,17 @@ async fn env_delete(
 
 /// The form that makes an App: a name, and where it runs.
 #[derive(Debug, Default, Deserialize, serde::Serialize)]
-struct NewApp {
+pub(crate) struct NewApp {
     #[serde(default)]
-    name: String,
+    pub(crate) name: String,
     #[serde(default)]
-    project_id: String,
+    pub(crate) project_id: String,
     /// The environment it lands in, by name; empty for the first.
     #[serde(default)]
-    environment: String,
+    pub(crate) environment: String,
     /// A server's id; empty for the panel's own.
     #[serde(default)]
-    server: String,
+    pub(crate) server: String,
 }
 
 async fn new_app_view(
@@ -1004,13 +1004,15 @@ async fn new_in_project(
     new_app_view(&ctx, &v, &form, &FormErrors::new(), None, StatusCode::OK).await
 }
 
-/// Make an App with no services yet, and go to its project's map.
-async fn create(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    headers: HeaderMap,
-    Form(form): Form<NewApp>,
-) -> Result<Response> {
+/// Make the App `form` describes, with no services yet: the App, or why
+/// not, by field. For the panel, the API and the imports alike.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn create_app(
+    ctx: &AppContext,
+    form: &NewApp,
+) -> Result<std::result::Result<groups::Model, FormErrors>> {
     let name = form.name.trim();
     let mut errors = FormErrors::new();
     // The name is also the slug its services start with, unique on the host.
@@ -1045,14 +1047,25 @@ async fn create(
             found.map(|s| s.id)
         }
     };
-    let (Some(project), true) = (project, errors.is_empty()) else {
-        let status = StatusCode::UNPROCESSABLE_ENTITY;
-        return new_app_view(&ctx, &v, &form, &errors, None, status).await;
+    let env = match (&project, form.environment.trim()) {
+        (None, _) | (_, "") => None,
+        (Some(p), name) => {
+            let found = environments::find(&ctx.db, p.id, name).await?;
+            if found.is_none() {
+                errors.insert(
+                    "environment",
+                    format!("{} has no environment {name}.", p.name),
+                );
+            }
+            found
+        }
     };
-    let env = environments::find(&ctx.db, project.id, form.environment.trim()).await?;
-    groups::ActiveModel {
+    let (Some(project), true) = (project, errors.is_empty()) else {
+        return Ok(Err(errors));
+    };
+    let app = groups::ActiveModel {
         project_id: Set(project.id),
-        environment_id: Set(env.as_ref().map(|e| e.id)),
+        environment_id: Set(env.map(|e| e.id)),
         name: Set(name.to_string()),
         slug: Set(name.to_string()),
         server_id: Set(server),
@@ -1060,9 +1073,32 @@ async fn create(
     }
     .insert(&ctx.db)
     .await?;
-    let to = match env {
-        Some(e) => format!("/projects/{}?env={}", project.slug, e.name),
-        None => format!("/projects/{}", project.slug),
+    Ok(Ok(app))
+}
+
+/// Make an App from the panel's form, and go to its project's map.
+async fn create(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    headers: HeaderMap,
+    Form(form): Form<NewApp>,
+) -> Result<Response> {
+    let app = match create_app(&ctx, &form).await? {
+        Ok(app) => app,
+        Err(errors) => {
+            // The form has no field for the environment its link carried.
+            let notice = errors.get("environment").map(String::as_str);
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            return new_app_view(&ctx, &v, &form, &errors, notice, status).await;
+        }
+    };
+    let project = projects::Entity::find_by_id(app.project_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let to = match form.environment.trim() {
+        "" => format!("/projects/{}", project.slug),
+        env => format!("/projects/{}?env={env}", project.slug),
     };
     super::navigate(&headers, &to)
 }

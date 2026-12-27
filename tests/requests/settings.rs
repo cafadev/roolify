@@ -1,3 +1,4 @@
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::app::App;
 use sea_orm::{EntityTrait, PaginatorTrait};
@@ -174,7 +175,6 @@ const DRAWER_FORMS: [(&str, &str, &str); 14] = [
 #[tokio::test]
 #[serial]
 async fn every_drawer_form_is_a_page_of_its_own() {
-    use sea_orm::ActiveModelTrait;
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
         roolify::models::_entities::apps::ActiveModel {
@@ -183,7 +183,7 @@ async fn every_drawer_form_is_a_page_of_its_own() {
             port: sea_orm::Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         for (list, form, action) in DRAWER_FORMS {
@@ -520,7 +520,7 @@ async fn an_admin_edits_the_server_values_and_the_proxy_takes_them() {
 #[serial]
 async fn a_panel_domain_an_app_answers_on_is_refused() {
     use roolify::models::apps;
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    use sea_orm::ActiveValue::Set;
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         apps::ActiveModel {
@@ -530,7 +530,7 @@ async fn a_panel_domain_an_app_answers_on_is_refused() {
             domain: Set(Some("shop.example.com".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let res = server

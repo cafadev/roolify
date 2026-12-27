@@ -1,4 +1,5 @@
 //! The App page: Deploy all, components, App env vars.
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ async fn shop(ctx: &AppContext) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -66,7 +67,7 @@ async fn deploy_all_queues_every_component() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         apps::ActiveModel {
@@ -153,7 +154,7 @@ async fn a_component_joins_an_app_under_its_name() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let taken = add("x").await;
@@ -170,7 +171,7 @@ async fn a_component_joins_an_app_under_its_name() {
             port: Set(0),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let alias = add("c-y").await;
@@ -192,7 +193,7 @@ async fn a_compose_file_may_not_name_a_service_after_another_app() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         // Service `w` of `store-file` would answer as `store-file-w`.
@@ -285,7 +286,7 @@ async fn the_project_map_frames_each_app_with_a_node_per_component() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         // The map frames each App and draws a node per component.

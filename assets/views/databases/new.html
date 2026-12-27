@@ -31,6 +31,6 @@
   </label>
   <p class="evh-field__help">A password is generated and stored encrypted. The data lives in a named volume that survives redeploys.</p>
   {% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Create database</button>{% endif %}
-  {% if project and can(role="admin") %}<p class="evh-field__help">Already running in a container, Coolify's say? <a href="/projects/{{ project.slug }}/databases/adopt">Adopt it in place</a>.</p>{% endif %}
+  {% if project and can(role="admin") %}<p class="evh-field__help">Already running in a container, Coolify's say? <a href="/projects/{{ project.slug }}/databases/adopt?app={{ form.group }}">Adopt it in place</a>.</p>{% endif %}
 </form>
 {% endblock body %}

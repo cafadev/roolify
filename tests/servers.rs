@@ -1,6 +1,7 @@
 mod support;
 
 use std::{path::Path, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::testing::prelude::*;
 use roolify::{
@@ -161,7 +162,7 @@ async fn world() -> (loco_rs::app::AppContext, FakeConnector, apps::Model) {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     (ctx, connector, app)

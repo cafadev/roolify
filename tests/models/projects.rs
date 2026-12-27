@@ -1,3 +1,4 @@
+use crate::requests::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -31,7 +32,7 @@ async fn apps_without_a_project_land_in_default() {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&boot.app_context.db)
+    .insert_alone(&boot.app_context.db)
     .await
     .unwrap();
     assert_eq!(app.project_id, DEFAULT_ID);
