@@ -314,8 +314,7 @@ async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
             .post("/projects/default/environments/production/env")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("key", "API_HOST"),
-                ("value", "api.internal.example"),
+                ("text", "API_HOST=api.internal.example"),
             ])
             .await
             .assert_status_ok();
@@ -348,8 +347,12 @@ async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
             .contains("Deploy all to apply them"));
 
         server
-            .delete("/projects/default/environments/production/env/API_HOST")
-            .add_header("X-CSRF-Token", &t)
+            .post("/projects/default/environments/production/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("known", "API_HOST"),
+                ("text", ""),
+            ])
             .await
             .assert_status_ok();
         assert!(environment_env_vars::Entity::find()
@@ -754,11 +757,7 @@ async fn a_change_in_the_same_second_as_a_deploy_still_asks_for_a_redeploy() {
         .unwrap();
         server
             .post("/projects/default/environments/production/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "K"),
-                ("value", "v"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "K=v")])
             .await
             .assert_status_ok();
         let page = server.get("/projects/default").await.text();
@@ -1318,18 +1317,9 @@ async fn a_developer_cannot_set_environment_variables_an_admins_compose_file_rea
         let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
         let res = server
             .post("/projects/default/environments/production/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "DATA_DIR"),
-                ("value", "/"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "DATA_DIR=/")])
             .await;
         assert_eq!(res.status_code(), 403);
-        let del = server
-            .delete("/projects/default/environments/production/env/DATA_DIR")
-            .add_header("X-CSRF-Token", &t)
-            .await;
-        assert_eq!(del.status_code(), 403);
         assert!(environment_env_vars::Entity::find()
             .all(&ctx.db)
             .await
@@ -1343,11 +1333,7 @@ async fn a_developer_cannot_set_environment_variables_an_admins_compose_file_rea
         let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
         server
             .post("/projects/default/environments/staging/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "DATA_DIR"),
-                ("value", "/"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "DATA_DIR=/")])
             .await
             .assert_status_ok();
     })
@@ -1469,11 +1455,7 @@ async fn only_a_deploy_of_the_apps_services_clears_the_redeploy_mark() {
             .unwrap();
         server
             .post("/projects/default/environments/production/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "K"),
-                ("value", "v"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "K=v")])
             .await
             .assert_status_ok();
         // A skipped push, a scheduled job run and a failed deploy apply nothing.

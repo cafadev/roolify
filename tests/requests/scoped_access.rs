@@ -130,11 +130,7 @@ async fn a_scoped_member_sees_and_changes_only_their_projects() {
         let t = csrf(&server.get("/apps/shop-web").await.text());
         let res = server
             .post("/apps/blog-web/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "A"),
-                ("value", "1"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "A=1")])
             .await;
         assert_eq!(res.status_code(), 404);
         // Nor a project of their own, out of sight of everyone like them.

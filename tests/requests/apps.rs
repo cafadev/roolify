@@ -6,9 +6,7 @@ use roolify::{
     secrets::SecretKey,
     settings::Settings,
 };
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
-};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait};
 use serial_test::serial;
 
 use super::support::{app, config};
@@ -167,37 +165,29 @@ async fn domain_taken_by_another_app_or_the_panel_is_refused() {
     .await;
 }
 
-#[tokio::test]
-#[serial]
-async fn env_values_are_never_rendered() {
-    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = signed_in(&mut server, &ctx).await;
-        server
-            .post("/apps")
-            .form(&form(&t, &BLOG))
-            .await
-            .assert_status_see_other();
-        let res = server
-            .post("/apps/blog-web/env")
-            .add_header("HX-Request", "true")
-            .form(&form(
-                &t,
-                &[("key", "API_TOKEN"), ("value", "s3cr3t-value")],
-            ))
-            .await;
-        res.assert_status_ok();
-        assert!(res.text().contains("API_TOKEN"));
-        assert!(!res.text().contains("s3cr3t-value"));
-        let page = server.get("/apps/blog-web/environment").await.text();
-        assert!(page.contains("API_TOKEN"));
-        assert!(!page.contains("s3cr3t-value"));
-    })
-    .await;
+/// The variables of the only app, opened, by key.
+async fn variables(ctx: &loco_rs::app::AppContext) -> Vec<(String, String)> {
+    let key = ctx.shared_store.get::<SecretKey>().unwrap();
+    let mut rows: Vec<_> = env_vars::Entity::find()
+        .all(&ctx.db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| (r.key.clone(), key.open(&r.value_sealed).unwrap()))
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect()
 }
 
 #[tokio::test]
 #[serial]
-async fn invalid_env_key_is_refused() {
+async fn variables_are_edited_as_text_and_saved_values_never_shown() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
         server
@@ -205,53 +195,71 @@ async fn invalid_env_key_is_refused() {
             .form(&form(&t, &BLOG))
             .await
             .assert_status_see_other();
-        let res = server
-            .post("/apps/blog-web/env")
-            .form(&form(&t, &[("key", "api-token"), ("value", "v")]))
-            .await;
-        assert_eq!(res.status_code(), 422);
-        // The typed key stays in the field so it can be corrected; the
-        // value is never echoed back.
-        assert!(res.text().contains("value=\"api-token\""));
-        assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 0);
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn env_upsert_and_delete() {
-    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = signed_in(&mut server, &ctx).await;
-        server
-            .post("/apps")
-            .form(&form(&t, &BLOG))
-            .await
-            .assert_status_see_other();
-        for v in ["first", "a=b\n\"c\" 🚀"] {
+        let save = |known: &'static str, text: &'static str| {
             server
                 .post("/apps/blog-web/env")
-                .form(&form(&t, &[("key", "WEIRD"), ("value", v)]))
-                .await
-                .assert_status_ok();
-        }
-        let rows = env_vars::Entity::find().all(&ctx.db).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        let key = ctx.shared_store.get::<SecretKey>().unwrap();
-        assert_eq!(key.open(&rows[0].value_sealed).unwrap(), "a=b\n\"c\" 🚀");
-
-        let res = server
-            .delete("/apps/blog-web/env/WEIRD")
-            .add_header("X-CSRF-Token", &t)
-            .await;
+                .add_header("HX-Request", "true")
+                .form(&form(&t, &[("known", known), ("text", text)]))
+        };
+        let res = save("", "API_TOKEN=s3cr3t-value\r\nDEBUG=1\r\nOLD=x\r\n").await;
         res.assert_status_ok();
-        assert!(!res.text().contains("WEIRD"));
-        let left = env_vars::Entity::find()
-            .filter(env_vars::Column::Key.eq("WEIRD"))
-            .count(&ctx.db)
+        let html = res.text();
+        assert!(
+            html.contains("API_TOKEN=••••••\nDEBUG=••••••\nOLD=••••••"),
+            "{html}"
+        );
+        let page = server.get("/apps/blog-web/environment").await.text();
+        for html in [&html, &page] {
+            assert!(html.contains("API_TOKEN=••••••"), "{html}");
+            assert!(!html.contains("s3cr3t-value"));
+        }
+        // Dots keep a value, a new value replaces one, a missing line removes.
+        let res = save(
+            "API_TOKEN\r\nDEBUG\r\nOLD",
+            "API_TOKEN=••••••\nDEBUG=0\nNEW=y",
+        )
+        .await;
+        res.assert_status_ok();
+        assert!(
+            res.text().contains("Saved DEBUG, NEW. Removed OLD."),
+            "{}",
+            res.text()
+        );
+        assert_eq!(
+            variables(&ctx).await,
+            pairs(&[("API_TOKEN", "s3cr3t-value"), ("DEBUG", "0"), ("NEW", "y")])
+        );
+        // NEW was added after this editor was opened: it stays.
+        save("API_TOKEN\nDEBUG", "DEBUG=••••••")
             .await
-            .unwrap();
-        assert_eq!(left, 0);
+            .assert_status_ok();
+        assert_eq!(
+            variables(&ctx).await,
+            pairs(&[("DEBUG", "0"), ("NEW", "y")])
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_bad_line_saves_nothing_and_keeps_the_text() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let res = server
+            .post("/apps/blog-web/env")
+            .form(&form(&t, &[("text", "GOOD=1\napi-token=v")]))
+            .await;
+        assert_eq!(res.status_code(), 422);
+        let html = res.text();
+        assert!(html.contains("Line 2"), "{html}");
+        assert!(html.contains("GOOD=1\napi-token=v"), "{html}");
+        assert_eq!(env_vars::Entity::find().count(&ctx.db).await.unwrap(), 0);
     })
     .await;
 }
@@ -286,36 +294,6 @@ async fn htmx_create_navigates_with_hx_redirect() {
             .await;
         res.assert_status_ok();
         assert_eq!(res.header("hx-redirect"), "/apps/blog-web");
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn textarea_line_breaks_are_stored_as_lf() {
-    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
-        let t = signed_in(&mut server, &ctx).await;
-        server
-            .post("/apps")
-            .form(&form(&t, &BLOG))
-            .await
-            .assert_status_see_other();
-        let pem = "-----BEGIN KEY-----\r\nabc\r\n-----END KEY-----";
-        server
-            .post("/apps/blog-web/env")
-            .form(&form(&t, &[("key", "PEM"), ("value", pem)]))
-            .await
-            .assert_status_ok();
-        let row = env_vars::Entity::find()
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        let key = ctx.shared_store.get::<SecretKey>().unwrap();
-        assert_eq!(
-            key.open(&row.value_sealed).unwrap(),
-            "-----BEGIN KEY-----\nabc\n-----END KEY-----"
-        );
     })
     .await;
 }

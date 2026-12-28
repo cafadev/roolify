@@ -7,7 +7,10 @@ use crate::views::Views;
 use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
 
-use super::session::Member;
+use super::{
+    apps::{EnvEditor, EnvForm},
+    session::Member,
+};
 use crate::{
     models::{
         _entities::{apps, projects},
@@ -537,32 +540,6 @@ async fn settings(
     settings_view(&ctx, &v, &p, state).await
 }
 
-/// The project's name, slug and description on a page of its own, which
-/// its Settings page opens in the drawer.
-fn edit_page(
-    v: &Views,
-    p: &Project,
-    form: &ProjectForm,
-    errors: &FormErrors,
-    status: StatusCode,
-) -> Result<Response> {
-    let html = format::render().view(
-        v,
-        "projects/edit.html",
-        data!({"project": p, "form": form, "errors": errors, "section": "settings"}),
-    )?;
-    Ok((status, html).into_response())
-}
-
-async fn edit(
-    ViewEngine(v): ViewEngine<Views>,
-    State(ctx): State<AppContext>,
-    Path(slug): Path<String>,
-) -> Result<Response> {
-    let p = project_or_404(&ctx, &slug).await?;
-    edit_page(&v, &p, &form_of(&p), &FormErrors::new(), StatusCode::OK)
-}
-
 async fn update(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -578,7 +555,16 @@ async fn update(
             // Settings opens over the project, so saving goes back to it.
             super::navigate(&headers, &format!("/projects/{}", saved.slug))
         }
-        Err(Ok(errors)) => edit_page(&v, &p, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(Ok(errors)) => {
+            let state = SettingsState {
+                form: &form,
+                errors: &errors,
+                notice: None,
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                env_refused: None,
+            };
+            settings_view(&ctx, &v, &p, state).await
+        }
         Err(Err(db)) => Err(db.into()),
     }
 }
@@ -663,23 +649,23 @@ async fn add_environment(
     }
 }
 
+async fn env_keys(ctx: &AppContext, e: &Environment) -> Result<Vec<String>> {
+    let env = environments::env(&ctx.db, e.id).await?;
+    Ok(env.into_iter().map(|r| r.key).collect())
+}
+
 async fn environment_view(
     ctx: &AppContext,
     p: &Project,
     e: &Environment,
+    env: EnvEditor,
 ) -> Result<serde_json::Value> {
-    let env: Vec<_> = environments::env(&ctx.db, e.id)
-        .await?
-        .iter()
-        .map(|r| super::apps::env_row(&r.key, &r.updated_at))
-        .collect();
     Ok(serde_json::json!({
         "project": p, "environment": e, "section": "settings",
         "env": env, "env_base": format!("/projects/{}/environments/{}", p.slug, e.name),
         "env_title": format!("Variables of {}", e.name),
         // The same check guard_vars makes.
         "env_role": super::apps::role_for(environments::admin_only(&ctx.db, e.id).await?),
-        "env_error": null, "env_key": "",
     }))
 }
 
@@ -692,23 +678,9 @@ async fn environment(
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, Some(&name)).await?;
-    let data = environment_view(&ctx, &p, &e).await?;
+    let env = EnvEditor::of(env_keys(&ctx, &e).await?);
+    let data = environment_view(&ctx, &p, &e, env).await?;
     format::render().view(&v, "projects/environment.html", data)
-}
-
-async fn environment_env_list(
-    ctx: &AppContext,
-    v: &Views,
-    (p, e): (&Project, &Environment),
-    status: StatusCode,
-    error: Option<String>,
-    typed_key: &str,
-) -> Result<Response> {
-    let mut data = environment_view(ctx, p, e).await?;
-    data["env_error"] = serde_json::json!(error);
-    data["env_key"] = serde_json::json!(typed_key);
-    let html = format::render().view(v, "apps/_env_list.html", data)?;
-    Ok((status, html).into_response())
 }
 
 /// The 403 page when an App in `e` runs an admin's Compose file as written
@@ -731,53 +703,39 @@ async fn guard_vars(
         .then(super::session::forbidden))
 }
 
-async fn environment_env_upsert(
+async fn environment_env_save(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path((slug, name)): Path<(String, String)>,
     member: Member,
-    Form(form): Form<super::apps::EnvForm>,
+    Form(form): Form<EnvForm>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, Some(&name)).await?;
     if let Some(r) = guard_vars(&ctx, &e, &member).await? {
         return Ok(r);
     }
-    let key = form.key.trim();
-    if let Err(err) = crate::models::env_vars::validate_key(key) {
-        let why = Some(err.to_string());
-        return environment_env_list(
-            &ctx,
-            &v,
-            (&p, &e),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            why,
-            key,
-        )
-        .await;
-    }
-    let sealed = ctx
-        .shared_store
-        .get::<crate::secrets::SecretKey>()
-        .ok_or_else(|| Error::string("secret key missing"))?
-        .seal(&form.value.replace("\r\n", "\n"));
-    environments::env_upsert(&ctx.db, e.id, key, sealed).await?;
-    environment_env_list(&ctx, &v, (&p, &e), StatusCode::OK, None, "").await
-}
-
-async fn environment_env_delete(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path((slug, name, key)): Path<(String, String, String)>,
-    member: Member,
-) -> Result<Response> {
-    let p = project_or_404(&ctx, &slug).await?;
-    let e = environment_or_404(&ctx, &p, Some(&name)).await?;
-    if let Some(r) = guard_vars(&ctx, &e, &member).await? {
-        return Ok(r);
-    }
-    environments::env_remove(&ctx.db, e.id, &key).await?;
-    environment_env_list(&ctx, &v, (&p, &e), StatusCode::OK, None, "").await
+    let keys = env_keys(&ctx, &e).await?;
+    let env = match crate::models::env_vars::edit(&form.text, &form.known, &keys) {
+        Err(why) => EnvEditor::refused(keys, form, why),
+        Ok(edit) => {
+            let secret = ctx
+                .shared_store
+                .get::<crate::secrets::SecretKey>()
+                .ok_or_else(|| Error::string("secret key missing"))?;
+            for (key, value) in &edit.set {
+                environments::env_upsert(&ctx.db, e.id, key, secret.seal(value)).await?;
+            }
+            for key in &edit.remove {
+                environments::env_remove(&ctx.db, e.id, key).await?;
+            }
+            EnvEditor::saved(env_keys(&ctx, &e).await?, &edit)
+        }
+    };
+    let status = env.status();
+    let data = environment_view(&ctx, &p, &e, env).await?;
+    let html = format::render().view(&v, "apps/_env_list.html", data)?;
+    Ok((status, html).into_response())
 }
 
 async fn root() -> Result<Response> {
@@ -794,17 +752,12 @@ pub fn routes() -> Routes {
         .add("/projects/{slug}", get(show))
         .add("/projects/{slug}", post(update))
         .add("/projects/{slug}/settings", get(settings))
-        .add("/projects/{slug}/edit", get(edit))
         .add("/projects/{slug}/delete", post(delete))
         .add("/projects/{slug}/tiles", get(project_tiles))
         .add("/projects/{slug}/environments", post(add_environment))
         .add("/projects/{slug}/environments/{name}", get(environment))
         .add(
             "/projects/{slug}/environments/{name}/env",
-            post(environment_env_upsert),
-        )
-        .add(
-            "/projects/{slug}/environments/{name}/env/{key}",
-            axum::routing::delete(environment_env_delete),
+            post(environment_env_save),
         )
 }

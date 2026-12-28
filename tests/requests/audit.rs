@@ -39,8 +39,7 @@ async fn a_change_in_the_panel_is_recorded_with_who_what_target_and_ip() {
             .add_header("x-forwarded-for", "203.0.113.9, 198.51.100.7")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("key", "API_KEY"),
-                ("value", "hunter2"),
+                ("text", "API_KEY=hunter2"),
             ])
             .await;
         let all = events(&ctx).await;

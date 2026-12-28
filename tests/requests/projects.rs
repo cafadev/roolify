@@ -436,7 +436,12 @@ async fn a_project_opens_its_settings_in_the_drawer() {
         settings.assert_status_ok();
         let settings = settings.text();
         assert!(!settings.contains("class=\"evh-tabs\""));
-        assert!(settings.contains("Edit project") && settings.contains("Delete project"));
+        // It opens ready to edit: the fields are there, with no step before.
+        assert!(!settings.contains("Edit project") && settings.contains("Delete project"));
+        assert!(settings.contains("action=\"/projects/shop\""), "{settings}");
+        for field in ["name", "slug", "description"] {
+            assert!(settings.contains(&format!("name=\"{field}\"")), "{field}");
+        }
         server
             .get("/projects/shop/apps/new")
             .await

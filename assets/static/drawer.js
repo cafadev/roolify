@@ -26,7 +26,12 @@
         if (question) el.dataset.confirm = question;
         [...el.attributes].filter((a) => a.name.startsWith('hx-')).forEach((a) => el.removeAttribute(a.name));
       });
-      body.replaceChildren(...main.childNodes);
+      // A form that answers with only its own card, such as the variables
+      // editor, replaces that card and leaves the rest of the page.
+      const part = main === doc.body && main.children.length === 1 && main.firstElementChild.id;
+      const old = part && body.querySelector(`#${CSS.escape(part)}`);
+      if (old) old.replaceWith(main.firstElementChild);
+      else body.replaceChildren(...main.childNodes);
       return true;
     } finally {
       dlg.classList.remove('is-loading');

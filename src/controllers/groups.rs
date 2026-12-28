@@ -22,7 +22,7 @@ use crate::{
     views::Views,
 };
 
-use super::apps::{env_row, EnvForm};
+use super::apps::{EnvEditor, EnvForm};
 use super::session::Member;
 
 /// The 403 page when a component of the App runs an admin's Compose file
@@ -57,12 +57,16 @@ fn shared<T: Clone + Send + Sync + 'static>(ctx: &AppContext, what: &str) -> Res
         .ok_or_else(|| Error::string(&format!("{what} missing")))
 }
 
-async fn env_view(ctx: &AppContext, g: &groups::Model) -> Result<serde_json::Value> {
-    let env: Vec<_> = groups::env(&ctx.db, g.id)
-        .await?
-        .iter()
-        .map(|e| env_row(&e.key, &e.updated_at))
-        .collect();
+async fn env_keys(ctx: &AppContext, g: &groups::Model) -> Result<Vec<String>> {
+    let env = groups::env(&ctx.db, g.id).await?;
+    Ok(env.into_iter().map(|e| e.key).collect())
+}
+
+async fn env_view(
+    ctx: &AppContext,
+    g: &groups::Model,
+    env: EnvEditor,
+) -> Result<serde_json::Value> {
     Ok(serde_json::json!({
         "env": env, "env_base": format!("/groups/{}", g.slug),
         "env_title": "App environment variables",
@@ -242,15 +246,15 @@ async fn show_view(
         "summary": summary,
         "previews": previews, "preview_parent": preview_parent,
         "preview_max": preview::MAX_RUNNING,
-        "env_error": null, "env_key": "",
         "environment": (envs.len() > 1).then_some(here).flatten(),
         "redeploy": redeploy,
         "clone_targets": targets,
         "clone_unset": report.unset, "clone_same": report.same,
     });
-    if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =
-        (&mut data, env_view(ctx, g).await?)
-    {
+    if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) = (
+        &mut data,
+        env_view(ctx, g, EnvEditor::of(env_keys(ctx, g).await?)).await?,
+    ) {
         d.extend(e);
     }
     let html = format::render().view(v, "groups/show.html", data)?;
@@ -843,22 +847,7 @@ async fn history(
     Ok(out)
 }
 
-async fn env_list(
-    ctx: &AppContext,
-    v: &Views,
-    g: &groups::Model,
-    status: StatusCode,
-    error: Option<String>,
-    typed_key: &str,
-) -> Result<Response> {
-    let mut data = env_view(ctx, g).await?;
-    data["env_error"] = serde_json::json!(error);
-    data["env_key"] = serde_json::json!(typed_key);
-    let html = format::render().view(v, "apps/_env_list.html", data)?;
-    Ok((status, html).into_response())
-}
-
-async fn env_upsert(
+async fn env_save(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
@@ -869,35 +858,23 @@ async fn env_upsert(
     if let Some(r) = guard_vars(&ctx, &g, &member).await? {
         return Ok(r);
     }
-    let key = form.key.trim();
-    if let Err(e) = env_vars::validate_key(key) {
-        return env_list(
-            &ctx,
-            &v,
-            &g,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Some(e.to_string()),
-            key,
-        )
-        .await;
-    }
-    let sealed = shared::<SecretKey>(&ctx, "secret key")?.seal(&form.value.replace("\r\n", "\n"));
-    groups::env_upsert(&ctx.db, g.id, key, sealed).await?;
-    env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
-}
-
-async fn env_delete(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path((slug, key)): Path<(String, String)>,
-    member: Member,
-) -> Result<Response> {
-    let g = group_or_404(&ctx, &slug).await?;
-    if let Some(r) = guard_vars(&ctx, &g, &member).await? {
-        return Ok(r);
-    }
-    groups::env_remove(&ctx.db, g.id, &key).await?;
-    env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
+    let keys = env_keys(&ctx, &g).await?;
+    let env = match env_vars::edit(&form.text, &form.known, &keys) {
+        Err(why) => EnvEditor::refused(keys, form, why),
+        Ok(edit) => {
+            let secret = shared::<SecretKey>(&ctx, "secret key")?;
+            for (key, value) in &edit.set {
+                groups::env_upsert(&ctx.db, g.id, key, secret.seal(value)).await?;
+            }
+            for key in &edit.remove {
+                groups::env_remove(&ctx.db, g.id, key).await?;
+            }
+            EnvEditor::saved(env_keys(&ctx, &g).await?, &edit)
+        }
+    };
+    let status = env.status();
+    let html = format::render().view(&v, "apps/_env_list.html", env_view(&ctx, &g, env).await?)?;
+    Ok((status, html).into_response())
 }
 
 /// The form that makes an App: a name, and the project it is in.
@@ -1196,7 +1173,6 @@ pub fn routes() -> Routes {
         )
         .add("/groups/{slug}/previews", post(set_previews))
         .add("/groups/{slug}/delete", post(delete_app))
-        .add("/groups/{slug}/env", post(env_upsert))
-        .add("/groups/{slug}/env/{key}", delete(env_delete))
+        .add("/groups/{slug}/env", post(env_save))
         .add("/groups/{slug}/components/new", get(new_component))
 }

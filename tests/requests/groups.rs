@@ -228,8 +228,7 @@ async fn app_env_vars_are_sealed_and_never_shown() {
             .post("/groups/shop/env")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("key", "API_KEY"),
-                ("value", "s3cret"),
+                ("text", "API_KEY=s3cret"),
             ])
             .await
             .assert_status_ok();

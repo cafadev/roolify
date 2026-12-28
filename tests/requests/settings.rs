@@ -103,7 +103,7 @@ async fn the_github_token_is_saved_sealed_and_never_shown() {
 
 /// Each form that opens in the drawer: the page that links to it, the
 /// form's own page, and where it posts.
-const DRAWER_FORMS: [(&str, &str, &str); 14] = [
+const DRAWER_FORMS: [(&str, &str, &str); 13] = [
     (
         "/settings/servers",
         "/settings/servers/new",
@@ -154,11 +154,6 @@ const DRAWER_FORMS: [(&str, &str, &str); 14] = [
         "/settings/sign-in",
         "/settings/sign-in/google",
         "/settings/sign-in/google",
-    ),
-    (
-        "/projects/default/settings",
-        "/projects/default/edit",
-        "/projects/default",
     ),
     (
         "/apps/blog/settings",

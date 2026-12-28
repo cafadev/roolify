@@ -552,11 +552,7 @@ async fn only_an_admin_changes_the_variables_of_an_admins_compose_file() {
         let t = as_member(&mut server, &ctx, &dev).await;
         let res = server
             .post("/apps/stack-app/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "DATA"),
-                ("value", "/"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "DATA=/")])
             .await;
         assert_eq!(res.status_code(), 403);
         let app = roolify::models::apps::Model::find_by_slug(&ctx.db, "stack-app")

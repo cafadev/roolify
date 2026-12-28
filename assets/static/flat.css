@@ -367,11 +367,8 @@ textarea.evh-input { height: auto; min-height: 72px; }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--evh-radius-sm); background: var(--evh-accent); color: var(--evh-neutral-950); font: 700 15px/1 var(--evh-font-brand); letter-spacing: 0; }
 
 /* ── App page ── */
-.env-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 10px; align-items: end; }
-.env-form textarea.evh-input { min-height: 40px; height: 40px; padding-top: 9px; }
-/* The button lines up with the inputs beside it. */
-.env-form > .evh-btn { height: 40px; }
-@media (max-width: 760px) { .env-form { grid-template-columns: minmax(0, 1fr); } }
+.env-form { display: grid; gap: 12px; }
+.env-form textarea.evh-input { min-height: 260px; line-height: 1.7; resize: vertical; tab-size: 2; }
 .steps { margin-bottom: 4px; }
 .steps .evh-card { min-height: 84px; }
 /* The deploy steps read left to right in one row when the page has room. */

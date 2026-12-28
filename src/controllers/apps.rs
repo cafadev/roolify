@@ -614,10 +614,7 @@ async fn environment(
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let (app, mut data) = page(&ctx, &slug, "environment").await?;
-    let env = env_vars::for_app(&ctx.db, app.id).await?;
-    data["env"] = serde_json::json!(env_rows(&env));
-    data["env_error"] = serde_json::Value::Null;
-    data["env_key"] = serde_json::json!("");
+    data["env"] = serde_json::json!(EnvEditor::of(env_keys(&ctx, &app).await?));
     data["env_base"] = serde_json::json!(format!("/apps/{}", app.slug));
     data["env_role"] = serde_json::json!(role_for(app.admin_only()));
     format::render().view(&v, "apps/environment.html", data)
@@ -1470,45 +1467,90 @@ async fn remove_volume(
     super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 
-/// Keys and update times only: the values never leave the server.
-fn env_rows(env: &[env_vars::Model]) -> Vec<serde_json::Value> {
-    env.iter().map(|e| env_row(&e.key, &e.updated_at)).collect()
-}
-
-/// One env var as the list shows it: its key and when it changed.
-#[must_use]
-pub fn env_row(
-    key: &str,
-    updated_at: &sea_orm::prelude::DateTimeWithTimeZone,
-) -> serde_json::Value {
-    serde_json::json!({"key": key, "updated_at": updated_at.format("%Y-%m-%d %H:%M").to_string()})
-}
-
+/// The variables editor as posted: its text, and the keys it showed when it
+/// opened.
 #[derive(Deserialize)]
 pub struct EnvForm {
-    pub key: String,
     #[serde(default)]
-    pub value: String,
+    pub text: String,
+    #[serde(default)]
+    pub known: String,
 }
 
-async fn env_list(
-    ctx: &AppContext,
-    v: &Views,
-    app: &apps::Model,
-    status: StatusCode,
+/// The variables editor as the page shows it.
+#[derive(serde::Serialize)]
+pub struct EnvEditor {
+    /// The saved names, for whoever may only read them.
+    keys: Vec<String>,
+    text: String,
+    known: String,
     error: Option<String>,
-    typed_key: &str,
-) -> Result<Response> {
-    let env = env_vars::for_app(&ctx.db, app.id).await?;
-    let html = format::render().view(
-        v,
-        "apps/_env_list.html",
-        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug), "env_role": role_for(app.admin_only())}),
-    )?;
-    Ok((status, html).into_response())
+    notice: Option<String>,
 }
 
-async fn env_upsert(
+impl EnvEditor {
+    /// The saved variables. The values never leave the server.
+    #[must_use]
+    pub fn of(keys: Vec<String>) -> Self {
+        Self {
+            text: env_vars::as_text(&keys),
+            known: keys.join("\n"),
+            keys,
+            error: None,
+            notice: None,
+        }
+    }
+
+    /// Refused: what was typed stays, so it can be corrected.
+    #[must_use]
+    pub fn refused(keys: Vec<String>, form: EnvForm, why: String) -> Self {
+        Self {
+            text: form.text,
+            known: form.known,
+            keys,
+            error: Some(why),
+            notice: None,
+        }
+    }
+
+    /// Saved: which variables changed, by name.
+    #[must_use]
+    pub fn saved(keys: Vec<String>, edit: &env_vars::Edit) -> Self {
+        let set: Vec<&str> = edit.set.iter().map(|(k, _)| k.as_str()).collect();
+        let mut said = Vec::new();
+        if !set.is_empty() {
+            said.push(format!("Saved {}.", set.join(", ")));
+        }
+        if !edit.remove.is_empty() {
+            said.push(format!("Removed {}.", edit.remove.join(", ")));
+        }
+        said.push(if said.is_empty() {
+            "Nothing changed.".into()
+        } else {
+            "Applies on the next deploy.".into()
+        });
+        Self {
+            notice: Some(said.join(" ")),
+            ..Self::of(keys)
+        }
+    }
+
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        if self.error.is_some() {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::OK
+        }
+    }
+}
+
+async fn env_keys(ctx: &AppContext, app: &apps::Model) -> Result<Vec<String>> {
+    let env = env_vars::for_app(&ctx.db, app.id).await?;
+    Ok(env.into_iter().map(|e| e.key).collect())
+}
+
+async fn env_save(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
@@ -1524,45 +1566,29 @@ async fn env_upsert(
             return Ok(r);
         }
     }
-    let key = form.key.trim();
-    if let Err(e) = env_vars::validate_key(key) {
-        return env_list(
-            &ctx,
-            &v,
-            &app,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Some(e.to_string()),
-            key,
-        )
-        .await;
-    }
-    let sealed = ctx
-        .shared_store
-        .get::<SecretKey>()
-        .ok_or_else(|| Error::string("secret key missing"))?
-        // Browsers send textarea line breaks as CRLF; store what was typed.
-        .seal(&form.value.replace("\r\n", "\n"));
-    env_vars::upsert(&ctx.db, app.id, key, sealed).await?;
-    env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
-}
-
-async fn env_delete(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path((slug, key)): Path<(String, String)>,
-    member: Member,
-) -> Result<Response> {
-    let app = app_or_404(&ctx, &slug).await?;
-    if let Some(r) = super::session::locked(member.0.role(), &app) {
-        return Ok(r);
-    }
-    if app.admin_only() {
-        if let Err(r) = member.require(users::Role::Admin) {
-            return Ok(r);
+    let keys = env_keys(&ctx, &app).await?;
+    let env = match env_vars::edit(&form.text, &form.known, &keys) {
+        Err(why) => EnvEditor::refused(keys, form, why),
+        Ok(edit) => {
+            let secret = ctx
+                .shared_store
+                .get::<SecretKey>()
+                .ok_or_else(|| Error::string("secret key missing"))?;
+            for (key, value) in &edit.set {
+                env_vars::upsert(&ctx.db, app.id, key, secret.seal(value)).await?;
+            }
+            for key in &edit.remove {
+                env_vars::remove(&ctx.db, app.id, key).await?;
+            }
+            EnvEditor::saved(env_keys(&ctx, &app).await?, &edit)
         }
-    }
-    env_vars::remove(&ctx.db, app.id, &key).await?;
-    env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
+    };
+    let html = format::render().view(
+        &v,
+        "apps/_env_list.html",
+        data!({"app": app, "env": env, "env_base": format!("/apps/{}", app.slug), "env_role": role_for(app.admin_only())}),
+    )?;
+    Ok((env.status(), html).into_response())
 }
 
 /// The Cloudflare Tunnel card. The token never comes back. While the
@@ -1815,6 +1841,5 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/files/{id}", get(file_form))
         .add("/apps/{slug}/files/{id}", post(save_file))
         .add("/apps/{slug}/volumes/{name}/delete", post(remove_volume))
-        .add("/apps/{slug}/env", post(env_upsert))
-        .add("/apps/{slug}/env/{key}", delete(env_delete))
+        .add("/apps/{slug}/env", post(env_save))
 }
