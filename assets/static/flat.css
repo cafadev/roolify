@@ -367,8 +367,18 @@ textarea.evh-input { height: auto; min-height: 72px; }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--evh-radius-sm); background: var(--evh-accent); color: var(--evh-neutral-950); font: 700 15px/1 var(--evh-font-brand); letter-spacing: 0; }
 
 /* ── App page ── */
+/* Variables: a list or a text editor of the same ones; the switch picks. */
+.env-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.env-view label { position: relative; display: inline-flex; align-items: center; height: 28px; padding: 0 11px; color: var(--evh-text-subtle); font: 500 var(--evh-text-xs) var(--evh-font-sans); cursor: pointer; }
+.env-view label:hover { color: var(--evh-text-heading); }
+.env-view label:has(:checked) { color: var(--evh-text-heading); box-shadow: inset 0 -2px 0 var(--evh-text-heading); }
+.env-view label:has(:focus-visible) { box-shadow: inset var(--evh-focus); }
+.env-view input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+#env:has(.env-view [value="text"]:checked) .env-list,
+#env:has(.env-view [value="list"]:checked) .env-text { display: none; }
+.env-list { display: grid; gap: 12px; }
 .env-form { display: grid; gap: 12px; }
-.env-form textarea.evh-input { min-height: 260px; line-height: 1.7; resize: vertical; tab-size: 2; }
+.env-text textarea.evh-input { min-height: 260px; line-height: 1.7; resize: vertical; tab-size: 2; }
 .steps { margin-bottom: 4px; }
 .steps .evh-card { min-height: 84px; }
 /* The deploy steps read left to right in one row when the page has room. */

@@ -499,8 +499,9 @@ such as `staging`, under the project's Settings. Names follow the App name
 rules and are unique in their project. The project page then switches
 between them, and New app lands in the one shown.
 
-- **Variables as text.** The variables of a service, an App or an
-  environment are one block of `KEY=value` lines, so a `.env` file can be
+- **Variables as a list or as text.** The variables of a service, an App or
+  an environment open as a list, to save or remove one at a time. **Editor**
+  shows them as one block of `KEY=value` lines, so a `.env` file can be
   pasted whole. Saved values show as dots: a line left with them keeps its
   value, and a deleted line removes the variable. Quotes hold a value of
   several lines. A line that cannot be read is named and nothing is saved.

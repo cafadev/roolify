@@ -22,7 +22,7 @@ use crate::{
     views::Views,
 };
 
-use super::apps::{EnvEditor, EnvForm};
+use super::apps::{EnvEditor, EnvForm, EnvRow};
 use super::session::Member;
 
 /// The 403 page when a component of the App runs an admin's Compose file
@@ -57,9 +57,12 @@ fn shared<T: Clone + Send + Sync + 'static>(ctx: &AppContext, what: &str) -> Res
         .ok_or_else(|| Error::string(&format!("{what} missing")))
 }
 
-async fn env_keys(ctx: &AppContext, g: &groups::Model) -> Result<Vec<String>> {
+async fn env_rows(ctx: &AppContext, g: &groups::Model) -> Result<Vec<EnvRow>> {
     let env = groups::env(&ctx.db, g.id).await?;
-    Ok(env.into_iter().map(|e| e.key).collect())
+    Ok(env
+        .into_iter()
+        .map(|e| EnvRow::new(e.key, &e.updated_at))
+        .collect())
 }
 
 async fn env_view(
@@ -253,7 +256,7 @@ async fn show_view(
     });
     if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) = (
         &mut data,
-        env_view(ctx, g, EnvEditor::of(env_keys(ctx, g).await?)).await?,
+        env_view(ctx, g, EnvEditor::of(env_rows(ctx, g).await?)).await?,
     ) {
         d.extend(e);
     }
@@ -858,9 +861,9 @@ async fn env_save(
     if let Some(r) = guard_vars(&ctx, &g, &member).await? {
         return Ok(r);
     }
-    let keys = env_keys(&ctx, &g).await?;
-    let env = match env_vars::edit(&form.text, &form.known, &keys) {
-        Err(why) => EnvEditor::refused(keys, form, why),
+    let rows = env_rows(&ctx, &g).await?;
+    let env = match form.edit(&rows) {
+        Err(why) => EnvEditor::refused(rows, form, why),
         Ok(edit) => {
             let secret = shared::<SecretKey>(&ctx, "secret key")?;
             for (key, value) in &edit.set {
@@ -869,7 +872,7 @@ async fn env_save(
             for key in &edit.remove {
                 groups::env_remove(&ctx.db, g.id, key).await?;
             }
-            EnvEditor::saved(env_keys(&ctx, &g).await?, &edit)
+            EnvEditor::saved(env_rows(&ctx, &g).await?, &form, &edit)
         }
     };
     let status = env.status();

@@ -243,6 +243,65 @@ async fn variables_are_edited_as_text_and_saved_values_never_shown() {
 
 #[tokio::test]
 #[serial]
+async fn variables_are_also_edited_one_by_one_in_the_list() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        server
+            .post("/apps")
+            .form(&form(&t, &BLOG))
+            .await
+            .assert_status_see_other();
+        let send = |fields: Vec<(&'static str, &'static str)>| {
+            server
+                .post("/apps/blog-web/env")
+                .add_header("HX-Request", "true")
+                .form(&form(&t, &fields))
+        };
+        let list_open = r#"value="list" checked"#;
+        let editor_open = r#"value="text" checked"#;
+        let page = server.get("/apps/blog-web/environment").await.text();
+        assert!(page.contains(list_open) && !page.contains(editor_open));
+
+        send(vec![("key", " API_TOKEN "), ("value", "s3cr3t-value")])
+            .await
+            .assert_status_ok();
+        let res = send(vec![("key", "PEM"), ("value", "one\r\ntwo")]).await;
+        res.assert_status_ok();
+        let html = res.text();
+        assert!(html.contains("Saved PEM."), "{html}");
+        assert!(html.contains(list_open) && html.contains("updated 20"));
+        assert!(!html.contains("s3cr3t-value"));
+        assert_eq!(
+            variables(&ctx).await,
+            pairs(&[("API_TOKEN", "s3cr3t-value"), ("PEM", "one\ntwo")])
+        );
+
+        // Refused: nothing is saved, the name stays and so does the list.
+        let res = send(vec![("key", "bad-key"), ("value", "v")]).await;
+        assert_eq!(res.status_code(), 422);
+        let html = res.text();
+        assert!(html.contains(r#"value="bad-key""#) && html.contains(list_open));
+        assert!(html.contains("API_TOKEN=••••••\nPEM=••••••"), "{html}");
+
+        // Removing one leaves the others; one already gone changes nothing.
+        let res = send(vec![("remove", "PEM")]).await;
+        assert!(res.text().contains("Removed PEM."), "{}", res.text());
+        let res = send(vec![("remove", "PEM")]).await;
+        assert!(res.text().contains("Nothing changed."), "{}", res.text());
+        assert_eq!(
+            variables(&ctx).await,
+            pairs(&[("API_TOKEN", "s3cr3t-value")])
+        );
+
+        // Saving the text comes back to the text.
+        let html = send(vec![("text", "A=1")]).await.text();
+        assert!(html.contains(editor_open) && !html.contains(list_open));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn a_bad_line_saves_nothing_and_keeps_the_text() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;

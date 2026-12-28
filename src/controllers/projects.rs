@@ -8,7 +8,7 @@ use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
 
 use super::{
-    apps::{EnvEditor, EnvForm},
+    apps::{EnvEditor, EnvForm, EnvRow},
     session::Member,
 };
 use crate::{
@@ -649,9 +649,12 @@ async fn add_environment(
     }
 }
 
-async fn env_keys(ctx: &AppContext, e: &Environment) -> Result<Vec<String>> {
+async fn env_rows(ctx: &AppContext, e: &Environment) -> Result<Vec<EnvRow>> {
     let env = environments::env(&ctx.db, e.id).await?;
-    Ok(env.into_iter().map(|r| r.key).collect())
+    Ok(env
+        .into_iter()
+        .map(|r| EnvRow::new(r.key, &r.updated_at))
+        .collect())
 }
 
 async fn environment_view(
@@ -678,7 +681,7 @@ async fn environment(
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
     let e = environment_or_404(&ctx, &p, Some(&name)).await?;
-    let env = EnvEditor::of(env_keys(&ctx, &e).await?);
+    let env = EnvEditor::of(env_rows(&ctx, &e).await?);
     let data = environment_view(&ctx, &p, &e, env).await?;
     format::render().view(&v, "projects/environment.html", data)
 }
@@ -715,9 +718,9 @@ async fn environment_env_save(
     if let Some(r) = guard_vars(&ctx, &e, &member).await? {
         return Ok(r);
     }
-    let keys = env_keys(&ctx, &e).await?;
-    let env = match crate::models::env_vars::edit(&form.text, &form.known, &keys) {
-        Err(why) => EnvEditor::refused(keys, form, why),
+    let rows = env_rows(&ctx, &e).await?;
+    let env = match form.edit(&rows) {
+        Err(why) => EnvEditor::refused(rows, form, why),
         Ok(edit) => {
             let secret = ctx
                 .shared_store
@@ -729,7 +732,7 @@ async fn environment_env_save(
             for key in &edit.remove {
                 environments::env_remove(&ctx.db, e.id, key).await?;
             }
-            EnvEditor::saved(env_keys(&ctx, &e).await?, &edit)
+            EnvEditor::saved(env_rows(&ctx, &e).await?, &form, &edit)
         }
     };
     let status = env.status();

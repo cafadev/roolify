@@ -614,7 +614,7 @@ async fn environment(
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let (app, mut data) = page(&ctx, &slug, "environment").await?;
-    data["env"] = serde_json::json!(EnvEditor::of(env_keys(&ctx, &app).await?));
+    data["env"] = serde_json::json!(EnvEditor::of(env_rows(&ctx, &app).await?));
     data["env_base"] = serde_json::json!(format!("/apps/{}", app.slug));
     data["env_role"] = serde_json::json!(role_for(app.admin_only()));
     format::render().view(&v, "apps/environment.html", data)
@@ -1467,23 +1467,85 @@ async fn remove_volume(
     super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 
-/// The variables editor as posted: its text, and the keys it showed when it
-/// opened.
+/// The variables card as posted, from one of its two views: the list sends
+/// one variable to write or to remove, the editor its text and the keys it
+/// showed when it opened.
 #[derive(Deserialize)]
 pub struct EnvForm {
     #[serde(default)]
-    pub text: String,
+    text: String,
     #[serde(default)]
-    pub known: String,
+    known: String,
+    key: Option<String>,
+    #[serde(default)]
+    value: String,
+    remove: Option<String>,
 }
 
-/// The variables editor as the page shows it.
+impl EnvForm {
+    fn is_text(&self) -> bool {
+        self.key.is_none() && self.remove.is_none()
+    }
+
+    /// What saving it does, against the `saved` variables.
+    ///
+    /// # Errors
+    /// Why it is refused, in words for the reader.
+    pub fn edit(&self, saved: &[EnvRow]) -> std::result::Result<env_vars::Edit, String> {
+        let saved: Vec<String> = saved.iter().map(|r| r.key.clone()).collect();
+        if let Some(key) = &self.remove {
+            let remove = saved.into_iter().filter(|k| k == key).collect();
+            return Ok(env_vars::Edit {
+                remove,
+                ..Default::default()
+            });
+        }
+        let Some(key) = &self.key else {
+            return env_vars::edit(&self.text, &self.known, &saved);
+        };
+        let key = key.trim().to_string();
+        // An adopted container may have brought a name this form refuses.
+        if !saved.contains(&key) {
+            env_vars::validate_key(&key).map_err(|e| e.to_string())?;
+        }
+        // Browsers send textarea line breaks as CRLF; store what was typed.
+        let value = self.value.replace("\r\n", "\n");
+        Ok(env_vars::Edit {
+            set: vec![(key, value)],
+            ..Default::default()
+        })
+    }
+}
+
+/// A saved variable as the card shows it: never its value.
+#[derive(serde::Serialize)]
+pub struct EnvRow {
+    key: String,
+    updated_at: String,
+}
+
+impl EnvRow {
+    #[must_use]
+    pub fn new(key: String, updated_at: &sea_orm::prelude::DateTimeWithTimeZone) -> Self {
+        Self {
+            key,
+            updated_at: updated_at.format("%Y-%m-%d %H:%M").to_string(),
+        }
+    }
+}
+
+/// The variables card as the page shows it: a list and a text editor of the
+/// same variables, one of them open.
 #[derive(serde::Serialize)]
 pub struct EnvEditor {
-    /// The saved names, for whoever may only read them.
-    keys: Vec<String>,
+    rows: Vec<EnvRow>,
+    /// Whether the text editor is the open view.
+    is_text: bool,
     text: String,
     known: String,
+    /// The variable the list's form was sent with, when it was refused.
+    key: String,
+    value: String,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -1491,11 +1553,15 @@ pub struct EnvEditor {
 impl EnvEditor {
     /// The saved variables. The values never leave the server.
     #[must_use]
-    pub fn of(keys: Vec<String>) -> Self {
+    pub fn of(rows: Vec<EnvRow>) -> Self {
+        let keys: Vec<String> = rows.iter().map(|r| r.key.clone()).collect();
         Self {
+            rows,
+            is_text: false,
             text: env_vars::as_text(&keys),
             known: keys.join("\n"),
-            keys,
+            key: String::new(),
+            value: String::new(),
             error: None,
             notice: None,
         }
@@ -1503,19 +1569,23 @@ impl EnvEditor {
 
     /// Refused: what was typed stays, so it can be corrected.
     #[must_use]
-    pub fn refused(keys: Vec<String>, form: EnvForm, why: String) -> Self {
-        Self {
-            text: form.text,
-            known: form.known,
-            keys,
-            error: Some(why),
-            notice: None,
+    pub fn refused(rows: Vec<EnvRow>, form: EnvForm, why: String) -> Self {
+        let mut card = Self::of(rows);
+        card.is_text = form.is_text();
+        card.error = Some(why);
+        if card.is_text {
+            card.text = form.text;
+            card.known = form.known;
+        } else {
+            card.key = form.key.unwrap_or_default();
+            card.value = form.value;
         }
+        card
     }
 
     /// Saved: which variables changed, by name.
     #[must_use]
-    pub fn saved(keys: Vec<String>, edit: &env_vars::Edit) -> Self {
+    pub fn saved(rows: Vec<EnvRow>, form: &EnvForm, edit: &env_vars::Edit) -> Self {
         let set: Vec<&str> = edit.set.iter().map(|(k, _)| k.as_str()).collect();
         let mut said = Vec::new();
         if !set.is_empty() {
@@ -1530,8 +1600,9 @@ impl EnvEditor {
             "Applies on the next deploy.".into()
         });
         Self {
+            is_text: form.is_text(),
             notice: Some(said.join(" ")),
-            ..Self::of(keys)
+            ..Self::of(rows)
         }
     }
 
@@ -1545,9 +1616,12 @@ impl EnvEditor {
     }
 }
 
-async fn env_keys(ctx: &AppContext, app: &apps::Model) -> Result<Vec<String>> {
+async fn env_rows(ctx: &AppContext, app: &apps::Model) -> Result<Vec<EnvRow>> {
     let env = env_vars::for_app(&ctx.db, app.id).await?;
-    Ok(env.into_iter().map(|e| e.key).collect())
+    Ok(env
+        .into_iter()
+        .map(|e| EnvRow::new(e.key, &e.updated_at))
+        .collect())
 }
 
 async fn env_save(
@@ -1566,9 +1640,9 @@ async fn env_save(
             return Ok(r);
         }
     }
-    let keys = env_keys(&ctx, &app).await?;
-    let env = match env_vars::edit(&form.text, &form.known, &keys) {
-        Err(why) => EnvEditor::refused(keys, form, why),
+    let rows = env_rows(&ctx, &app).await?;
+    let env = match form.edit(&rows) {
+        Err(why) => EnvEditor::refused(rows, form, why),
         Ok(edit) => {
             let secret = ctx
                 .shared_store
@@ -1580,7 +1654,7 @@ async fn env_save(
             for key in &edit.remove {
                 env_vars::remove(&ctx.db, app.id, key).await?;
             }
-            EnvEditor::saved(env_keys(&ctx, &app).await?, &edit)
+            EnvEditor::saved(env_rows(&ctx, &app).await?, &form, &edit)
         }
     };
     let html = format::render().view(
