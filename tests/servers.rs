@@ -525,3 +525,28 @@ async fn services_take_their_apps_server_and_a_split_app_stops_the_rollback() {
     assert_eq!(reload().await.server_id, Some(s.id));
     Migrator::up(&ctx.db, None).await.unwrap();
 }
+
+/// Production opens two connections. `SQLite` lets the second one act on the
+/// schema it last read, so a trigger just dropped by the first still "exists".
+#[tokio::test]
+async fn migrations_run_both_ways_over_two_connections() {
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectOptions, Database};
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}/two.sqlite?mode=rwc", dir.path().display());
+    let mut opts = ConnectOptions::new(url);
+    opts.min_connections(2).max_connections(2);
+    let db = Database::connect(opts).await.unwrap();
+
+    Migrator::up(&db, None).await.unwrap();
+    // Back past the move of the server onto the service, and forward again.
+    let applied = Migrator::get_applied_migrations(&db).await.unwrap();
+    let at = applied
+        .iter()
+        .position(|m| m.name() == "m20261230_000001_service_server")
+        .unwrap();
+    let steps = u32::try_from(applied.len() - at).unwrap();
+    Migrator::down(&db, Some(steps)).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+}

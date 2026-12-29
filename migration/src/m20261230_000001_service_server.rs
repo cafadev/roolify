@@ -36,6 +36,12 @@ const SPLIT: &str = "SELECT COUNT(*) AS n FROM (SELECT group_id FROM apps
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    /// One connection for every step. Over a pool, the one that creates the
+    /// trigger can still hold the schema from before another dropped it.
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
     /// Each component runs on a server of its own choosing; an App only
     /// groups them. Every component starts on the server its App had.
     async fn up(&self, m: &SchemaManager) -> Result<(), DbErr> {
