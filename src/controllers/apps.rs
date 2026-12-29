@@ -814,8 +814,44 @@ async fn app_settings(
     .await
 }
 
-/// Save an edit. A new domain reaches Caddy now; the rest applies on the
-/// next deploy.
+/// Save an edit of `app`, for the panel and the API alike. New routes reach
+/// Caddy now; the rest applies on the next deploy. `Err` holds why not, by
+/// field; `screen` as in [`AppForm::validate`].
+///
+/// # Errors
+/// Database, Git or Caddy failure.
+pub(crate) async fn save_component(
+    ctx: &AppContext,
+    app: &apps::Model,
+    form: &AppForm,
+    screen: bool,
+) -> Result<std::result::Result<apps::Model, FormErrors>> {
+    let settings = settings(ctx)?;
+    let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
+    let row = match form.validate_edit(&ctx.db, &reserved, app, screen).await {
+        Ok(row) => row,
+        Err(Ok(errors)) => return Ok(Err(errors)),
+        Err(Err(db)) => return Err(db.into()),
+    };
+    let saved = row.update(&ctx.db).await?;
+    if saved.is_git() {
+        git_credentials(ctx, &saved, false).await?;
+    }
+    if saved.domain != app.domain {
+        follow_address(ctx, app, &saved, &settings).await?;
+    }
+    if saved.domain != app.domain || saved.domains != app.domains || saved.role != app.role {
+        // The Caddy of the server it runs on.
+        crate::deploy::Deps::from_ctx(ctx)?
+            .for_app(&saved)
+            .await?
+            .sync_proxy(&ctx.db)
+            .await?;
+    }
+    // Git may have set its deploy key.
+    Ok(Ok(app_or_404(ctx, &saved.slug).await?))
+}
+
 async fn update(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -828,40 +864,14 @@ async fn update(
     if let Some(r) = super::session::locked(me.role(), &app) {
         return Ok(r);
     }
-    let settings = settings(&ctx)?;
-    let screen = me.role() < users::Role::Admin;
     // The source never changes on edit, and the form does not post it: an
     // error page must show the same source fields as the stored component.
     let form = AppForm {
         source: app.form().source,
         ..form
     };
-    match form
-        .validate_edit(
-            &ctx.db,
-            &crate::routing::Reserved::load(&ctx.db, &settings).await?,
-            &app,
-            screen,
-        )
-        .await
-    {
-        Ok(row) => {
-            let saved = row.update(&ctx.db).await?;
-            if saved.is_git() {
-                git_credentials(&ctx, &saved, false).await?;
-            }
-            if saved.domain != app.domain {
-                follow_address(&ctx, &app, &saved, &settings).await?;
-            }
-            if saved.domain != app.domain || saved.domains != app.domains || saved.role != app.role
-            {
-                // The Caddy of the server it runs on.
-                crate::deploy::Deps::from_ctx(&ctx)?
-                    .for_app(&saved)
-                    .await?
-                    .sync_proxy(&ctx.db)
-                    .await?;
-            }
+    match save_component(&ctx, &app, &form, me.role() < users::Role::Admin).await? {
+        Ok(saved) => {
             let notices = apps::routing_notices(&app, &saved);
             if !notices.is_empty() {
                 return settings_view(
@@ -877,7 +887,7 @@ async fn update(
             }
             super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
         }
-        Err(Ok(errors)) => {
+        Err(errors) => {
             settings_view(
                 &ctx,
                 &v,
@@ -889,7 +899,6 @@ async fn update(
             )
             .await
         }
-        Err(Err(db)) => Err(db.into()),
     }
 }
 
@@ -1407,24 +1416,7 @@ async fn add_volume(
         return Ok(r);
     }
     let (name, path) = (form.name.trim(), form.mount_path.trim());
-    let error = if let Err(e) = app_volumes::validate_name(name) {
-        Some(e.to_string())
-    } else if let Err(e) = app_volumes::validate_mount(path) {
-        Some(e.to_string())
-    } else if let Some(v) = app_volumes::for_app(&ctx.db, app.id)
-        .await?
-        .into_iter()
-        .find(|v| v.name == name || v.mount_path == path)
-    {
-        if v.name == name {
-            Some(format!("{name} is already a volume of {}.", app.slug))
-        } else {
-            Some(format!("{path} is already mounted."))
-        }
-    } else {
-        None
-    };
-    if let Some(error) = error {
+    if let Err(error) = app_volumes::add(&ctx.db, &app, name, path).await? {
         return form_page(
             &ctx,
             &v,
@@ -1435,14 +1427,6 @@ async fn add_volume(
         )
         .await;
     }
-    crate::models::_entities::app_volumes::ActiveModel {
-        app_id: sea_orm::ActiveValue::Set(app.id),
-        name: sea_orm::ActiveValue::Set(name.to_string()),
-        mount_path: sea_orm::ActiveValue::Set(path.to_string()),
-        ..Default::default()
-    }
-    .insert(&ctx.db)
-    .await?;
     super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 
@@ -1453,17 +1437,11 @@ async fn remove_volume(
     Path((slug, name)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response> {
-    use crate::models::app_volumes::{Column, Entity};
-    use sea_orm::{ColumnTrait, QueryFilter};
     let app = app_or_404(&ctx, &slug).await?;
     if let Some(r) = super::session::locked(member.0.role(), &app) {
         return Ok(r);
     }
-    Entity::delete_many()
-        .filter(Column::AppId.eq(app.id))
-        .filter(Column::Name.eq(name))
-        .exec(&ctx.db)
-        .await?;
+    crate::models::app_volumes::remove(&ctx.db, app.id, &name).await?;
     super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 

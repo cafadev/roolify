@@ -346,6 +346,85 @@ const TOOLS: &[Tool] = &[
         required: &[],
     },
     Tool {
+        name: "create_project",
+        description: "Create a project, with a production environment. Needs a token that reaches every project.",
+        endpoint: ("POST", "/api/projects"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("name", "string", "Its name"),
+            ("slug", "string", "Lowercase letters, digits and dashes; made from the name without it"),
+            ("description", "string", "What it is for"),
+        ],
+        required: &["name"],
+    },
+    Tool {
+        name: "create_environment",
+        description: "Add an environment to a project, for create_app.",
+        endpoint: ("POST", "/api/projects/{slug}/environments"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("project", "string", "The project's slug"),
+            ("name", "string", "Lowercase letters, digits and dashes, such as staging"),
+        ],
+        required: &["project", "name"],
+    },
+    Tool {
+        name: "get_component",
+        description: "One component: its source, port, domains, health path, command, server and volumes.",
+        endpoint: ("GET", "/api/components/{slug}"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "update_component",
+        description: "Change a component; a field left out stays and an empty one is cleared. Domains are served now, the rest applies on the next deploy.",
+        endpoint: ("PATCH", "/api/components/{slug}"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+            ("image", "string", "A Docker image; only for a component made from one"),
+            ("git_url", "string", "The repository; only for a component made from Git"),
+            ("git_branch", "string", "The branch that deploys"),
+            ("port", "integer", "The port it listens on; 0 for none"),
+            ("domain", "string", "Its main domain"),
+            ("domains", "array", "All its other domains, such as example.com/api"),
+            ("health_path", "string", "An HTTP path the health check calls"),
+            ("role", "string", "public, internal, worker or job"),
+            ("command", "string", "Replaces the image's command"),
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "add_volume",
+        description: "Add a volume to a component; it mounts on the next deploy.",
+        endpoint: ("POST", "/api/components/{slug}/volumes"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+            ("name", "string", "Lowercase letters, digits and dashes"),
+            ("mount_path", "string", "Where it mounts, such as /data"),
+        ],
+        required: &["app", "name", "mount_path"],
+    },
+    Tool {
         name: "list_deployments",
         description: "A component's deploys, newest first, a page at a time, with their ids for rollback.",
         endpoint: ("GET", "/api/apps/{slug}/deployments"),
@@ -618,7 +697,7 @@ async fn run(
             Ok(new) => api::new_database(ctx, new).await,
             Err(e) => refused(e),
         },
-        "delete_component" => api::delete_component(ctx, role, s("app")).await,
+        "delete_component" => api::delete_component(ctx, role, s("app"), false).await,
         "deploy" => api::deploy(ctx, role, s("app"), b("all")).await,
         "rollback" => {
             let to = a.get("deployment").and_then(Value::as_i64);
@@ -666,6 +745,24 @@ async fn run(
             api::link(ctx, role, s("app"), b("shared"), link).await
         }
         "list_projects" => api::projects_list(ctx).await,
+        "create_project" => match serde_json::from_value(a.clone()) {
+            Ok(new) => api::new_project(ctx, new).await,
+            Err(e) => refused(e),
+        },
+        "create_environment" => api::new_environment(ctx, s("project"), s("name")).await,
+        "get_component" => api::read_component(ctx, s("app")).await,
+        "update_component" => {
+            // The rest of the arguments are the API's body.
+            let mut patch = a.clone();
+            if let Some(p) = patch.as_object_mut() {
+                p.remove("app");
+            }
+            match serde_json::from_value(patch) {
+                Ok(p) => api::patch_component(ctx, role, s("app"), p).await,
+                Err(e) => refused(e),
+            }
+        }
+        "add_volume" => api::new_volume(ctx, role, s("app"), s("name"), s("mount_path")).await,
         "list_deployments" => {
             let n = |k: &str| a.get(k).and_then(Value::as_u64);
             api::deployments_list(ctx, s("app"), n("page"), n("per_page")).await

@@ -8,6 +8,12 @@
 //! role capped by its owner's: a viewer token, or any token of a Viewer,
 //! only reads. Every handler checks the token with [`authorized`].
 
+mod resources;
+
+pub(crate) use resources::{
+    new_environment, new_project, new_volume, patch_component, read_component,
+};
+
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     Json,
@@ -265,11 +271,30 @@ pub(crate) async fn cancel_deployment(ctx: &AppContext, role: Role, id: i64) -> 
     }
 }
 
-/// Whose variables a call reaches: one component's, or its App's, which
-/// every component of the App gets.
+/// Whose variables a call reaches: one component's, its App's, which every
+/// component of the App gets, or its environment's, which every App gets.
 enum Owner {
     Component(i64),
     App(i64),
+    Environment(i64),
+}
+
+/// The components `owner`'s variables reach.
+async fn reached(ctx: &AppContext, owner: &Owner) -> Result<Vec<crate::models::apps::Model>> {
+    let q = apps::Entity::find();
+    Ok(match owner {
+        Owner::Component(id) => q.filter(apps::Column::Id.eq(*id)).all(&ctx.db).await?,
+        Owner::App(id) => crate::models::groups::components(&ctx.db, *id).await?,
+        Owner::Environment(id) => {
+            let members = app_groups::Entity::find()
+                .filter(app_groups::Column::EnvironmentId.eq(*id))
+                .all(&ctx.db)
+                .await?;
+            q.filter(apps::Column::GroupId.is_in(members.iter().map(|g| g.id)))
+                .all(&ctx.db)
+                .await?
+        }
+    })
 }
 
 /// A component slug wins, like deploys; `app` (or an App slug) means the
@@ -286,18 +311,10 @@ async fn owner(ctx: &AppContext, slug: &str, app: bool) -> Result<Option<Owner>>
     )
 }
 
-/// Whether an admin's Compose file reaches these variables, so only an
-/// admin may change them, as in the panel.
-/// Why only an admin may change `owner`'s variables, if only an admin may.
+/// Why only an admin may change `owner`'s variables, if only an admin may:
+/// an admin's Compose file reads them, or a database behind an open port.
 async fn admin_only(ctx: &AppContext, owner: &Owner) -> Result<Option<&'static str>> {
-    let reached = match owner {
-        Owner::Component(id) => crate::models::apps::Entity::find_by_id(*id)
-            .one(&ctx.db)
-            .await?
-            .into_iter()
-            .collect(),
-        Owner::App(id) => crate::models::groups::components(&ctx.db, *id).await?,
-    };
+    let reached = reached(ctx, owner).await?;
     Ok(if reached.iter().any(|c| c.public_port.is_some()) {
         Some(super::session::PUBLIC_PORT_OPEN)
     } else if reached.iter().any(crate::models::apps::Model::admin_only) {
@@ -311,18 +328,27 @@ const ADMIN_COMPOSE: &str = "only an admin changes the variables of an admin's C
 
 /// Variable names only: values stay sealed, as in the panel.
 pub(crate) async fn variables(ctx: &AppContext, slug: &str, app: bool) -> Result<Reply> {
-    let keys: Vec<String> = match owner(ctx, slug, app).await? {
-        None => return Ok(fail(StatusCode::NOT_FOUND, "no such app")),
-        Some(Owner::Component(id)) => env_vars::for_app(&ctx.db, id)
-            .await?
-            .into_iter()
-            .map(|v| v.key)
-            .collect(),
-        Some(Owner::App(id)) => crate::models::groups::env(&ctx.db, id)
-            .await?
-            .into_iter()
-            .map(|v| v.key)
-            .collect(),
+    match owner(ctx, slug, app).await? {
+        None => Ok(fail(StatusCode::NOT_FOUND, "no such app")),
+        Some(owner) => variables_of(ctx, &owner).await,
+    }
+}
+
+async fn variables_of(ctx: &AppContext, owner: &Owner) -> Result<Reply> {
+    let db = &ctx.db;
+    let keys: Vec<String> = match owner {
+        Owner::Component(id) => {
+            let rows = env_vars::for_app(db, *id).await?;
+            rows.into_iter().map(|v| v.key).collect()
+        }
+        Owner::App(id) => {
+            let rows = crate::models::groups::env(db, *id).await?;
+            rows.into_iter().map(|v| v.key).collect()
+        }
+        Owner::Environment(id) => {
+            let rows = crate::models::environments::env(db, *id).await?;
+            rows.into_iter().map(|v| v.key).collect()
+        }
     };
     Ok((StatusCode::OK, json!({"variables": keys})))
 }
@@ -336,18 +362,28 @@ pub(crate) async fn set_variable(
     key: &str,
     value: &str,
 ) -> Result<Reply> {
-    let Some(owner) = owner(ctx, slug, app).await? else {
-        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
-    };
-    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+    match owner(ctx, slug, app).await? {
+        None => Ok(fail(StatusCode::NOT_FOUND, "no such app")),
+        Some(owner) => set_variable_of(ctx, role, &owner, key, value).await,
+    }
+}
+
+async fn set_variable_of(
+    ctx: &AppContext,
+    role: Role,
+    owner: &Owner,
+    key: &str,
+    value: &str,
+) -> Result<Reply> {
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, owner).await?) {
         return Ok(fail(StatusCode::FORBIDDEN, why));
     }
     let key = key.trim();
     if let Err(e) = env_vars::validate_key(key) {
         return Ok(fail(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()));
     }
-    write_variable(ctx, &owner, key, value).await?;
-    variables(ctx, slug, app).await
+    write_variable(ctx, owner, key, value).await?;
+    variables_of(ctx, owner).await
 }
 
 /// Seal `value` and store it as `owner`'s variable `key`.
@@ -360,6 +396,9 @@ async fn write_variable(ctx: &AppContext, owner: &Owner, key: &str, value: &str)
     match owner {
         Owner::Component(id) => env_vars::upsert(&ctx.db, *id, key, sealed).await?,
         Owner::App(id) => crate::models::groups::env_upsert(&ctx.db, *id, key, sealed).await?,
+        Owner::Environment(id) => {
+            crate::models::environments::env_upsert(&ctx.db, *id, key, sealed).await?;
+        }
     }
     Ok(())
 }
@@ -375,30 +414,14 @@ pub(crate) struct Link {
     pub(crate) overwrite: bool,
 }
 
-/// The project of what `owner` names, and the servers (`None`: the panel
-/// host) its variables are read on: the component's, or those of every
-/// component of the App.
-async fn placement(ctx: &AppContext, owner: &Owner) -> Result<(i64, Vec<Option<i64>>)> {
-    Ok(match owner {
-        Owner::Component(id) => {
-            let c = apps::Entity::find_by_id(*id)
-                .one(&ctx.db)
-                .await?
-                .ok_or(Error::NotFound)?;
-            (c.project_id, vec![c.server_id])
-        }
-        Owner::App(id) => {
-            let g = app_groups::Entity::find_by_id(*id)
-                .one(&ctx.db)
-                .await?
-                .ok_or(Error::NotFound)?;
-            let members = crate::models::groups::components(&ctx.db, g.id).await?;
-            (
-                g.project_id,
-                members.into_iter().map(|c| c.server_id).collect(),
-            )
-        }
-    })
+/// The project of component or App `slug`, and the servers (`None`: the
+/// panel host) the variables of `owner` are read on.
+async fn placement(ctx: &AppContext, slug: &str, owner: &Owner) -> Result<(i64, Vec<Option<i64>>)> {
+    let project = crate::scope::project_of(&ctx.db, crate::scope::Kind::App, slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let readers = reached(ctx, owner).await?;
+    Ok((project, readers.iter().map(|c| c.server_id).collect()))
 }
 
 /// Write database `l.database`'s connection URL, password included, as
@@ -431,7 +454,7 @@ pub(crate) async fn link(
     if let Some(r) = locked(role, &db) {
         return Ok(r);
     }
-    let (project, readers) = placement(ctx, &owner).await?;
+    let (project, readers) = placement(ctx, slug, &owner).await?;
     if db.project_id != project {
         return unprocessable(format!("{} is in another project", db.slug));
     }
@@ -543,17 +566,29 @@ pub(crate) async fn delete_variable(
     app: bool,
     key: &str,
 ) -> Result<Reply> {
-    let Some(owner) = owner(ctx, slug, app).await? else {
-        return Ok(fail(StatusCode::NOT_FOUND, "no such app"));
-    };
-    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, &owner).await?) {
+    match owner(ctx, slug, app).await? {
+        None => Ok(fail(StatusCode::NOT_FOUND, "no such app")),
+        Some(owner) => remove_variable_of(ctx, role, &owner, key).await,
+    }
+}
+
+async fn remove_variable_of(
+    ctx: &AppContext,
+    role: Role,
+    owner: &Owner,
+    key: &str,
+) -> Result<Reply> {
+    if let (true, Some(why)) = (role < Role::Admin, admin_only(ctx, owner).await?) {
         return Ok(fail(StatusCode::FORBIDDEN, why));
     }
     match owner {
-        Owner::Component(id) => env_vars::remove(&ctx.db, id, key).await?,
-        Owner::App(id) => crate::models::groups::env_remove(&ctx.db, id, key).await?,
+        Owner::Component(id) => env_vars::remove(&ctx.db, *id, key).await?,
+        Owner::App(id) => crate::models::groups::env_remove(&ctx.db, *id, key).await?,
+        Owner::Environment(id) => {
+            crate::models::environments::env_remove(&ctx.db, *id, key).await?;
+        }
     }
-    variables(ctx, slug, app).await
+    variables_of(ctx, owner).await
 }
 
 /// Give component `slug` a domain, or none when `domain` is empty. Caddy
@@ -724,6 +759,9 @@ async fn described(ctx: &AppContext, c: &crate::models::apps::Model) -> Result<V
         "slug": c.slug, "name": c.name, "app": app, "kind": c.kind, "role": c.role().as_str(),
         "image": c.image, "git_url": c.git_url, "git_branch": c.git_branch, "port": c.port,
         "domain": c.domain, "domains": routes_of(c),
+        "health_path": c.health_path, "command": c.command,
+        "server_id": c.server_id.unwrap_or_default(),
+        "current_deployment_id": c.current_deployment_id,
         "url": crate::proxy::app_url(c, &settings(ctx)?, server.as_ref()),
         "server": server.map(|s| s.name), "deploy_key": c.deploy_key_pub,
     }))
@@ -918,8 +956,14 @@ pub(crate) async fn new_database(ctx: &AppContext, d: NewDatabase) -> Result<Rep
     ))
 }
 
-/// Delete component `slug`, as its Settings page does.
-pub(crate) async fn delete_component(ctx: &AppContext, role: Role, slug: &str) -> Result<Reply> {
+/// Delete component `slug`, as its Settings page does. Its App goes with its
+/// last component, unless `keep_app`.
+pub(crate) async fn delete_component(
+    ctx: &AppContext,
+    role: Role,
+    slug: &str,
+    keep_app: bool,
+) -> Result<Reply> {
     let c = match component_or_404(ctx, slug).await? {
         Ok(c) => c,
         Err(r) => return Ok(r),
@@ -927,10 +971,12 @@ pub(crate) async fn delete_component(ctx: &AppContext, role: Role, slug: &str) -
     if let Some(r) = locked(role, &c) {
         return Ok(r);
     }
-    Ok(match super::deployments::delete_component(ctx, &c).await? {
-        Ok(()) => (StatusCode::OK, json!({"deleted": {"slug": c.slug}})),
-        Err(why) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
-    })
+    Ok(
+        match super::deployments::delete_component(ctx, &c, keep_app).await? {
+            Ok(()) => (StatusCode::OK, json!({"deleted": {"slug": c.slug}})),
+            Err(why) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
+        },
+    )
 }
 
 /// Serve deploy `to` of component `slug` again, or without one, the last
@@ -993,31 +1039,17 @@ pub(crate) async fn set_domains(
     if let Some(r) = locked(role, &before) {
         return Ok(r);
     }
-    let reserved = crate::routing::Reserved::load(&ctx.db, &settings(ctx)?).await?;
     let form = crate::models::apps::AppForm {
         domains: domains.join("\n"),
         ..before.form()
     };
-    let row = match form
-        .validate_edit(&ctx.db, &reserved, &before, role < Role::Admin)
-        .await
-    {
-        Ok(row) => row,
-        Err(Ok(errors)) => return Ok(refused(&errors)),
-        Err(Err(db)) => return Err(db.into()),
-    };
-    let after = row.update(&ctx.db).await?;
-    if after.domains != before.domains {
-        deploy::Deps::from_ctx(ctx)?
-            .for_app(&after)
-            .await?
-            .sync_proxy(&ctx.db)
-            .await?;
+    match super::apps::save_component(ctx, &before, &form, role < Role::Admin).await? {
+        Ok(after) => Ok((
+            StatusCode::OK,
+            json!({"component": {"slug": after.slug, "domains": routes_of(&after)}}),
+        )),
+        Err(errors) => Ok(refused(&errors)),
     }
-    Ok((
-        StatusCode::OK,
-        json!({"component": {"slug": after.slug, "domains": routes_of(&after)}}),
-    ))
 }
 
 /// Component `slug`'s backup schedule and its last ten backups.
@@ -1468,16 +1500,25 @@ async fn create_database(
     Ok(send(answer(new_database(&ctx, d).await)))
 }
 
+#[derive(serde::Deserialize, Default)]
+struct DeleteQuery {
+    #[serde(default)]
+    keep_app: bool,
+}
+
 async fn delete_app(
     State(ctx): State<AppContext>,
     headers: HeaderMap,
     Path(slug): Path<String>,
+    Query(q): Query<DeleteQuery>,
 ) -> Result<Response> {
     let role = match authorized(&ctx, &headers, true).await {
         Ok(role) => role,
         Err(r) => return Ok(r),
     };
-    Ok(send(answer(delete_component(&ctx, role, &slug).await)))
+    Ok(send(answer(
+        delete_component(&ctx, role, &slug, q.keep_app).await,
+    )))
 }
 
 #[derive(serde::Deserialize)]
@@ -2100,7 +2141,7 @@ const ENDPOINTS: &[Endpoint] = &[
         id: "delete_component",
         summary: "Delete a component: its containers, route, variables and history; volumes stay on the server",
         role: DEV,
-        query: &[],
+        query: &[("keep_app", "boolean", false, "true keeps its App when this was its last component; without it the App goes too")],
         body: &[],
         ok: 200,
         route: || delete(delete_app),
@@ -2489,6 +2530,230 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[],
         ok: 200,
         route: || get(list_projects),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/projects",
+        id: "create_project",
+        summary: "Create a project, with a production environment. Needs a token that reaches every project",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("name", "string", true, "Its name"),
+            ("slug", "string", false, "2 to 32 lowercase letters, digits or dashes; made from the name without it"),
+            ("description", "string", false, "What it is for"),
+        ],
+        ok: 201,
+        route: || post(resources::create_project),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/projects/{slug}",
+        id: "get_project",
+        summary: "A project and the names of its environments",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::get_project),
+    },
+    Endpoint {
+        method: "patch",
+        path: "/api/projects/{slug}",
+        id: "update_project",
+        summary: "Change a project; a field left out stays",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("name", "string", false, "Its name"),
+            ("slug", "string", false, "Its slug; its URLs change with it"),
+            ("description", "string", false, "What it is for; empty clears it"),
+        ],
+        ok: 200,
+        route: || axum::routing::patch(resources::update_project),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/projects/{slug}",
+        id: "delete_project",
+        summary: "Delete a project with no Apps, its environments and their variables. The default project stays",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || delete(resources::delete_project),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/projects/{slug}/environments",
+        id: "list_environments",
+        summary: "A project's environments, the first one first",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::list_environments),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/projects/{slug}/environments",
+        id: "create_environment",
+        summary: "Add an environment to a project",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("name", "string", true, "2 to 32 lowercase letters, digits or dashes, such as staging"),
+        ],
+        ok: 201,
+        route: || post(resources::create_environment),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/projects/{slug}/environments/{name}",
+        id: "delete_environment",
+        summary: "Delete an environment with no Apps, and its variables. A project keeps at least one",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || delete(resources::delete_environment),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/projects/{slug}/environments/{name}/variables",
+        id: "list_environment_variables",
+        summary: "The names of the variables every App in the environment gets; values are never returned",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::list_environment_variables),
+    },
+    Endpoint {
+        method: "put",
+        path: "/api/projects/{slug}/environments/{name}/variables",
+        id: "set_environment_variable",
+        summary: "Set one variable of an environment; it applies on each App's next deploy",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("key", "string", true, "Upper-case name, like DATABASE_URL"),
+            ("value", "string", false, "The value; empty without it"),
+        ],
+        ok: 200,
+        route: || put(resources::put_environment_variable),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/projects/{slug}/environments/{name}/variables/{key}",
+        id: "delete_environment_variable",
+        summary: "Remove one variable of an environment; it applies on each App's next deploy",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || delete(resources::delete_environment_variable),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/groups",
+        id: "list_groups",
+        summary: "The Apps, each with its project, environment and component slugs",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::list_groups),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/groups/{slug}",
+        id: "get_group",
+        summary: "One App, with its project, environment and component slugs",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::get_group),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/groups/{slug}",
+        id: "delete_group",
+        summary: "Delete an App with no components left, and its variables",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || delete(resources::delete_group),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/components/{slug}",
+        id: "get_component",
+        summary: "One component: its source, port, domains, health path, command, server and volumes",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::get_component),
+    },
+    Endpoint {
+        method: "patch",
+        path: "/api/components/{slug}",
+        id: "update_component",
+        summary: "Change a component; a field left out stays and an empty one is cleared. Domains are served now, the rest on the next deploy",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("image", "string", false, "A Docker image; only for a component made from one"),
+            ("git_url", "string", false, "The repository; only for a component made from Git"),
+            ("git_branch", "string", false, "The branch that deploys; only for a component made from Git"),
+            ("port", "integer", false, "The port it listens on; 0 for none"),
+            ("domain", "string", false, "Its main domain"),
+            ("domains", "array", false, "All its other domains, each a domain or a domain and path such as example.com/api"),
+            ("health_path", "string", false, "An HTTP path the health check calls"),
+            ("role", "string", false, "public, internal, worker or job"),
+            ("command", "string", false, "Replaces the image's command"),
+        ],
+        ok: 200,
+        route: || axum::routing::patch(resources::update_component),
+    },
+    Endpoint {
+        method: "get",
+        path: "/api/components/{slug}/volumes",
+        id: "list_volumes",
+        summary: "A component's volumes",
+        role: ANY,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || get(resources::list_volumes),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/components/{slug}/volumes",
+        id: "add_volume",
+        summary: "Add a volume to a component; it mounts on the next deploy",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("name", "string", true, "1 to 32 lowercase letters, digits or dashes"),
+            ("mount_path", "string", true, "Where it mounts, such as /data"),
+        ],
+        ok: 201,
+        route: || post(resources::add_volume),
+    },
+    Endpoint {
+        method: "delete",
+        path: "/api/components/{slug}/volumes/{name}",
+        id: "delete_volume",
+        summary: "Stop mounting a volume from the next deploy on; its data stays in Docker",
+        role: DEV,
+        query: &[],
+        body: &[],
+        ok: 200,
+        route: || delete(resources::delete_volume),
     },
     Endpoint {
         method: "get",

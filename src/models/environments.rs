@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
 pub use super::_entities::environments::{ActiveModel, Column, Entity, Model};
@@ -81,6 +81,37 @@ pub async fn create(
     .insert(db)
     .await
     .map_err(Err)
+}
+
+/// Delete an environment and its variables. `Ok(Err)` says why not: it has
+/// Apps, or it is its project's only one.
+///
+/// # Errors
+/// Database failure.
+pub async fn delete(db: &DatabaseConnection, e: &Model) -> Result<Result<(), &'static str>, DbErr> {
+    let txn = db.begin().await?;
+    if !group_ids(&txn, e.id).await?.is_empty() {
+        return Ok(Err("Delete its Apps first."));
+    }
+    if for_project(&txn, e.project_id).await?.len() < 2 {
+        return Ok(Err("A project keeps at least one environment."));
+    }
+    drop_rows(&txn, e.id).await?;
+    txn.commit().await?;
+    Ok(Ok(()))
+}
+
+/// Delete the rows of environment `env_id`, unchecked.
+///
+/// # Errors
+/// Database failure.
+pub(super) async fn drop_rows<C: ConnectionTrait>(db: &C, env_id: i64) -> Result<(), DbErr> {
+    environment_env_vars::Entity::delete_many()
+        .filter(environment_env_vars::Column::EnvironmentId.eq(env_id))
+        .exec(db)
+        .await?;
+    Entity::delete_by_id(env_id).exec(db).await?;
+    Ok(())
 }
 
 /// An environment's variables, by key. Values stay sealed.
@@ -190,7 +221,7 @@ pub async fn public_port_open(db: &DatabaseConnection, env_id: i64) -> Result<bo
     Ok(false)
 }
 
-async fn group_ids(db: &DatabaseConnection, env_id: i64) -> Result<Vec<i64>, DbErr> {
+async fn group_ids<C: ConnectionTrait>(db: &C, env_id: i64) -> Result<Vec<i64>, DbErr> {
     app_groups::Entity::find()
         .filter(app_groups::Column::EnvironmentId.eq(env_id))
         .select_only()

@@ -2,6 +2,7 @@ mod adopt;
 mod agent_api;
 mod agent_links;
 mod api;
+mod api_resources;
 mod apps;
 mod audit;
 mod backup_targets;

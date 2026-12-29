@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 
 use crate::views::Views;
-use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
 
 use super::{
@@ -501,14 +501,6 @@ async fn settings_view(
     Ok((s.status, html).into_response())
 }
 
-fn form_of(p: &Project) -> ProjectForm {
-    ProjectForm {
-        name: p.name.clone(),
-        slug: p.slug.clone(),
-        description: p.description.clone().unwrap_or_default(),
-    }
-}
-
 /// A project's Apps, as a map of their components.
 async fn show(
     State(ctx): State<AppContext>,
@@ -529,7 +521,7 @@ async fn settings(
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let p = project_or_404(&ctx, &slug).await?;
-    let form = form_of(&p);
+    let form = p.form();
     let state = SettingsState {
         form: &form,
         errors: &FormErrors::new(),
@@ -575,22 +567,9 @@ async fn delete(
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    use sea_orm::{ColumnTrait, QueryFilter};
     let p = project_or_404(&ctx, &slug).await?;
-    // An App with no services still belongs to the project.
-    let count = crate::models::groups::Entity::find()
-        .filter(crate::models::groups::Column::ProjectId.eq(p.id))
-        .count(&ctx.db)
-        .await?;
-    let refusal = if p.id == DEFAULT_ID {
-        Some("New apps land in the default project, so it cannot be deleted.")
-    } else if count > 0 {
-        Some("Move or delete its apps first.")
-    } else {
-        None
-    };
-    if let Some(why) = refusal {
-        let form = form_of(&p);
+    if let Err(why) = crate::models::projects::delete(&ctx.db, &p).await? {
+        let form = p.form();
         let state = SettingsState {
             form: &form,
             errors: &FormErrors::new(),
@@ -600,20 +579,6 @@ async fn delete(
         };
         return settings_view(&ctx, &v, &p, state).await;
     }
-    let envs: Vec<i64> = environments::for_project(&ctx.db, p.id)
-        .await?
-        .iter()
-        .map(|e| e.id)
-        .collect();
-    crate::models::_entities::environment_env_vars::Entity::delete_many()
-        .filter(crate::models::_entities::environment_env_vars::Column::EnvironmentId.is_in(envs))
-        .exec(&ctx.db)
-        .await?;
-    environments::Entity::delete_many()
-        .filter(environments::Column::ProjectId.eq(p.id))
-        .exec(&ctx.db)
-        .await?;
-    projects::Entity::delete_by_id(p.id).exec(&ctx.db).await?;
     super::navigate(&headers, "/projects")
 }
 
@@ -635,7 +600,7 @@ async fn add_environment(
     match environments::create(&ctx.db, p.id, &f.name).await {
         Ok(e) => super::navigate(&headers, &format!("/projects/{}?env={}", p.slug, e.name)),
         Err(Ok(why)) => {
-            let form = form_of(&p);
+            let form = p.form();
             let state = SettingsState {
                 form: &form,
                 errors: &FormErrors::new(),

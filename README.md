@@ -1427,10 +1427,21 @@ is not Admin, as in the panel.
 | `GET` | `/api/apps` | List components: slug, kind, domain, current deployment |
 | `POST` | `/api/apps` | Create an App with no components yet from `{"name"}`, also its slug, and optionally `project` (a slug) and `environment`. Answers `201` with the App. Every component and database belongs to one |
 | `POST` | `/api/components` | Add component `name` to App `app`, both required, from `{"image"}` or `{"git_url", "git_branch"}`. Also takes `port`, `domain`, `domains` (a list), `health_path`, `role`, `command` and `server`. `server` is an id from `/api/servers`, or 0 for the panel's host; without it, where the App's newest component runs. Its slug is `<app>-<name>`, or the App's when both names match. Answers `201` with the component; a Git SSH URL also gets a `deploy_key` to add to the repository. Compose stays in the panel. Deploy it next |
-| `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. `422` while another component runs its image |
+| `DELETE` | `/api/apps/{slug}` | Delete a component: containers, route, variables and history; its volumes stay. Its App goes with its last component, unless `?keep_app=true`. `422` while another component runs its image |
 | `GET` | `/api/components` | List components with their App, role, image, domain and port; `?app=<App slug>` keeps one App's |
+| `GET`, `PATCH` | `/api/components/{slug}` | Read a component, volumes included, or change its `image`, `git_url`, `git_branch`, `port`, `domain`, `domains`, `health_path`, `role` or `command`. A field left out stays, `""` (`0` for the port) clears it. Domains are served now, the rest on the next deploy. An image component cannot become a Git one, or the other way round |
+| `GET`, `POST` | `/api/components/{slug}/volumes` | List a component's volumes, or add one from `{"name", "mount_path"}`; it mounts on the next deploy. `422` for a Compose component |
+| `DELETE` | `/api/components/{slug}/volumes/{name}` | Stop mounting a volume from the next deploy on; its data stays in Docker |
 | `POST` | `/api/databases` | Add a database to an App from `{"app", "name", "kind"}` (and `image` and `server`, as for a component) and queue its first deploy; answers `201` with the deploy id, a `connection_url` with `<password>` in place of the password, and `password_variable`, the variable that holds it. The password itself is never returned |
 | `GET` | `/api/projects` | The projects, by slug and name, to pass as `project` when creating |
+| `POST` | `/api/projects` | Create a project from `{"name"}`, and optionally `slug` (made from the name without it) and `description`; `201` with its `production` environment. `403` for a token limited to some projects |
+| `GET`, `PATCH`, `DELETE` | `/api/projects/{slug}` | Read, change or delete a project. A field left out of the patch stays. `422` on delete while it has Apps, and for the default project |
+| `GET`, `POST` | `/api/projects/{slug}/environments` | List a project's environments, or add one from `{"name"}` |
+| `DELETE` | `/api/projects/{slug}/environments/{name}` | Delete an environment and its variables; `422` while it has Apps or is the project's only one |
+| `GET`, `PUT` | `/api/projects/{slug}/environments/{name}/variables` | The names of the variables every App in the environment gets, or set one from `{"key", "value"}` |
+| `DELETE` | `/api/projects/{slug}/environments/{name}/variables/{key}` | Remove one of them |
+| `GET` | `/api/groups` | List Apps with their project, environment and component slugs |
+| `GET`, `DELETE` | `/api/groups/{slug}` | Read an App, or delete it with its variables; `422` while it has components |
 | `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project; from another server the URL goes through its public port, and `422` says to open it when it is closed. A variable already set answers `409` unless `overwrite` is `true` |
 | `GET` | `/api/servers` | The servers a component can run on: id, name, host, status, Swarm, base domain. One on none runs on the panel's host |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
@@ -1462,7 +1473,7 @@ every component of the App gets, instead of the component's own. An App
 slug that is not also a component slug reaches the App's variables without
 it. Errors answer `{"error": "..."}` with `400`, `401`, `403`, `404`,
 `409`, `415` or `422`, including a body that is not the JSON a call
-expects; the create calls and More domains also answer `errors`, the same
+expects; the calls that create or change something from a form's fields also answer `errors`, the same
 reasons by field. Their bodies refuse fields they do not know, so a typo
 never drops a setting. A
 failure inside the panel (database, Docker, Caddy) answers `500` with
@@ -1560,11 +1571,16 @@ take no `confirm`.
 | --- | --- |
 | `list_apps` | `GET /api/apps` |
 | `list_components` | `GET /api/components` |
+| `get_component` | `GET /api/components/{slug}` |
+| `update_component` | `PATCH /api/components/{slug}` |
+| `add_volume` | `POST /api/components/{slug}/volumes` |
 | `list_servers` | `GET /api/servers` |
 | `create_app` | `POST /api/apps` |
 | `create_component` | `POST /api/components` |
 | `create_database` | `POST /api/databases` |
 | `list_projects` | `GET /api/projects` |
+| `create_project` | `POST /api/projects` |
+| `create_environment` | `POST /api/projects/{slug}/environments` |
 | `link_database` (confirm to overwrite) | `POST /api/apps/{slug}/link` |
 | `list_deployments` | `GET /api/apps/{slug}/deployments` |
 | `delete_component` (confirm) | `DELETE /api/apps/{slug}` |
