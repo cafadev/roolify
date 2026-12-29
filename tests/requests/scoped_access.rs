@@ -372,7 +372,7 @@ async fn context_pages_are_titled_by_their_project_or_app() {
         for path in ["/projects/shop", "/projects/shop/settings"] {
             let page = server.get(path).await.text();
             assert!(
-                page.contains("<h1 class=\"page-title\">shop</h1>"),
+                page.contains("<h1 class=\"evh-title\">shop</h1>"),
                 "{path}: {page}"
             );
         }
@@ -383,7 +383,7 @@ async fn context_pages_are_titled_by_their_project_or_app() {
         ] {
             let page = server.get(path).await.text();
             assert!(
-                page.contains("<h1 class=\"page-title\">shop-web</h1>"),
+                page.contains("<h1 class=\"evh-title\">shop-web</h1>"),
                 "{path}: {page}"
             );
         }

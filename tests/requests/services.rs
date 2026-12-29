@@ -70,7 +70,10 @@ async fn the_catalog_groups_by_category_with_databases_first() {
             .get("/projects/default/services/new?view=list")
             .await
             .text();
-        assert!(list.contains("<table class=\"data catalog\""), "{list}");
+        assert!(
+            list.contains("<table class=\"evh-table catalog\""),
+            "{list}"
+        );
         assert!(list.contains("href=\"/projects/default/services/new/uptime-kuma\""));
         // A known engine gets its own page: no picker, the image to edit.
         let form = server

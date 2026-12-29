@@ -1,18 +1,18 @@
 {% extends "layout.html" %}
 {% block title %}New service · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> /</p><h1 class="page-title">New service</h1>
-  <p class="page-sub">Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
+<header class="evh-page-head">
+  <div><p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p><h1 class="evh-title">New service</h1>
+  <p class="evh-subtitle">Roolify's own databases, and ready-made apps from Coolify's template catalog. Passwords are generated and stored encrypted.</p></div>
 {% include "projects/_bar.html" %}
-  <div class="page-actions"><nav class="seg" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
+  <div class="evh-actions"><nav class="evh-segment" aria-label="View"><a {% if not list %}aria-current="true" {% endif %}href="{{ grid_href }}">Grid</a><a {% if list %}aria-current="true" {% endif %}href="{{ list_href }}">List</a></nav></div>
 </header>
 <form class="search" method="get" action="/projects/{{ project.slug }}/services/new" role="search">
-  <label class="field"><span class="visually-hidden">Search templates</span><input class="input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates and 4 databases"></label>
+  <label class="evh-field"><span class="evh-sr-only">Search templates</span><input class="evh-input" type="search" name="q" value="{{ q }}" placeholder="Search {{ total }} templates and 4 databases"></label>
   {% if list %}<input type="hidden" name="view" value="list">{% endif %}
   {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
   {% if env %}<input type="hidden" name="env" value="{{ env }}">{% endif %}
-  <button class="btn" type="submit">Search</button>
+  <button class="evh-btn" type="submit">Search</button>
 </form>
 <nav class="chiprow" aria-label="Categories">
   <a {% if not category %}class="on" aria-current="true" {% endif %}href="{{ all_href }}">All</a>
@@ -20,13 +20,13 @@
 </nav>
 {% for sec in sections %}
 <section class="catsec" id="cat-{{ sec.slug }}">
-  <p class="label">{{ sec.label }} · {{ sec.items | length }}</p>
+  <p class="evh-label">{{ sec.label }} <span class="evh-muted">{{ sec.items | length }}</span></p>
   {% if list %}
-  <div class="panel"><div class="scroll"><table class="data catalog">
+  <div class="evh-card"><div class="evh-table-wrap"><table class="evh-table catalog">
     <thead><tr><th>Name</th><th>What it is</th><th>Status</th></tr></thead>
     <tbody>
       {% for t in sec.items %}
-      <tr><td><a class="cat-name" href="{{ t.href }}">{% include "services/_logo.html" %}{{ t.name }}</a></td><td class="muted"><span class="clamp">{% if t.blocked %}{{ t.blocked }}{% else %}{{ t.slogan }}{% endif %}</span></td><td>{% if t.builtin %}<span class="pill pill--pub">Built in</span>{% elif t.blocked %}<span class="faint">Blocked</span>{% elif t.tested %}<span class="pill">Tested</span>{% else %}<span class="faint">Untested</span>{% endif %}</td></tr>
+      <tr><td><a class="cat-name" href="{{ t.href }}">{% include "services/_logo.html" %}{{ t.name }}</a></td><td class="evh-text"><span class="clamp">{% if t.blocked %}{{ t.blocked }}{% else %}{{ t.slogan }}{% endif %}</span></td><td>{% if t.builtin %}<span class="evh-tag evh-tag--muted is-pub">Built in</span>{% elif t.blocked %}<span class="evh-muted">Blocked</span>{% elif t.tested %}<span class="evh-tag evh-tag--muted">Tested</span>{% else %}<span class="evh-muted">Untested</span>{% endif %}</td></tr>
       {% endfor %}
     </tbody>
   </table></div></div>
@@ -35,7 +35,7 @@
   {% endif %}
 </section>
 {% else %}
-<p class="muted">Nothing matches "{{ q }}".</p>
+<p class="evh-text">Nothing matches "{{ q }}".</p>
 {% endfor %}
-<p class="help">Untested templates are not checked on Roolify yet: they may need more memory than a small server has, or settings Roolify does not fill in.</p>
+<p class="evh-field__help">Untested templates are not checked on Roolify yet: they may need more memory than a small server has, or settings Roolify does not fill in.</p>
 {% endblock body %}

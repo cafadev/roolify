@@ -1,4 +1,4 @@
-<label class="field"><span>{{ f.label }}</span>
-  <input class="input" type="{{ f.type }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.error %} aria-invalid="true"{% endif %}>
-  {% if f.error %}<span class="err">{{ f.error }}</span>{% elif f.hint %}<span class="help">{{ f.hint }}</span>{% endif %}
+<label class="evh-field"><span>{{ f.label }}</span>
+  <input class="evh-input" type="{{ f.type }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.error %} aria-invalid="true"{% endif %}>
+  {% if f.error %}<span class="evh-field__error">{{ f.error }}</span>{% elif f.hint %}<span class="evh-field__help">{{ f.hint }}</span>{% endif %}
 </label>

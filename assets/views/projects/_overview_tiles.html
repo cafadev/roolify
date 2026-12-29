@@ -1,20 +1,20 @@
 <div class="grid" id="tiles" hx-get="/tiles" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  <div class="stats stats--plain mtile--full">
+  <div class="stats stats--plain is-full">
     <div class="stat"><div class="num"><b>{{ summary.apps_up }}<small>/ {{ summary.apps_total }}</small></b><span>Apps<br>up</span></div></div>
     <div class="stat{% if summary.apps_down > 0 %} tone-down{% endif %}"><div class="num"><b>{{ summary.apps_down }}</b><span>Apps<br>down</span></div></div>
     <div class="stat"><div class="num"><b>{{ summary.deploys_today }}</b><span>Deploys<br>today</span></div></div>
     <div class="stat"><div class="num"><b>{{ projects | length }}</b><span>Projects</span></div></div>
   </div>
-  <p class="label mtile--full">Server</p>
-  {% set gauges_of = "Server" %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
+  <p class="evh-label is-full">Server</p>
+  {% set gauges_of = "Server" %}{% set gauges_named = true %}{% set gauges_when = "the panel starts" %}{% include "metrics/_gauges.html" %}
   {% include "projects/_alerts.html" %}
-  <p class="label mtile--full">Projects</p>
+  <p class="evh-label is-full">Projects</p>
   {% for row in projects %}
-  <a class="mtile" href="/projects/{{ row.project.slug }}">
+  <a class="evh-card" href="/projects/{{ row.project.slug }}">
     <span class="name">{{ row.project.name }}</span>
-    {% if row.project.description %}<span class="muted">{{ row.project.description }}</span>{% endif %}
-    <span class="mono faint">{{ row.apps | length }} component{% if row.apps | length != 1 %}s{% endif %}</span>
-    <span class="dotrow">{% for a in row.apps %}{% set label = "Up" %}{% if a.app.role == "job" and a.state == "up" %}{% set label = "Job, last run succeeded" %}{% elif a.app.role == "job" and a.state == "down" %}{% set label = "Job, last run failed" %}{% elif a.app.role == "job" and a.state == "not-deployed" %}{% set label = "Job, no run yet" %}{% elif a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}<span class="dot dot-{{ a.state }}" title="{{ a.app.slug }}: {{ label }}"><span class="visually-hidden">{{ a.app.slug }} ({{ label }})</span></span>{% else %}<span class="faint">No apps yet</span>{% endfor %}</span>
+    {% if row.project.description %}<span class="evh-text">{{ row.project.description }}</span>{% endif %}
+    <span class="evh-text">{{ row.apps | length }} component{% if row.apps | length != 1 %}s{% endif %}{% if row.apps | length > 0 %}, {% if row.up == 0 %}none{% elif row.up == row.apps | length %}all{% else %}{{ row.up }}{% endif %} up{% endif %}</span>
+    <span class="dotrow">{% for a in row.apps %}{% set label = "Up" %}{% if a.app.role == "job" and a.state == "up" %}{% set label = "Job, last run succeeded" %}{% elif a.app.role == "job" and a.state == "down" %}{% set label = "Job, last run failed" %}{% elif a.app.role == "job" and a.state == "not-deployed" %}{% set label = "Job, no run yet" %}{% elif a.state == "down" %}{% set label = "Down" %}{% elif a.state == "not-deployed" %}{% set label = "Not deployed" %}{% elif a.state != "up" %}{% set label = "Unknown" %}{% endif %}<span class="evh-dot dot-{{ a.state }}" title="{{ a.app.slug }}: {{ label }}"><span class="evh-sr-only">{{ a.app.slug }} ({{ label }})</span></span>{% else %}<span class="evh-muted">No apps yet</span>{% endfor %}</span>
   </a>
   {% endfor %}
 </div>

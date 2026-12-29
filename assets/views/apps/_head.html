@@ -1,26 +1,26 @@
-<header class="page-h">
+<header class="evh-page-head">
   <div>
-    <p class="label"><a href="/projects">Projects</a>{% if project %} / <a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}</p>
-    <h1 class="page-title">{% if app.name %}{{ app.name }}{% else %}{{ app.slug }}{% endif %}</h1>
+    <p class="evh-label"><a href="/projects">Projects</a>{% if project %} / <a href="/projects/{{ project.slug }}">{{ project.name }}</a>{% endif %}</p>
+    <h1 class="evh-title">{% if app.name %}{{ app.name }}{% else %}{{ app.slug }}{% endif %}</h1>
   </div>
   {% include "apps/_bar.html" %}
   {% if can(role="developer") %}{% if app.role == "job" %}
-  <form class="page-actions" method="post" action="/apps/{{ app.slug }}/run">
+  <form class="evh-actions" method="post" action="/apps/{{ app.slug }}/run">
     {{ csrf_field() | safe }}
-    <button class="btn btn-primary" type="submit">Run now</button>
+    <button class="evh-btn evh-btn--primary" type="submit">Run now</button>
   </form>
   {% else %}
-  <div class="page-actions">
-    {% if busy %}<span class="btn is-loading" aria-busy="true" role="status" data-live>{{ busy }}</span>
+  <div class="evh-actions">
+    {% if busy %}<span class="evh-btn is-loading" aria-busy="true" role="status" data-live>{{ busy }}</span>
     {% elif running is defined %}{% if running %}
-    <form method="post" action="/apps/{{ app.slug }}/restart">{{ csrf_field() | safe }}<button class="btn" type="submit">Restart</button></form>
-    <form method="post" action="/apps/{{ app.slug }}/stop" hx-post="/apps/{{ app.slug }}/stop" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Stop {{ app.slug }}? It stays stopped until you start it or deploy again.">{{ csrf_field() | safe }}<button class="btn" type="submit">Stop</button></form>
+    <form method="post" action="/apps/{{ app.slug }}/restart">{{ csrf_field() | safe }}<button class="evh-btn" type="submit">Restart</button></form>
+    <form method="post" action="/apps/{{ app.slug }}/stop" hx-post="/apps/{{ app.slug }}/stop" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Stop {{ app.slug }}? It stays stopped until you start it or deploy again.">{{ csrf_field() | safe }}<button class="evh-btn" type="submit">Stop</button></form>
     {% else %}
-    <form method="post" action="/apps/{{ app.slug }}/start">{{ csrf_field() | safe }}<button class="btn" type="submit">Start</button></form>
+    <form method="post" action="/apps/{{ app.slug }}/start">{{ csrf_field() | safe }}<button class="evh-btn" type="submit">Start</button></form>
     {% endif %}{% endif %}
     <form method="post" action="/apps/{{ app.slug }}/deploy">
       {{ csrf_field() | safe }}
-      <button class="btn btn-primary" type="submit">Deploy</button>
+      <button class="evh-btn evh-btn--primary" type="submit">Deploy</button>
     </form>
   </div>
   {% endif %}{% endif %}

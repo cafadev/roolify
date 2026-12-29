@@ -1,25 +1,25 @@
 {% extends "layout.html" %}
 {% block title %}Log drains · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">Log drains</h1>
-  <p class="page-sub">While a drain exists, every line an App container on this server prints is sent to it within about 10 seconds, tagged with the App, the container and the stream. Logs are best effort: Docker keeps the originals, a batch a drain refuses is not retried, and after a panel restart sending starts from then.</p></div>
-  <div class="page-actions"><a class="btn btn-primary" href="/settings/log-drains/new" data-drawer>Add a drain</a></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">Log drains</h1>
+  <p class="evh-subtitle">While a drain exists, every line an App container on this server prints is sent to it within about 10 seconds, tagged with the App, the container and the stream. Logs are best effort: Docker keeps the originals, a batch a drain refuses is not retried, and after a panel restart sending starts from then.</p></div>
+  <div class="evh-actions"><a class="evh-btn evh-btn--primary" href="/settings/log-drains/new" data-drawer>Add a drain</a></div>
 </header>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
   {% for row in drains %}{% set d = row.d %}
-  <div class="mtile mtile--wide{% if d.last_error %} mtile--down{% endif %}">
-    <span class="k">{% if d.kind == "newrelic" %}New Relic{% elif d.kind == "axiom" %}Axiom{% else %}Custom{% endif %}</span>
+  <div class="evh-card is-wide{% if d.last_error %} is-down{% endif %}">
+    <span class="evh-label">{% if d.kind == "newrelic" %}New Relic{% elif d.kind == "axiom" %}Axiom{% else %}Custom{% endif %}</span>
     <span class="name">{{ d.name }}</span>
     <span class="foot">{% if d.last_error %}Last try failed: {{ d.last_error }}{% elif d.last_sent_at %}Last sent {{ row.sent }} UTC{% else %}Nothing sent yet{% endif %}</span>
-    <div class="acts">
-      <form method="post" action="/settings/log-drains/{{ d.id }}/test">{{ csrf_field() | safe }}<button class="btn btn-sm" type="submit">Send a test</button></form>
-      <form method="post" action="/settings/log-drains/{{ d.id }}/delete" hx-post="/settings/log-drains/{{ d.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the drain {{ d.name }}?">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Delete</button></form>
+    <div class="evh-actions">
+      <form method="post" action="/settings/log-drains/{{ d.id }}/test">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm" type="submit">Send a test</button></form>
+      <form method="post" action="/settings/log-drains/{{ d.id }}/delete" hx-post="/settings/log-drains/{{ d.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Delete the drain {{ d.name }}?">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--danger" type="submit">Delete</button></form>
     </div>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Drains</span><span class="v v--none">None yet</span><span class="foot">No log line leaves this server until you add one.</span></div>
+  <div class="evh-card is-wide"><span class="evh-label">Drains</span><span class="v v--none">None yet</span><span class="foot">No log line leaves this server until you add one.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}

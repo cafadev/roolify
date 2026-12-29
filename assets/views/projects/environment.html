@@ -1,11 +1,11 @@
 {% extends "layout.html" %}
 {% block title %}{{ environment.name }} · {{ project.name }} · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
+<header class="evh-page-head">
   <div>
-    <p class="label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/settings">Settings</a></p>
-    <h1 class="page-title">{{ environment.name }}</h1>
-    <p class="page-sub">Every App in {{ environment.name }} receives these variables. An App's own variables win, then a component's.</p>
+    <p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/settings">Settings</a></p>
+    <h1 class="evh-title">{{ environment.name }}</h1>
+    <p class="evh-subtitle">Every App in {{ environment.name }} receives these variables. An App's own variables win, then a component's.</p>
   </div>
 {% include "projects/_bar.html" %}
 </header>

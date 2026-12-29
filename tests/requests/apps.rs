@@ -592,11 +592,11 @@ async fn a_skipped_deploy_is_not_painted_as_running() {
         .unwrap();
         let page = server.get("/apps/blog").await.text();
         assert!(page.contains("Last deploy"), "{page}");
-        assert!(!page.contains("mtile--run"), "{page}");
+        assert!(!page.contains(" is-run"), "{page}");
         let mut d: deployments::ActiveModel = d.into();
         d.status = Set("building".into());
         d.update(&ctx.db).await.unwrap();
-        assert!(server.get("/apps/blog").await.text().contains("mtile--run"));
+        assert!(server.get("/apps/blog").await.text().contains(" is-run"));
     })
     .await;
 }

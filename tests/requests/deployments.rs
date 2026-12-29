@@ -367,7 +367,7 @@ async fn app_sections_live_in_the_app_bar() {
             let page = server.get(url).await;
             page.assert_status_ok();
             let body = page.text();
-            assert!(body.contains("class=\"tabs\""), "{url}: no app bar");
+            assert!(body.contains("class=\"evh-tabs\""), "{url}: no app bar");
             assert!(
                 body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
                 "{url}: {current} not current"
@@ -382,7 +382,7 @@ async fn app_sections_live_in_the_app_bar() {
             .get("/projects")
             .await
             .text()
-            .contains("class=\"tabs\""));
+            .contains("class=\"evh-tabs\""));
         server
             .get("/apps/nope/settings")
             .await
@@ -1444,11 +1444,11 @@ async fn a_context_shows_its_sections_as_tabs_under_its_title() {
                     && rail.contains("href=\"/projects/default\""),
                 "{url}: its project not current"
             );
-            let open = format!("<nav class=\"tabs\" aria-label=\"{label}\">");
+            let open = format!("<nav class=\"evh-tabs\" aria-label=\"{label}\">");
             let tabs = main.split_once(&open).expect("a tab nav").1;
             let tabs = tabs.split_once("</nav>").unwrap().0;
             assert_eq!(tabs.matches("aria-current=\"page\"").count(), 1, "{url}");
-            let title = main.find("page-title").expect("a title");
+            let title = main.find("evh-title").expect("a title");
             assert!(
                 main.find(&open).unwrap() > title,
                 "{url}: tabs above the title"

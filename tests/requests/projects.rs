@@ -186,6 +186,10 @@ async fn app_created_inside_a_project() {
         assert_eq!(app.project_id, id);
         let page = server.get("/projects/shop").await.text();
         assert!(page.contains("href=\"/apps/blog\""));
+        // The dashboard says in words how many of a project's components are up.
+        let home = server.get("/projects").await.text();
+        assert!(home.contains("1 component, none up"), "{home}");
+        assert!(home.contains("0 components</span>"), "{home}");
         let bad = server
             .post("/apps")
             .form(&with_token(
@@ -304,7 +308,10 @@ async fn project_lists_apps_as_a_table_or_grid() {
         .await
         .unwrap();
         let list = server.get("/projects/shop").await.text();
-        assert!(list.contains("<table class=\"data\""), "a table by default");
+        assert!(
+            list.contains("<table class=\"evh-table\""),
+            "a table by default"
+        );
         assert!(list.contains("href=\"/apps/blog\""));
         assert!(list.contains("https://blog.example.com"), "address column");
         assert!(
@@ -312,8 +319,8 @@ async fn project_lists_apps_as_a_table_or_grid() {
             "List marked"
         );
         let grid = server.get("/projects/shop?view=grid").await.text();
-        assert!(!grid.contains("<table class=\"data\""));
-        assert!(grid.contains("class=\"mtile\" href=\"/apps/blog\""));
+        assert!(!grid.contains("<table class=\"evh-table\""));
+        assert!(grid.contains("class=\"evh-card\" href=\"/apps/blog\""));
         assert!(
             grid.contains("aria-current=\"true\" href=\"?view=grid\""),
             "Grid marked"
@@ -340,7 +347,7 @@ async fn a_project_has_its_own_bar() {
             let page = server.get(url).await;
             page.assert_status_ok();
             let body = page.text();
-            assert!(body.contains("class=\"tabs\""), "{url}: no project bar");
+            assert!(body.contains("class=\"evh-tabs\""), "{url}: no project bar");
             assert!(
                 body.contains(&format!("aria-current=\"page\" href=\"{current}\"")),
                 "{url}: {current} not current"

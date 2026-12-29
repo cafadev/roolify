@@ -33,7 +33,7 @@ async fn side_menu_marks_the_active_section() {
             dash.contains("class=\"on\" aria-current=\"page\" href=\"/projects\""),
             "Dashboard not active on /projects"
         );
-        assert!(page.contains("/static/vendor/evoheim-1.1.0.css"));
+        assert!(page.contains("/static/vendor/evoheim-2.0.0.css"));
         assert!(page.contains("data-theme=\"dark\""));
         assert!(
             !page.contains(">Theme</span>"),

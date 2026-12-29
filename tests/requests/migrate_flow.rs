@@ -380,7 +380,7 @@ async fn imported_domains_stay_on_coolify_until_served_from_roolify() {
         assert!(html.contains("No App deployed in Roolify answers on api.example.com"));
         // The refusal renders the Migration tab, not Settings > Proxy.
         assert!(html.contains(&format!(
-            "class=\"on\" aria-current=\"page\" href=\"/apps/{}/migration\"",
+            "class=\"evh-tab on\" aria-current=\"page\" href=\"/apps/{}/migration\"",
             api.slug
         )));
         // Anything but a Migration page goes to Settings > Proxy.

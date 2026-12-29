@@ -2,19 +2,19 @@
 {% block title %}Sign in · Roolify{% endblock title %}
 {% block shell %}
 <main class="login">
-  <form class="panel" method="post" action="/login">
+  <form class="evh-card" method="post" action="/login">
     <div class="brand"><span class="mark">R</span><b>ROOLIFY</b></div>
-    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    {% if error %}<p class="evh-note evh-note--danger" role="alert">{{ error }}</p>{% endif %}
     {{ csrf_field() | safe }}
-    <label class="field"><span>Email</span>
-      <input class="input" type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
+    <label class="evh-field"><span>Email</span>
+      <input class="evh-input" type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus>
     </label>
-    <label class="field"><span>Password</span>
-      <input class="input" type="password" name="password" autocomplete="current-password" required>
+    <label class="evh-field"><span>Password</span>
+      <input class="evh-input" type="password" name="password" autocomplete="current-password" required>
     </label>
-    <button class="btn btn-primary" type="submit">Sign in</button>
+    <button class="evh-btn evh-btn--primary" type="submit">Sign in</button>
     {% for p in providers %}
-    <a class="btn" href="/login/sso/{{ p.slug }}">Sign in with {{ p.label }}</a>
+    <a class="evh-btn" href="/login/sso/{{ p.slug }}">Sign in with {{ p.label }}</a>
     {% endfor %}
   </form>
 </main>

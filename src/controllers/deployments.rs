@@ -112,7 +112,7 @@ pub fn steps_html(source: &str, status: Status, at: Option<Step>, oob: bool) -> 
                 _ => "Pending",
             };
             format!(
-                "<div class=\"mtile step{accent}\" data-step=\"{}\" data-state=\"{state}\"><span class=\"k\">{}</span><span class=\"cap\">{note}</span></div>",
+                "<div class=\"evh-card step{accent}\" data-step=\"{}\" data-state=\"{state}\"><span class=\"evh-label\">{}</span><span class=\"cap\">{note}</span></div>",
                 step.as_str(),
                 step.label()
             )

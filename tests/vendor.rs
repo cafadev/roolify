@@ -19,8 +19,8 @@ fn vendored_assets_match_their_pinned_hashes() {
             "650d88a96a017a50ca0e16ffcf8663ca9ebd12a7e2e73ab22086540e5924ce5f",
         ),
         (
-            "assets/static/vendor/evoheim-1.1.0.css",
-            "5eb757d03b6dc7e8e04a92273c83b65ad8290ebdda9416fcf774be52a1b8f6ce",
+            "assets/static/vendor/evoheim-2.0.0.css",
+            "4ba8582ef137d66e6c41ad4797bf0af4391871e8b84841f015b3a9bd9a6aa63d",
         ),
         // @xterm/xterm 5.5.0 and @xterm/addon-fit 0.10.0, as npm ships them.
         (

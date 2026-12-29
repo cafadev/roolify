@@ -3,88 +3,88 @@
 {% block body %}
 {% include "apps/_head.html" %}
 <div class="grid">
-  <form class="mtile mtile--full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
-    <span class="k">General</span>
-    <p class="help">Image, repository, port and health check apply on the next deploy. New domains apply when you save.</p>
-    {% for n in routing_notices | default(value=[]) %}<p class="notice notice--ok" role="status">{{ n }}</p>{% endfor %}
+  <form class="evh-card is-full form" method="post" action="/apps/{{ app.slug }}/settings" hx-post="/apps/{{ app.slug }}/settings" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    <span class="evh-label">General</span>
+    <p class="evh-field__help">Image, repository, port and health check apply on the next deploy. New domains apply when you save.</p>
+    {% for n in routing_notices | default(value=[]) %}<p class="evh-note evh-note--success" role="status">{{ n }}</p>{% endfor %}
     {{ csrf_field() | safe }}
     <div class="cols">
-    {% if compose %}<div class="span-2">{% include "apps/_compose.html" %}</div>{% set f = fields.compose_service %}{% include "apps/_field.html" %}{% elif git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% set f = fields.watch_paths %}<label class="field span-2"><span>{{ f.label }}</span>
-      <textarea class="input mono" name="watch_paths" rows="3" spellcheck="false" placeholder="services/api/**"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
-      {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
-    </label>{% elif component.reuse %}<label class="field"><span>Runs the image of</span>
-      <select class="input" name="image_from">{% for c in component.sources %}<option value="{{ c.id }}"{% if c.selected %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
-      {% if component.image_from_error %}<span class="err">{{ component.image_from_error }}</span>{% endif %}</label>{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% if app.kind in ["postgres", "mysql", "redis", "mongodb", "mariadb", "clickhouse", "keydb", "dragonfly"] %}<p class="help span-2">A new major version cannot read data written by an older one. If it fails its check, the previous version starts again.</p>{% endif %}{% endif %}
+    {% if compose %}<div class="span-2">{% include "apps/_compose.html" %}</div>{% set f = fields.compose_service %}{% include "apps/_field.html" %}{% elif git %}{% set f = fields.git_url %}{% include "apps/_field.html" %}{% set f = fields.git_branch %}{% include "apps/_field.html" %}{% set f = fields.watch_paths %}<label class="evh-field span-2"><span>{{ f.label }}</span>
+      <textarea class="evh-input evh-mono" name="watch_paths" rows="3" spellcheck="false" placeholder="services/api/**"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% if f.error %}<span class="evh-field__error">{{ f.error }}</span>{% else %}<span class="evh-field__help">{{ f.hint }}</span>{% endif %}
+    </label>{% elif component.reuse %}<label class="evh-field"><span>Runs the image of</span>
+      <select class="evh-select" name="image_from">{% for c in component.sources %}<option value="{{ c.id }}"{% if c.selected %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+      {% if component.image_from_error %}<span class="evh-field__error">{{ component.image_from_error }}</span>{% endif %}</label>{% else %}{% set f = fields.image %}{% include "apps/_field.html" %}{% if app.kind in ["postgres", "mysql", "redis", "mongodb", "mariadb", "clickhouse", "keydb", "dragonfly"] %}<p class="evh-field__help span-2">A new major version cannot read data written by an older one. If it fails its check, the previous version starts again.</p>{% endif %}{% endif %}
     {% set f = fields.port %}{% include "apps/_field.html" %}
     {% set f = fields.domain %}{% include "apps/_field.html" %}
     {% set f = fields.health_path %}{% include "apps/_field.html" %}
-    {% set f = fields.domains %}<label class="field span-2"><span>{{ f.label }}</span>
-      <textarea class="input mono" name="domains" rows="{% if f.value %}4{% else %}2{% endif %}" spellcheck="false" placeholder="example.com/api"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
-      {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
+    {% set f = fields.domains %}<label class="evh-field span-2"><span>{{ f.label }}</span>
+      <textarea class="evh-input evh-mono" name="domains" rows="{% if f.value %}4{% else %}2{% endif %}" spellcheck="false" placeholder="example.com/api"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% if f.error %}<span class="evh-field__error">{{ f.error }}</span>{% else %}<span class="evh-field__help">{{ f.hint }}</span>{% endif %}
     </label>
     </div>
     {% if app.kind != "compose" %}{% include "apps/_component.html" %}
-    {% set f = fields.advanced %}<label class="field"><span>{{ f.label }}</span>
-      <textarea class="input mono" name="advanced" rows="{% if f.value %}8{% else %}3{% endif %}" spellcheck="false"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
-      {% if f.error %}<span class="err">{{ f.error }}</span>{% else %}<span class="help">{{ f.hint }}</span>{% endif %}
+    {% set f = fields.advanced %}<label class="evh-field"><span>{{ f.label }}</span>
+      <textarea class="evh-input evh-mono" name="advanced" rows="{% if f.value %}8{% else %}3{% endif %}" spellcheck="false"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% if f.error %}<span class="evh-field__error">{{ f.error }}</span>{% else %}<span class="evh-field__help">{{ f.hint }}</span>{% endif %}
     </label>{% endif %}
-    {% if can(role="developer") %}<button class="btn btn-primary" type="submit">Save</button>{% endif %}
+    {% if can(role="developer") %}<button class="evh-btn evh-btn--primary" type="submit">Save</button>{% endif %}
   </form>
   {% if routing.shown %}
-  <div class="mtile mtile--wide" id="routing">
-    <span class="k">Routing</span>
+  <div class="evh-card is-wide" id="routing">
+    <span class="evh-label">Routing</span>
     <dl class="kv">
       <dt>Redirect</dt><dd>{% if routing.redirect == "www_to_apex" %}www to apex{% elif routing.redirect == "apex_to_www" %}apex to www{% else %}None{% endif %}</dd>
       <dt>Basic auth</dt><dd>{% if routing.auth_user %}On, as <code>{{ routing.auth_user }}</code>{% else %}Off{% endif %}</dd>
       <dt>Certificate</dt><dd>{% if routing.tls_cert %}Your own{% if routing.expires %}, expires {{ routing.expires }}{% endif %}{% else %}Let's Encrypt{% endif %}</dd>
     </dl>
-    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/routing" data-drawer>Edit routing</a></div>{% endif %}
+    {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/apps/{{ app.slug }}/routing" data-drawer>Edit routing</a></div>{% endif %}
   </div>
   {% endif %}
   {% if app.kind != "compose" %}
   {% if group and group_size == 1 %}
-  <section class="mtile mtile--full" id="app">
-    <span class="k">App</span>
-    <p class="muted">This App has one component, so it opens here. Deploy all, App variables, Add component, Clone, previews, its server and the App's deploys live on the App page.</p>
-    <p><a class="btn" href="/groups/{{ group.slug }}?view=app">App settings</a></p>
+  <section class="evh-card is-full" id="app">
+    <span class="evh-label">App</span>
+    <p class="evh-text">This App has one component, so it opens here. Deploy all, App variables, Add component, Clone, previews, its server and the App's deploys live on the App page.</p>
+    <p><a class="evh-btn" href="/groups/{{ group.slug }}?view=app">App settings</a></p>
   </section>
   {% endif %}
-  <section class="mtile mtile--wide" id="storage">
-    <span class="k">Storage</span>
-    <p class="help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
+  <section class="evh-card is-wide" id="storage">
+    <span class="evh-label">Storage</span>
+    <p class="evh-field__help">Named volumes keep data across deploys. An app with a volume stops its old container before starting the new one. Changes apply on the next deploy; removing a volume keeps its data in Docker.</p>
     {% if volumes | length > 0 %}
     <ul class="rows">
       {% for vol in volumes %}
-      <li><code>{{ vol.mount_path }}</code><span class="m mono">{{ vol.docker }}</span>
-        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="btn btn-ghost btn-sm" type="submit">Remove</button>{% endif %}</form></li>
+      <li><code>{{ vol.mount_path }}</code><span class="m evh-mono">{{ vol.docker }}</span>
+        <form method="post" action="/apps/{{ app.slug }}/volumes/{{ vol.name }}/delete">{{ csrf_field() | safe }}{% if can(role="developer") %}<button class="evh-btn evh-btn--ghost evh-btn--sm" type="submit">Remove</button>{% endif %}</form></li>
       {% endfor %}
     </ul>
     {% endif %}
-    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/volumes/new" data-drawer>Add volume</a></div>{% endif %}
+    {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/apps/{{ app.slug }}/volumes/new" data-drawer>Add volume</a></div>{% endif %}
   </section>
   {% endif %}
   {% if routing.shown %}
-  <form class="mtile mtile--full form" id="tunnel" method="post" action="/apps/{{ app.slug }}/tunnel">
-    <span class="k">Cloudflare Tunnel</span>
+  <form class="evh-card is-full form" id="tunnel" method="post" action="/apps/{{ app.slug }}/tunnel">
+    <span class="evh-label">Cloudflare Tunnel</span>
     {{ csrf_field() | safe }}
-    <p class="help">{% if tunnel.on and not tunnel.running %}On, but cloudflared is not running: save the token again. The component stays off the public ports.{% elif tunnel.on and tunnel.restarts > 0 %}On, but cloudflared has restarted {{ tunnel.restarts }} time{{ tunnel.restarts | pluralize }}: Cloudflare may refuse the token. Check <code>docker logs {{ tunnel.container }}</code>. The component stays off the public ports.{% elif tunnel.on and not app.domain %}On. No route: set a domain, or turn the tunnel off.{% elif tunnel.on %}On. This component is reached only through Cloudflare.{% else %}Off.{% endif %} Only an Admin can change it.</p>
-    <p class="help">In Cloudflare Zero Trust, create a tunnel and add a public hostname: the hostname is this component's domain{% if app.domain %} ({{ app.domain }}){% endif %}, the service is <code>{{ tunnel.service }}</code>. Paste the tunnel's token below. While the tunnel is on, the component has no route on ports 80 and 443 and no sslip.io address, and Advanced cannot publish ports; Cloudflare serves the certificate. Basic auth and the redirect still apply.</p>
+    <p class="evh-field__help">{% if tunnel.on and not tunnel.running %}On, but cloudflared is not running: save the token again. The component stays off the public ports.{% elif tunnel.on and tunnel.restarts > 0 %}On, but cloudflared has restarted {{ tunnel.restarts }} time{{ tunnel.restarts | pluralize }}: Cloudflare may refuse the token. Check <code>docker logs {{ tunnel.container }}</code>. The component stays off the public ports.{% elif tunnel.on and not app.domain %}On. No route: set a domain, or turn the tunnel off.{% elif tunnel.on %}On. This component is reached only through Cloudflare.{% else %}Off.{% endif %} Only an Admin can change it.</p>
+    <p class="evh-field__help">In Cloudflare Zero Trust, create a tunnel and add a public hostname: the hostname is this component's domain{% if app.domain %} ({{ app.domain }}){% endif %}, the service is <code>{{ tunnel.service }}</code>. Paste the tunnel's token below. While the tunnel is on, the component has no route on ports 80 and 443 and no sslip.io address, and Advanced cannot publish ports; Cloudflare serves the certificate. Basic auth and the redirect still apply.</p>
     {% if can(role="admin") %}
-    <label class="field"><span>Tunnel token</span>
-      <input class="input mono" type="password" name="token" autocomplete="off"{% if tunnel.on %} placeholder="Sealed. Empty turns the tunnel off."{% endif %}{% if tunnel_error %} aria-invalid="true"{% endif %}>
-      {% if tunnel_error %}<span class="err">{{ tunnel_error }}</span>{% else %}<span class="help">Stored sealed and never shown again. Empty turns the tunnel off.</span>{% endif %}
+    <label class="evh-field"><span>Tunnel token</span>
+      <input class="evh-input evh-mono" type="password" name="token" autocomplete="off"{% if tunnel.on %} placeholder="Sealed. Empty turns the tunnel off."{% endif %}{% if tunnel_error %} aria-invalid="true"{% endif %}>
+      {% if tunnel_error %}<span class="evh-field__error">{{ tunnel_error }}</span>{% else %}<span class="evh-field__help">Stored sealed and never shown again. Empty turns the tunnel off.</span>{% endif %}
     </label>
-    <button class="btn btn-primary" type="submit">Save tunnel</button>
+    <button class="evh-btn evh-btn--primary" type="submit">Save tunnel</button>
     {% endif %}
   </form>
   {% endif %}
   {% if files | length > 0 %}
-  <section class="mtile mtile--full" id="files">
-    <span class="k">Config files</span>
-    <p class="help">Written next to the panel and mounted into the container. Changes apply on the next deploy.</p>
+  <section class="evh-card is-full" id="files">
+    <span class="evh-label">Config files</span>
+    <p class="evh-field__help">Written next to the panel and mounted into the container. Changes apply on the next deploy.</p>
     <ul class="rows">
       {% for file in files %}
-      <li><code>{{ file.path }}</code><span class="m">{{ file.content | length }} characters</span>{% if can(role="developer") %}<a class="btn btn-ghost btn-sm" href="/apps/{{ app.slug }}/files/{{ file.id }}" data-drawer>Edit</a>{% endif %}</li>
+      <li><code>{{ file.path }}</code><span class="m">{{ file.content | length }} characters</span>{% if can(role="developer") %}<a class="evh-btn evh-btn--ghost evh-btn--sm" href="/apps/{{ app.slug }}/files/{{ file.id }}" data-drawer>Edit</a>{% endif %}</li>
       {% endfor %}
     </ul>
   </section>
@@ -92,54 +92,54 @@
   {% if backups %}{% set owner = app.slug %}{% include "backups/_section.html" %}{% endif %}
   {% if imports %}{% include "apps/_imports.html" %}{% endif %}
   {% if git %}
-  <div class="mtile mtile--wide">
-    <span class="k">Deploy key</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">Deploy key</span>
     {% if app.deploy_key_pub %}
-    <p class="help">Add it to the repository as a read-only deploy key.</p>
-    <textarea class="input mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
-    {% else %}<p class="muted">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
+    <p class="evh-field__help">Add it to the repository as a read-only deploy key.</p>
+    <textarea class="evh-input evh-mono" rows="3" readonly aria-label="Public deploy key">{{ app.deploy_key_pub }}</textarea>
+    {% else %}<p class="evh-text">Not needed: the repository is cloned over HTTPS.</p>{% endif %}
   </div>
-  <div class="mtile mtile--wide" id="build">
-    <span class="k">Build</span>
+  <div class="evh-card is-wide" id="build">
+    <span class="evh-label">Build</span>
     <dl class="kv">
       <dt>Base directory</dt><dd>{% if build_settings.dir %}<code>{{ build_settings.dir }}</code>{% else %}Repository root{% endif %}</dd>
       <dt>Dockerfile</dt><dd>{% if build_settings.dockerfile %}<code>{{ build_settings.dockerfile }}</code>{% else %}Dockerfile, or Railpack without one{% endif %}</dd>
       <dt>Build args</dt><dd>{% if build_settings.arg_names | length > 0 %}{{ build_settings.arg_names | join(sep=", ") }}{% else %}None{% endif %}</dd>
       <dt>Build secrets</dt><dd>{% if build_settings.secret_names | length > 0 %}{{ build_settings.secret_names | join(sep=", ") }} (sealed){% else %}None{% endif %}</dd>
     </dl>
-    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/build" data-drawer>Edit build</a></div>{% endif %}
+    {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/apps/{{ app.slug }}/build" data-drawer>Edit build</a></div>{% endif %}
   </div>
-  <div class="mtile mtile--wide" id="build-server">
-    <span class="k">Build server</span>
+  <div class="evh-card is-wide" id="build-server">
+    <span class="evh-label">Build server</span>
     {% set_global build_on = "Where it runs" %}{% for bs in build.servers %}{% if bs.selected %}{% set_global build_on = bs.name %}{% endif %}{% endfor %}
     <dl class="kv">
       <dt>Builds on</dt><dd>{{ build_on }}</dd>
       {% if build.image %}<dt>Pushes to</dt><dd><code>{{ build.image }}</code></dd>{% endif %}
     </dl>
-    {% if can(role="developer") %}<div class="acts"><a class="btn btn-sm" href="/apps/{{ app.slug }}/build-server" data-drawer>Change build server</a></div>{% endif %}
+    {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/apps/{{ app.slug }}/build-server" data-drawer>Change build server</a></div>{% endif %}
   </div>
-  <form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/webhook-secret">
-    <span class="k">Push webhook</span>
+  <form class="evh-card is-wide form" method="post" action="/apps/{{ app.slug }}/webhook-secret">
+    <span class="evh-label">Push webhook</span>
     {{ csrf_field() | safe }}
-    <p class="help">Send push events to this URL with the secret. Pushes to {{ app.git_branch }} deploy.</p>
-    <input class="input mono" readonly value="{{ hook_url }}" aria-label="Webhook URL">
+    <p class="evh-field__help">Send push events to this URL with the secret. Pushes to {{ app.git_branch }} deploy.</p>
+    <input class="evh-input evh-mono" readonly value="{{ hook_url }}" aria-label="Webhook URL">
     {% if new_secret %}
-    <p class="notice notice--ok" role="status">New secret, shown once: <code>{{ new_secret }}</code></p>
-    {% else %}<p class="muted">The secret is never shown again. Make a new one to see it.</p>{% endif %}
-    {% if can(role="developer") %}<button class="btn" type="submit" data-busy="Making a new secret…">New secret</button>{% endif %}
+    <p class="evh-note evh-note--success" role="status">New secret, shown once: <code>{{ new_secret }}</code></p>
+    {% else %}<p class="evh-text">The secret is never shown again. Make a new one to see it.</p>{% endif %}
+    {% if can(role="developer") %}<button class="evh-btn" type="submit" data-busy="Making a new secret…">New secret</button>{% endif %}
   </form>
   {% endif %}
-  {% if can(role=move_role) %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/project">
-    <span class="k">Project</span>
+  {% if can(role=move_role) %}<form class="evh-card is-wide form" method="post" action="/apps/{{ app.slug }}/project">
+    <span class="evh-label">Project</span>
     {{ csrf_field() | safe }}
-    <select class="input" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
-    {% if can(role="developer") %}<button class="btn" type="submit">Move app</button>{% endif %}
+    <select class="evh-select" name="project_id" aria-label="Project">{% for p in projects %}<option value="{{ p.id }}"{% if p.selected %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+    {% if can(role="developer") %}<button class="evh-btn" type="submit">Move app</button>{% endif %}
   </form>{% endif %}
-  {% if can(role="developer") %}<form class="mtile mtile--wide form" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
-    <span class="k">Delete</span>
+  {% if can(role="developer") %}<form class="evh-card is-wide form" method="post" action="/apps/{{ app.slug }}/delete" hx-post="/apps/{{ app.slug }}/delete" hx-confirm="Delete {{ app.slug }}, its containers and its env vars?">
+    <span class="evh-label">Delete</span>
     {{ csrf_field() | safe }}
-    <p class="muted">Removes its containers, route, env vars and deploy history.</p>
-    {% if can(role="developer") %}<button class="btn btn-danger" type="submit">Delete app</button>{% endif %}
+    <p class="evh-text">Removes its containers, route, env vars and deploy history.</p>
+    {% if can(role="developer") %}<button class="evh-btn evh-btn--danger" type="submit">Delete app</button>{% endif %}
   </form>{% endif %}
 </div>
 {% endblock body %}

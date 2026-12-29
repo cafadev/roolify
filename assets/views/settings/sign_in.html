@@ -1,20 +1,20 @@
 {% extends "layout.html" %}
 {% block title %}Sign-in · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">Sign-in</h1>
-  <p class="page-sub">Let members sign in with GitHub, Google or your identity provider (OpenID Connect). A provider signs in only the member with the same verified email, or someone with a pending invite to it, who joins with the invite's role. Everyone else is refused. Passwords keep working.</p></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">Sign-in</h1>
+  <p class="evh-subtitle">Let members sign in with GitHub, Google or your identity provider (OpenID Connect). A provider signs in only the member with the same verified email, or someone with a pending invite to it, who joins with the invite's role. Everyone else is refused. Passwords keep working.</p></div>
 </header>
-<p class="notice" role="note">A provider can sign in any member whose email it verifies, Admins included, even members who never use it. Turn on 2FA for Admins, and list the allowed email domains for each provider.</p>
+<p class="evh-note evh-note--danger" role="note">A provider can sign in any member whose email it verifies, Admins included, even members who never use it. Turn on 2FA for Admins, and list the allowed email domains for each provider.</p>
 <div class="grid">
   {% for p in providers %}
-  <div class="mtile{% if p.saved %} mtile--ok{% endif %}">
-    <span class="k">{% if p.oidc %}SSO (OpenID Connect){% else %}{{ p.label }}{% endif %}</span>
+  <div class="evh-card{% if p.saved %} is-ok{% endif %}">
+    <span class="evh-label">{% if p.oidc %}SSO (OpenID Connect){% else %}{{ p.label }}{% endif %}</span>
     <span class="name">{% if p.saved %}On{% else %}Off{% endif %}</span>
-    <span class="foot">{% if p.saved %}{% if p.allowed_domains %}Only <span class="mono">{{ p.allowed_domains }}</span>{% else %}Any email domain{% endif %}{% elif p.callback %}Not set up{% else %}{{ no_panel_url }}{% endif %}</span>
-    <div class="acts">
-      <a class="btn btn-sm" href="/settings/sign-in/{{ p.slug }}" data-drawer>{% if p.saved %}Edit{% else %}Set up {{ p.label }}{% endif %}</a>
-      {% if p.saved %}<form method="post" action="/settings/sign-in/{{ p.slug }}/delete">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Turn off</button></form>{% endif %}
+    <span class="foot">{% if p.saved %}{% if p.allowed_domains %}Only <span class="evh-mono">{{ p.allowed_domains }}</span>{% else %}Any email domain{% endif %}{% elif p.callback %}Not set up{% else %}{{ no_panel_url }}{% endif %}</span>
+    <div class="evh-actions">
+      <a class="evh-btn evh-btn--sm" href="/settings/sign-in/{{ p.slug }}" data-drawer>{% if p.saved %}Edit{% else %}Set up {{ p.label }}{% endif %}</a>
+      {% if p.saved %}<form method="post" action="/settings/sign-in/{{ p.slug }}/delete">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--danger" type="submit">Turn off</button></form>{% endif %}
     </div>
   </div>
   {% endfor %}

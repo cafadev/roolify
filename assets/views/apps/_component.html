@@ -1,21 +1,21 @@
 <fieldset class="component">
   <legend>Component</legend>
-  <label class="field"><span>Role</span>
-    <select class="input" name="role"{% if component.role_error %} aria-invalid="true"{% endif %}>
+  <label class="evh-field"><span>Role</span>
+    <select class="evh-select" name="role"{% if component.role_error %} aria-invalid="true"{% endif %}>
       {% for r in component.roles %}<option value="{{ r }}"{% if r == component.role %} selected{% endif %}>{{ r }}</option>{% endfor %}
     </select>
-    {% if component.role_error %}<span class="err">{{ component.role_error }}</span>{% else %}<span class="help">public gets a route. internal is reachable only inside its App. worker has no port. job runs once before the components that use its image switch.</span>{% endif %}
+    {% if component.role_error %}<span class="evh-field__error">{{ component.role_error }}</span>{% else %}<span class="evh-field__help">public gets a route. internal is reachable only inside its App. worker has no port. job runs once before the components that use its image switch.</span>{% endif %}
   </label>
   {% set f = fields.command %}{% include "apps/_field.html" %}
   {% if component.role == "job" %}{% set f = fields.schedule %}{% include "apps/_field.html" %}{% endif %}
-  <label class="check"><input type="checkbox" name="one_at_a_time"{% if component.one_at_a_time %} checked{% endif %}> One at a time</label>
-  <p class="help">Stop the old container before starting the new one. Use it for anything that must never run twice at the same time.</p>
+  <label class="evh-check"><input type="checkbox" name="one_at_a_time"{% if component.one_at_a_time %} checked{% endif %}> One at a time</label>
+  <p class="evh-field__help">Stop the old container before starting the new one. Use it for anything that must never run twice at the same time.</p>
   {% set f = fields.grace_secs %}{% include "apps/_field.html" %}
   {% if component.swarm %}
-  {% if component.swarm.reason %}<p class="help">Runs as a container on the Swarm manager: {{ component.swarm.reason }}</p>
-  {% else %}<p class="help">Runs as a Swarm service.</p>{% set f = fields.replicas %}{% include "apps/_field.html" %}{% endif %}
+  {% if component.swarm.reason %}<p class="evh-field__help">Runs as a container on the Swarm manager: {{ component.swarm.reason }}</p>
+  {% else %}<p class="evh-field__help">Runs as a Swarm service.</p>{% set f = fields.replicas %}{% include "apps/_field.html" %}{% endif %}
   {% endif %}
   {% set f = fields.cpu_limit %}{% include "apps/_field.html" %}
   {% set f = fields.mem_limit %}{% include "apps/_field.html" %}
-  <p class="help">Wins over cpus and mem_limit in Advanced. Applies on the next deploy.</p>
+  <p class="evh-field__help">Wins over cpus and mem_limit in Advanced. Applies on the next deploy.</p>
 </fieldset>

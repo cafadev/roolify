@@ -1,22 +1,22 @@
 {% extends "layout.html" %}
 {% block title %}Registries · Settings · Roolify{% endblock title %}
 {% block body %}
-<header class="page-h">
-  <div><h1 class="page-title">Registries</h1>
-  <p class="page-sub">Logins for private image registries. A deploy sends the login of the registry its image comes from, and no other. Images without a host, such as <code>acme/web</code>, come from <code>docker.io</code>.</p></div>
-  <div class="page-actions"><a class="btn btn-primary" href="/settings/registries/new" data-drawer>Add a login</a></div>
+<header class="evh-page-head">
+  <div><h1 class="evh-title">Registries</h1>
+  <p class="evh-subtitle">Logins for private image registries. A deploy sends the login of the registry its image comes from, and no other. Images without a host, such as <code>acme/web</code>, come from <code>docker.io</code>.</p></div>
+  <div class="evh-actions"><a class="evh-btn evh-btn--primary" href="/settings/registries/new" data-drawer>Add a login</a></div>
 </header>
-{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
   {% for r in registries %}
-  <div class="mtile mtile--wide">
-    <span class="k">Registry</span>
-    <span class="name mono">{{ r.host }}</span>
+  <div class="evh-card is-wide">
+    <span class="evh-label">Registry</span>
+    <span class="name evh-mono">{{ r.host }}</span>
     <span class="foot">{{ r.username }} · saved {{ r.updated }}</span>
-    <form method="post" action="/settings/registries/{{ r.id }}/delete" hx-post="/settings/registries/{{ r.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove the login for {{ r.host }}? Private images there stop pulling.">{{ csrf_field() | safe }}<button class="btn btn-sm btn-danger" type="submit">Remove</button></form>
+    <form method="post" action="/settings/registries/{{ r.id }}/delete" hx-post="/settings/registries/{{ r.id }}/delete" hx-target="main" hx-select="main" hx-swap="outerHTML" hx-confirm="Remove the login for {{ r.host }}? Private images there stop pulling.">{{ csrf_field() | safe }}<button class="evh-btn evh-btn--sm evh-btn--danger" type="submit">Remove</button></form>
   </div>
   {% else %}
-  <div class="mtile mtile--wide"><span class="k">Registries</span><span class="v v--none">None yet</span><span class="foot">Public images need no login.</span></div>
+  <div class="evh-card is-wide"><span class="evh-label">Registries</span><span class="v v--none">None yet</span><span class="foot">Public images need no login.</span></div>
   {% endfor %}
 </div>
 {% endblock body %}

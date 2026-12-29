@@ -712,7 +712,7 @@ pub async fn gauges(
         Some(_) => Vec::new(),
     };
     #[allow(clippy::cast_possible_truncation)]
-    let total = (last.mem_pct > 0.0).then(|| (last.mem as f64 * 100.0 / last.mem_pct) as i64);
+    let total = (last.mem_pct > 0.0).then_some((last.mem as f64 * 100.0 / last.mem_pct) as i64);
     let (num, unit) = split(&memory(last.mem));
     let caption = match (app_id, total) {
         (None, Some(t)) => format!("of {}", memory(round_mib(t))),
