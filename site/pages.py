@@ -280,6 +280,7 @@ MCP_TOOLS = [
         ("create_environment", False, "Add an environment to a project.", "Agrega un entorno a un proyecto."),
         ("create_app", False, "Create an App, the group its components go in.", "Crea una App, el grupo donde van sus componentes."),
         ("create_component", False, "Add a component to an App, from an image or a Git repository.", "Agrega un componente a una App, desde una imagen o un repositorio Git."),
+        ("apply_compose", False, "Keep an App as a docker-compose.yml says, one component per service.", "Mantiene una App como dice un docker-compose.yml, un componente por servicio."),
         ("update_component", False, "Change a component's source, port, domains, role or command.", "Cambia la fuente, el puerto, los dominios, el rol o el comando de un componente."),
         ("add_volume", False, "Add a volume to a component. It mounts on the next deploy.", "Agrega un volumen a un componente. Se monta en el siguiente deploy."),
         ("create_database", False, "Create a database with a volume and a generated password.", "Crea una base de datos con volumen y contraseña generada."),

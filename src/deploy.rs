@@ -356,15 +356,17 @@ fn in_deploy_order<T>(items: Vec<T>, app: impl Fn(&T) -> &apps::Model) -> Vec<T>
 }
 
 /// Queue the first deploy of `added`, services that just joined an App, in
-/// deploy order. The App's other services keep running untouched.
+/// deploy order, and return the deployments. The App's other services keep
+/// running untouched.
 ///
 /// # Errors
 /// Database or queue failure.
-pub async fn enqueue_added(ctx: &AppContext, added: Vec<apps::Model>) -> Result<()> {
+pub async fn enqueue_added(ctx: &AppContext, added: Vec<apps::Model>) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
     for a in in_deploy_order(added, |a| a) {
-        enqueue(ctx, a.id, None).await?;
+        ids.push(enqueue(ctx, a.id, None).await?);
     }
-    Ok(())
+    Ok(ids)
 }
 
 /// Record a deploy of every component of an App and queue it. Returns

@@ -8,7 +8,10 @@
 //! role capped by its owner's: a viewer token, or any token of a Viewer,
 //! only reads. Every handler checks the token with [`authorized`].
 
+mod compose;
 mod resources;
+
+pub(crate) use compose::apply;
 
 pub(crate) use resources::{
     new_environment, new_project, new_volume, patch_component, read_component,
@@ -2754,6 +2757,21 @@ const ENDPOINTS: &[Endpoint] = &[
         body: &[],
         ok: 200,
         route: || delete(resources::delete_volume),
+    },
+    Endpoint {
+        method: "post",
+        path: "/api/compose",
+        id: "apply_compose",
+        summary: "Keep an App as a docker-compose.yml says, one component per service; deploys only what changed",
+        role: DEV,
+        query: &[],
+        body: &[
+            ("compose", "string", true, "The file's text. A top-level x-roolify gives project, app and environment; one in a service gives role, port, domain, domains, health_path, git_url, git_branch and server"),
+            ("variables", "object", false, "Values for the ${NAME}s the file reads, sealed as the App's variables"),
+            ("dry_run", "boolean", false, "true answers what would change and changes nothing"),
+        ],
+        ok: 200,
+        route: || post(compose::apply_compose),
     },
     Endpoint {
         method: "get",

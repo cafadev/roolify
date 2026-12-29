@@ -10,6 +10,7 @@ mod build_server;
 mod build_settings;
 mod caprover_import;
 mod cli;
+mod compose_apply;
 mod coolify_import;
 mod coolify_leftovers;
 mod deployments;

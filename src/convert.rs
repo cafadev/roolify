@@ -82,34 +82,51 @@ fn plan_services(t: &Template) -> Result<(Vec<Planned>, Vec<String>), String> {
         let name = name.as_str().ok_or("A service has no name.")?;
         let empty = Mapping::new();
         let svc = svc.as_mapping().unwrap_or(&empty);
-        let adv = advanced::from_service(svc)?;
-        let image = svc
-            .get("image")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("{name} builds its image from source."))?;
+        let image = svc.get("image").and_then(Value::as_str);
+        // A refusal by the server's rules comes first, as it cannot be fixed.
+        advanced::from_service(svc)?;
+        let image = image.ok_or_else(|| format!("{name} builds its image from source."))?;
         let (role, port) = match &public {
             Some((s, p)) if s == name => (Role::Public, *p),
             _ => (Role::Internal, 0),
         };
-        let (volumes, files) = storage(svc.get("volumes"));
-        for k in &adv.ignored {
-            if !ignored.contains(k) {
-                ignored.push(k.clone());
+        let (component, skipped) = planned(name, svc, image.to_string(), role, port)?;
+        for k in skipped {
+            if !ignored.contains(&k) {
+                ignored.push(k);
             }
         }
-        out.push(Planned {
-            name: name.to_string(),
-            image: image.to_string(),
-            role,
-            port,
-            command: svc.get("command").and_then(command),
-            env: env(svc.get("environment")),
-            volumes,
-            files,
-            advanced: advanced_text(svc, &adv),
-        });
+        out.push(component);
     }
     Ok((out, ignored))
+}
+
+/// Compose service `svc` as a component, and its keys Roolify does not
+/// apply.
+///
+/// # Errors
+/// Why the service cannot run on a shared server.
+pub(crate) fn planned(
+    name: &str,
+    svc: &Mapping,
+    image: String,
+    role: Role,
+    port: u16,
+) -> Result<(Planned, Vec<String>), String> {
+    let adv = advanced::from_service(svc)?;
+    let (volumes, files) = storage(svc.get("volumes"));
+    let component = Planned {
+        name: name.to_string(),
+        image,
+        role,
+        port,
+        command: svc.get("command").and_then(command),
+        env: env(svc.get("environment")),
+        volumes,
+        files,
+        advanced: advanced_text(svc, &adv),
+    };
+    Ok((component, adv.ignored))
 }
 
 fn command(v: &Value) -> Option<String> {
@@ -124,7 +141,7 @@ fn command(v: &Value) -> Option<String> {
 }
 
 /// `K=V` keeps its value; a bare `K` reads the App variable of that name.
-fn env(v: Option<&Value>) -> Vec<(String, String)> {
+pub(crate) fn env(v: Option<&Value>) -> Vec<(String, String)> {
     let scalar = |v: &Value| match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),

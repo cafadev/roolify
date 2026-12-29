@@ -491,6 +491,71 @@ command `bin/worker`), `scheduler` (worker, image of web, one at a time),
 `migrate` (job, image of web, command `bin/migrate`). Roolify's own example
 is Orkestrr, a Django and Rust app with Celery, deployed this way.
 
+### From a docker-compose.yml
+
+Write an App as a `docker-compose.yml` and apply it with `roolify up`
+(or `POST /api/compose`, or the MCP tool `apply_compose`). Each service
+becomes a component of its own. Compose never runs, so each one deploys as
+any component does: the new container passes its check before the old one
+stops. A component with a volume is the exception, since two containers
+cannot write the same data: the old one stops first.
+
+`x-roolify`, which Docker ignores, says where the App goes and what Compose
+has no word for:
+
+```yaml
+x-roolify:
+  project: acme           # made when missing; the default project without it
+  app: shop               # or the file's own `name`
+  environment: production
+
+services:
+  web:
+    image: ghcr.io/acme/shop:${TAG:-latest}
+    environment:
+      DATABASE_URL: postgres://shop:${DB_PASSWORD}@db:5432/shop
+    depends_on: [db]
+    x-roolify:
+      domain: shop.example.com
+      port: 3000
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: [data:/var/lib/postgresql/data]
+
+volumes:
+  data:
+```
+
+A service takes `role` (`public`, `internal` or `worker`), `port`, `domain`,
+`domains`, `health_path`, `git_url`, `git_branch` and `server` (a name)
+under `x-roolify`. One with a domain is public; the rest are internal.
+`ports` is never published on the server: its container port is the one
+Caddy or the App's other services use.
+
+- **Applying again** deploys only the services whose lines changed. A new
+  domain is served at once, without a deploy.
+- **What the file does not say stays:** a variable or volume added in the
+  panel, and any `x-roolify` field left out. A variable or volume whose line
+  leaves the file is removed, though its data stays in Docker. The settings
+  under Advanced follow the file as a whole.
+- **A service that leaves the file keeps running.** `up` points it out;
+  delete it yourself.
+- **`${NAME}`** reads the App's or its environment's variables at each
+  deploy. `--env-file` sends the values the file reads and nothing else; a
+  name set nowhere is refused. In an `image` it is settled when you apply,
+  from `--env-file` or its default. A service's own `env_file` is read
+  beside the Compose file.
+- **Refused, by name:** `build` without `git_url`, folders and files of your
+  computer (`./conf:/etc/x`), a volume two services share, external volumes,
+  `extends`, `include`, `configs`, `secrets`, and what reaches the server
+  (`privileged`, the host network, devices). A service in a Compose profile
+  is left out.
+- **A database here is a plain component:** no scheduled backups and no
+  Public port. For those, add it from the catalog or `POST /api/databases`.
+
 ## Environments
 
 A project starts with one environment, `production`, and every App lands
@@ -1442,6 +1507,7 @@ is not Admin, as in the panel.
 | `DELETE` | `/api/projects/{slug}/environments/{name}/variables/{key}` | Remove one of them |
 | `GET` | `/api/groups` | List Apps with their project, environment and component slugs |
 | `GET`, `DELETE` | `/api/groups/{slug}` | Read an App, or delete it with its variables; `422` while it has components |
+| `POST` | `/api/compose` | Keep an App as the `docker-compose.yml` in `{"compose"}` says, one component per service (see [From a docker-compose.yml](#from-a-docker-composeyml)). `variables` gives values for the `${NAME}`s it reads; `dry_run: true` answers the changes without making them |
 | `POST` | `/api/apps/{slug}/link` | Write database `{"database"}`'s connection URL, password included, as a sealed variable of the component (`?app=true`: of its App), `DATABASE_URL` unless `variable` names another. The value is never returned and applies on the next deploy. Only a database of the same project; from another server the URL goes through its public port, and `422` says to open it when it is closed. A variable already set answers `409` unless `overwrite` is `true` |
 | `GET` | `/api/servers` | The servers a component can run on: id, name, host, status, Swarm, base domain. One on none runs on the panel's host |
 | `POST` | `/api/apps/{slug}/deploy` | Queue a deploy of a component; answers `202` with its id and URL |
@@ -1581,6 +1647,7 @@ take no `confirm`.
 | `list_projects` | `GET /api/projects` |
 | `create_project` | `POST /api/projects` |
 | `create_environment` | `POST /api/projects/{slug}/environments` |
+| `apply_compose` | `POST /api/compose` |
 | `link_database` (confirm to overwrite) | `POST /api/apps/{slug}/link` |
 | `list_deployments` | `GET /api/apps/{slug}/deployments` |
 | `delete_component` (confirm) | `DELETE /api/apps/{slug}` |
@@ -1637,6 +1704,8 @@ roolify login https://panel.example.com   # asks for the token; saves both
 roolify apps                              # slug, kind, domain, current deployment
 roolify deploy blog --wait                # prints the logs until the deploy ends
 roolify deploy blog --all                 # deploys every component of the App blog is in
+roolify up --plan                         # what ./docker-compose.yml would change
+roolify up --env-file prod.env --wait     # applies it and waits for the deploys
 roolify logs 42                           # status and logs of deployment 42
 roolify logs blog -n 100                  # the last 100 lines blog's containers printed
 roolify logs blog --follow                # then each new line, until blog's containers stop

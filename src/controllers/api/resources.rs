@@ -64,11 +64,11 @@ async fn project_json(ctx: &AppContext, p: &Project) -> Result<Value> {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewProject {
-    name: String,
+    pub(super) name: String,
     #[serde(default)]
-    slug: String,
+    pub(super) slug: String,
     #[serde(default)]
-    description: String,
+    pub(super) description: String,
 }
 
 pub(crate) async fn new_project(ctx: &AppContext, p: NewProject) -> Result<Reply> {

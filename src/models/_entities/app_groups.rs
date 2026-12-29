@@ -35,6 +35,11 @@ pub struct Model {
     /// Set on a preview whose pull request closed during its deploy: the
     /// deploy removes it when it ends.
     pub preview_closing: bool,
+    /// JSON: the names of the variables and volumes the last applied
+    /// docker-compose.yml gave each service.
+    #[serde(skip)]
+    #[sea_orm(column_type = "Text", nullable)]
+    pub applied: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

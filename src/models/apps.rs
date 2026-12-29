@@ -721,19 +721,34 @@ impl AppForm {
         reserved: &Reserved,
         screen: bool,
     ) -> Checked<ActiveModel> {
-        use sea_orm::ActiveValue::Set;
-        let mut errors = FormErrors::new();
         // Without its App there is nothing to check the rest against.
         let group = match opt(&self.group) {
             Some(g) => super::groups::find_by_slug(db, &g).await.map_err(Err)?,
             None => None,
         };
         let Some(group) = group else {
+            let mut errors = FormErrors::new();
             errors.insert("group", super::groups::PICK_ONE.into());
             return Err(Ok(errors));
         };
+        self.validate_in(db, reserved, screen, &group).await
+    }
+
+    /// [`Self::validate`] for the App `group`, which need not be saved yet.
+    ///
+    /// # Errors
+    /// As [`Self::validate`].
+    pub async fn validate_in(
+        &self,
+        db: &DatabaseConnection,
+        reserved: &Reserved,
+        screen: bool,
+        group: &super::groups::Model,
+    ) -> Checked<ActiveModel> {
+        use sea_orm::ActiveValue::Set;
+        let mut errors = FormErrors::new();
         let slug = self
-            .component_slug(db, &group, &mut errors)
+            .component_slug(db, group, &mut errors)
             .await
             .map_err(Err)?;
         let slug = slug.as_str();

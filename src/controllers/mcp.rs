@@ -361,6 +361,21 @@ const TOOLS: &[Tool] = &[
         required: &["name"],
     },
     Tool {
+        name: "apply_compose",
+        description: "Keep an App as a docker-compose.yml says, one component per service. Makes the project, environment and App it names, deploys only what changed and deletes no component. Call it with dry_run: true first to see the changes.",
+        endpoint: ("POST", "/api/compose"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("compose", "string", "The file's text. A top-level x-roolify gives project, app and environment; one in a service gives role, port, domain, domains, health_path, git_url, git_branch and server"),
+            ("variables", "object", "Values for the ${NAME}s the file reads, sealed as the App's variables"),
+            ("dry_run", "boolean", "true answers what would change and changes nothing"),
+        ],
+        required: &["compose"],
+    },
+    Tool {
         name: "create_environment",
         description: "Add an environment to a project, for create_app.",
         endpoint: ("POST", "/api/projects/{slug}/environments"),
@@ -747,6 +762,10 @@ async fn run(
         "list_projects" => api::projects_list(ctx).await,
         "create_project" => match serde_json::from_value(a.clone()) {
             Ok(new) => api::new_project(ctx, new).await,
+            Err(e) => refused(e),
+        },
+        "apply_compose" => match serde_json::from_value(a.clone()) {
+            Ok(file) => api::apply(ctx, role, file).await,
             Err(e) => refused(e),
         },
         "create_environment" => api::new_environment(ctx, s("project"), s("name")).await,
