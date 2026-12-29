@@ -357,3 +357,32 @@ async fn an_agent_applies_a_file_over_mcp() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn an_apply_cut_short_is_finished_by_the_next_one() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let (_, proxy) = fakes(&ctx);
+        let tok = token(&server, &t, "ci").await;
+        apply(&server, &tok, with_password(SHOP)).await;
+        deployed(&ctx).await;
+
+        let next = SHOP
+            .replace("acme/web:1", "acme/web:2")
+            .replace("shop.example.com", "www.example.com");
+        proxy.apply_then_fail_next("Caddy is down");
+        let (status, _) = apply(&server, &tok, json!({"compose": next})).await;
+        assert_eq!(status, 500);
+
+        // Its row already says so, but nothing deployed it.
+        assert_eq!(component(&ctx, "shop-web").await.image, "acme/web:2");
+        let (_, body) = apply(&server, &tok, json!({"compose": next})).await;
+        assert_eq!(change(&body, "web")["deploys"], true, "{body}");
+        assert_eq!(body["deployments"].as_array().unwrap().len(), 1);
+        deployed(&ctx).await;
+        let (_, body) = apply(&server, &tok, json!({"compose": next})).await;
+        assert_eq!(body["deployments"], json!([]), "{body}");
+    })
+    .await;
+}

@@ -50,6 +50,10 @@ type Applied = BTreeMap<String, Given>;
 struct Given {
     env: BTreeSet<String>,
     volumes: BTreeSet<String>,
+    /// An apply began to change it and has not queued its deploy yet: one
+    /// that was cut short leaves this for the next to finish.
+    #[serde(default)]
+    pending: bool,
 }
 
 /// Where the App goes: what is there, and what has to be made.
@@ -153,6 +157,12 @@ pub(crate) async fn apply(ctx: &AppContext, role: Role, a: Apply) -> Result<Repl
         None => ok!(make(ctx, &file, &target).await?),
     };
 
+    let mut applied = applied;
+    for s in steps.iter().filter(|s| s.row || s.deploys) {
+        let name = s.service.planned.name.clone();
+        applied.entry(name).or_default().pending = true;
+    }
+    store(ctx, &app, &applied).await?;
     for (k, v) in &values {
         write_variable(ctx, &Owner::App(app.id), k, v).await?;
     }
@@ -167,13 +177,13 @@ pub(crate) async fn apply(ctx: &AppContext, role: Role, a: Apply) -> Result<Repl
             to_deploy.push(c);
         }
     }
-    remember(ctx, &app, applied, &file).await?;
     // A whole new App swaps in together, once every service is up.
     let deployments = if target.app.is_none() {
         deploy::enqueue_group(ctx, app.id).await?.1
     } else {
         deploy::enqueue_added(ctx, to_deploy).await?
     };
+    remember(ctx, &app, applied, &file).await?;
     let project = projects::Entity::find_by_id(app.project_id)
         .one(&ctx.db)
         .await?;
@@ -539,7 +549,10 @@ async fn plan<'a>(
             .filter(|v| !step.volumes.iter().any(|(n, _)| n == *v))
             .map(|v| format!("volume {v} (removed)")),
     );
-    step.deploys = !step.fields.is_empty() || shared_changed || c.current_deployment_id.is_none();
+    step.deploys = !step.fields.is_empty()
+        || shared_changed
+        || given.pending
+        || c.current_deployment_id.is_none();
     step.fields.extend(routes);
     if !step.fields.is_empty() || shared_changed {
         if let Some(r) = locked(role, &c) {
@@ -779,12 +792,17 @@ async fn remember(
         let given = Given {
             env: names(&s.planned.env),
             volumes: names(&s.planned.volumes),
+            pending: false,
         };
         applied.insert(s.planned.name.clone(), given);
     }
+    store(ctx, app, &applied).await
+}
+
+async fn store(ctx: &AppContext, app: &groups::Model, applied: &Applied) -> Result<()> {
     let row = groups::ActiveModel {
         id: ActiveValue::Unchanged(app.id),
-        applied: Set(Some(serde_json::to_string(&applied)?)),
+        applied: Set(Some(serde_json::to_string(applied)?)),
         ..Default::default()
     };
     row.update(&ctx.db).await?;
