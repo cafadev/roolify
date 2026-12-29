@@ -1,12 +1,13 @@
 //! More domains and path routing per component, and a server's base
 //! domain: each reaches Caddy, and no two Apps answer on one name.
+use super::fakes::alone::{place_on, Alone};
 use std::sync::Arc;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{app_groups, apps, deployments},
+        _entities::{apps, deployments},
         servers,
     },
     proxy::Proxy,
@@ -34,7 +35,7 @@ async fn live_shop(ctx: &AppContext) -> (FakeProxy, apps::Model) {
         domain: Set(Some("shop.example.com".into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -120,6 +121,7 @@ async fn more_domains_route_paths_and_stay_within_one_app() {
             f
         };
         // Another App never takes a name of shop's, a path of its host included.
+        super::support::app(&ctx, "blog").await;
         for (field, value, why) in [
             (
                 "domain",
@@ -145,7 +147,10 @@ async fn more_domains_route_paths_and_stay_within_one_app() {
         ] {
             let res = server
                 .post("/apps")
-                .form(&form(&t, &new(&[("slug", "blog"), (field, value)])))
+                .form(&form(
+                    &t,
+                    &new(&[("group", "blog"), ("name", "web"), (field, value)]),
+                ))
                 .await;
             if value == "example.net/" {
                 // A trailing slash is the host itself: that one is free.
@@ -210,14 +215,7 @@ async fn a_servers_base_domain_names_its_apps_and_is_kept_for_them() {
         let edge = mk("edge").insert(&ctx.db).await.unwrap();
         let other = mk("edge-two").insert(&ctx.db).await.unwrap();
         let (_, shop) = live_shop(&ctx).await;
-        let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(shop.group_id.unwrap())
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .into();
-        g.server_id = Set(Some(edge.id));
-        g.update(&ctx.db).await.unwrap();
+        place_on(&ctx.db, shop.group_id, Some(edge.id)).await;
         let t = signed_in(&mut server, &ctx).await;
 
         let page = server.get("/settings/servers").await.text();
@@ -242,12 +240,14 @@ async fn a_servers_base_domain_names_its_apps_and_is_kept_for_them() {
             .any(|r| r["match"][0]["host"] == json!(["shop.apps.example.com"])));
 
         // Names one label under it are kept for the components there.
+        super::support::app(&ctx, "blog").await;
         let res = server
             .post("/apps")
             .form(&form(
                 &t,
                 &[
-                    ("slug", "blog"),
+                    ("group", "blog"),
+                    ("name", "web"),
                     ("image", "img"),
                     ("port", "80"),
                     ("domain", "blog.apps.example.com"),

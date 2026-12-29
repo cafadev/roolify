@@ -1,4 +1,4 @@
-//! `roolify login|apps|deploy|logs|start|stop|restart`: a client for a
+//! `roolify login|apps|deploy|up|logs|start|stop|restart`: a client for a
 //! remote panel's JSON API. `roolify backup decrypt` needs no panel.
 //! The URL and token come from `ROOLIFY_URL` and `ROOLIFY_TOKEN` when both
 //! are set (CI), else from the file `roolify login` writes.
@@ -34,6 +34,25 @@ enum Cmd {
         #[arg(long)]
         all: bool,
         /// Print the logs until the deploy ends; exit non-zero if it fails
+        #[arg(long)]
+        wait: bool,
+        /// With --wait, give up and exit non-zero after this many seconds
+        #[arg(long, default_value_t = 1800, value_name = "SECS")]
+        timeout: u64,
+    },
+    /// Keep an App as a docker-compose.yml says, one component per service
+    Up {
+        /// The file [default: docker-compose.yml or compose.yaml here]
+        #[arg(long, short = 'f')]
+        file: Option<PathBuf>,
+        /// Send the values this file has for the variables the Compose file
+        /// reads; never read unless named
+        #[arg(long)]
+        env_file: Option<PathBuf>,
+        /// Print what would change and change nothing
+        #[arg(long)]
+        plan: bool,
+        /// Print the logs until the deploys end; exit non-zero if one fails
         #[arg(long)]
         wait: bool,
         /// With --wait, give up and exit non-zero after this many seconds
@@ -104,7 +123,7 @@ pub async fn main() -> Option<i32> {
     // `roolify start <component>` is the client.
     let component = std::env::args().nth(2).is_some_and(|a| !a.starts_with('-'));
     let client = [
-        "login", "apps", "deploy", "logs", "stop", "restart", "backup",
+        "login", "apps", "deploy", "up", "logs", "stop", "restart", "backup",
     ]
     .contains(&first.as_str())
         || (first == "start" && component);
@@ -141,16 +160,22 @@ async fn run(cmd: Cmd) -> Result<()> {
                 .await?
                 .deploy(&app, all, wait, &mut out)
                 .await?;
-            match failed.first() {
-                None => Ok(()),
-                Some(first) => {
-                    let ids: Vec<String> = failed.iter().map(i64::to_string).collect();
-                    Err(format!(
-                        "deployment {} failed; see `roolify logs {first}`",
-                        ids.join(", ")
-                    ))
-                }
-            }
+            all_worked(&failed)
+        }
+        Cmd::Up {
+            file,
+            env_file,
+            plan,
+            wait,
+            timeout,
+        } => {
+            let file = file.map_or_else(|| compose_file(Path::new(".")), Ok)?;
+            let wait = wait.then(|| Duration::from_secs(timeout));
+            let failed = configured()
+                .await?
+                .up(&file, env_file.as_deref(), plan, wait, &mut out)
+                .await?;
+            all_worked(&failed)
         }
         Cmd::Logs {
             target,
@@ -190,6 +215,68 @@ async fn run(cmd: Cmd) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// An error that names the deployments in `failed`, if any.
+fn all_worked(failed: &[i64]) -> Result<()> {
+    let Some(first) = failed.first() else {
+        return Ok(());
+    };
+    let ids: Vec<String> = failed.iter().map(i64::to_string).collect();
+    Err(format!(
+        "deployment {} failed; see `roolify logs {first}`",
+        ids.join(", ")
+    ))
+}
+
+/// What applying a Compose file did, one line per change.
+fn changes(done: &Value) -> Vec<String> {
+    let list = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect()
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for what in list(&done["creates"]) {
+        lines.push(format!("+ {what}"));
+    }
+    for name in list(&done["variables"]) {
+        lines.push(format!("~ variable {name} of the App"));
+    }
+    for s in done["services"].as_array().into_iter().flatten() {
+        let slug = s["slug"].as_str().unwrap_or_default();
+        lines.push(match s["change"].as_str() {
+            Some("create") => format!("+ {slug}"),
+            Some("update") => format!("~ {slug}: {}", list(&s["fields"]).join(", ")),
+            _ => format!("= {slug}"),
+        });
+    }
+    for name in list(&done["not_in_file"]) {
+        lines.push(format!(
+            "! {name} is not in the file any more; it keeps running until you delete it"
+        ));
+    }
+    lines.extend(list(&done["notes"]).iter().map(|n| format!("! {n}")));
+    lines
+}
+
+/// The Compose file of folder `dir`, by the names Compose looks for.
+///
+/// # Errors
+/// There is none.
+pub fn compose_file(dir: &Path) -> Result<PathBuf> {
+    [
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+    ]
+    .iter()
+    .map(|n| dir.join(n))
+    .find(|p| p.is_file())
+    .ok_or_else(|| "no docker-compose.yml here; name one with -f".into())
 }
 
 /// `$XDG_CONFIG_HOME/roolify/config.json`, else `~/.config/roolify/config.json`.
@@ -246,7 +333,7 @@ pub async fn connect(url: &str, token: &str) -> Result<Client> {
     };
     // A panel answers a call without a token with 401 and a JSON error.
     match c
-        .raw(reqwest::Method::GET, &["api", "apps"], None, false)
+        .raw(reqwest::Method::GET, &["api", "apps"], None, None, false)
         .await?
     {
         (reqwest::StatusCode::UNAUTHORIZED, Some(j)) if j["error"].is_string() => Ok(c),
@@ -316,7 +403,7 @@ impl Client {
     /// Calls `segments` under the panel URL; a non-2xx answer is an error
     /// carrying the panel's message.
     async fn call(&self, method: reqwest::Method, segments: &[&str]) -> Result<Value> {
-        self.send(method, segments, None).await
+        self.send(method, segments, None, None).await
     }
 
     async fn send(
@@ -324,8 +411,9 @@ impl Client {
         method: reqwest::Method,
         segments: &[&str],
         query: Option<&str>,
+        body: Option<&Value>,
     ) -> Result<Value> {
-        let (status, json) = self.raw(method, segments, query, true).await?;
+        let (status, json) = self.raw(method, segments, query, body, true).await?;
         if status.is_success() {
             return json.ok_or_else(|| self.not_panel());
         }
@@ -345,6 +433,7 @@ impl Client {
         method: reqwest::Method,
         segments: &[&str],
         query: Option<&str>,
+        body: Option<&Value>,
         with_token: bool,
     ) -> Result<(reqwest::StatusCode, Option<Value>)> {
         let mut url =
@@ -360,6 +449,11 @@ impl Client {
         let mut req = http()?.request(method, url);
         if with_token {
             req = req.bearer_auth(&self.token);
+        }
+        if let Some(body) = body {
+            req = req
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.to_string());
         }
         let res = req.send().await.map_err(|e| {
             // reqwest says "error sending request"; the cause says why.
@@ -437,6 +531,7 @@ impl Client {
                 reqwest::Method::POST,
                 &["api", "apps", app, "deploy"],
                 all.then_some("all=true"),
+                None,
             )
             .await?;
         let (id, ids) = if let Some(id) = body["deployment"]["id"].as_i64() {
@@ -460,16 +555,86 @@ impl Client {
             .map_err(io)?;
             (id, ids)
         };
+        Ok((id, self.wait_for(&ids, wait, out).await?))
+    }
+
+    /// Prints the logs of each deployment until it ends, for at most `wait`
+    /// in all, and returns those that failed. Without `wait`, returns none.
+    async fn wait_for(
+        &self,
+        ids: &[i64],
+        wait: Option<Duration>,
+        out: &mut impl Write,
+    ) -> Result<Vec<i64>> {
         let mut failed = Vec::new();
         if let Some(limit) = wait {
             let deadline = Instant::now() + limit;
             for d in ids {
-                if !self.follow(d, Some(deadline), out).await? {
-                    failed.push(d);
+                if !self.follow(*d, Some(deadline), out).await? {
+                    failed.push(*d);
                 }
             }
         }
-        Ok((id, failed))
+        Ok(failed)
+    }
+
+    /// Sends the Compose file at `file` to the panel and prints what
+    /// changed, or with `plan` what would. `env_file` gives the values of
+    /// the variables it reads. Returns the deployments that failed, when
+    /// told to `wait`.
+    ///
+    /// # Errors
+    /// A file that cannot be read, or the call failed.
+    pub async fn up(
+        &self,
+        file: &Path,
+        env_file: Option<&Path>,
+        plan: bool,
+        wait: Option<Duration>,
+        out: &mut impl Write,
+    ) -> Result<Vec<i64>> {
+        let read =
+            |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+        let dir = file.parent().unwrap_or_else(|| Path::new(""));
+        let compose = crate::stack::with_env_files(&read(file)?, |p| {
+            std::fs::read_to_string(dir.join(p)).map_err(|e| e.to_string())
+        })
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut variables = match env_file {
+            Some(p) => crate::stack::dotenv(&read(p)?),
+            None => std::collections::BTreeMap::new(),
+        };
+        let reads = crate::stack::read(&compose, &variables)
+            .map_err(|e| format!("{}: {e}", file.display()))?
+            .variables;
+        let in_images = crate::stack::image_variables(&compose);
+        variables.retain(|k, _| reads.contains_key(k) || in_images.contains(k));
+        let body = serde_json::json!({"compose": compose, "variables": variables, "dry_run": plan});
+        let done = self
+            .send(
+                reqwest::Method::POST,
+                &["api", "compose"],
+                None,
+                Some(&body),
+            )
+            .await?;
+        let ids: Vec<i64> = done["deployments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_i64)
+            .collect();
+        for line in changes(&done) {
+            writeln!(out, "{line}").map_err(io)?;
+        }
+        let queued: Vec<String> = ids.iter().map(i64::to_string).collect();
+        let end = match (plan, ids.is_empty()) {
+            (true, _) => "Nothing was changed: this is a plan".into(),
+            (false, true) => "Nothing to deploy".into(),
+            (false, false) => format!("Deployments {} queued", queued.join(", ")),
+        };
+        writeln!(out, "{end}").map_err(io)?;
+        self.wait_for(&ids, wait, out).await
     }
 
     /// Prints new log lines until the deployment ends, or until `deadline`;
@@ -575,6 +740,7 @@ impl Client {
                     reqwest::Method::GET,
                     &["api", "apps", slug, "logs"],
                     Some(&query),
+                    None,
                 )
                 .await?;
             let rows = body["lines"].as_array().ok_or_else(|| self.not_panel())?;
@@ -608,6 +774,7 @@ impl Client {
                 reqwest::Method::GET,
                 &["api", "apps", slug, "logs"],
                 Some(&query),
+                None,
             )
             .await?;
         let rows = body["lines"].as_array().ok_or_else(|| self.not_panel())?;

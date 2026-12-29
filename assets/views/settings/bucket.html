@@ -1,5 +1,6 @@
 {% extends "settings/_form.html" %}
 {% block title %}Backup storage · Settings · Roolify{% endblock title %}
+{% block back %}/settings/backups{% endblock back %}{% block back_label %}Backups{% endblock back_label %}
 {% block heading %}Backup storage{% endblock heading %}
 {% block sub %}<p class="evh-subtitle">An S3-compatible bucket (AWS S3, DigitalOcean Spaces, Backblaze B2, MinIO), an SFTP server or a WebDAV server (Nextcloud, ownCloud, a NAS). Backups are encrypted in the panel before upload, with a key derived from the recovery key. Secrets are stored encrypted and never shown again.</p>{% endblock sub %}
 {% block form %}

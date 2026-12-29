@@ -1,3 +1,4 @@
+use crate::requests::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
@@ -16,7 +17,7 @@ async fn deployment(db: &DatabaseConnection) -> i64 {
         port: Set(80),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap();
     deployments::ActiveModel {

@@ -4,7 +4,7 @@
 {% extends "layout.html" %}
 {% block body %}
 <header class="evh-page-head">
-  <div><p class="evh-label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Settings{% endblock back_label %}</a></p><h1 class="evh-title">{% block heading %}{% endblock heading %}</h1>
+  <div><p class="evh-label"><a href="{% block back %}/settings{% endblock back %}">{% block back_label %}Panel{% endblock back_label %}</a></p><h1 class="evh-title">{% block heading %}{% endblock heading %}</h1>
   {% block sub %}{% endblock sub %}</div>
 </header>
 {% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}

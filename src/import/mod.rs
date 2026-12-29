@@ -26,7 +26,7 @@ use sea_orm::{ActiveValue::Set, DatabaseConnection, QueryFilter};
 use serde::Serialize;
 
 use crate::{
-    controllers::audit,
+    controllers::{audit, groups::NewApp},
     models::{
         _entities::{app_groups, import_origins},
         apps::{self, AppForm, BuildForm},
@@ -216,6 +216,10 @@ pub struct Item {
     pub project: String,
     pub environment: String,
     pub slug: String,
+    /// The App it goes in, by slug: one of its own, named like it, until
+    /// the Admin names another ([`Plan::assign`]). [`settle`] sets it;
+    /// readers leave it empty.
+    pub app: String,
     /// "Image ...", "Git ...", "PostgreSQL ...".
     pub what: String,
     pub domains: Vec<String>,
@@ -255,6 +259,17 @@ pub enum Make {
         yaml: String,
         env: Vec<(String, String)>,
     },
+}
+
+impl Item {
+    /// The slug its component gets in its App.
+    fn lands_as(&self) -> String {
+        match self.joins {
+            // Named inside its parent's App already.
+            Some(_) => self.slug.clone(),
+            None => groups::component_slug(&self.app, &self.slug),
+        }
+    }
 }
 
 impl Make {
@@ -443,6 +458,10 @@ pub async fn settle(db: &DatabaseConnection, plan: &mut Plan) -> Result<(), sea_
         match origin(db, plan, &plan.items[i]).await? {
             Some(made) => {
                 taken.insert(made.slug.clone());
+                let app = app_groups::Entity::find_by_id(made.group_id.unwrap_or_default())
+                    .one(db)
+                    .await?;
+                plan.items[i].app = app.map(|g| g.slug).unwrap_or_default();
                 plan.items[i].slug.clone_from(&made.slug);
                 plan.items[i].imported = Some(made.slug);
             }
@@ -453,24 +472,46 @@ pub async fn settle(db: &DatabaseConnection, plan: &mut Plan) -> Result<(), sea_
     fresh.sort_by_key(|&i| plan.items[i].joins.is_some());
     for i in fresh {
         plan.items[i].imported = None;
-        // A joined component is named inside its App, as the panel does.
-        let joined = plan.items[i].joins.as_ref().and_then(|parent| {
-            let parent = plan.items.iter().find(|p| p.key == *parent)?;
-            let Make::App { form, .. } = &plan.items[i].make else {
-                return None;
-            };
-            Some(format!(
-                "{}-{}",
-                parent.slug,
-                form.name.trim().replace('_', "-")
-            ))
-        });
-        plan.items[i].slug = match joined {
-            Some(slug) => slug,
-            None => free_slug(db, &plan.items[i].slug, &mut taken).await?,
-        };
+        if plan.items[i].joins.is_none() {
+            let slug = free_slug(db, &plan.items[i].slug, &mut taken).await?;
+            plan.items[i].app.clone_from(&slug);
+            plan.items[i].slug = slug;
+        }
     }
+    plan.follow();
     Ok(())
+}
+
+impl Plan {
+    /// Put each item named in `apps` (key to App slug) in that App. One
+    /// that exists takes the component; another is made for it.
+    pub fn assign(&mut self, apps: &HashMap<String, String>) {
+        for item in &mut self.items {
+            if let (Some(app), None, None) = (apps.get(&item.key), &item.joins, &item.imported) {
+                item.app = app.trim().to_string();
+            }
+        }
+        self.follow();
+    }
+
+    /// A joined item goes where its parent goes, named inside that App as
+    /// the panel does.
+    fn follow(&mut self) {
+        let homes: HashMap<String, String> = self
+            .items
+            .iter()
+            .map(|i| (i.key.clone(), i.app.clone()))
+            .collect();
+        for item in self.items.iter_mut().filter(|i| i.imported.is_none()) {
+            let (Some(parent), Make::App { form, .. }) = (&item.joins, &item.make) else {
+                continue;
+            };
+            if let Some(app) = homes.get(parent) {
+                item.slug = groups::component_slug(app, form.name.trim());
+                item.app.clone_from(app);
+            }
+        }
+    }
 }
 
 /// What became of one picked item.
@@ -540,9 +581,8 @@ pub async fn apply(
         }
         // Only a component that appears under this slug during the create
         // is this item's.
-        let free_before = apps::Model::find_by_slug(&ctx.db, &item.slug)
-            .await?
-            .is_none();
+        let slug = item.lands_as();
+        let free_before = apps::Model::find_by_slug(&ctx.db, &slug).await?.is_none();
         let created = create(ctx, &key, plan, item, &made, server).await;
         let app = match created {
             Ok(Ok(app)) => app,
@@ -556,7 +596,7 @@ pub async fn apply(
             // item's, so keep it.
             Err(e) => {
                 tracing::error!(error = %e, item = item.key, "import create failed");
-                let now = apps::Model::find_by_slug(&ctx.db, &item.slug).await;
+                let now = apps::Model::find_by_slug(&ctx.db, &slug).await;
                 match now {
                     Ok(Some(app)) if free_before => {
                         outcome.problem = Some(SETUP_FAILED.into());
@@ -580,7 +620,7 @@ pub async fn apply(
         )
         .await;
         if outcome.problem.is_none() {
-            match finish(ctx, &key, item, &app, server).await {
+            match finish(ctx, &key, item, &app).await {
                 Ok(problem) => outcome.problem = problem,
                 Err(e) => {
                     tracing::error!(error = %e, item = item.key, "import setup failed");
@@ -601,26 +641,26 @@ pub async fn apply(
             continue;
         };
         let app = &made[item.key.as_str()];
-        let mut missing = Vec::new();
+        // Why a variable stayed empty, with the variables it holds for.
+        let mut missing: std::collections::BTreeMap<String, Vec<&str>> =
+            std::collections::BTreeMap::new();
         for (var, db_key) in links {
             let linked = match made.get(db_key.as_str()) {
                 Some(db) => link(ctx, &key, app, db, var).await,
-                None => Ok(false),
+                None => Ok(Err("its database was not made".into())),
             };
-            match linked {
-                Ok(true) => {}
-                Ok(false) => missing.push(var.as_str()),
+            let why = match linked {
+                Ok(Ok(())) => continue,
+                Ok(Err(why)) => why,
                 Err(e) => {
                     tracing::error!(error = %e, item = item.key, "import link failed");
-                    missing.push(var.as_str());
+                    crate::controllers::api::INTERNAL.into()
                 }
-            }
+            };
+            missing.entry(why).or_default().push(var.as_str());
         }
-        if !missing.is_empty() {
-            let line = format!(
-                "{} stayed empty: its database was not made.",
-                missing.join(", ")
-            );
+        for (why, vars) in missing {
+            let line = format!("{} stayed empty: {why}.", vars.join(", "));
             o.problem = Some(
                 o.problem
                     .take()
@@ -642,24 +682,71 @@ pub async fn apply(
 const SETUP_FAILED: &str =
     "It was made, but its setup did not finish: check its variables, build settings and server.";
 
-/// Seal `db`'s connection URL into `app`'s variable `var`; false when `db`
-/// is not a database.
+/// Seal `db`'s connection URL into `app`'s variable `var`; the inner `Err`
+/// says why it has none.
 async fn link(
     ctx: &AppContext,
     key: &SecretKey,
     app: &apps::Model,
     db: &apps::Model,
     var: &str,
-) -> Result<bool> {
-    let Some(url) = crate::controllers::apps::connection(ctx, db, true).await? else {
-        return Ok(false);
+) -> Result<std::result::Result<(), String>> {
+    let url = match crate::controllers::apps::connection_for(ctx, db, &[app.server_id]).await? {
+        Ok(url) => url,
+        Err(why) => return Ok(Err(why)),
     };
     env_vars::upsert(&ctx.db, app.id, var, key.seal(&url)).await?;
-    Ok(true)
+    Ok(Ok(()))
 }
 
-/// Make the component of one item, and nothing after. The inner `Err`
-/// says why nothing was made.
+/// The App `item` goes in, and whether this made it: the one that exists,
+/// else a new one in the item's project and environment. The inner
+/// `Err` says why there is none.
+pub(crate) async fn home(
+    ctx: &AppContext,
+    item: &Item,
+) -> Result<std::result::Result<(app_groups::Model, bool), String>> {
+    if item.app.is_empty() {
+        return Ok(Err("Name the App it goes in.".into()));
+    }
+    if let Some(app) = groups::find_by_slug(&ctx.db, &item.app).await? {
+        return Ok(if app.preview_of.is_some() {
+            Err(format!("{} is a preview, which comes and goes.", app.slug))
+        } else {
+            Ok((app, false))
+        });
+    }
+    let project = match project(ctx, item).await? {
+        Ok(p) => p,
+        Err(why) => return Ok(Err(why)),
+    };
+    let env = match environments::find(&ctx.db, project.id, &item.environment).await? {
+        Some(e) => e,
+        None => match environments::create(&ctx.db, project.id, &item.environment).await {
+            Ok(e) => e,
+            Err(Ok(why)) => return Ok(Err(why)),
+            Err(Err(db)) => return Err(db.into()),
+        },
+    };
+    let form = NewApp {
+        name: item.app.clone(),
+        project_id: project.id.to_string(),
+        environment: env.name,
+    };
+    Ok(
+        match crate::controllers::groups::create_app(ctx, &form).await? {
+            Ok(app) => Ok((app, true)),
+            Err(errors) => Err(format!("App {}: {}", item.app, words(errors))),
+        },
+    )
+}
+
+fn words(errors: apps::FormErrors) -> String {
+    errors.into_values().collect::<Vec<_>>().join(" ")
+}
+
+/// Make the component of one item in its App, and nothing after. The inner
+/// `Err` says why nothing was made.
 async fn create(
     ctx: &AppContext,
     key: &SecretKey,
@@ -668,42 +755,44 @@ async fn create(
     made: &HashMap<&str, apps::Model>,
     server: Option<i64>,
 ) -> Result<std::result::Result<apps::Model, String>> {
-    let joined = match &item.joins {
-        None => None,
-        Some(parent) => {
-            let found = made.get(parent.as_str());
-            let group = match found.and_then(|p| p.group_id) {
-                Some(g) => app_groups::Entity::find_by_id(g).one(&ctx.db).await?,
-                None => None,
-            };
-            let (Some(group), Some(parent_row)) = (group, found) else {
-                let name = plan
-                    .items
-                    .iter()
-                    .find(|i| i.key == *parent)
-                    .map_or(parent.as_str(), |i| i.name.as_str());
-                return Ok(Err(format!("{name} was not made.")));
-            };
-            Some((group, parent_row.id))
-        }
-    };
-    let (project, env) = if joined.is_some() {
-        (None, String::new())
-    } else {
-        let project = match project(ctx, item).await? {
-            Ok(p) => p,
-            Err(why) => return Ok(Err(why)),
+    if let Some(parent) = &item.joins {
+        let found = made.get(parent.as_str());
+        let group = match found.and_then(|p| p.group_id) {
+            Some(g) => app_groups::Entity::find_by_id(g).one(&ctx.db).await?,
+            None => None,
         };
-        let env = match environments::find(&ctx.db, project.id, &item.environment).await? {
-            Some(e) => e,
-            None => match environments::create(&ctx.db, project.id, &item.environment).await {
-                Ok(e) => e,
-                Err(Ok(why)) => return Ok(Err(why)),
-                Err(Err(db)) => return Err(db.into()),
-            },
+        let (Some(group), Some(parent_row)) = (group, found) else {
+            let name = plan
+                .items
+                .iter()
+                .find(|i| i.key == *parent)
+                .map_or(parent.as_str(), |i| i.name.as_str());
+            return Ok(Err(format!("{name} was not made.")));
         };
-        (Some(project), env.name)
+        return create_in(ctx, key, item, &group, Some(parent_row.id), server).await;
+    }
+    let (group, fresh) = match home(ctx, item).await? {
+        Ok(found) => found,
+        Err(why) => return Ok(Err(why)),
     };
+    let made = create_in(ctx, key, item, &group, None, server).await;
+    // An App made for a component that was not made goes with it.
+    if fresh && !matches!(made, Ok(Ok(_))) {
+        groups::delete_if_empty(&ctx.db, group.id).await?;
+    }
+    made
+}
+
+/// The component of `item` in App `group`, on `server`; `from` is the
+/// component whose image a joined one runs, beside it.
+async fn create_in(
+    ctx: &AppContext,
+    key: &SecretKey,
+    item: &Item,
+    group: &app_groups::Model,
+    from: Option<i64>,
+    server: Option<i64>,
+) -> Result<std::result::Result<apps::Model, String>> {
     let form = match &item.make {
         Make::App { form, .. } => (**form).clone(),
         Make::Compose { yaml, .. } => AppForm {
@@ -712,86 +801,52 @@ async fn create(
             ..AppForm::default()
         },
         Make::Database { kind, image } => {
-            let Some(project) = &project else {
-                return Ok(Err("A database is not a component of another App.".into()));
-            };
-            if apps::Model::slug_taken(&ctx.db, &item.slug, None).await?
-                || groups::find_by_slug(&ctx.db, &item.slug).await?.is_some()
-            {
-                return Ok(Err(format!("{} is already taken.", item.slug)));
+            let slug = groups::component_slug(&group.slug, &item.slug);
+            if let Err(e) = apps::validate_slug(&slug) {
+                return Ok(Err(format!("{slug}: {e}")));
+            }
+            if apps::Model::slug_taken(&ctx.db, &slug, None).await? {
+                return Ok(Err(format!("{slug} is already taken.")));
             }
             let kind = databases::find(kind).ok_or_else(|| Error::string("unknown kind"))?;
-            let app = databases::insert(
-                &ctx.db,
-                key,
-                databases::New {
-                    slug: &item.slug,
-                    name: &item.slug,
-                    group_id: None,
-                    kind,
-                    image,
-                    project_id: project.id,
-                },
-            )
-            .await?;
-            return Ok(Ok(app));
+            let new = databases::New {
+                slug: &slug,
+                name: &item.slug,
+                group_id: group.id,
+                server_id: server,
+                kind,
+                image,
+                project_id: group.project_id,
+            };
+            return Ok(Ok(databases::insert(&ctx.db, key, new).await?));
         }
     };
     let mut form = AppForm {
-        slug: item.slug.clone(),
-        project_id: project
-            .as_ref()
-            .map(|p| p.id.to_string())
-            .unwrap_or_default(),
-        environment: env,
-        server: server.map(|s| s.to_string()).unwrap_or_default(),
+        group: group.slug.clone(),
+        server: Some(server.map(|s| s.to_string()).unwrap_or_default()),
         ..form
     };
-    if let Some((group, from)) = &joined {
-        form.group.clone_from(&group.slug);
+    if let Some(from) = from {
         form.source = "reuse".into();
         form.image_from = from.to_string();
-        form.server = String::new();
+    } else {
+        form.name.clone_from(&item.slug);
     }
-    Ok(
-        match crate::controllers::apps::create_component(ctx, &form, false).await? {
-            Ok(app) => Ok(app),
-            Err(errors) => Err(errors.into_values().collect::<Vec<_>>().join(" ")),
-        },
-    )
+    let made = crate::controllers::apps::create_component(ctx, &form, false).await?;
+    Ok(made.map_err(words))
 }
 
-/// What follows a create: a database's App and server, an App's or
-/// Compose file's variables and build settings. `Some` says what did not
+/// What follows a create: an App's or Compose file's variables and build
+/// settings. `Some` says what did not
 /// take.
 async fn finish(
     ctx: &AppContext,
     key: &SecretKey,
     item: &Item,
     app: &apps::Model,
-    server: Option<i64>,
 ) -> Result<Option<String>> {
     let (vars, build) = match &item.make {
-        Make::Database { .. } => {
-            groups::place(&ctx.db, app, &item.environment).await?;
-            let Some(server) = server else {
-                return Ok(None);
-            };
-            let placed = apps::Entity::find_by_id(app.id)
-                .one(&ctx.db)
-                .await?
-                .and_then(|a| a.group_id);
-            let Some(g) = app_groups::Entity::find_by_id(placed.unwrap_or_default())
-                .one(&ctx.db)
-                .await?
-            else {
-                return Ok(Some("It stays on this server.".into()));
-            };
-            return Ok(crate::models::servers::place_app(&ctx.db, &g, Some(server))
-                .await?
-                .err()
-                .map(|why| format!("It stays on this server: {why}")));
-        }
+        Make::Database { .. } => return Ok(None),
         Make::App { env, build, .. } => (env, Some(build)),
         Make::Compose { env, .. } => (env, None),
     };
@@ -810,7 +865,7 @@ async fn finish(
         Ok(_) => Ok(None),
         Err(Ok(errors)) => Ok(Some(format!(
             "Build settings stayed empty: {}",
-            errors.into_values().collect::<Vec<_>>().join(" ")
+            words(errors)
         ))),
         Err(Err(db)) => Err(db.into()),
     }
@@ -831,11 +886,7 @@ pub(crate) async fn project(
     };
     match form.validate(&ctx.db, None).await {
         Ok(row) => Ok(Ok(row.insert(&ctx.db).await?)),
-        Err(Ok(errors)) => Ok(Err(format!(
-            "Project {}: {}",
-            item.project,
-            errors.into_values().collect::<Vec<_>>().join(" ")
-        ))),
+        Err(Ok(errors)) => Ok(Err(format!("Project {}: {}", item.project, words(errors)))),
         Err(Err(db)) => Err(db.into()),
     }
 }

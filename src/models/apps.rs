@@ -4,13 +4,13 @@ pub type Apps = Entity;
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(self, db: &C, insert: bool) -> std::result::Result<Self, DbErr>
+    async fn before_save<C>(self, _db: &C, insert: bool) -> std::result::Result<Self, DbErr>
     where
         C: ConnectionTrait,
     {
         crate::scope::check_save(&self.project_id, insert)?;
         if insert {
-            return in_a_group(self, db).await;
+            return new_member(self);
         }
         if self.updated_at.is_unchanged() {
             let mut this = self;
@@ -109,37 +109,22 @@ fn default_role(kind: &str, compose_service: Option<&str>) -> Role {
     }
 }
 
-/// A component inserted without an App gets an App of one, with its slug,
-/// in its project. Every insert site goes through here.
-async fn in_a_group<C: ConnectionTrait>(
-    mut this: ActiveModel,
-    db: &C,
-) -> std::result::Result<ActiveModel, DbErr> {
+/// A new component belongs to an App someone made; its name and role have
+/// defaults. Every insert site goes through here.
+fn new_member(mut this: ActiveModel) -> std::result::Result<ActiveModel, DbErr> {
     use sea_orm::ActiveValue::{NotSet, Set};
+    if matches!(this.group_id, NotSet | Set(None)) {
+        return Err(DbErr::Custom("a component needs an App".into()));
+    }
     let slug = match &this.slug {
         Set(s) | sea_orm::ActiveValue::Unchanged(s) => s.clone(),
         NotSet => return Ok(this),
     };
     if matches!(this.name, NotSet | Set(None)) {
-        this.name = Set(Some(slug.clone()));
+        this.name = Set(Some(slug));
     }
     if matches!(this.role, NotSet) {
         this.role = Set(row_role(&this, None).as_str().into());
-    }
-    if matches!(this.group_id, NotSet | Set(None)) {
-        let project_id = match &this.project_id {
-            Set(p) => *p,
-            _ => super::projects::DEFAULT_ID,
-        };
-        let g = super::_entities::app_groups::ActiveModel {
-            project_id: Set(project_id),
-            name: Set(slug.clone()),
-            slug: Set(slug),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
-        this.group_id = Set(Some(g.id));
     }
     Ok(this)
 }
@@ -359,16 +344,12 @@ pub struct AppForm {
     /// Empty means the default project.
     #[serde(default)]
     pub project_id: String,
-    /// The App to add this component to; empty makes a new App.
+    /// The App this component belongs to, by slug.
     #[serde(default)]
     pub group: String,
-    /// A new App's server, by id; empty for the panel host.
+    /// Where a new component runs; see [`super::servers::pick`].
     #[serde(default)]
-    pub server: String,
-    /// The environment a new App lands in, by name; empty for the
-    /// project's first.
-    #[serde(default)]
-    pub environment: String,
+    pub server: Option<String>,
     /// The short name inside the App.
     #[serde(default)]
     pub name: String,
@@ -446,8 +427,7 @@ impl Model {
             compose_service: self.compose_service.clone().unwrap_or_default(),
             project_id: self.project_id.to_string(),
             group: String::new(),
-            server: String::new(),
-            environment: String::new(),
+            server: self.server_id.map(|s| s.to_string()),
             name: self.name.clone().unwrap_or_default(),
             role: self.role.clone(),
             command: self.command.clone().unwrap_or_default(),
@@ -595,7 +575,10 @@ impl AppForm {
         let source = self.image_from.trim().parse::<i64>().ok();
         match (source, group_id) {
             (Some(src), Some(g)) => match validate_image_from(db, g, editing, src).await {
-                Ok(()) => row.image_from = Set(Some(src)),
+                Ok(source) => {
+                    row.image_from = Set(Some(src));
+                    row.server_id = Set(source.server_id);
+                }
                 Err(e) => {
                     errors.insert("image_from", e.to_string());
                 }
@@ -738,41 +721,44 @@ impl AppForm {
         reserved: &Reserved,
         screen: bool,
     ) -> Checked<ActiveModel> {
-        use sea_orm::ActiveValue::Set;
-        let mut errors = FormErrors::new();
+        // Without its App there is nothing to check the rest against.
         let group = match opt(&self.group) {
-            Some(g) => Some(
-                super::groups::find_by_slug(db, &g)
-                    .await
-                    .map_err(Err)?
-                    .ok_or(Err(DbErr::RecordNotFound(format!("App {g}"))))?,
-            ),
+            Some(g) => super::groups::find_by_slug(db, &g).await.map_err(Err)?,
             None => None,
         };
-        let slug = match &group {
-            Some(g) => self.component_slug(db, g, &mut errors).await.map_err(Err)?,
-            None => self.slug.trim().to_string(),
+        let Some(group) = group else {
+            let mut errors = FormErrors::new();
+            errors.insert("group", super::groups::PICK_ONE.into());
+            return Err(Ok(errors));
         };
+        self.validate_in(db, reserved, screen, &group).await
+    }
+
+    /// [`Self::validate`] for the App `group`, which need not be saved yet.
+    ///
+    /// # Errors
+    /// As [`Self::validate`].
+    pub async fn validate_in(
+        &self,
+        db: &DatabaseConnection,
+        reserved: &Reserved,
+        screen: bool,
+        group: &super::groups::Model,
+    ) -> Checked<ActiveModel> {
+        use sea_orm::ActiveValue::Set;
+        let mut errors = FormErrors::new();
+        let slug = self
+            .component_slug(db, group, &mut errors)
+            .await
+            .map_err(Err)?;
         let slug = slug.as_str();
-        if group.is_none() {
-            if let Err(e) = validate_slug(slug) {
-                errors.insert("slug", e.to_string());
-            } else if Model::slug_taken(db, slug, None).await.map_err(Err)?
-                || super::groups::find_by_slug(db, slug)
-                    .await
-                    .map_err(Err)?
-                    .is_some()
-            {
-                errors.insert("slug", format!("{slug} is already taken."));
-            }
-        }
         let mut row = self
             .check_runtime(
                 db,
                 reserved,
                 Asker {
                     id: None,
-                    group: group.as_ref().map(|g| g.id),
+                    group: Some(group.id),
                 },
                 screen,
                 &mut errors,
@@ -787,44 +773,32 @@ impl AppForm {
                 .await
                 .map_err(Err)?;
         }
-        self.check_component(
-            db,
-            group.as_ref().map(|g| g.id),
-            None,
-            &mut row,
-            &mut errors,
-        )
-        .await;
-        refuse_unrouted(&row, row_role(&row, None), false, &mut errors);
-        if let Some(g) = &group {
-            row.group_id = Set(Some(g.id));
-            row.name = Set(Some(self.name.trim().to_string()));
-        }
-        let project_id = match group
-            .as_ref()
-            .map(|g| g.project_id.to_string())
-            .as_deref()
-            .unwrap_or(self.project_id.trim())
-        {
-            "" => Some(super::projects::DEFAULT_ID),
-            s => s.parse::<i64>().ok(),
-        };
-        let project_id = match project_id {
-            Some(id) => super::projects::Entity::find_by_id(id)
-                .one(db)
+        self.check_component(db, Some(group.id), None, &mut row, &mut errors)
+            .await;
+        // One that runs another's image is where that image is, whatever
+        // the form says: `check_component` put it there.
+        if !self.is_reuse() {
+            match super::servers::pick(db, self.server.as_deref(), group.id)
                 .await
                 .map_err(Err)?
-                .map(|p| p.id),
-            None => None,
-        };
-        if project_id.is_none() {
-            errors.insert("project_id", "Pick a project.".into());
+            {
+                Ok(Some(_)) if self.is_compose() => {
+                    errors.insert("server", crate::deploy::REMOTE_COMPOSE.into());
+                }
+                Ok(server) => row.server_id = Set(server),
+                Err(why) => {
+                    errors.insert("server", why);
+                }
+            }
         }
+        refuse_unrouted(&row, row_role(&row, None), false, &mut errors);
         if !errors.is_empty() {
             return Err(Ok(errors));
         }
         row.slug = Set(slug.to_string());
-        row.project_id = Set(project_id.unwrap_or_default());
+        row.group_id = Set(Some(group.id));
+        row.name = Set(Some(self.name.trim().to_string()));
+        row.project_id = Set(group.project_id);
         Ok(row)
     }
 
@@ -849,7 +823,7 @@ impl AppForm {
             errors.insert("name", format!("{name} is already used in this App."));
             return Ok(String::new());
         }
-        let slug = format!("{}-{}", g.slug, name.replace('_', "-"));
+        let slug = super::groups::component_slug(&g.slug, name);
         if validate_slug(&slug).is_err() {
             errors.insert("name", format!("{slug} is too long for a component."));
         } else if Model::slug_taken(db, &slug, None).await? {
@@ -895,6 +869,13 @@ impl AppForm {
         }
         form.check_component(db, app.group_id, Some(app.id), &mut row, &mut errors)
             .await;
+        // An image stays on the server that built or pulled it.
+        if matches!(&row.server_id, sea_orm::ActiveValue::Set(s) if *s != app.server_id) {
+            errors.insert(
+                "image_from",
+                "That service runs on another server, and its image stays there.".into(),
+            );
+        }
         refuse_unrouted(
             &row,
             row_role(&row, Some(app.role())),
@@ -1061,12 +1042,6 @@ pub fn valid_name(name: &str) -> bool {
 static LABEL: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$").unwrap());
 
-/// A component may run the image of another component of its App that
-/// has a source of its own: not itself, not a job, not a dependent.
-///
-/// # Errors
-/// The reason, shown next to the field. A database failure reads as an
-/// unknown component.
 /// An image reference as typed: present and free of spaces.
 ///
 /// # Errors
@@ -1081,12 +1056,18 @@ pub fn validate_image(image: &str) -> Result<(), &'static str> {
     }
 }
 
+/// The component `source_id`, when another of its App may run its image: it
+/// has a source of its own, so not itself, not a job, not a dependent.
+///
+/// # Errors
+/// The reason, shown next to the field. A database failure reads as an
+/// unknown component.
 pub async fn validate_image_from(
     db: &DatabaseConnection,
     group_id: i64,
     self_id: Option<i64>,
     source_id: i64,
-) -> Result<(), FieldError> {
+) -> Result<Model, FieldError> {
     let source = Entity::find_by_id(source_id).one(db).await.ok().flatten();
     match source {
         None => Err(FieldError("Pick a component of this App.")),
@@ -1097,7 +1078,7 @@ pub async fn validate_image_from(
         Some(s) if s.image_from.is_some() || s.role() == Role::Job => Err(FieldError(
             "Pick a component that builds or pulls its own image.",
         )),
-        Some(_) => Ok(()),
+        Some(s) => Ok(s),
     }
 }
 

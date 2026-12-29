@@ -1,4 +1,5 @@
 use super::fakes as support;
+use super::fakes::alone::Alone;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -39,7 +40,7 @@ async fn blog(ctx: &AppContext) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -454,12 +455,18 @@ fn with_token<'a>(t: &'a str, fields: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'
 async fn a_git_app_needs_a_repository() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "web").await;
         fakes(&ctx);
         let bad = server
             .post("/apps")
             .form(&with_token(
                 &t,
-                &[("slug", "web"), ("source", "git"), ("port", "3000")],
+                &[
+                    ("group", "web"),
+                    ("name", "site"),
+                    ("source", "git"),
+                    ("port", "3000"),
+                ],
             ))
             .await;
         assert!(bad.text().contains("Repository is required."));
@@ -481,7 +488,8 @@ async fn a_git_app_needs_a_repository() {
                 .form(&with_token(
                     &t,
                     &[
-                        ("slug", "web"),
+                        ("group", "web"),
+                        ("name", "site"),
                         ("source", "git"),
                         ("git_url", url),
                         ("git_branch", branch),
@@ -496,7 +504,8 @@ async fn a_git_app_needs_a_repository() {
             .form(&with_token(
                 &t,
                 &[
-                    ("slug", "web"),
+                    ("group", "web"),
+                    ("name", "site"),
                     ("source", "git"),
                     ("git_url", "https://github.com/acme/web.git"),
                     ("port", "3000"),
@@ -529,7 +538,7 @@ async fn editing_an_app_updates_it_and_its_route() {
             domain: Set(Some("taken.example.com".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let taken = server
@@ -592,7 +601,7 @@ async fn git_app(ctx: &AppContext) -> apps::Model {
         webhook_secret: Set(Some(key.seal("s3cret"))),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -707,6 +716,7 @@ async fn webhooks_refuse_bad_signatures_and_ignore_other_branches() {
 async fn a_git_app_gets_a_deploy_key_and_a_secret_shown_once() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "web").await;
         fakes(&ctx);
         let builder = support::fake_builder::FakeBuilder::default();
         ctx.shared_store
@@ -716,7 +726,8 @@ async fn a_git_app_gets_a_deploy_key_and_a_secret_shown_once() {
             .form(&with_token(
                 &t,
                 &[
-                    ("slug", "web"),
+                    ("group", "web"),
+                    ("name", "site"),
                     ("source", "git"),
                     ("git_url", "git@github.com:acme/web.git"),
                     ("port", "3000"),
@@ -726,11 +737,11 @@ async fn a_git_app_gets_a_deploy_key_and_a_secret_shown_once() {
             .assert_status_see_other();
         let app = apps::Entity::find().one(&ctx.db).await.unwrap().unwrap();
         assert!(app.deploy_key.is_some() && app.webhook_secret.is_some());
-        let page = server.get("/apps/web/settings").await.text();
-        assert!(page.contains("ssh-ed25519 AAAAfake roolify-web"));
-        assert!(page.contains("/hooks/web"));
+        let page = server.get("/apps/web-site/settings").await.text();
+        assert!(page.contains("ssh-ed25519 AAAAfake roolify-web-site"));
+        assert!(page.contains("/hooks/web-site"));
         let res = server
-            .post("/apps/web/webhook-secret")
+            .post("/apps/web-site/webhook-secret")
             .form(&with_token(&t, &[]))
             .await;
         res.assert_status_ok();
@@ -745,7 +756,7 @@ async fn a_git_app_gets_a_deploy_key_and_a_secret_shown_once() {
             "shown once, right after rotating"
         );
         assert!(!server
-            .get("/apps/web/settings")
+            .get("/apps/web-site/settings")
             .await
             .text()
             .contains(&secret));
@@ -803,6 +814,7 @@ async fn rolls_back_to_an_earlier_image_still_on_disk() {
 async fn a_one_click_postgres_runs_private_with_its_own_volume() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "shop").await;
         let (_, proxy) = fakes(&ctx);
         let form = server.get("/projects/default/databases/new").await.text();
         assert!(form.contains("PostgreSQL") && form.contains("Redis"));
@@ -810,7 +822,12 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
             .post("/databases")
             .form(&with_token(
                 &t,
-                &[("slug", "db"), ("kind", "postgres"), ("project_id", "1")],
+                &[
+                    ("group", "shop"),
+                    ("slug", "db"),
+                    ("kind", "postgres"),
+                    ("project_id", "1"),
+                ],
             ))
             .await;
         res.assert_status_see_other();
@@ -830,7 +847,7 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
         // Live, it still gets no public route.
         let d = deploys(&ctx).await[0].clone();
         let mut row: deployments::ActiveModel = d.clone().into();
-        row.container_name = Set(Some("roolify-db-1".into()));
+        row.container_name = Set(Some("roolify-shop-db-1".into()));
         row.status = Set("succeeded".into());
         row.update(&ctx.db).await.unwrap();
         let mut a: apps::ActiveModel = app.clone().into();
@@ -848,7 +865,7 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
             .last()
             .unwrap()
             .to_string()
-            .contains("roolify-db-1"));
+            .contains("roolify-shop-db-1"));
 
         // The password shows only on request.
         let key = ctx
@@ -863,16 +880,16 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
                     .value_sealed,
             )
             .unwrap();
-        let page = server.get("/apps/db").await.text();
-        assert!(page.contains("postgres://postgres:••••@db:5432/postgres"));
+        let page = server.get("/apps/shop-db").await.text();
+        assert!(page.contains("postgres://postgres:••••@shop-db:5432/postgres"));
         assert!(!page.contains(&pw));
         let shown = server
-            .post("/apps/db/reveal")
+            .post("/apps/shop-db/reveal")
             .form(&with_token(&t, &[]))
             .await;
         assert!(shown
             .text()
-            .contains(&format!("postgres://postgres:{pw}@db:5432/postgres")));
+            .contains(&format!("postgres://postgres:{pw}@shop-db:5432/postgres")));
     })
     .await;
 }
@@ -882,6 +899,7 @@ async fn a_one_click_postgres_runs_private_with_its_own_volume() {
 async fn a_compose_app_is_created_checked_and_taken_down() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "stack").await;
         fakes(&ctx);
         let compose = support::fake_compose::FakeCompose::default();
         ctx.shared_store
@@ -892,7 +910,8 @@ async fn a_compose_app_is_created_checked_and_taken_down() {
             .form(&with_token(
                 &t,
                 &[
-                    ("slug", "stack"),
+                    ("group", "stack"),
+                    ("name", "file"),
                     ("source", "compose"),
                     ("compose", yaml),
                     ("compose_service", "api"),
@@ -906,7 +925,8 @@ async fn a_compose_app_is_created_checked_and_taken_down() {
             .form(&with_token(
                 &t,
                 &[
-                    ("slug", "stack"),
+                    ("group", "stack"),
+                    ("name", "file"),
                     ("source", "compose"),
                     ("compose", yaml),
                     ("compose_service", "web"),
@@ -920,13 +940,13 @@ async fn a_compose_app_is_created_checked_and_taken_down() {
             (app.kind.as_str(), app.compose_service.as_deref()),
             ("compose", Some("web"))
         );
-        let page = server.get("/apps/stack/settings").await.text();
+        let page = server.get("/apps/stack-file/settings").await.text();
         assert!(page.contains("nginx:alpine"), "the file is editable");
         // Compose and Backups have no Storage tile: compose volumes are its own.
         assert!(!page.contains("id=\"storage\""));
         // Never deployed: no files to run down with, and deleting still works.
         server
-            .post("/apps/stack/delete")
+            .post("/apps/stack-file/delete")
             .form(&with_token(&t, &[]))
             .await
             .assert_status_see_other();
@@ -942,14 +962,7 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
         let t = signed_in(&mut server, &ctx).await;
         fakes(&ctx);
         // Without a bucket, the page says where to set one up.
-        server
-            .post("/databases")
-            .form(&with_token(
-                &t,
-                &[("slug", "db"), ("kind", "postgres"), ("project_id", "1")],
-            ))
-            .await
-            .assert_status_see_other();
+        super::support::database(&server, &ctx, "db", "postgres").await;
         assert!(server
             .get("/apps/db/settings")
             .await
@@ -969,7 +982,7 @@ async fn backups_are_set_up_run_and_restored_from_the_pages() {
             ))
             .await
             .assert_status_see_other();
-        let settings = server.get("/settings").await.text();
+        let settings = server.get("/settings/backups").await.text();
         assert!(settings.contains("https://s3.example.com") && !settings.contains("SK-s3cr3t"));
 
         // From here on, an in-memory bucket and a fake dumper.
@@ -1370,14 +1383,7 @@ async fn mariadb_clickhouse_keydb_and_dragonfly_are_one_click_databases() {
         ];
         let slugs = ["maria", "click", "kdb", "dfly"];
         for ((kind, image, port, path, var, url), slug) in cases.into_iter().zip(slugs) {
-            server
-                .post("/databases")
-                .form(&with_token(
-                    &t,
-                    &[("slug", slug), ("kind", kind), ("project_id", "1")],
-                ))
-                .await
-                .assert_status_see_other();
+            super::support::database(&server, &ctx, slug, kind).await;
             let app = apps::Entity::find()
                 .filter(apps::Column::Slug.eq(slug))
                 .one(&ctx.db)
@@ -1424,14 +1430,8 @@ async fn a_context_shows_its_sections_as_tabs_under_its_title() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         signed_in(&mut server, &ctx).await;
         blog(&ctx).await;
-        for (url, label, section) in [
-            (
-                "/projects/default",
-                "Project sections",
-                "/projects/default/settings",
-            ),
-            ("/apps/blog/logs", "App sections", "/apps/blog/deployments"),
-        ] {
+        for (url, label, section) in [("/apps/blog/logs", "App sections", "/apps/blog/deployments")]
+        {
             let body = server.get(url).await.text();
             let (rail, main) = body.split_once("<main").expect("a main");
             // The tabs sit in the page, under the title, not in the rail.

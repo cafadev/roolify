@@ -1,3 +1,4 @@
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -29,7 +30,7 @@ async fn blog(ctx: &AppContext, running: bool) -> FakeEngine {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {

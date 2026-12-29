@@ -248,7 +248,7 @@ fn kind_of(route: &str) -> Option<(Kind, &'static str)> {
     let under = |p: &str| r == p || r.starts_with(&format!("{p}/"));
     if under("/projects/{slug}") {
         Some((Kind::Project, "slug"))
-    } else if under("/apps/{slug}") {
+    } else if under("/apps/{slug}") || under("/components/{slug}") {
         Some((Kind::App, "slug"))
     } else if under("/groups/{slug}") {
         Some((Kind::Group, "slug"))
@@ -389,6 +389,10 @@ mod tests {
         ));
         assert!(matches!(
             kind_of("/api/apps/{slug}"),
+            Some((Kind::App, "slug"))
+        ));
+        assert!(matches!(
+            kind_of("/api/components/{slug}/volumes"),
             Some((Kind::App, "slug"))
         ));
         assert!(matches!(

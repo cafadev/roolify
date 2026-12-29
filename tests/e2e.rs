@@ -3,6 +3,9 @@
 //! (Docker Desktop cannot share Unix sockets with the host); run as root:
 //! `sudo -E cargo test --test e2e -- --ignored --test-threads=1`.
 
+#[path = "support/alone.rs"]
+mod alone;
+use alone::Alone;
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -23,7 +26,7 @@ use roolify::{
     proxy::{self, Proxy},
     settings::Settings,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use sea_orm::{ActiveValue::Set, EntityTrait};
 use serial_test::serial;
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -94,7 +97,7 @@ async fn deploy_whoami(ctx: &AppContext) -> deployments::Model {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap(),
     };

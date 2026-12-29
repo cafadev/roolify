@@ -1,5 +1,5 @@
-//! One-click services: browse Coolify's templates, then install one as an
-//! App with a component per service and its generated secrets.
+//! One-click services: browse Coolify's templates, then install one into an
+//! App, a component per service, with its generated secrets.
 
 use axum::http::{header, HeaderMap, StatusCode};
 use loco_rs::prelude::*;
@@ -11,7 +11,7 @@ use crate::{
     convert::{self, Plan},
     deploy,
     models::{
-        _entities::{app_groups, app_volumes, apps as app_rows, component_files, group_env_vars},
+        _entities::{app_volumes, apps as app_rows, component_files, group_env_vars},
         apps::{self, validate_slug, FormErrors},
         env_vars, groups, projects,
         projects::DEFAULT_ID,
@@ -32,14 +32,14 @@ struct Search {
     /// "list" for a table; cards otherwise.
     #[serde(default)]
     view: String,
-    /// The environment the new App lands in; empty for the first.
+    /// The App what is picked joins, by slug.
     #[serde(default)]
-    env: String,
+    app: String,
 }
 
 /// A catalog link that keeps the search: `?view=list&category=ai&q=...`,
-/// and the environment.
-fn catalog_href(list: bool, category: &str, q: &str, env: &str) -> String {
+/// and the App.
+fn catalog_href(list: bool, category: &str, q: &str, app: &str) -> String {
     let enc: String = q
         .bytes()
         .map(|b| match b {
@@ -53,7 +53,7 @@ fn catalog_href(list: bool, category: &str, q: &str, env: &str) -> String {
         list.then(|| "view=list".to_string()),
         (!category.is_empty()).then(|| format!("category={category}")),
         (!q.is_empty()).then(|| format!("q={enc}")),
-        (!env.is_empty()).then(|| format!("env={env}")),
+        (!app.is_empty()).then(|| format!("app={app}")),
     ]
     .into_iter()
     .flatten()
@@ -98,6 +98,13 @@ async fn project(ctx: &AppContext, slug: &str) -> Result<projects::Model> {
         .ok_or(Error::NotFound)
 }
 
+/// The App `slug` of project `project_id`; none when it names no such App.
+async fn app_of(ctx: &AppContext, project_id: i64, slug: &str) -> Result<Option<groups::Model>> {
+    Ok(groups::find_by_slug(&ctx.db, slug.trim())
+        .await?
+        .filter(|g| g.project_id == project_id && g.preview_of.is_none()))
+}
+
 async fn index(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -106,12 +113,13 @@ async fn index(
 ) -> Result<Response> {
     let p = project(&ctx, &slug).await?;
     let all = catalog::list()?;
-    let env = s.env.trim();
+    let group = app_of(&ctx, p.id, &s.app).await?;
+    let app = group.as_ref().map_or("", |g| g.slug.as_str());
     // Appended to the links into a template or a database.
-    let with_env = |href: String| match env {
+    let with_app = |href: String| match app {
         "" => href,
-        e if href.contains('?') => format!("{href}&env={e}"),
-        e => format!("{href}?env={e}"),
+        a if href.contains('?') => format!("{href}&app={a}"),
+        a => format!("{href}?app={a}"),
     };
     let q = s.q.trim().to_lowercase();
     let hit =
@@ -125,7 +133,7 @@ async fn index(
             serde_json::json!({
                 "name": k.label, "builtin": true, "tested": true,
                 "slogan": "Built in: a data volume, a generated password and backups.",
-                "href": with_env(format!("/projects/{}/databases/new?kind={}", p.slug, k.kind)),
+                "href": with_app(format!("/projects/{}/databases/new?kind={}", p.slug, k.kind)),
                 "logo": (k.kind == "postgres").then_some("postgresql.svg"),
             })
         })
@@ -150,7 +158,7 @@ async fn index(
         let item = serde_json::json!({
             "name": t.name, "slogan": t.slogan, "tested": t.tested, "logo": t.logo,
             "blocked": t.blocked,
-            "href": with_env(format!("/projects/{}/services/new/{}", p.slug, t.name)),
+            "href": with_app(format!("/projects/{}/services/new/{}", p.slug, t.name)),
         });
         match sections.iter_mut().find(|s| s.0 == slug) {
             Some(sec) => sec.2.push(item),
@@ -165,7 +173,7 @@ async fn index(
         .map(|sec| {
             serde_json::json!({
                 "slug": sec.0, "label": sec.1, "count": sec.2.len(), "on": sec.0 == picked,
-                "href": catalog_href(s.view == "list", sec.0, s.q.trim(), env),
+                "href": catalog_href(s.view == "list", sec.0, s.q.trim(), app),
             })
         })
         .collect();
@@ -178,11 +186,11 @@ async fn index(
         &v,
         "services/index.html",
         data!({
-            "project": p, "section": "apps", "q": s.q.trim(), "category": picked, "env": env,
+            "project": p, "section": "apps", "q": s.q.trim(), "category": picked, "app": group,
             "list": s.view == "list", "chips": chips, "sections": shown, "total": all.len(),
-            "grid_href": catalog_href(false, picked, s.q.trim(), env),
-            "list_href": catalog_href(true, picked, s.q.trim(), env),
-            "all_href": catalog_href(s.view == "list", "", s.q.trim(), env),
+            "grid_href": catalog_href(false, picked, s.q.trim(), app),
+            "list_href": catalog_href(true, picked, s.q.trim(), app),
+            "all_href": catalog_href(s.view == "list", "", s.q.trim(), app),
         }),
     )
 }
@@ -192,12 +200,13 @@ pub struct ServiceForm {
     #[serde(default)]
     pub template: String,
     #[serde(default)]
-    pub slug: String,
-    #[serde(default)]
     pub project_id: String,
-    /// The environment the App lands in, by name; empty for the first.
+    /// The App of the project its components join, by slug.
     #[serde(default)]
-    pub environment: String,
+    pub group: String,
+    /// Where they run; see [`crate::models::servers::pick`].
+    #[serde(default)]
+    pub server: Option<String>,
     /// `image:<service>` fields: the image each component runs.
     #[serde(flatten)]
     pub images: std::collections::HashMap<String, String>,
@@ -223,6 +232,12 @@ async fn form_view(
     let p = projects::Entity::find_by_id(form.project_id.parse().unwrap_or(DEFAULT_ID))
         .one(&ctx.db)
         .await?;
+    let project_id = p.as_ref().map_or(DEFAULT_ID, |p| p.id);
+    let app_groups = groups::choices(&ctx.db, project_id, form.group.trim()).await?;
+    let group = app_of(ctx, project_id, &form.group).await?;
+    let servers =
+        crate::models::servers::choices(&ctx.db, form.server.as_deref(), group.map(|g| g.id))
+            .await?;
     let (components, ignored, blocked) = match convert::convert(t, None) {
         Ok(plan) => (
             plan.components
@@ -245,6 +260,7 @@ async fn form_view(
         data!({
             "project": p, "section": "apps", "template": card(t), "components": components,
             "ignored": ignored, "blocked": blocked, "form": form, "errors": errors,
+            "app_groups": app_groups, "servers": servers, "server_error": errors.get("server"),
         }),
     )?;
     Ok((status, html).into_response())
@@ -259,39 +275,30 @@ async fn new(
     let p = project(&ctx, &slug).await?;
     let t = catalog::find(&name)?.ok_or(Error::NotFound)?;
     let form = ServiceForm {
-        slug: t.name.clone(),
         template: t.name.clone(),
         project_id: p.id.to_string(),
-        environment: s.env.trim().into(),
+        group: s.app.trim().into(),
         ..ServiceForm::default()
     };
     form_view(&ctx, &v, &t, &form, &FormErrors::new(), StatusCode::OK).await
 }
 
-/// Check the App name, every component's name and image; return the plan
-/// with the typed images in place.
+/// Check that the template fits in App `g`: every component's name and image
+/// and every variable; return the plan with the typed images in place.
 async fn check(
     ctx: &AppContext,
     t: &Template,
     form: &ServiceForm,
+    g: &groups::Model,
     settings: &Settings,
+    server: Option<&crate::models::servers::Model>,
     errors: &mut FormErrors,
 ) -> Result<Option<Plan>> {
-    let slug = form.slug.trim();
-    if let Err(e) = validate_slug(slug) {
-        errors.insert("slug", e.to_string());
-        return Ok(None);
-    }
-    if groups::find_by_slug(&ctx.db, slug).await?.is_some()
-        || apps::Model::slug_taken(&ctx.db, slug, None).await?
-    {
-        errors.insert("slug", format!("{slug} is already taken."));
-        return Ok(None);
-    }
+    let slug = g.slug.as_str();
+    let members = groups::components(&ctx.db, g.id).await?;
     let public = catalog::public(t).map(|(s, _)| format!("{slug}-{}", s.replace('_', "-")));
     let url = public.and_then(|p| {
-        settings
-            .public_ip
+        crate::proxy::public_ip(settings, server)
             .map(|ip| format!("http://{}", crate::proxy::sslip_host(Some(&p), ip)))
     });
     let mut plan = match convert::convert(t, url.as_deref()) {
@@ -301,6 +308,25 @@ async fn check(
             return Ok(None);
         }
     };
+    if server.is_some() && plan.components.iter().any(|c| !c.files.is_empty()) {
+        errors.insert("server", deploy::REMOTE_FILES.into());
+    }
+    // The App's variables reach every component, so a second value for one
+    // would change what already runs.
+    let set = group_env_vars::Entity::find()
+        .filter(group_env_vars::Column::GroupId.eq(g.id))
+        .all(&ctx.db)
+        .await?;
+    if let Some((k, _)) = plan
+        .app_vars
+        .iter()
+        .find(|(k, _)| set.iter().any(|v| v.key == *k))
+    {
+        errors.insert(
+            "group",
+            format!("{slug} already sets {k}, which this template needs. Pick another App."),
+        );
+    }
     let mut seen = std::collections::BTreeSet::new();
     for c in &mut plan.components {
         let image = form.image(&c.name, &c.image).to_string();
@@ -311,15 +337,29 @@ async fn check(
         let full = format!("{slug}-{}", c.name.replace('_', "-"));
         if !apps::valid_name(&c.name) {
             errors.insert(
-                "slug",
+                "group",
                 format!("The service {} has a name Roolify cannot use.", c.name),
             );
+        } else if members
+            .iter()
+            .any(|m| m.name.as_deref() == Some(c.name.as_str()))
+        {
+            errors.insert(
+                "group",
+                format!(
+                    "{slug} already has a service called {}. Pick another App.",
+                    c.name
+                ),
+            );
         } else if validate_slug(&full).is_err() {
-            errors.insert("slug", format!("{full} is too long; pick a shorter name."));
+            errors.insert(
+                "group",
+                format!("{full} is too long; pick an App with a shorter name."),
+            );
         } else if !seen.insert(full.clone())
             || apps::Model::slug_taken(&ctx.db, &full, None).await?
         {
-            errors.insert("slug", format!("{full} is already taken."));
+            errors.insert("group", format!("{full} is already taken."));
         }
     }
     Ok(errors.is_empty().then_some(plan))
@@ -342,9 +382,37 @@ async fn create(
         .one(&ctx.db)
         .await?;
     if project.is_none() {
-        errors.insert("slug", "Pick a project.".into());
+        errors.insert("group", "Pick a project.".into());
     }
-    let plan = check(&ctx, &t, &form, &settings, &mut errors).await?;
+    let group = match &project {
+        Some(p) => app_of(&ctx, p.id, &form.group).await?,
+        None => None,
+    };
+    let server = match &group {
+        Some(g) => crate::models::servers::pick(&ctx.db, form.server.as_deref(), g.id).await?,
+        None => Ok(None),
+    };
+    let server = match server {
+        Ok(Some(id)) => {
+            crate::models::servers::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        Ok(None) => None,
+        Err(why) => {
+            errors.insert("server", why);
+            None
+        }
+    };
+    let plan = match &group {
+        Some(g) => check(&ctx, &t, &form, g, &settings, server.as_ref(), &mut errors).await?,
+        None => {
+            errors
+                .entry("group")
+                .or_insert_with(|| groups::PICK_ONE.into());
+            None
+        }
+    };
     let ports = plan.as_ref().and_then(|p| {
         p.components.iter().find(|c| {
             c.advanced
@@ -358,7 +426,8 @@ async fn create(
             format!("{}: {}", c.name, crate::advanced::PORTS_ADMIN_ONLY),
         );
     }
-    let (Some(project), Some(plan), true) = (project, plan, errors.is_empty()) else {
+    let (Some(project), Some(g), Some(plan), true) = (project, group, plan, errors.is_empty())
+    else {
         return form_view(
             &ctx,
             &v,
@@ -373,20 +442,10 @@ async fn create(
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
-    let slug = form.slug.trim();
-    let env = crate::models::environments::find(&ctx.db, project.id, form.environment.trim())
-        .await?
-        .map(|e| e.id);
+    let slug = g.slug.as_str();
+    let first = groups::components(&ctx.db, g.id).await?.is_empty();
+    let mut added = Vec::new();
     let txn = ctx.db.begin().await?;
-    let g = app_groups::ActiveModel {
-        project_id: Set(project.id),
-        environment_id: Set(env),
-        name: Set(slug.to_string()),
-        slug: Set(slug.to_string()),
-        ..Default::default()
-    }
-    .insert(&txn)
-    .await?;
     for (k, value) in &plan.app_vars {
         group_env_vars::ActiveModel {
             group_id: Set(g.id),
@@ -402,6 +461,7 @@ async fn create(
             slug: Set(format!("{slug}-{}", c.name.replace('_', "-"))),
             name: Set(Some(c.name.clone())),
             group_id: Set(Some(g.id)),
+            server_id: Set(server.as_ref().map(|s| s.id)),
             role: Set(c.role.as_str().into()),
             image: Set(c.image),
             port: Set(i64::from(c.port)),
@@ -442,9 +502,15 @@ async fn create(
             .insert(&txn)
             .await?;
         }
+        added.push(row);
     }
     txn.commit().await?;
-    deploy::enqueue_group(&ctx, g.id).await?;
+    // The services already in the App are not part of this: they stay up.
+    if first {
+        deploy::enqueue_group(&ctx, g.id).await?;
+    } else {
+        deploy::enqueue_added(&ctx, added).await?;
+    }
     super::navigate(&headers, &format!("/groups/{slug}"))
 }
 

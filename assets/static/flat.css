@@ -55,40 +55,45 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
 .evh-text, .evh-muted { font-size: inherit; }
 
 /* ============================================================
-   Shell: an icon rail, a section menu and the page, on one plane with a
-   hairline between them. The window is the shell: the page scrolls inside
-   it and the menu scrolls on its own.
+   Shell: a bar on top, an icon rail, and the page, on one plane with
+   hairlines between them. The bar says where you are; in Apps it also
+   switches project and App. A settings place adds its short list beside
+   the rail. The window is the shell: the page scrolls inside it.
    ============================================================ */
-.shell { display: grid; grid-template-columns: 64px 232px minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
-.rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 0; border-right: 1px solid var(--evh-border); }
-.rail-brand { width: 32px; height: 32px; display: grid; place-items: center; margin-bottom: 14px; border-radius: var(--evh-radius-sm); background: var(--evh-accent); color: var(--evh-neutral-950); font: 700 15px/1 var(--evh-font-brand); }
-.rail > a:not(.rail-brand), .rail-end a, .rail-end button { width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-subtle); transition: color var(--evh-duration-fast); }
-.rail > a:not(.rail-brand):hover, .rail-end a:hover, .rail-end button:hover { color: var(--evh-text-heading); }
+.shell { display: grid; grid-template-columns: 64px 232px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
+.shell.no-list { grid-template-columns: 64px minmax(0, 1fr); }
+.topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--evh-border); }
+.rail-brand { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--evh-radius-sm); background: var(--evh-accent); color: var(--evh-neutral-950); font: 700 15px/1 var(--evh-font-brand); }
+.crumbs { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: 10px; font-size: var(--evh-text-md); }
+.crumbs .sep { color: var(--evh-border-strong); padding: 0 6px; }
+.crumbs .here { color: var(--evh-text-heading); font-weight: 500; }
+.crumbs .evh-dropdown { min-width: 0; }
+/* A switcher reads as text until the pointer is on it. */
+.pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-heading); font: 500 var(--evh-text-md)/1 var(--evh-font-sans); }
+.pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .ic { width: 14px; height: 14px; color: var(--evh-text-subtle); }
+.pick:hover, .pick[aria-expanded="true"] { background: var(--evh-tint); }
+.crumbs .evh-popover { min-width: 220px; max-height: min(60vh, 420px); overflow-y: auto; }
+.crumbs .evh-menu__item.on { color: var(--evh-text-heading); font-weight: 500; }
+.rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0; border-right: 1px solid var(--evh-border); }
+.rail > a, .rail-end a, .rail-end button { position: relative; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--evh-radius-sm); background: none; color: var(--evh-text-subtle); transition: color var(--evh-duration-fast); }
+.rail > a:hover, .rail-end a:hover, .rail-end button:hover { color: var(--evh-text-heading); }
 .rail a.on { color: var(--evh-text-heading); background: var(--evh-tint); }
 .rail .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rail-end { margin-top: auto; display: grid; gap: 6px; }
+/* A count on an icon says something there needs a look. */
+.rail .count { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border-radius: var(--evh-radius-pill); background: var(--evh-page); color: var(--evh-text-heading); font: 500 var(--evh-text-2xs)/1 var(--evh-font-sans); font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px var(--evh-border-strong); }
 .rail .out { margin: 0; }
 
 .menu { min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 0 12px 16px; border-right: 1px solid var(--evh-border); color: var(--evh-text-subtle); }
-.menu-h { padding: 22px 12px 18px; font: 500 var(--evh-text-lg)/1.3 var(--evh-font-sans); color: var(--evh-text-heading); }
-.rail-top, .rail-sets { display: grid; gap: 2px; }
-.rail-sets { gap: 12px; }
-.rail-sets .g { display: grid; gap: 2px; }
-.menu .h { padding: 14px 12px 6px; font: 400 var(--evh-text-sm)/1.2 var(--evh-font-sans); color: var(--evh-text-subtle); }
+.menu-h { padding: 22px 12px 2px; font: 500 var(--evh-text-lg)/1.3 var(--evh-font-sans); color: var(--evh-text-heading); }
+/* The question the place answers, under its name. */
+.menu-q { padding: 0 12px 16px; color: var(--evh-text-subtle); font-size: var(--evh-text-sm); line-height: 1.4; }
+.rail-sets { display: grid; gap: 2px; }
 .menu a { display: block; padding: 9px 12px; border-radius: var(--evh-radius-sm); font: 400 var(--evh-text-md)/1.3 var(--evh-font-sans); color: var(--evh-text-subtle); overflow-wrap: anywhere; transition: color var(--evh-duration-fast); }
 .menu a:hover { color: var(--evh-text-heading); }
 /* The current place is the ink, a weight up: no color bar. */
 .menu a.on { color: var(--evh-text-heading); font-weight: 500; }
-.menu .proj { display: flex; align-items: center; }
-.menu .proj a { flex: 1; }
-.menu .tog { align-self: stretch; padding: 0 12px; border: 0; background: none; color: var(--evh-text-subtle); }
-.menu .tog::after { content: "\2304"; }
-.menu .tog[aria-expanded="true"]::after { content: "\2303"; }
-.menu .tog:hover { color: var(--evh-text-heading); }
-.menu .proj.open { border-radius: var(--evh-radius-sm); background: var(--evh-tint); }
-.menu .apps { display: grid; gap: 2px; margin: 2px 0 6px 12px; padding-left: 8px; border-left: 1px solid var(--evh-border); }
-.menu .apps[hidden] { display: none; }
-.menu a.app { font-size: var(--evh-text-sm); }
 
 .sheet { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .page { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--evh-border-strong) transparent; padding: 32px var(--evh-gutter) 64px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--evh-gap); align-content: start; }
@@ -109,28 +114,102 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--evh-text-headi
 .evh-page-head > .evh-tabs { order: 2; flex: 1 0 100%; }
 .evh-tabs { padding: 0; }
 
-/* Phone: the rail becomes a top bar, the menu folds away. */
+/* Phone: the bar stays on top, the rail becomes a row under it, and a
+   settings place puts its list in one more row that scrolls sideways. */
 @media (max-width: 760px) {
   .shell { display: flex; flex-direction: column; height: auto; min-height: 100dvh; overflow: visible; }
-  /* One row: seven icons and the mark fit 390 px with a 2 px gap. */
-  .rail { flex-direction: row; flex-wrap: nowrap; gap: 2px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--evh-border); }
-  .rail-brand { margin: 0 8px 0 0; }
+  .topbar { padding: 0 12px; }
+  .crumbs { margin-left: 4px; }
+  .crumbs .sep { padding: 0 2px; }
+  .rail { flex-direction: row; gap: 2px; padding: 6px 12px; border-right: 0; border-bottom: 1px solid var(--evh-border); }
   .rail-end { margin: 0 0 0 auto; display: flex; gap: 2px; }
-  .menu { display: none; border-right: 0; }
-  /* The Projects icon opens the project menu over the page. */
-  .shell.menu-open .menu { display: block; padding-top: 8px; border-bottom: 1px solid var(--evh-border); }
-  .shell.menu-open .menu-h { display: none; }
-  /* On a settings page its sections stay one swipe away, in one row: the
-     groups dissolve, and a link keeps its words on one line. */
-  .shell.in-sets .menu { display: block; padding: 0 4px; border-bottom: 1px solid var(--evh-border); }
-  .shell.in-sets .menu-h, .shell.in-sets .menu .h { display: none; }
-  .shell.in-sets .rail-sets { display: flex; gap: 0; overflow-x: auto; scrollbar-width: none; }
-  .shell.in-sets .rail-sets .g { display: contents; }
-  .shell.in-sets .rail-sets a { flex: none; padding: 12px; white-space: nowrap; }
-  .shell.in-sets .rail-sets a.on { box-shadow: inset 0 -2px 0 var(--evh-text-heading); border-radius: 0; }
+  .menu { padding: 0 4px; border-right: 0; border-bottom: 1px solid var(--evh-border); overflow: visible; }
+  .menu-h, .menu-q { display: none; }
+  .rail-sets { display: flex; gap: 0; overflow-x: auto; scrollbar-width: none; }
+  .rail-sets a { flex: none; padding: 12px; white-space: nowrap; }
+  .rail-sets a.on { box-shadow: inset 0 -2px 0 var(--evh-text-heading); border-radius: 0; }
   .sheet { flex: 1; overflow: visible; }
   .page { overflow: visible; padding: 16px 16px 48px; }
 }
+
+/* ============================================================
+   Dashboard: the projects, and the server's numbers beside them.
+   ============================================================ */
+.dash { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--evh-gap) 32px; align-items: start; }
+.dash > .servers { grid-column: 1 / -1; }
+.dash > aside { grid-column: 2; grid-row: 2; }
+.dash-main { grid-column: 1; grid-row: 2; display: grid; gap: var(--evh-gap); min-width: 0; }
+.dash .evh-facts { padding: 0 var(--evh-pad) 8px; }
+.dash .evh-facts dd { font-variant-numeric: tabular-nums; }
+.dash .evh-facts dd small { display: block; color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.dash .evh-facts dd.is-bad, .dash .evh-facts dd.is-bad a { color: var(--evh-error-ink); }
+/* The server's charts stack in the narrow panel, a hairline between them. */
+.dash aside .stats { grid-auto-flow: row; gap: 18px; padding: 12px var(--evh-pad) var(--evh-pad); }
+.dash aside .stat { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--evh-border); }
+.dash aside .stat:first-child { padding-top: 0; border-top: 0; }
+.dash aside .num b { font-size: 34px; }
+.dash aside > .evh-card { padding: 8px var(--evh-pad) var(--evh-pad); border-radius: 0; background: none; }
+.dash-of { margin: 0; padding: 14px var(--evh-pad) 0; border-top: 1px solid var(--evh-border); font-size: var(--evh-text-xs); }
+/* The servers: a card each, across the page. */
+.servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--evh-gap); }
+.server { gap: 12px; align-content: start; }
+.server-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.server .node-id a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.server-runs { color: var(--evh-text-heading); font-size: var(--evh-text-sm); }
+.server-use { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.server-use dt { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.server-use dd { margin: 0; color: var(--evh-text-heading); font-size: var(--evh-text-sm); font-variant-numeric: tabular-nums; }
+/* The server, or servers, something runs on. */
+.on-server { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--evh-text-body); font-size: var(--evh-text-xs); overflow-wrap: anywhere; }
+.on-server .ic { flex: none; width: 14px; height: 14px; color: var(--evh-text-subtle); }
+.projs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--evh-gap); }
+.proj { gap: 10px; min-height: 168px; }
+.proj[hidden] { display: none; }
+.proj-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.proj-apps { display: grid; gap: 6px; }
+.proj-app { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: var(--evh-text-sm); }
+.proj-app .evh-mono { color: var(--evh-text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 960px) {
+  .dash { grid-template-columns: minmax(0, 1fr); }
+  .dash > aside, .dash-main { grid-column: 1; grid-row: auto; }
+}
+
+/* ============================================================
+   Project map: a canvas of frames, one per App, each holding a node per
+   component.
+   ============================================================ */
+.evh-card.map { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 20px; align-items: start; min-height: 320px; padding: 24px; background-image: radial-gradient(var(--evh-border) 1px, transparent 1px); background-size: 20px 20px; }
+/* The map takes the rest of the screen, and grows past it with its Apps. */
+.page:has(> .map) { grid-template-rows: auto minmax(min-content, 1fr); align-content: stretch; padding-bottom: 32px; }
+.evh-card.map { align-content: start; }
+.map > .evh-text { grid-column: 1 / -1; }
+.map-app { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px dashed var(--evh-border-strong); border-radius: var(--evh-radius-lg); }
+.map-app header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.map-app header a { color: var(--evh-text-heading); font-weight: 500; }
+.map-app header a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.map-app header .map-add { margin-left: auto; color: var(--evh-text-body); font-size: var(--evh-text-sm); font-weight: 500; }
+.map-app header .map-add:hover { color: var(--evh-text-heading); }
+.map-empty { padding: 20px 14px; border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); font-size: var(--evh-text-sm); }
+.map-app header small { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.node { position: relative; display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); font-size: var(--evh-text-sm); }
+a.node { transition: border-color var(--evh-duration-fast); }
+a.node:hover { border-color: var(--evh-text-heading); }
+/* A node that needs a look takes the color of its state on its edge. */
+.node.is-down { border-color: var(--evh-error-ink); }
+.node.is-deploying { border-color: var(--evh-warning-ink); }
+.node-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.node-ic { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--evh-radius-sm); background: var(--evh-track); color: var(--evh-text-heading); }
+.node-ic .ic { width: 18px; height: 18px; }
+.node-id { display: grid; gap: 2px; min-width: 0; }
+.node-id b { color: var(--evh-text-heading); font-weight: 500; font-size: var(--evh-text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-id small { color: var(--evh-text-subtle); font-size: var(--evh-text-xs); }
+.node-why { color: var(--evh-error-ink); font-size: var(--evh-text-xs); line-height: 1.4; overflow-wrap: anywhere; }
+/* What the component is made of: a name and a value per line. */
+.node-facts { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--evh-border); font-size: var(--evh-text-xs); }
+.node-facts > span { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
+.node-facts i { color: var(--evh-text-subtle); font-style: normal; }
+.node-facts > span > span { color: var(--evh-text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--evh-text-xs); }
+@media (max-width: 760px) { .evh-card.map { padding: 16px; } .page:has(> .map) { padding-bottom: 16px; } }
 
 /* ============================================================
    Tile grid
@@ -288,11 +367,18 @@ textarea.evh-input { height: auto; min-height: 72px; }
 .brand .mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--evh-radius-sm); background: var(--evh-accent); color: var(--evh-neutral-950); font: 700 15px/1 var(--evh-font-brand); letter-spacing: 0; }
 
 /* ── App page ── */
-.env-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 10px; align-items: end; }
-.env-form textarea.evh-input { min-height: 40px; height: 40px; padding-top: 9px; }
-/* The button lines up with the inputs beside it. */
-.env-form > .evh-btn { height: 40px; }
-@media (max-width: 760px) { .env-form { grid-template-columns: minmax(0, 1fr); } }
+/* Variables: a list or a text editor of the same ones; the switch picks. */
+.env-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.env-view label { position: relative; display: inline-flex; align-items: center; height: 28px; padding: 0 11px; color: var(--evh-text-subtle); font: 500 var(--evh-text-xs) var(--evh-font-sans); cursor: pointer; }
+.env-view label:hover { color: var(--evh-text-heading); }
+.env-view label:has(:checked) { color: var(--evh-text-heading); box-shadow: inset 0 -2px 0 var(--evh-text-heading); }
+.env-view label:has(:focus-visible) { box-shadow: inset var(--evh-focus); }
+.env-view input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+#env:has(.env-view [value="text"]:checked) .env-list,
+#env:has(.env-view [value="list"]:checked) .env-text { display: none; }
+.env-list { display: grid; gap: 12px; }
+.env-form { display: grid; gap: 12px; }
+.env-text textarea.evh-input { min-height: 260px; line-height: 1.7; resize: vertical; tab-size: 2; }
 .steps { margin-bottom: 4px; }
 .steps .evh-card { min-height: 84px; }
 /* The deploy steps read left to right in one row when the page has room. */
@@ -411,6 +497,27 @@ dialog.drawer.is-loading { opacity: .6; }
   .drawer-body .form-acts { margin: auto -18px 0; padding: 12px 18px 18px; }
   .drawer-x { top: 12px; right: 12px; }
 }
+/* A drawer that holds a whole page, such as an App opened from the project
+   map: wider, and its cards keep their look. */
+dialog.drawer.drawer--page { width: min(920px, 100vw); }
+.drawer--page .drawer-body { gap: var(--evh-gap); padding-bottom: 32px; }
+.drawer--page .drawer-body .evh-card.form { max-width: none; }
+/* Tabs sit on the head's hairline; a head without them keeps its padding. */
+.drawer--page .drawer-body .evh-page-head:has(> .evh-tabs) { padding-bottom: 0; }
+/* The drawer is a lighter plane than the page, and what sits on it steps up
+   again: the system's tint is mixed on the page and would read darker here,
+   so a card, a note and a state mix on the drawer's own surface. */
+.drawer--page .drawer-body .evh-card { padding: var(--evh-pad); background: var(--evh-wash); }
+.drawer-body .evh-card .evh-card { background: var(--evh-wash); }
+.drawer-body .evh-note { background: color-mix(in srgb, var(--evh-note-color) 14%, var(--evh-surface)); }
+.drawer-body .is-run { background: color-mix(in srgb, var(--evh-warning) 14%, var(--evh-surface)); }
+.drawer-body .is-down { background: color-mix(in srgb, var(--evh-error) 14%, var(--evh-surface)); }
+.drawer-body .is-ok { background: color-mix(in srgb, var(--evh-success) 14%, var(--evh-surface)); }
+.drawer-body .alert { background: var(--evh-wash); }
+.drawer-body .alert--down { background: color-mix(in srgb, var(--evh-error) 14%, var(--evh-surface)); }
+.drawer-body .alert--run { background: color-mix(in srgb, var(--evh-warning) 14%, var(--evh-surface)); }
+.drawer-body :is(.logo, .node-ic) { background: var(--evh-wash-strong); }
+.drawer-body .bar i, .drawer-body .evh-meter__track { background: var(--evh-wash-strong); }
 @media (prefers-reduced-motion: reduce) { dialog.drawer, dialog.drawer[open] { animation: none; transition: none; } }
 /* The confirm box for destructive actions, in place of the browser's. */
 dialog.confirm { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--evh-border-strong); border-radius: var(--evh-radius-lg); background: var(--evh-surface); color: var(--evh-text-body); }
@@ -432,3 +539,10 @@ dialog.confirm .evh-btn--danger { border-color: transparent; background: var(--e
 .catalog .logo { width: 26px; height: 26px; }
 .catalog td { vertical-align: middle; height: 56px; }
 .catalog .cat-name, .catalog .evh-tag, .catalog td:last-child { white-space: nowrap; }
+
+/* A field in a table row: wide enough to read an App's name. */
+td > .evh-input { min-width: 18rem; }
+.row-pick { flex-wrap: nowrap; }
+.row-pick .evh-select { min-width: 10rem; }
+/* An address used as a title breaks instead of widening the page. */
+.evh-title { overflow-wrap: anywhere; }

@@ -2,23 +2,25 @@
 {% block title %}{{ template.name }} · New service · Roolify{% endblock title %}
 {% block body %}
 <header class="evh-page-head">
-  <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="evh-title">{% include "services/_logo.html" %}{{ template.name }}</h1>
+  <div><p class="evh-label"><a href="/projects">Projects</a> /{% if project %} <a href="/projects/{{ project.slug }}">{{ project.name }}</a> / <a href="/projects/{{ project.slug }}/services/new{% if form.group %}?app={{ form.group }}{% endif %}">New service</a> /{% endif %}</p>{% set t = template %}<h1 class="evh-title">{% include "services/_logo.html" %}{{ template.name }}</h1>
   <p class="evh-subtitle">{{ template.slogan }}</p></div>
 </header>
-{% if project %}{% include "projects/_bar.html" %}{% endif %}
 {% if blocked %}<p class="evh-note evh-note--danger" role="alert">{{ blocked }} Roolify does not install it: on a shared server it could reach the server itself.</p>
 {% else %}{% if not template.tested %}<p class="evh-note evh-note--danger" role="alert">This template is untested on Roolify. It may need more memory than a small server has, or settings Roolify does not fill in.</p>{% endif %}
 <form class="evh-card form" method="post" action="/services" hx-post="/services" hx-target="main" hx-select="main" hx-swap="outerHTML">
   {{ csrf_field() | safe }}
   <input type="hidden" name="project_id" value="{{ form.project_id }}">
-  {% if form.environment %}<input type="hidden" name="environment" value="{{ form.environment }}">{% endif %}
   <input type="hidden" name="template" value="{{ template.name }}">
   {% if errors.template %}<p class="evh-field__error">{{ errors.template }}</p>{% endif %}
-  <label class="evh-field"><span>App name</span>
-    <input class="evh-input" name="slug" value="{{ form.slug }}"{% if errors.slug %} aria-invalid="true"{% endif %}>
-    {% if errors.slug %}<span class="evh-field__error">{{ errors.slug }}</span>{% else %}<span class="evh-field__help">Each component is named after it, as in {{ form.slug }}-{{ components[0].name | default(value="web") }}.</span>{% endif %}
+  <label class="evh-field"><span>App</span>
+    <select class="evh-select" name="group" required{% if errors.group %} aria-invalid="true"{% endif %}>
+      <option value="">Pick an App</option>
+      {% for g in app_groups %}<option value="{{ g.slug }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
+    </select>
+    {% if errors.group %}<span class="evh-field__error">{{ errors.group }}</span>{% else %}<span class="evh-field__help">Its services join the App's private network. What already runs there is not redeployed.{% if app_groups | length == 0 and project %} This project has no App yet: <a href="/projects/{{ project.slug }}/apps/new">create one</a> first.{% endif %}</span>{% endif %}
   </label>
-  <p class="evh-field__help">{{ components | length }} component{% if components | length != 1 %}s{% endif %}, deployed one at a time. Change an image to pick another version.</p>
+  {% include "apps/_server.html" %}
+  <p class="evh-field__help">{{ components | length }} service{% if components | length != 1 %}s{% endif %}, deployed one at a time. Change an image to pick another version.</p>
   {% for c in components %}<label class="evh-field"><span>{{ c.name }} · {{ c.role }}{% if c.port %} · port {{ c.port }}{% endif %}</span>
     <input class="evh-input evh-mono" name="image:{{ c.name }}" value="{{ c.image }}"{% if errors.images %} aria-invalid="true"{% endif %}>
   </label>{% endfor %}

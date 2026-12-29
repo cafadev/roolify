@@ -79,7 +79,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "list_servers",
-        description: "The servers an App can run on, by id and name; an App on none runs on the panel's host.",
+        description: "The servers a component can run on, by id and name, besides the panel's host.",
         endpoint: ("GET", "/api/servers"),
         write: false,
         reads_output: false,
@@ -90,16 +90,30 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "create_app",
-        description: "Create a component from an image or a Git repository: a new App named slug, or component name of App app. Deploy it next. A Git SSH URL answers with a deploy_key to add to the repository.",
+        description: "Create an App with no components yet. Every component and database belongs to one: create it first, then add them with create_component and create_database.",
         endpoint: ("POST", "/api/apps"),
         write: true,
         reads_output: false,
         confirm: None,
         confirm_if: None,
         args: &[
-            ("slug", "string", "A new App's name: lowercase letters, digits and dashes"),
-            ("app", "string", "An existing App to add the component to, with name"),
-            ("name", "string", "The component's name in app"),
+            ("name", "string", "Lowercase letters, digits and dashes; also its slug"),
+            ("project", "string", "A project slug; the default project without it"),
+            ("environment", "string", "An environment of the project, by name; its first without it"),
+        ],
+        required: &["name"],
+    },
+    Tool {
+        name: "create_component",
+        description: "Add a component to an App, from an image or a Git repository. Deploy it next. A Git SSH URL answers with a deploy_key to add to the repository.",
+        endpoint: ("POST", "/api/components"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("app", "string", "The slug of the App it belongs to, made with create_app"),
+            ("name", "string", "Its name in the App"),
             ("image", "string", "A Docker image such as ghcr.io/acme/web:1.2; or give git_url"),
             ("git_url", "string", "A repository to build instead of an image"),
             ("git_branch", "string", "The branch that deploys; main by default"),
@@ -109,29 +123,26 @@ const TOOLS: &[Tool] = &[
             ("health_path", "string", "An HTTP path the health check calls"),
             ("role", "string", "public (default), internal, worker or job"),
             ("command", "string", "Replaces the image's command"),
-            ("project", "string", "A project slug; the default project without it"),
-            ("environment", "string", "The environment of a new App, by name"),
-            ("server", "integer", "A new App's server id, from list_servers"),
+            ("server", "integer", "The server it runs on, from list_servers; 0 is the panel's host. Without it, where the App's newest component runs, or the panel's host in an empty App"),
         ],
-        required: &[],
+        required: &["app", "name"],
     },
     Tool {
         name: "create_database",
-        description: "Create a database with a volume and a generated password, and queue its first deploy. The password stays sealed in the variable the answer names.",
+        description: "Add a database to an App, with a volume and a generated password, and queue its first deploy. The password stays sealed in the variable the answer names.",
         endpoint: ("POST", "/api/databases"),
         write: true,
         reads_output: false,
         confirm: None,
         confirm_if: None,
         args: &[
-            ("name", "string", "A new App's name, or the database's name in app"),
+            ("app", "string", "The slug of the App it belongs to, made with create_app"),
+            ("name", "string", "Its name in the App"),
             ("kind", "string", "postgres, mysql, mariadb, mongodb, redis, keydb, dragonfly or clickhouse"),
             ("image", "string", "The image to run; the engine's default without it"),
-            ("app", "string", "An existing App to add the database to"),
-            ("project", "string", "A project slug"),
-            ("environment", "string", "The environment of a new App, by name"),
+            ("server", "integer", "The server it runs on, from list_servers; 0 is the panel's host. Without it, where the App's newest component runs, or the panel's host in an empty App"),
         ],
-        required: &["name", "kind"],
+        required: &["app", "name", "kind"],
     },
     Tool {
         name: "delete_component",
@@ -307,7 +318,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "link_database",
-        description: "Write a database's connection URL, password included, as a variable of a component (or with shared, of its App). The value is never returned; it applies on the next deploy. The database must be in the same project and on the same server.",
+        description: "Write a database's connection URL, password included, as a variable of a component (or with shared, of its App). The value is never returned; it applies on the next deploy. The database must be in the same project. On another server than its reader, its public port must be open: the URL then goes through that server's address.",
         endpoint: ("POST", "/api/apps/{slug}/link"),
         write: true,
         reads_output: false,
@@ -333,6 +344,100 @@ const TOOLS: &[Tool] = &[
         confirm_if: None,
         args: &[],
         required: &[],
+    },
+    Tool {
+        name: "create_project",
+        description: "Create a project, with a production environment. Needs a token that reaches every project.",
+        endpoint: ("POST", "/api/projects"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("name", "string", "Its name"),
+            ("slug", "string", "Lowercase letters, digits and dashes; made from the name without it"),
+            ("description", "string", "What it is for"),
+        ],
+        required: &["name"],
+    },
+    Tool {
+        name: "apply_compose",
+        description: "Keep an App as a docker-compose.yml says, one component per service. Makes the project, environment and App it names, deploys only what changed and deletes no component. Call it with dry_run: true first to see the changes.",
+        endpoint: ("POST", "/api/compose"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("compose", "string", "The file's text. A top-level x-roolify gives project, app and environment; one in a service gives role, port, domain, domains, health_path, git_url, git_branch and server"),
+            ("variables", "object", "Values for the ${NAME}s the file reads, sealed as the App's variables"),
+            ("dry_run", "boolean", "true answers what would change and changes nothing"),
+        ],
+        required: &["compose"],
+    },
+    Tool {
+        name: "create_environment",
+        description: "Add an environment to a project, for create_app.",
+        endpoint: ("POST", "/api/projects/{slug}/environments"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            ("project", "string", "The project's slug"),
+            ("name", "string", "Lowercase letters, digits and dashes, such as staging"),
+        ],
+        required: &["project", "name"],
+    },
+    Tool {
+        name: "get_component",
+        description: "One component: its source, port, domains, health path, command, server and volumes.",
+        endpoint: ("GET", "/api/components/{slug}"),
+        write: false,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "update_component",
+        description: "Change a component; a field left out stays and an empty one is cleared. Domains are served now, the rest applies on the next deploy.",
+        endpoint: ("PATCH", "/api/components/{slug}"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+            ("image", "string", "A Docker image; only for a component made from one"),
+            ("git_url", "string", "The repository; only for a component made from Git"),
+            ("git_branch", "string", "The branch that deploys"),
+            ("port", "integer", "The port it listens on; 0 for none"),
+            ("domain", "string", "Its main domain"),
+            ("domains", "array", "All its other domains, such as example.com/api"),
+            ("health_path", "string", "An HTTP path the health check calls"),
+            ("role", "string", "public, internal, worker or job"),
+            ("command", "string", "Replaces the image's command"),
+        ],
+        required: &["app"],
+    },
+    Tool {
+        name: "add_volume",
+        description: "Add a volume to a component; it mounts on the next deploy.",
+        endpoint: ("POST", "/api/components/{slug}/volumes"),
+        write: true,
+        reads_output: false,
+        confirm: None,
+        confirm_if: None,
+        args: &[
+            COMPONENT,
+            ("name", "string", "Lowercase letters, digits and dashes"),
+            ("mount_path", "string", "Where it mounts, such as /data"),
+        ],
+        required: &["app", "name", "mount_path"],
     },
     Tool {
         name: "list_deployments",
@@ -426,16 +531,16 @@ const TOOLS: &[Tool] = &[
         endpoint: ("POST", "/api/adoptions"),
         write: true,
         reads_output: false,
-        confirm: Some("adopt_database would bind a new database component of project {project} to the running container {container}. Nothing restarts. If Coolify created it, switch Coolify off rather than deleting the resource there: that deletes the container and its volume."),
+        confirm: Some("adopt_database would bind a new database component of App {app} to the running container {container}. Nothing restarts. If Coolify created it, switch Coolify off rather than deleting the resource there: that deletes the container and its volume."),
         confirm_if: None,
         args: &[
             ("server", "integer", "A server's id; this server without it"),
             ("container", "string", "The container's name, from adopt_candidates"),
-            ("project", "string", "The project's slug"),
-            ("slug", "string", "The component's slug; after the container without it"),
+            ("app", "string", "The App it joins"),
+            ("name", "string", "The component's name in the App; after the container without it"),
             CONFIRM,
         ],
-        required: &["container", "project"],
+        required: &["container", "app"],
     },
     Tool {
         name: "import_copy",
@@ -498,7 +603,8 @@ const TOOLS: &[Tool] = &[
         args: &[
             ("plan", "string", "The plan's id, from import_plan"),
             ("keys", "array", "The key of each item to make"),
-            ("server", "integer", "Where new Apps run, from list_servers; this server when left out"),
+            ("server", "integer", "Where the made components run, from list_servers; this server when left out"),
+            ("apps", "object", "The App an item goes in, by its key, instead of the plan's app: one that exists, or a new one's name"),
             ("adopt", "array", "Keys from the plan's adoptable to adopt in place instead of making"),
             CONFIRM,
         ],
@@ -529,10 +635,14 @@ fn listing(t: &Tool) -> Value {
         .args
         .iter()
         .map(|(n, ty, d)| {
-            let schema = if *ty == "array" {
-                json!({"type": "array", "items": {"type": "string"}, "description": d})
-            } else {
-                json!({"type": ty, "description": d})
+            let schema = match *ty {
+                "array" => {
+                    json!({"type": "array", "items": {"type": "string"}, "description": d})
+                }
+                "object" => {
+                    json!({"type": "object", "additionalProperties": {"type": "string"}, "description": d})
+                }
+                _ => json!({"type": ty, "description": d}),
             };
             ((*n).to_string(), schema)
         })
@@ -591,14 +701,18 @@ async fn run(
         "list_components" => api::components(ctx, Some(s("app")).filter(|x| !x.is_empty())).await,
         "list_servers" => api::servers_list(ctx).await,
         "create_app" => match serde_json::from_value(a.clone()) {
-            Ok(new) => api::new_app(ctx, role, new).await,
+            Ok(new) => api::new_app(ctx, new).await,
+            Err(e) => refused(e),
+        },
+        "create_component" => match serde_json::from_value(a.clone()) {
+            Ok(new) => api::new_component(ctx, role, new).await,
             Err(e) => refused(e),
         },
         "create_database" => match serde_json::from_value(a.clone()) {
             Ok(new) => api::new_database(ctx, new).await,
             Err(e) => refused(e),
         },
-        "delete_component" => api::delete_component(ctx, role, s("app")).await,
+        "delete_component" => api::delete_component(ctx, role, s("app"), false).await,
         "deploy" => api::deploy(ctx, role, s("app"), b("all")).await,
         "rollback" => {
             let to = a.get("deployment").and_then(Value::as_i64);
@@ -646,6 +760,28 @@ async fn run(
             api::link(ctx, role, s("app"), b("shared"), link).await
         }
         "list_projects" => api::projects_list(ctx).await,
+        "create_project" => match serde_json::from_value(a.clone()) {
+            Ok(new) => api::new_project(ctx, new).await,
+            Err(e) => refused(e),
+        },
+        "apply_compose" => match serde_json::from_value(a.clone()) {
+            Ok(file) => api::apply(ctx, role, file).await,
+            Err(e) => refused(e),
+        },
+        "create_environment" => api::new_environment(ctx, s("project"), s("name")).await,
+        "get_component" => api::read_component(ctx, s("app")).await,
+        "update_component" => {
+            // The rest of the arguments are the API's body.
+            let mut patch = a.clone();
+            if let Some(p) = patch.as_object_mut() {
+                p.remove("app");
+            }
+            match serde_json::from_value(patch) {
+                Ok(p) => api::patch_component(ctx, role, s("app"), p).await,
+                Err(e) => refused(e),
+            }
+        }
+        "add_volume" => api::new_volume(ctx, role, s("app"), s("name"), s("mount_path")).await,
         "list_deployments" => {
             let n = |k: &str| a.get(k).and_then(Value::as_u64);
             api::deployments_list(ctx, s("app"), n("page"), n("per_page")).await
@@ -660,7 +796,7 @@ async fn run(
         }
         "adopt_database" => {
             let server = a.get("server").and_then(Value::as_i64);
-            api::adopt_database(ctx, role, server, s("container"), s("project"), s("slug")).await
+            api::adopt_database(ctx, role, server, s("container"), s("app"), s("name")).await
         }
         "import_copy" => api::import_copy(ctx, role, s("source"), s("target"), b("replace")).await,
         "coolify_leftovers" => match serde_json::from_value(a.clone()) {
@@ -673,8 +809,10 @@ async fn run(
         },
         "import_apply" => {
             let keys = a.get("keys").cloned().unwrap_or_else(|| json!([]));
+            let apps = a.get("apps").cloned().unwrap_or_else(|| json!({}));
             let adopt = a.get("adopt").cloned().unwrap_or_else(|| json!([]));
-            let body = json!({"keys": keys, "server": a.get("server"), "adopt": adopt});
+            let body =
+                json!({"keys": keys, "server": a.get("server"), "adopt": adopt, "apps": apps});
             match serde_json::from_value(body) {
                 Ok(p) => {
                     let owner = owner.ok_or(Error::NotFound)?;
@@ -756,6 +894,9 @@ async fn call(
         "array" => v
             .as_array()
             .is_some_and(|items| items.iter().all(Value::is_string)),
+        "object" => v
+            .as_object()
+            .is_some_and(|o| o.values().all(Value::is_string)),
         _ => v.is_string(),
     };
     if let Some((name, ty, _)) = tool
@@ -873,7 +1014,7 @@ pub async fn rpc(
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "roolify", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, import Apps from another platform (import_plan, then import_apply), delete. Tools that destroy, interrupt or make many things at once (delete_component, delete_variable, rollback, restore_backup, import_dump, import_apply, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
+                "instructions": "Roolify deploys containers on its own host and on servers it manages. An App groups components; each component runs on a server of its own choosing, and only those on the same server share the App's private network. Create components from an image or a Git repository and databases, deploy, roll back or cancel, read a deploy's status and logs and what a component prints, start, stop or restart it, set variables and domains, link a database's URL into a variable without reading it, back up and restore, import a database dump, import Apps from another platform (import_plan, then import_apply), delete. Tools that destroy, interrupt or make many things at once (delete_component, delete_variable, rollback, restore_backup, import_dump, import_apply, stop, and link_database with overwrite) only say what they would do until called again with confirm: true; ask the user before confirming.",
             }))
         }
         "ping" => Ok(json!({})),

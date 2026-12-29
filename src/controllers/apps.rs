@@ -12,7 +12,7 @@ use crate::{
     models::{
         _entities::projects as project_rows,
         apps::{self, AppForm, FormErrors, Role},
-        env_vars, projects, users,
+        env_vars, users,
     },
     proxy::sslip_host,
     routing::RoutingForm,
@@ -109,7 +109,7 @@ fn fields(form: &AppForm, errors: &FormErrors) -> serde_json::Value {
             "name",
             "Name in the App",
             "text",
-            "Other components reach this one by it, as in http://name:port.",
+            "Other services reach this one by it, as in http://name:port.",
             &form.name,
         ),
         (
@@ -193,10 +193,17 @@ pub async fn component_data(
     group_id: i64,
     editing: Option<i64>,
 ) -> Result<serde_json::Value> {
+    let saved = match editing {
+        Some(id) => apps::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
+    // An image stays on the server that built or pulled it, so a saved
+    // component picks among those of its own.
     let sources: Vec<_> = crate::models::groups::components(&ctx.db, group_id)
         .await?
         .into_iter()
         .filter(|c| Some(c.id) != editing && c.image_from.is_none() && c.role() != Role::Job)
+        .filter(|c| saved.as_ref().is_none_or(|s| s.server_id == c.server_id))
         .map(|c| {
             serde_json::json!({
                 "id": c.id, "name": c.name.unwrap_or(c.slug),
@@ -210,15 +217,10 @@ pub async fn component_data(
     };
     // On a Swarm server, a saved component says whether it runs as a
     // service (then it takes replicas) or why it stays a container.
-    let swarm = match editing {
-        Some(id) if crate::swarm::group_on_swarm(&ctx.db, group_id).await? => {
-            match apps::Entity::find_by_id(id).one(&ctx.db).await? {
-                Some(app) => serde_json::json!({
-                    "reason": crate::swarm::reason_for(&ctx.db, &app).await?,
-                }),
-                None => serde_json::Value::Null,
-            }
-        }
+    let swarm = match &saved {
+        Some(app) if crate::swarm::on_swarm(&ctx.db, app).await? => serde_json::json!({
+            "reason": crate::swarm::reason_for(&ctx.db, app).await?,
+        }),
         _ => serde_json::Value::Null,
     };
     Ok(serde_json::json!({
@@ -230,75 +232,38 @@ pub async fn component_data(
     }))
 }
 
-fn selected_project(form: &AppForm) -> i64 {
-    form.project_id
-        .trim()
-        .parse()
-        .unwrap_or(projects::DEFAULT_ID)
-}
-
+/// The form that adds a service to the App `form` names.
+///
+/// # Errors
+/// Not found when it names none; database failure.
 pub async fn new_view(
     ctx: &AppContext,
     v: &Views,
     form: &AppForm,
     errors: &FormErrors,
     status: StatusCode,
-    from: Option<&projects::Model>,
 ) -> Result<Response> {
-    let options = super::projects::options(ctx, selected_project(form)).await?;
     let small_host = crate::metrics::host_capacity(&settings(ctx)?)
         .is_some_and(|(mem, disk)| !crate::metrics::fits_builds(mem, disk));
-    let group = match form.group.trim() {
-        "" => None,
-        g => crate::models::groups::find_by_slug(&ctx.db, g).await?,
-    };
-    let component = match &group {
-        Some(g) => component_data(ctx, form, errors, g.id, None).await?,
-        None => serde_json::Value::Null,
-    };
+    let group = crate::models::groups::find_by_slug(&ctx.db, form.group.trim())
+        .await?
+        .ok_or(Error::NotFound)?;
+    let project = project_rows::Entity::find_by_id(group.project_id)
+        .one(&ctx.db)
+        .await?;
+    let component = component_data(ctx, form, errors, group.id, None).await?;
     let html = format::render().view(
         v,
         "apps/new.html",
-        data!({"servers": crate::models::servers::all(&ctx.db).await?.into_iter().map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host})).collect::<Vec<_>>(), "server": form.server.trim(), "server_error": errors.get("server"), "small_host": small_host, "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(), "compose_text": form.compose, "compose_error": errors.get("compose"), "projects": options, "project_error": errors.get("project_id"), "project": from, "group": group, "component": component, "environment": form.environment.trim()}),
+        data!({
+            "server_error": errors.get("server"), "small_host": small_host,
+            "fields": fields(form, errors), "git": form.is_git(), "compose": form.is_compose(),
+            "compose_text": form.compose, "compose_error": errors.get("compose"),
+            "project": project, "group": group, "component": component,
+            "servers": crate::models::servers::choices(&ctx.db, form.server.as_deref(), Some(group.id)).await?,
+        }),
     )?;
     Ok((status, html).into_response())
-}
-
-async fn new(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
-    new_view(
-        &ctx,
-        &v,
-        &AppForm::default(),
-        &FormErrors::new(),
-        StatusCode::OK,
-        None,
-    )
-    .await
-}
-
-async fn new_in_project(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path(slug): Path<String>,
-    Query(q): Query<super::projects::ViewQuery>,
-) -> Result<Response> {
-    let p = projects::Model::find_by_slug(&ctx.db, &slug)
-        .await?
-        .ok_or(Error::NotFound)?;
-    let form = AppForm {
-        project_id: p.id.to_string(),
-        environment: q.env.unwrap_or_default(),
-        ..AppForm::default()
-    };
-    new_view(
-        &ctx,
-        &v,
-        &form,
-        &FormErrors::new(),
-        StatusCode::OK,
-        Some(&p),
-    )
-    .await
 }
 
 async fn create(
@@ -308,24 +273,18 @@ async fn create(
     headers: axum::http::HeaderMap,
     Form(form): Form<AppForm>,
 ) -> Result<Response> {
+    // A service lives in an App someone made: the panel never makes one for it.
+    let app = crate::models::groups::find_by_slug(&ctx.db, form.group.trim()).await?;
+    if app.is_none() {
+        return super::groups::app_first(&ctx, &v, &form.project_id).await;
+    }
     match create_component(&ctx, &form, me.role() < users::Role::Admin).await? {
         Ok(app) => super::navigate(&headers, &format!("/apps/{}", app.slug)),
-        Err(errors) => {
-            new_view(
-                &ctx,
-                &v,
-                &form,
-                &errors,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                None,
-            )
-            .await
-        }
+        Err(errors) => new_view(&ctx, &v, &form, &errors, StatusCode::UNPROCESSABLE_ENTITY).await,
     }
 }
 
-/// Make the component `form` describes, in a new App or in the one it
-/// names, for the panel and the API alike; `Err` holds why not, by field.
+/// Make the component `form` describes in the App it names, for the panel and the API alike; `Err` holds why not, by field.
 /// `screen` as in [`AppForm::validate`].
 ///
 /// # Errors
@@ -336,9 +295,6 @@ pub(crate) async fn create_component(
     screen: bool,
 ) -> Result<std::result::Result<apps::Model, FormErrors>> {
     let settings = settings(ctx)?;
-    if let Some(why) = remote_refusal(ctx, form).await? {
-        return Ok(Err(FormErrors::from([("server", why)])));
-    }
     let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
     let row = match form.validate(&ctx.db, &reserved, screen).await {
         Ok(row) => row,
@@ -346,52 +302,11 @@ pub(crate) async fn create_component(
         Err(Err(db)) => return Err(db.into()),
     };
     let app = row.insert(&ctx.db).await?;
-    if form.group.trim().is_empty() {
-        crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
-        if let (Some(g), Ok(server)) = (app.group_id, form.server.trim().parse::<i64>()) {
-            let g = crate::models::groups::Entity::find_by_id(g)
-                .one(&ctx.db)
-                .await?
-                .ok_or(Error::NotFound)?;
-            // Checked above: a new App with no deploy may move.
-            if let Err(why) = crate::models::servers::place_app(&ctx.db, &g, Some(server)).await? {
-                tracing::warn!(app = app.slug, why, "new App stays on the panel host");
-            }
-        }
-    }
     if app.is_git() {
         git_credentials(ctx, &app, true).await?;
     }
-    // Placing it set its App, and Git its deploy key.
+    // Git set its deploy key.
     Ok(Ok(app_or_404(ctx, &app.slug).await?))
-}
-
-/// Why the form's App cannot go where it asks: an unknown server, or a
-/// Compose component on a server.
-async fn remote_refusal(ctx: &AppContext, form: &AppForm) -> Result<Option<String>> {
-    let server = match form.group.trim() {
-        "" => match form.server.trim() {
-            "" => None,
-            id => {
-                let found = match id.parse::<i64>() {
-                    Ok(id) => {
-                        crate::models::servers::Entity::find_by_id(id)
-                            .one(&ctx.db)
-                            .await?
-                    }
-                    Err(_) => None,
-                };
-                if found.is_none() {
-                    return Ok(Some("Pick a server from the list.".into()));
-                }
-                found.map(|s| s.id)
-            }
-        },
-        g => crate::models::groups::find_by_slug(&ctx.db, g)
-            .await?
-            .and_then(|g| g.server_id),
-    };
-    Ok((server.is_some() && form.is_compose()).then(|| crate::deploy::REMOTE_COMPOSE.into()))
 }
 
 /// What every page of an app shares: the app, its project for the way
@@ -416,15 +331,8 @@ pub async fn frame(
         None => None,
     };
     let migrating = crate::migrate::origin(ctx, app.id).await?.is_some();
-    let group_size = match &group {
-        Some(g) => crate::models::groups::components(&ctx.db, g.id)
-            .await?
-            .len(),
-        None => 0,
-    };
     Ok(serde_json::json!({
         "app": app, "project": project, "group": group, "section": section,
-        "group_size": group_size,
         "migrating": migrating,
     }))
 }
@@ -486,6 +394,57 @@ pub(crate) async fn connection(
     app: &apps::Model,
     reveal: bool,
 ) -> Result<Option<String>> {
+    connection_at(ctx, app, reveal, None).await
+}
+
+/// The connection URL of database `db`, password included, for services
+/// running on `readers`: its private name when they are all on its server,
+/// else that server's address and its open public port, since no private
+/// network crosses servers. The inner `Err` says why there is none.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn connection_for(
+    ctx: &AppContext,
+    db: &apps::Model,
+    readers: &[Option<i64>],
+) -> Result<std::result::Result<String, String>> {
+    let not_one = || format!("{} is not a database", db.slug);
+    if readers.iter().all(|r| *r == db.server_id) {
+        return Ok(connection(ctx, db, true).await?.ok_or_else(not_one));
+    }
+    let server = crate::deploy::Deps::server_of(&ctx.db, db).await?;
+    let place = server
+        .as_ref()
+        .map_or_else(|| "the panel's host".to_string(), |s| s.name.clone());
+    let Some(port) = db.public_port.and_then(|p| u16::try_from(p).ok()) else {
+        return Ok(Err(if db.adopted_container.is_some() {
+            format!("{} runs on {place}, another server, in an adopted container: set the variable by hand to an address that reaches it", db.slug)
+        } else {
+            format!(
+                "{} runs on {place}, another server: open its public port on its Overview first",
+                db.slug
+            )
+        }));
+    };
+    let Some(host) = crate::proxy::host_of(&settings(ctx)?, server.as_ref()) else {
+        return Ok(Err(format!(
+            "{} runs on {place}, which has no public address set",
+            db.slug
+        )));
+    };
+    Ok(connection_at(ctx, db, true, Some((host, port)))
+        .await?
+        .ok_or_else(not_one))
+}
+
+/// [`connection`] at a host and port, `None` being its private name.
+async fn connection_at(
+    ctx: &AppContext,
+    app: &apps::Model,
+    reveal: bool,
+    at: Option<(String, u16)>,
+) -> Result<Option<String>> {
     let Some(kind) = crate::models::databases::find(&app.kind) else {
         return Ok(None);
     };
@@ -504,17 +463,16 @@ pub(crate) async fn connection(
     } else {
         "••••".to_string()
     };
-    let url = kind.url(&app.slug, &password);
+    let (host, port) = at.unwrap_or_else(|| (app.slug.clone(), kind.port));
+    let url = kind.url_at(&host, port, &password);
     // An adopted Postgres keeps its own user and database.
     if kind.kind != "postgres" {
         return Ok(Some(url));
     }
     let user = var("POSTGRES_USER").unwrap_or_else(|| "postgres".into());
     let db = var("POSTGRES_DB").unwrap_or_else(|| user.clone());
-    let port = kind.port;
     Ok(Some(format!(
-        "postgres://{user}:{password}@{}:{port}/{db}",
-        app.slug
+        "postgres://{user}:{password}@{host}:{port}/{db}"
     )))
 }
 
@@ -550,7 +508,7 @@ pub async fn overview_typed(
     data["revealed"] = serde_json::json!(reveal);
     let deps = crate::deploy::Deps::from_ctx(&ctx)?;
     let server = crate::deploy::Deps::server_of(&ctx.db, &app).await?;
-    // The App's own server answers at its sslip host and published ports.
+    // Its server answers at its sslip host and published ports.
     let public_ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
     // Its name under the server's base domain, else its sslip host.
     let address = match crate::proxy::base_domain(&deps.settings, server.as_ref()) {
@@ -656,10 +614,7 @@ async fn environment(
     Path(slug): Path<String>,
 ) -> Result<Response> {
     let (app, mut data) = page(&ctx, &slug, "environment").await?;
-    let env = env_vars::for_app(&ctx.db, app.id).await?;
-    data["env"] = serde_json::json!(env_rows(&env));
-    data["env_error"] = serde_json::Value::Null;
-    data["env_key"] = serde_json::json!("");
+    data["env"] = serde_json::json!(EnvEditor::of(env_rows(&ctx, &app).await?));
     data["env_base"] = serde_json::json!(format!("/apps/{}", app.slug));
     data["env_role"] = serde_json::json!(role_for(app.admin_only()));
     format::render().view(&v, "apps/environment.html", data)
@@ -794,6 +749,17 @@ async fn settings_view(
             .collect();
         data["imports"] = serde_json::json!({ "list": list });
     }
+    let server = crate::deploy::Deps::server_of(&ctx.db, app).await?;
+    data["runs"] = serde_json::json!({
+        "server": server.map(|s| serde_json::json!({"name": s.name, "host": s.host})),
+        "servers": crate::models::servers::choices(
+            &ctx.db,
+            Some(&app.server_id.map(|s| s.to_string()).unwrap_or_default()),
+            None,
+        )
+        .await?,
+        "movable": app.current_deployment_id.is_none(),
+    });
     // Moving an App that runs an admin's Compose file is for admins (move_app).
     data["move_role"] = serde_json::json!(role_for(match app.group_id {
         Some(g) => crate::models::groups::admin_only(&ctx.db, g).await?,
@@ -848,8 +814,44 @@ async fn app_settings(
     .await
 }
 
-/// Save an edit. A new domain reaches Caddy now; the rest applies on the
-/// next deploy.
+/// Save an edit of `app`, for the panel and the API alike. New routes reach
+/// Caddy now; the rest applies on the next deploy. `Err` holds why not, by
+/// field; `screen` as in [`AppForm::validate`].
+///
+/// # Errors
+/// Database, Git or Caddy failure.
+pub(crate) async fn save_component(
+    ctx: &AppContext,
+    app: &apps::Model,
+    form: &AppForm,
+    screen: bool,
+) -> Result<std::result::Result<apps::Model, FormErrors>> {
+    let settings = settings(ctx)?;
+    let reserved = crate::routing::Reserved::load(&ctx.db, &settings).await?;
+    let row = match form.validate_edit(&ctx.db, &reserved, app, screen).await {
+        Ok(row) => row,
+        Err(Ok(errors)) => return Ok(Err(errors)),
+        Err(Err(db)) => return Err(db.into()),
+    };
+    let saved = row.update(&ctx.db).await?;
+    if saved.is_git() {
+        git_credentials(ctx, &saved, false).await?;
+    }
+    if saved.domain != app.domain {
+        follow_address(ctx, app, &saved, &settings).await?;
+    }
+    if saved.domain != app.domain || saved.domains != app.domains || saved.role != app.role {
+        // The Caddy of the server it runs on.
+        crate::deploy::Deps::from_ctx(ctx)?
+            .for_app(&saved)
+            .await?
+            .sync_proxy(&ctx.db)
+            .await?;
+    }
+    // Git may have set its deploy key.
+    Ok(Ok(app_or_404(ctx, &saved.slug).await?))
+}
+
 async fn update(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
@@ -862,40 +864,14 @@ async fn update(
     if let Some(r) = super::session::locked(me.role(), &app) {
         return Ok(r);
     }
-    let settings = settings(&ctx)?;
-    let screen = me.role() < users::Role::Admin;
     // The source never changes on edit, and the form does not post it: an
     // error page must show the same source fields as the stored component.
     let form = AppForm {
         source: app.form().source,
         ..form
     };
-    match form
-        .validate_edit(
-            &ctx.db,
-            &crate::routing::Reserved::load(&ctx.db, &settings).await?,
-            &app,
-            screen,
-        )
-        .await
-    {
-        Ok(row) => {
-            let saved = row.update(&ctx.db).await?;
-            if saved.is_git() {
-                git_credentials(&ctx, &saved, false).await?;
-            }
-            if saved.domain != app.domain {
-                follow_address(&ctx, &app, &saved, &settings).await?;
-            }
-            if saved.domain != app.domain || saved.domains != app.domains || saved.role != app.role
-            {
-                // The Caddy of the server the App runs on.
-                crate::deploy::Deps::from_ctx(&ctx)?
-                    .for_app(&saved)
-                    .await?
-                    .sync_proxy(&ctx.db)
-                    .await?;
-            }
+    match save_component(&ctx, &app, &form, me.role() < users::Role::Admin).await? {
+        Ok(saved) => {
             let notices = apps::routing_notices(&app, &saved);
             if !notices.is_empty() {
                 return settings_view(
@@ -911,7 +887,7 @@ async fn update(
             }
             super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
         }
-        Err(Ok(errors)) => {
+        Err(errors) => {
             settings_view(
                 &ctx,
                 &v,
@@ -923,7 +899,6 @@ async fn update(
             )
             .await
         }
-        Err(Err(db)) => Err(db.into()),
     }
 }
 
@@ -1080,7 +1055,7 @@ async fn routing(
     {
         Ok(row) => {
             row.update(&ctx.db).await?;
-            // The Caddy of the server the App runs on.
+            // The Caddy of the server it runs on.
             crate::deploy::Deps::from_ctx(&ctx)?
                 .for_app(&app)
                 .await?
@@ -1188,6 +1163,44 @@ async fn build_settings(
             .await
         }
         Err(Err(db)) => Err(db.into()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerForm {
+    /// A server's id, or empty for the panel host.
+    #[serde(default)]
+    server: String,
+}
+
+/// Run a component on another server, before its first deploy.
+async fn set_server(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<ServerForm>,
+) -> Result<Response> {
+    let app = app_or_404(&ctx, &slug).await?;
+    let picked = crate::models::servers::pick(&ctx.db, Some(&form.server), 0).await?;
+    let placed = match picked {
+        Ok(server) => crate::models::servers::place(&ctx.db, &app, server).await?,
+        Err(why) => Err(why),
+    };
+    match placed {
+        Ok(()) => super::navigate(&headers, &format!("/apps/{}/settings#server", app.slug)),
+        Err(why) => {
+            settings_view(
+                &ctx,
+                &v,
+                &app,
+                &app.form(),
+                &FormErrors::new(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({"place_error": why}),
+            )
+            .await
+        }
     }
 }
 
@@ -1403,24 +1416,7 @@ async fn add_volume(
         return Ok(r);
     }
     let (name, path) = (form.name.trim(), form.mount_path.trim());
-    let error = if let Err(e) = app_volumes::validate_name(name) {
-        Some(e.to_string())
-    } else if let Err(e) = app_volumes::validate_mount(path) {
-        Some(e.to_string())
-    } else if let Some(v) = app_volumes::for_app(&ctx.db, app.id)
-        .await?
-        .into_iter()
-        .find(|v| v.name == name || v.mount_path == path)
-    {
-        if v.name == name {
-            Some(format!("{name} is already a volume of {}.", app.slug))
-        } else {
-            Some(format!("{path} is already mounted."))
-        }
-    } else {
-        None
-    };
-    if let Some(error) = error {
+    if let Err(error) = app_volumes::add(&ctx.db, &app, name, path).await? {
         return form_page(
             &ctx,
             &v,
@@ -1431,14 +1427,6 @@ async fn add_volume(
         )
         .await;
     }
-    crate::models::_entities::app_volumes::ActiveModel {
-        app_id: sea_orm::ActiveValue::Set(app.id),
-        name: sea_orm::ActiveValue::Set(name.to_string()),
-        mount_path: sea_orm::ActiveValue::Set(path.to_string()),
-        ..Default::default()
-    }
-    .insert(&ctx.db)
-    .await?;
     super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 
@@ -1449,59 +1437,172 @@ async fn remove_volume(
     Path((slug, name)): Path<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response> {
-    use crate::models::app_volumes::{Column, Entity};
-    use sea_orm::{ColumnTrait, QueryFilter};
     let app = app_or_404(&ctx, &slug).await?;
     if let Some(r) = super::session::locked(member.0.role(), &app) {
         return Ok(r);
     }
-    Entity::delete_many()
-        .filter(Column::AppId.eq(app.id))
-        .filter(Column::Name.eq(name))
-        .exec(&ctx.db)
-        .await?;
+    crate::models::app_volumes::remove(&ctx.db, app.id, &name).await?;
     super::navigate(&headers, &format!("/apps/{}/settings", app.slug))
 }
 
-/// Keys and update times only: the values never leave the server.
-fn env_rows(env: &[env_vars::Model]) -> Vec<serde_json::Value> {
-    env.iter().map(|e| env_row(&e.key, &e.updated_at)).collect()
-}
-
-/// One env var as the list shows it: its key and when it changed.
-#[must_use]
-pub fn env_row(
-    key: &str,
-    updated_at: &sea_orm::prelude::DateTimeWithTimeZone,
-) -> serde_json::Value {
-    serde_json::json!({"key": key, "updated_at": updated_at.format("%Y-%m-%d %H:%M").to_string()})
-}
-
+/// The variables card as posted, from one of its two views: the list sends
+/// one variable to write or to remove, the editor its text and the keys it
+/// showed when it opened.
 #[derive(Deserialize)]
 pub struct EnvForm {
-    pub key: String,
     #[serde(default)]
-    pub value: String,
+    text: String,
+    #[serde(default)]
+    known: String,
+    key: Option<String>,
+    #[serde(default)]
+    value: String,
+    remove: Option<String>,
 }
 
-async fn env_list(
-    ctx: &AppContext,
-    v: &Views,
-    app: &apps::Model,
-    status: StatusCode,
+impl EnvForm {
+    fn is_text(&self) -> bool {
+        self.key.is_none() && self.remove.is_none()
+    }
+
+    /// What saving it does, against the `saved` variables.
+    ///
+    /// # Errors
+    /// Why it is refused, in words for the reader.
+    pub fn edit(&self, saved: &[EnvRow]) -> std::result::Result<env_vars::Edit, String> {
+        let saved: Vec<String> = saved.iter().map(|r| r.key.clone()).collect();
+        if let Some(key) = &self.remove {
+            let remove = saved.into_iter().filter(|k| k == key).collect();
+            return Ok(env_vars::Edit {
+                remove,
+                ..Default::default()
+            });
+        }
+        let Some(key) = &self.key else {
+            return env_vars::edit(&self.text, &self.known, &saved);
+        };
+        let key = key.trim().to_string();
+        // An adopted container may have brought a name this form refuses.
+        if !saved.contains(&key) {
+            env_vars::validate_key(&key).map_err(|e| e.to_string())?;
+        }
+        // Browsers send textarea line breaks as CRLF; store what was typed.
+        let value = self.value.replace("\r\n", "\n");
+        Ok(env_vars::Edit {
+            set: vec![(key, value)],
+            ..Default::default()
+        })
+    }
+}
+
+/// A saved variable as the card shows it: never its value.
+#[derive(serde::Serialize)]
+pub struct EnvRow {
+    key: String,
+    updated_at: String,
+}
+
+impl EnvRow {
+    #[must_use]
+    pub fn new(key: String, updated_at: &sea_orm::prelude::DateTimeWithTimeZone) -> Self {
+        Self {
+            key,
+            updated_at: updated_at.format("%Y-%m-%d %H:%M").to_string(),
+        }
+    }
+}
+
+/// The variables card as the page shows it: a list and a text editor of the
+/// same variables, one of them open.
+#[derive(serde::Serialize)]
+pub struct EnvEditor {
+    rows: Vec<EnvRow>,
+    /// Whether the text editor is the open view.
+    is_text: bool,
+    text: String,
+    known: String,
+    /// The variable the list's form was sent with, when it was refused.
+    key: String,
+    value: String,
     error: Option<String>,
-    typed_key: &str,
-) -> Result<Response> {
-    let env = env_vars::for_app(&ctx.db, app.id).await?;
-    let html = format::render().view(
-        v,
-        "apps/_env_list.html",
-        data!({"app": app, "env": env_rows(&env), "env_error": error, "env_key": typed_key, "env_base": format!("/apps/{}", app.slug), "env_role": role_for(app.admin_only())}),
-    )?;
-    Ok((status, html).into_response())
+    notice: Option<String>,
 }
 
-async fn env_upsert(
+impl EnvEditor {
+    /// The saved variables. The values never leave the server.
+    #[must_use]
+    pub fn of(rows: Vec<EnvRow>) -> Self {
+        let keys: Vec<String> = rows.iter().map(|r| r.key.clone()).collect();
+        Self {
+            rows,
+            is_text: false,
+            text: env_vars::as_text(&keys),
+            known: keys.join("\n"),
+            key: String::new(),
+            value: String::new(),
+            error: None,
+            notice: None,
+        }
+    }
+
+    /// Refused: what was typed stays, so it can be corrected.
+    #[must_use]
+    pub fn refused(rows: Vec<EnvRow>, form: EnvForm, why: String) -> Self {
+        let mut card = Self::of(rows);
+        card.is_text = form.is_text();
+        card.error = Some(why);
+        if card.is_text {
+            card.text = form.text;
+            card.known = form.known;
+        } else {
+            card.key = form.key.unwrap_or_default();
+            card.value = form.value;
+        }
+        card
+    }
+
+    /// Saved: which variables changed, by name.
+    #[must_use]
+    pub fn saved(rows: Vec<EnvRow>, form: &EnvForm, edit: &env_vars::Edit) -> Self {
+        let set: Vec<&str> = edit.set.iter().map(|(k, _)| k.as_str()).collect();
+        let mut said = Vec::new();
+        if !set.is_empty() {
+            said.push(format!("Saved {}.", set.join(", ")));
+        }
+        if !edit.remove.is_empty() {
+            said.push(format!("Removed {}.", edit.remove.join(", ")));
+        }
+        said.push(if said.is_empty() {
+            "Nothing changed.".into()
+        } else {
+            "Applies on the next deploy.".into()
+        });
+        Self {
+            is_text: form.is_text(),
+            notice: Some(said.join(" ")),
+            ..Self::of(rows)
+        }
+    }
+
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        if self.error.is_some() {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::OK
+        }
+    }
+}
+
+async fn env_rows(ctx: &AppContext, app: &apps::Model) -> Result<Vec<EnvRow>> {
+    let env = env_vars::for_app(&ctx.db, app.id).await?;
+    Ok(env
+        .into_iter()
+        .map(|e| EnvRow::new(e.key, &e.updated_at))
+        .collect())
+}
+
+async fn env_save(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
@@ -1517,45 +1618,29 @@ async fn env_upsert(
             return Ok(r);
         }
     }
-    let key = form.key.trim();
-    if let Err(e) = env_vars::validate_key(key) {
-        return env_list(
-            &ctx,
-            &v,
-            &app,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Some(e.to_string()),
-            key,
-        )
-        .await;
-    }
-    let sealed = ctx
-        .shared_store
-        .get::<SecretKey>()
-        .ok_or_else(|| Error::string("secret key missing"))?
-        // Browsers send textarea line breaks as CRLF; store what was typed.
-        .seal(&form.value.replace("\r\n", "\n"));
-    env_vars::upsert(&ctx.db, app.id, key, sealed).await?;
-    env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
-}
-
-async fn env_delete(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path((slug, key)): Path<(String, String)>,
-    member: Member,
-) -> Result<Response> {
-    let app = app_or_404(&ctx, &slug).await?;
-    if let Some(r) = super::session::locked(member.0.role(), &app) {
-        return Ok(r);
-    }
-    if app.admin_only() {
-        if let Err(r) = member.require(users::Role::Admin) {
-            return Ok(r);
+    let rows = env_rows(&ctx, &app).await?;
+    let env = match form.edit(&rows) {
+        Err(why) => EnvEditor::refused(rows, form, why),
+        Ok(edit) => {
+            let secret = ctx
+                .shared_store
+                .get::<SecretKey>()
+                .ok_or_else(|| Error::string("secret key missing"))?;
+            for (key, value) in &edit.set {
+                env_vars::upsert(&ctx.db, app.id, key, secret.seal(value)).await?;
+            }
+            for key in &edit.remove {
+                env_vars::remove(&ctx.db, app.id, key).await?;
+            }
+            EnvEditor::saved(env_rows(&ctx, &app).await?, &form, &edit)
         }
-    }
-    env_vars::remove(&ctx.db, app.id, &key).await?;
-    env_list(&ctx, &v, &app, StatusCode::OK, None, "").await
+    };
+    let html = format::render().view(
+        &v,
+        "apps/_env_list.html",
+        data!({"app": app, "env": env, "env_base": format!("/apps/{}", app.slug), "env_role": role_for(app.admin_only())}),
+    )?;
+    Ok((env.status(), html).into_response())
 }
 
 /// The Cloudflare Tunnel card. The token never comes back. While the
@@ -1626,9 +1711,9 @@ async fn tunnel_token(
         ));
     }
     // `cloudflared` and the tunnel port live on the panel host's Docker.
-    if group.as_ref().is_some_and(|g| g.server_id.is_some()) {
+    if app.server_id.is_some() {
         return Ok(Err(
-            "Cloudflare tunnels run on the panel host only; this App runs on a remote server.",
+            "Cloudflare tunnels run on the panel host only; this service runs on a remote server.",
         ));
     }
     Ok(crate::tunnel::read_token(pasted))
@@ -1702,7 +1787,7 @@ async fn tunnel(
     }
     .update(&ctx.db)
     .await?;
-    // The Caddy of the server the App runs on.
+    // The Caddy of the server it runs on.
     crate::deploy::Deps::from_ctx(&ctx)?
         .for_app(&app)
         .await?
@@ -1786,11 +1871,9 @@ async fn move_app(
 
 pub fn routes() -> Routes {
     Routes::new()
-        .add("/projects/{slug}/apps/new", get(new_in_project))
         .add("/apps/{slug}/project", post(move_app))
         .add("/apps", get(index))
         .add("/apps", post(create))
-        .add("/apps/new", get(new))
         .add("/apps/{slug}", get(show))
         .add("/apps/{slug}/environment", get(environment))
         .add("/apps/{slug}/reveal", post(reveal))
@@ -1801,6 +1884,7 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/tunnel", post(tunnel))
         .add("/apps/{slug}/build", get(build_settings_form))
         .add("/apps/{slug}/build", post(build_settings))
+        .add("/apps/{slug}/server", post(set_server))
         .add("/apps/{slug}/build-server", get(build_server_form))
         .add("/apps/{slug}/build-server", post(build_server))
         .add("/apps/{slug}/webhook-secret", post(rotate_secret))
@@ -1809,6 +1893,5 @@ pub fn routes() -> Routes {
         .add("/apps/{slug}/files/{id}", get(file_form))
         .add("/apps/{slug}/files/{id}", post(save_file))
         .add("/apps/{slug}/volumes/{name}/delete", post(remove_volume))
-        .add("/apps/{slug}/env", post(env_upsert))
-        .add("/apps/{slug}/env/{key}", delete(env_delete))
+        .add("/apps/{slug}/env", post(env_save))
 }

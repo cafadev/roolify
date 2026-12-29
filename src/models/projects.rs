@@ -43,6 +43,45 @@ impl Model {
     pub async fn find_by_slug(db: &DatabaseConnection, slug: &str) -> Result<Option<Self>, DbErr> {
         Entity::find().filter(Column::Slug.eq(slug)).one(db).await
     }
+
+    /// The form prefilled with this project.
+    #[must_use]
+    pub fn form(&self) -> ProjectForm {
+        ProjectForm {
+            name: self.name.clone(),
+            slug: self.slug.clone(),
+            description: self.description.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// Delete a project, its environments and their variables. `Ok(Err)` says
+/// why not: it is the default one, or it still has Apps.
+///
+/// # Errors
+/// Database failure.
+pub async fn delete(db: &DatabaseConnection, p: &Model) -> Result<Result<(), &'static str>, DbErr> {
+    use sea_orm::{PaginatorTrait, TransactionTrait};
+    if p.id == DEFAULT_ID {
+        return Ok(Err(
+            "New apps land in the default project, so it cannot be deleted.",
+        ));
+    }
+    let txn = db.begin().await?;
+    // An App with no services still belongs to the project.
+    let apps = super::groups::Entity::find()
+        .filter(super::groups::Column::ProjectId.eq(p.id))
+        .count(&txn)
+        .await?;
+    if apps > 0 {
+        return Ok(Err("Move or delete its apps first."));
+    }
+    for e in super::environments::for_project(&txn, p.id).await? {
+        super::environments::drop_rows(&txn, e.id).await?;
+    }
+    Entity::delete_by_id(p.id).exec(&txn).await?;
+    txn.commit().await?;
+    Ok(Ok(()))
 }
 
 /// The project form as typed.

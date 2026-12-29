@@ -1,5 +1,6 @@
 //! The Cloudflare Tunnel card: an Admin turns a public component's tunnel
 //! on and off; `cloudflared` and Caddy follow.
+use super::fakes::alone::Alone;
 use std::{collections::BTreeMap, sync::Arc};
 
 use base64::Engine as _;
@@ -44,7 +45,7 @@ async fn live_shop(ctx: &AppContext, domain: Option<&str>) -> (FakeEngine, FakeP
         domain: Set(domain.map(Into::into)),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -466,7 +467,6 @@ async fn a_component_on_a_remote_server_cannot_have_a_tunnel() {
             slug: Set("shop-app".into()),
             previews: Set(false),
             preview_closing: Set(false),
-            server_id: Set(Some(remote.id)),
             ..Default::default()
         }
         .insert(&ctx.db)
@@ -474,6 +474,7 @@ async fn a_component_on_a_remote_server_cannot_have_a_tunnel() {
         .unwrap();
         let mut a: apps::ActiveModel = shop(&ctx).await.into();
         a.group_id = Set(Some(g.id));
+        a.server_id = Set(Some(remote.id));
         a.update(&ctx.db).await.unwrap();
         let configs = proxy.configs().len();
 

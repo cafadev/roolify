@@ -2,6 +2,7 @@ mod adopt;
 mod agent_api;
 mod agent_links;
 mod api;
+mod api_resources;
 mod apps;
 mod audit;
 mod backup_targets;
@@ -9,6 +10,7 @@ mod build_server;
 mod build_settings;
 mod caprover_import;
 mod cli;
+mod compose_apply;
 mod coolify_import;
 mod coolify_leftovers;
 mod deployments;
@@ -20,7 +22,7 @@ mod dump_import;
 mod environments;
 /// The fakes shared with the other test binaries.
 #[path = "../support/mod.rs"]
-mod fakes;
+pub mod fakes;
 mod groups;
 mod import_api;
 mod log_drains;

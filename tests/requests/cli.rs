@@ -1,6 +1,7 @@
 //! The `roolify` client subcommands, run against the real API served on a
 //! local port.
 
+use super::fakes::alone::Alone;
 use std::time::Duration;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -25,7 +26,7 @@ async fn panel() -> (AppContext, String, String) {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let owner = users::Model::create_admin_with_password(
@@ -223,7 +224,7 @@ async fn deploy_wait_follows_every_component_of_an_app() {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     apps::ActiveModel {
@@ -518,4 +519,68 @@ async fn logs_follow_prints_new_component_lines_until_it_stops() {
     // Each line once, however many polls read it.
     assert_eq!(text(out), "listening on :80\nGET / 200\nblog is stopped\n");
     assert_eq!(asked("50"), 1, "{:?}", engine.calls());
+}
+
+#[tokio::test]
+#[serial]
+async fn up_sends_a_compose_file_and_waits_for_its_deploys() {
+    let (ctx, url, token) = panel().await;
+    let c = client(&url, &token);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("docker-compose.yml");
+    std::fs::write(
+        &file,
+        "name: shop\nservices:\n  web:\n    image: acme/web:${TAG}\n    env_file: web.env\n    environment: {KEY: '${API_KEY}'}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("web.env"), "MODE=\"live\"\n").unwrap();
+    let vars = dir.path().join("prod.env");
+    std::fs::write(&vars, "TAG=7\nAPI_KEY=hunter2\nUNRELATED=1\n").unwrap();
+    assert_eq!(client::compose_file(dir.path()).unwrap(), file);
+
+    let mut out = Vec::new();
+    let e = c.up(&file, None, false, None, &mut out).await.unwrap_err();
+    assert!(e.contains("TAG"), "{e}");
+
+    c.up(&file, Some(&vars), true, None, &mut out)
+        .await
+        .unwrap();
+    let plan = text(std::mem::take(&mut out));
+    assert!(
+        plan.contains("+ App shop\n") && plan.contains("+ shop-web\n"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("this is a plan") && !plan.contains("hunter2"),
+        "{plan}"
+    );
+    let made = |ctx: AppContext| async move {
+        apps::Entity::find()
+            .filter(apps::Column::Slug.eq("shop-web"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+    };
+    assert!(made(ctx.clone()).await.is_none());
+
+    worker(&ctx, "none");
+    let failed = c
+        .up(&file, Some(&vars), false, WAIT, &mut out)
+        .await
+        .unwrap();
+    assert!(failed.is_empty());
+    let done = text(std::mem::take(&mut out));
+    assert!(
+        done.contains("queued") && done.contains("succeeded"),
+        "{done}"
+    );
+    let web = made(ctx.clone()).await.unwrap();
+    assert_eq!(web.image, "acme/web:7");
+    let names: Vec<String> = roolify::models::env_vars::for_app(&ctx.db, web.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|v| v.key)
+        .collect();
+    assert_eq!(names, ["KEY", "MODE"]);
 }

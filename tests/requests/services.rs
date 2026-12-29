@@ -1,13 +1,14 @@
 //! The service catalog: browse, search and install a template.
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
     models::_entities::{apps, deployments, env_vars},
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serial_test::serial;
 
-use super::support::{config, signed_in};
+use super::support::{app, config, signed_in};
 
 #[tokio::test]
 #[serial]
@@ -149,7 +150,7 @@ async fn install<'a>(
     let mut form = vec![
         ("authenticity_token", t),
         ("template", "umami"),
-        ("slug", slug),
+        ("group", slug),
         ("project_id", "1"),
     ];
     form.extend_from_slice(extra);
@@ -158,10 +159,15 @@ async fn install<'a>(
 
 #[tokio::test]
 #[serial]
-async fn install_creates_an_app_with_components() {
+async fn install_adds_its_components_to_the_app() {
     use roolify::models::_entities::{app_groups, app_volumes, group_deployments, group_env_vars};
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
+        // Without an App there is nothing to join.
+        let loose = install(&server, &t, "", &[]).await;
+        assert_eq!(loose.status_code(), 422);
+        assert!(loose.text().contains("Pick the App it belongs to"));
+        app(&ctx, "stats").await;
         let form = server
             .get("/projects/default/services/new/umami")
             .await
@@ -247,9 +253,15 @@ async fn install_creates_an_app_with_components() {
             .unwrap();
         assert_eq!(none.len(), 1);
 
+        // Twice in one App, its names and its secrets would clash.
         let taken = install(&server, &t, "stats", &[]).await;
         assert_eq!(taken.status_code(), 422);
-        assert!(taken.text().contains("stats is already taken."));
+        assert!(
+            taken.text().contains("Pick another App."),
+            "{}",
+            taken.text()
+        );
+        app(&ctx, "stats3").await;
         let bad = install(&server, &t, "stats3", &[("image:umami", "umami latest")]).await;
         assert_eq!(bad.status_code(), 422);
         assert!(bad.text().contains("umami: Image must not contain spaces."));
@@ -259,20 +271,62 @@ async fn install_creates_an_app_with_components() {
 
 #[tokio::test]
 #[serial]
+async fn a_template_joins_an_app_without_touching_what_runs_there() {
+    use roolify::models::_entities::group_deployments;
+    use sea_orm::PaginatorTrait;
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let t = signed_in(&mut server, &ctx).await;
+        let g = app(&ctx, "shop").await;
+        let web = apps::ActiveModel {
+            slug: Set("shop-web".into()),
+            name: Set(Some("web".into())),
+            image: Set("nginx:1".into()),
+            port: Set(80),
+            group_id: Set(Some(g)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        install(&server, &t, "shop", &[])
+            .await
+            .assert_status_see_other();
+        let names: Vec<Option<String>> = roolify::models::groups::components(&ctx.db, g)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["postgresql", "umami", "web"].map(|n| Some(n.to_string()))
+        );
+        // Only the two new services deploy: web keeps running as it is.
+        let queued = deployments::Entity::find().all(&ctx.db).await.unwrap();
+        assert_eq!(queued.len(), 2);
+        assert!(queued.iter().all(|d| d.app_id != web.id));
+        let whole = group_deployments::Entity::find().count(&ctx.db).await;
+        assert_eq!(whole.unwrap(), 0, "no deploy of the whole App");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn install_reports_slug_collision() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let t = signed_in(&mut server, &ctx).await;
-        // A component stats-umami already exists on its own.
-        server
-            .post("/apps")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("slug", "stats-umami"),
-                ("image", "nginx:1"),
-                ("port", "80"),
-            ])
-            .await
-            .assert_status_see_other();
+        // A component stats-umami already exists in an App of its own.
+        apps::ActiveModel {
+            slug: Set("stats-umami".into()),
+            image: Set("nginx:1".into()),
+            port: Set(80),
+            ..Default::default()
+        }
+        .insert_alone(&ctx.db)
+        .await
+        .unwrap();
+        app(&ctx, "stats").await;
         let res = install(&server, &t, "stats", &[]).await;
         assert_eq!(res.status_code(), 422);
         assert!(
@@ -303,7 +357,7 @@ async fn blocked_template_has_no_install_button() {
             .form(&[
                 ("authenticity_token", t.as_str()),
                 ("template", "portainer"),
-                ("slug", "p"),
+                ("group", "p"),
                 ("project_id", "1"),
             ])
             .await;

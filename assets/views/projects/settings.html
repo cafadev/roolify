@@ -5,20 +5,24 @@
   <div>
     <p class="evh-label"><a href="/projects">Projects</a> / <a href="/projects/{{ project.slug }}">{{ project.name }}</a></p>
     <h1 class="evh-title">{{ project.name }}</h1>
+    <p class="evh-subtitle">Project settings</p>
   </div>
-{% include "projects/_bar.html" %}
 </header>
 {% if notice %}<p class="evh-note evh-note--danger" role="alert">{{ notice }}</p>{% endif %}
 <div class="grid">
-  <div class="evh-card is-wide">
+  {% if can(role="developer") %}<form class="evh-card form is-wide" method="post" action="/projects/{{ project.slug }}" hx-post="/projects/{{ project.slug }}" hx-target="main" hx-select="main" hx-swap="outerHTML">
+    <span class="evh-label">Project</span>
+    {{ csrf_field() | safe }}
+    {% include "projects/_fields.html" %}
+    <button class="evh-btn evh-btn--primary" type="submit">Save</button>
+  </form>{% else %}<div class="evh-card is-wide">
     <span class="evh-label">Project</span>
     <span class="name">{{ project.name }}</span>
     <dl class="kv">
       <dt>Slug</dt><dd><code>{{ project.slug }}</code></dd>
       <dt>Description</dt><dd>{% if project.description %}{{ project.description }}{% else %}<span class="evh-muted">None</span>{% endif %}</dd>
     </dl>
-    {% if can(role="developer") %}<div class="evh-actions"><a class="evh-btn evh-btn--sm" href="/projects/{{ project.slug }}/edit" data-drawer>Edit project</a></div>{% endif %}
-  </div>
+  </div>{% endif %}
   <section class="evh-card form is-wide" id="environments">
     <span class="evh-label">Environments</span>
     <p class="evh-text">Apps in one environment never see another's. New apps land in the first one.</p>

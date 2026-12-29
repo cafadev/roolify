@@ -43,6 +43,7 @@ pub mod secrets;
 pub mod servers;
 pub mod settings;
 pub mod sso;
+pub mod stack;
 pub mod status;
 pub mod swarm;
 pub mod tasks;

@@ -1,33 +1,30 @@
-<div class="grid" id="tiles" hx-get="/projects/{{ project.slug }}/tiles{% if grid %}?view=grid{% if env_q %}&{{ env_q }}{% endif %}{% elif env_q %}?{{ env_q }}{% endif %}" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
-  {% include "projects/_alerts.html" %}
-  {% if grid %}
+{#- The project as a map: a frame per App, a node per component. A node
+    says what it is, which server it is on, how it is reached, what it runs and how its last deploy
+    went, so the page needs no alert above it. A node opens in the drawer. -#}
+<div class="evh-card map" id="tiles" hx-get="/projects/{{ project.slug }}/tiles{% if env_q %}?{{ env_q }}{% endif %}" hx-trigger="every 15s [document.visibilityState=='visible']" hx-swap="outerHTML">
+  {% if app_groups | length == 0 %}<p class="evh-text">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</p>{% endif %}
   {% for g in app_groups %}
-  <a class="evh-card" href="{{ g.link }}">
-    <span class="evh-label">{% if g.single %}App{% else %}App, {{ g.dots | length }} components{% endif %}</span>
-    <span class="name">{{ g.group.name }}</span>{% if g.redeploy %}<span class="evh-tag evh-tag--muted" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}
-    <span class="dotrow">{% for d in g.dots %}<span class="evh-dot dot-{% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}" title="{{ d.name }}"></span>{% endfor %}</span>
-    <span class="foot evh-mono">{% if g.single %}{{ g.app.image }}{% else %}{{ g.address | default(value="private") }}{% endif %}</span>
-  </a>
-  {% else %}
-  <div class="evh-card is-wide"><span class="evh-label">Empty</span><span class="evh-text">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</span></div>
+  <section class="map-app" aria-label="{{ g.group.name }}">
+    <header><a href="/groups/{{ g.group.slug }}">{{ g.group.name }}</a>{% if g.redeploy %}<span class="evh-tag evh-tag--muted" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}<small>{% set n = g.dots | length %}{% if n == 0 %}No services yet{% elif n == 1 %}1 service{% elif g.servers == 1 %}{{ n }} services, one private network{% else %}{{ n }} services on {{ g.servers }} servers{% endif %}</small>
+      {% if can(role="developer") and not g.group.preview_of %}<a class="map-add" href="/projects/{{ project.slug }}/services/new?app={{ g.group.slug }}">Add service</a>{% endif %}</header>
+    {% if n == 0 %}<p class="map-empty">Add a Docker image, a Git repository, a Compose file, a database or a template from the catalog.</p>{% endif %}
+    {% for d in g.dots %}{% set data = d.kind != "app" and d.kind != "compose" %}
+    <a class="node{% if d.address %} is-public{% endif %}{% if d.deploying %} is-deploying{% elif d.state == "down" %} is-down{% endif %}" href="/apps/{{ d.slug }}" data-drawer="page">
+      <span class="node-top">
+        <span class="node-ic">{% if data %}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{% elif d.role == "worker" %}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>{% elif d.role == "job" %}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{% elif d.address %}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>{% else %}<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>{% endif %}</span>
+        <span class="node-id"><b>{{ d.name }}</b><small>{% if data %}{{ d.kind }} database{% elif d.role == "worker" %}Worker, no port{% elif d.role == "job" %}Job, runs and exits{% elif d.address %}Public, with HTTPS{% else %}Private to its App{% endif %}</small></span>
+        {% if d.deploying %}<span class="evh-status status-deploying">Deploying</span>{% else %}{% set st = d.state %}{% set role = d.role %}{% set scheduled = d.schedule %}{% include "apps/_state.html" %}{% endif %}
+      </span>
+      <span class="on-server"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><span class="evh-sr-only">Runs on</span> {{ d.server }}</span>
+      {% if d.why %}<span class="node-why">{{ d.why }}</span>{% endif %}
+      <span class="node-facts">
+        {% if d.address %}<span><i>Address</i><span class="evh-mono">{{ d.address | replace(from="https://", to="") | replace(from="http://", to="") }}</span></span>
+        {% elif d.role != "worker" and d.role != "job" %}<span><i>Reach</i><span class="evh-mono">{{ d.slug }}:{{ d.port }}</span></span>{% endif %}
+        <span><i>Source</i><span class="evh-mono">{% if d.git %}{{ d.git | replace(from="https://", to="") | replace(from="git@", to="") }}{% if d.branch %} @ {{ d.branch }}{% endif %}{% else %}{{ d.image }}{% endif %}</span></span>
+        <span><i>Last deploy</i><span>{% if d.latest %}#{{ d.latest.id }} {{ d.latest.status }}, {{ d.latest.at }} UTC{% else %}None yet{% endif %}</span></span>
+      </span>
+    </a>
+    {% endfor %}
+  </section>
   {% endfor %}
-  {% else %}
-  <div class="evh-card is-full">
-    {% if app_groups | length == 0 %}<p class="evh-text">{% if environments %}No apps in {{ environment.name }} yet.{% else %}No apps in this project yet.{% endif %}</p>{% else %}
-    <div class="evh-table-wrap"><table class="evh-table">
-      <thead><tr><th>App</th><th>State</th><th>Address</th><th>Last deploy</th></tr></thead>
-      <tbody>
-        {% for g in app_groups %}
-        <tr>
-          <td><a href="{{ g.link }}">{{ g.group.name }}</a>{% if g.redeploy %} <span class="evh-tag evh-tag--muted" title="Environment variables changed since its last deploy">Redeploy to apply</span>{% endif %}</td>
-          <td>{% if g.single %}{% set d = g.dots | first %}{% if d.deploying %}<span class="evh-status status-deploying">Deploying</span>{% else %}{% set st = d.state %}{% set role = g.app.role %}{% set scheduled = g.app.schedule %}{% include "apps/_state.html" %}{% endif %}{% else %}<span class="dotrow">{% for d in g.dots %}<span class="evh-dot dot-{% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}" title="{{ d.name }}: {% if d.deploying %}deploying{% else %}{{ d.state }}{% endif %}"></span>{% endfor %}</span>{% endif %}</td>
-          <td>{% if g.address %}<a class="evh-mono" href="{{ g.address }}">{{ g.address }}</a>{% elif g.single and g.app.role != "public" %}<span class="evh-mono">{{ g.app.slug }}:{{ g.app.port }}</span> <span class="evh-text">private</span>{% else %}—{% endif %}</td>
-          <td>{% if g.latest %}<a href="/deployments/{{ g.latest.id }}">#{{ g.latest.id }}</a> · {{ g.latest.status }}{% else %}—{% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table></div>
-    {% endif %}
-  </div>
-  {% endif %}
 </div>

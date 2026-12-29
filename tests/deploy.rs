@@ -1,6 +1,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -77,7 +78,7 @@ async fn world(port: u16) -> World {
         port: Set(i64::from(port)),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d1 = deployments::ActiveModel {
@@ -3079,16 +3080,8 @@ async fn on_server(w: &World) -> (support::fake_connector::FakeConnector, i64) {
     )
     .await
     .unwrap();
-    let group = app(&w.ctx, w.app_id).await.group_id.unwrap();
-    let mut g: roolify::models::_entities::app_groups::ActiveModel =
-        roolify::models::_entities::app_groups::Entity::find_by_id(group)
-            .one(&w.ctx.db)
-            .await
-            .unwrap()
-            .unwrap()
-            .into();
-    g.server_id = Set(Some(s.id));
-    g.update(&w.ctx.db).await.unwrap();
+    let group = app(&w.ctx, w.app_id).await.group_id;
+    support::alone::place_on(&w.ctx.db, group, Some(s.id)).await;
     connector.engine(s.id).add(spec("roolify-blog-1"));
     (connector, s.id)
 }
@@ -3134,6 +3127,97 @@ async fn an_app_on_a_server_deploys_with_that_servers_docker_and_caddy() {
         .unwrap();
     let local = w.proxy.configs().pop().unwrap().to_string();
     assert!(!local.contains("blog."), "{local}");
+}
+
+/// Blog's App over two servers: blog on edge, `db` on the panel host.
+async fn over_two_servers(w: &World) -> (support::fake_connector::FakeConnector, i64, apps::Model) {
+    let (connector, sid) = on_server(w).await;
+    let db = own(w, "db", "internal", "img:db").await;
+    assert_eq!(db.server_id, None);
+    (connector, sid, db)
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_all_puts_each_service_on_its_own_server() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid, _) = over_two_servers(&w).await;
+    let (gid, ids) = deploy_all(&w).await;
+    let g = group_deployment(&w.ctx, gid).await;
+    assert_eq!(g.status, "succeeded", "{:?}", g.error);
+    let runs = |calls: Vec<String>| -> Vec<String> {
+        calls
+            .into_iter()
+            .filter(|c| c.starts_with("run "))
+            .collect()
+    };
+    assert_eq!(
+        runs(w.engine.calls()),
+        [format!("run roolify-blog-db-{}", ids[0])]
+    );
+    assert_eq!(
+        runs(connector.engine(sid).calls()),
+        [format!("run roolify-blog-{}", ids[1])]
+    );
+    // Only the server that runs the public service routes it.
+    let cfg = connector.proxy(sid).configs().pop().unwrap().to_string();
+    assert!(cfg.contains(&format!("roolify-blog-{}:", ids[1])), "{cfg}");
+    assert!(w
+        .proxy
+        .configs()
+        .iter()
+        .all(|c| !c.to_string().contains("roolify-blog-")));
+}
+
+#[tokio::test]
+#[serial]
+async fn deploy_all_changes_nothing_while_one_of_its_servers_is_down() {
+    let w = world(healthy_port().await).await;
+    let (connector, sid, db) = over_two_servers(&w).await;
+    connector.unreachable(sid, "SSH failed: Connection refused");
+    let (gid, ids) = deploy_all(&w).await;
+    let g = group_deployment(&w.ctx, gid).await;
+    assert_eq!(g.status, "failed");
+    assert!(g.error.unwrap().contains("could not reach server edge"));
+    for id in ids {
+        assert_eq!(deployment(&w.ctx, id).await.status, "failed");
+    }
+    assert!(w.engine.calls().is_empty(), "{:?}", w.engine.calls());
+    assert_eq!(app(&w.ctx, db.id).await.current_deployment_id, None);
+    assert_eq!(app(&w.ctx, w.app_id).await.current_deployment_id, Some(1));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_preview_runs_where_each_service_does_and_leaves_both_servers() {
+    use roolify::preview::{self, Closed};
+    let (w, _builder) = git_world(healthy_port().await).await;
+    let (connector, sid, _) = over_two_servers(&w).await;
+    let (g, blog) = previews_on(&w).await;
+    preview::open(&w.ctx, &g, &blog, &pull(7)).await.unwrap();
+    finish_runs(&w.ctx).await;
+    let p = roolify::models::groups::find_by_slug(&w.ctx.db, "blog-pr-7")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut copies: Vec<_> = roolify::models::groups::components(&w.ctx.db, p.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.name.unwrap_or_default(), c.server_id))
+        .collect();
+    copies.sort();
+    assert_eq!(
+        copies,
+        [("blog".to_string(), Some(sid)), ("db".to_string(), None)]
+    );
+    assert!(matches!(
+        preview::close(&w.ctx, &g, 7).await.unwrap(),
+        Closed::Removed
+    ));
+    let gone = format!("remove_network roolify-app-{}", p.id);
+    assert!(w.engine.calls().contains(&gone));
+    assert!(connector.engine(sid).calls().contains(&gone));
 }
 
 #[tokio::test]

@@ -100,8 +100,7 @@ impl Deps {
         .await
     }
 
-    /// The server a component runs on: its App's, or `None` for the panel
-    /// host (also for a component with no App).
+    /// The server a component runs on, `None` for the panel host.
     ///
     /// # Errors
     /// Database failure.
@@ -109,19 +108,31 @@ impl Deps {
         db: &C,
         app: &apps::Model,
     ) -> Result<Option<crate::models::servers::Model>> {
-        let Some(g) = app.group_id else {
-            return Ok(None);
-        };
-        let Some(id) = app_groups::Entity::find_by_id(g)
-            .one(db)
-            .await?
-            .and_then(|g| g.server_id)
-        else {
-            return Ok(None);
-        };
-        Ok(crate::models::servers::Entity::find_by_id(id)
-            .one(db)
-            .await?)
+        match app.server_id {
+            None => Ok(None),
+            Some(id) => Ok(crate::models::servers::Entity::find_by_id(id)
+                .one(db)
+                .await?),
+        }
+    }
+
+    /// These deps aimed at each of `servers` (`None`: the panel host), by
+    /// id. Call it on the panel's deps, before touching any of them: one
+    /// server out of reach stops the whole.
+    ///
+    /// # Errors
+    /// As [`Self::for_app`].
+    pub async fn for_each(
+        &self,
+        servers: std::collections::BTreeSet<Option<i64>>,
+    ) -> Result<BTreeMap<Option<i64>, Self>> {
+        let all = crate::status::servers_by_id(&self.db).await?;
+        let mut out = BTreeMap::new();
+        for id in servers {
+            let server = id.and_then(|id| all.get(&id).cloned());
+            out.insert(id, self.on(server).await?);
+        }
+        Ok(out)
     }
 
     /// These deps aimed at the server `app` runs on: its Docker, its
@@ -344,12 +355,31 @@ fn in_deploy_order<T>(items: Vec<T>, app: impl Fn(&T) -> &apps::Model) -> Vec<T>
         .collect()
 }
 
+/// Queue the first deploy of `added`, services that just joined an App, in
+/// deploy order, and return the deployments. The App's other services keep
+/// running untouched.
+///
+/// # Errors
+/// Database or queue failure.
+pub async fn enqueue_added(ctx: &AppContext, added: Vec<apps::Model>) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    for a in in_deploy_order(added, |a| a) {
+        ids.push(enqueue(ctx, a.id, None).await?);
+    }
+    Ok(ids)
+}
+
 /// Record a deploy of every component of an App and queue it. Returns
 /// the App deploy's id and its component deployments, in swap order.
 ///
 /// # Errors
 /// Database or queue failure.
 pub async fn enqueue_group(ctx: &AppContext, group_id: i64) -> Result<(i64, Vec<i64>)> {
+    if groups::components(&ctx.db, group_id).await?.is_empty() {
+        return Err(Error::BadRequest(
+            "This App has no services yet: add one, then deploy.".into(),
+        ));
+    }
     let members = in_deploy_order(
         groups::components(&ctx.db, group_id)
             .await?
@@ -428,31 +458,35 @@ pub async fn run_group(deps: &Deps, id: i64) -> Result<()> {
         .find_also_related(apps::Entity)
         .all(&deps.db)
         .await?;
-    let legs: Vec<Leg> = in_deploy_order(
+    let open: Vec<(deployments::Model, apps::Model)> = in_deploy_order(
         rows.into_iter()
-            .filter_map(|(d, a)| a.map(|a| Leg::new(d, a)))
-            .filter(|l| !Status::parse(&l.d.status).is_some_and(Status::is_finished))
+            .filter_map(|(d, a)| Some((d, a?)))
+            .filter(|(d, _)| !Status::parse(&d.status).is_some_and(Status::is_finished))
             .collect(),
-        |l| &l.app,
+        |(_, a)| a,
     );
-    // Every component of an App runs on the App's server.
-    let deps = match legs.first() {
-        Some(l) => match deps.for_app(&l.app).await {
-            Ok(d) => d,
-            Err(e) => {
-                let msg = e.to_string();
-                for l in &legs {
-                    mark_failed(&deps.db, l.d.id, &msg).await?;
-                    deps.hub.publish(l.d.id, LogEvent::Status(Status::Failed));
-                }
-                set_group(deps, id, Status::Failed, Some(msg.clone())).await?;
-                announce_group(deps, gd.group_id, id, Status::Failed, Some(msg)).await;
-                return Ok(());
+    // Each component deploys on its own server. All are reached before the
+    // first one changes, so a server that is down leaves the App as it was.
+    let on = match deps
+        .for_each(open.iter().map(|(_, a)| a.server_id).collect())
+        .await
+    {
+        Ok(on) => on,
+        Err(e) => {
+            let msg = e.to_string();
+            for (d, _) in &open {
+                mark_failed(&deps.db, d.id, &msg).await?;
+                deps.hub.publish(d.id, LogEvent::Status(Status::Failed));
             }
-        },
-        None => deps.clone(),
+            set_group(deps, id, Status::Failed, Some(msg.clone())).await?;
+            announce_group(deps, gd.group_id, id, Status::Failed, Some(msg)).await;
+            return Ok(());
+        }
     };
-    let deps = &deps;
+    let legs: Vec<Leg> = open
+        .into_iter()
+        .map(|(d, a)| Leg::new(&on[&a.server_id], d, a))
+        .collect();
     let sources: Vec<i64> = legs.iter().map(|l| l.app.id).collect();
     let jobs = groups::components(&deps.db, gd.group_id)
         .await?
@@ -828,15 +862,15 @@ pub fn job_container(slug: &str, id: i64) -> String {
 /// channels; a success says nothing.
 async fn run_alone(deps: &Deps, d: deployments::Model, job: apps::Model) -> Result<()> {
     let short = job.name.clone().unwrap_or_else(|| job.slug.clone());
-    let mut leg = Leg::new(d, job.clone());
+    let mut leg = Leg::new(deps, d, job.clone());
     begin(deps, &mut leg).await?;
-    let outcome = match run_job(deps, &mut leg, &job, &short).await {
+    let outcome = match run_job(&mut leg, &job, &short).await {
         Ok(0) => Ok(()),
         Ok(code) => Err(format!("job {short} exited {code}")),
         Err(e) => Err(format!("job {short}: {e}")),
     };
     let failure = outcome.as_ref().err().cloned();
-    finish(deps, &mut leg, outcome, false).await?;
+    finish(&mut leg, outcome, false).await?;
     if let Some(e) = failure {
         announce_run_failure(deps, &job, leg.d.id, &e).await;
     }
@@ -845,6 +879,8 @@ async fn run_alone(deps: &Deps, d: deployments::Model, job: apps::Model) -> Resu
 
 /// One deployment on its way through a run.
 struct Leg {
+    /// Aimed at the server its component runs on.
+    deps: Deps,
     d: deployments::Model,
     app: apps::Model,
     name: String,
@@ -854,8 +890,9 @@ struct Leg {
 }
 
 impl Leg {
-    fn new(d: deployments::Model, app: apps::Model) -> Self {
+    fn new(deps: &Deps, d: deployments::Model, app: apps::Model) -> Self {
         Self {
+            deps: deps.clone(),
             name: format!("roolify-{}-{}", app.slug, d.id),
             at: Step::for_source(&d.source)[0],
             stopped: Vec::new(),
@@ -896,9 +933,11 @@ async fn plan_component(deps: &Deps, d: deployments::Model, app: apps::Model) ->
     };
     let (jobs, dependents): (Vec<_>, Vec<_>) =
         users.into_iter().partition(|a| a.role() == Role::Job);
-    let mut legs = vec![Leg::new(d.clone(), app)];
+    // They run its image, so they are on its server.
+    let mut legs = vec![Leg::new(deps, d.clone(), app)];
     for dep in dependents {
         legs.push(Leg::new(
+            deps,
             dependent_row(deps, &dep, &d.image, None).await?,
             dep,
         ));
@@ -982,13 +1021,13 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
         if leg.d.source == "compose" {
             continue;
         }
-        if let Err(e) = prepare(deps, &leg.app, &leg.d, &mut leg.at).await {
+        if let Err(e) = prepare(&leg.deps, &leg.app, &leg.d, &mut leg.at).await {
             failed = Some((i, e.to_string()));
             break;
         }
     }
     if failed.is_none() {
-        if let Err((i, e)) = run_jobs(deps, &mut legs, &jobs).await {
+        if let Err((i, e)) = run_jobs(&mut legs, &jobs).await {
             failed = Some((i, e));
         }
     }
@@ -1005,10 +1044,10 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
                 break;
             }
             let swapped = if leg.d.source == "compose" {
-                compose_steps(deps, &leg.app, &leg.d, &mut leg.at).await
+                compose_steps(&leg.deps, &leg.app, &leg.d, &mut leg.at).await
             } else {
                 swap(
-                    deps,
+                    &leg.deps,
                     &leg.app,
                     &leg.d,
                     &leg.name,
@@ -1019,7 +1058,7 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
             };
             match swapped {
                 Ok(()) => {
-                    finish(deps, leg, Ok(()), announce_each).await?;
+                    finish(leg, Ok(()), announce_each).await?;
                     done[i] = true;
                 }
                 Err(e) => {
@@ -1036,7 +1075,7 @@ async fn walk(deps: &Deps, run: Run, announce_each: bool) -> Result<Option<Strin
         report_ends(deps, &legs).await;
         return Ok(None);
     };
-    let ended = finish(deps, &mut legs[i], Err(msg.clone()), announce_each).await?;
+    let ended = finish(&mut legs[i], Err(msg.clone()), announce_each).await?;
     let (why, status) = if ended == Status::Cancelled {
         (
             format!("skipped: {} was cancelled", legs[i].short()),
@@ -1132,7 +1171,6 @@ async fn report(deps: &Deps, app: &apps::Model, id: i64, sha: &str, status: Stat
 /// Run every job with its source's new image. A failure belongs to the
 /// source's deployment, by index.
 async fn run_jobs(
-    deps: &Deps,
     legs: &mut [Leg],
     jobs: &[apps::Model],
 ) -> std::result::Result<(), (usize, String)> {
@@ -1141,7 +1179,7 @@ async fn run_jobs(
             continue;
         };
         let short = job.name.clone().unwrap_or_else(|| job.slug.clone());
-        let ran = run_job(deps, &mut legs[i], job, &short).await;
+        let ran = run_job(&mut legs[i], job, &short).await;
         match ran {
             Ok(0) => {}
             Ok(code) => return Err((i, format!("job {short} exited {code}"))),
@@ -1151,7 +1189,8 @@ async fn run_jobs(
     Ok(())
 }
 
-async fn run_job(deps: &Deps, leg: &mut Leg, job: &apps::Model, short: &str) -> Result<i64> {
+async fn run_job(leg: &mut Leg, job: &apps::Model, short: &str) -> Result<i64> {
+    let deps = &leg.deps;
     let id = leg.d.id;
     leg.at = Step::Job;
     step(deps, id, Step::Job, &format!("job {short}")).await?;
@@ -1325,11 +1364,11 @@ pub async fn cancel(db: &DatabaseConnection, hub: &LogHub, id: i64) -> Result<bo
 /// what it stopped and removes what it started; so does a cancel, which
 /// is announced to nobody.
 async fn finish(
-    deps: &Deps,
     leg: &mut Leg,
     outcome: std::result::Result<(), String>,
     announce_it: bool,
 ) -> Result<Status> {
+    let deps = &leg.deps;
     let id = leg.d.id;
     let status = match outcome {
         Ok(()) => {

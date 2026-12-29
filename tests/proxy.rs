@@ -1,3 +1,6 @@
+#[path = "support/alone.rs"]
+mod alone;
+use alone::Alone;
 use roolify::{
     listen::Listen,
     localhttp::{request, Target},
@@ -200,10 +203,10 @@ async fn sites_hold_the_panel_and_only_live_apps() {
         ..Default::default()
     };
     let blog = mk("blog", Some("blog.example.com"))
-        .insert(db)
+        .insert_alone(db)
         .await
         .unwrap();
-    mk("idle", None).insert(db).await.unwrap();
+    mk("idle", None).insert_alone(db).await.unwrap();
     for name in ["roolify-blog-1", "roolify-blog-2"] {
         deployments::ActiveModel {
             app_id: Set(blog.id),
@@ -268,7 +271,7 @@ async fn only_public_components_get_a_route() {
         port: Set(3000),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -419,7 +422,7 @@ async fn sites_carry_the_redirect_auth_and_uploaded_certificate() {
         tls_key: Set(Some(key.seal("KEY"))),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -530,7 +533,7 @@ async fn a_tunnelled_component_has_no_public_route_and_keeps_its_password() {
         tunnel_token: Set(Some(key.seal("TOKEN"))),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -600,7 +603,7 @@ async fn a_tunnelled_component_without_a_domain_has_no_route() {
         tunnel_token: Set(Some(vec![1, 2, 3])),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -687,7 +690,7 @@ async fn live(
         ..Default::default()
     };
     f(&mut a);
-    let a = a.insert(db).await.unwrap();
+    let a = a.insert_alone(db).await.unwrap();
     let d = deployments::ActiveModel {
         app_id: Set(a.id),
         status: Set("succeeded".into()),

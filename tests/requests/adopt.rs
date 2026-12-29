@@ -17,7 +17,7 @@ use serial_test::serial;
 use super::{
     coolify_import::{fake_coolify, TOKEN},
     fakes::{fake_dumper::FakeDumper, fake_engine::FakeEngine, fake_proxy::FakeProxy},
-    support::{config, signed_in},
+    support::{app, config, signed_in},
 };
 
 const PG: &str = "pg-primary";
@@ -80,12 +80,27 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
         let html = page.text();
         assert!(html.contains(PG) && html.contains("pgdata") && html.contains("coolify"));
 
-        let res = server
+        // It joins an App, so without one nothing is bound.
+        let loose = server
             .post("/projects/default/databases/adopt")
             .form(&[("authenticity_token", t.as_str()), ("container", PG)])
             .await;
+        assert_eq!(loose.status_code(), 422);
+        assert!(loose.text().contains("Pick the App it belongs to"));
+        let stack = app(&ctx, "stack").await;
+
+        let res = server
+            .post("/projects/default/databases/adopt")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("container", PG),
+                ("app", "stack"),
+            ])
+            .await;
         assert_eq!(res.status_code(), 303, "{}", res.text());
         let app = adopted(&ctx).await;
+        assert_eq!(app.group_id, Some(stack));
+        assert_eq!(app.slug, "stack-pg-primary");
         assert_eq!(app.adopted_container.as_deref(), Some(PG));
         assert_eq!(app.kind, "postgres");
         let live = deployments::Entity::find_by_id(app.current_deployment_id.unwrap())
@@ -109,6 +124,10 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
         assert!(engine
             .calls()
             .contains(&format!("connect {PG} roolify {}", app.slug)));
+        // Its siblings reach it by its short name too.
+        assert!(engine
+            .calls()
+            .contains(&format!("connect {PG} roolify-app-{stack} pg-primary")));
         untouched(&engine);
 
         let overview = server.get(&format!("/apps/{}", app.slug)).await.text();
@@ -122,6 +141,7 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
             kind: sea_orm::ActiveValue::Set("postgres".into()),
             image: sea_orm::ActiveValue::Set("postgres:16-alpine".into()),
             project_id: sea_orm::ActiveValue::Set(app.project_id),
+            group_id: sea_orm::ActiveValue::Set(app.group_id),
             adopted_container: sea_orm::ActiveValue::Set(Some(PG.into())),
             ..Default::default()
         };
@@ -129,22 +149,23 @@ async fn adopting_binds_the_running_container_without_restarting_it() {
             .await
             .is_err());
 
-        // Its server is the one it was adopted on, whatever its App says.
+        // It is taken on its own server only.
         assert_eq!(
             roolify::adopt::adopted(&ctx.db).await.unwrap(),
             vec![(None, PG.to_string(), app.id)]
         );
+        let edge = super::support::machine(&ctx, "edge", "203.0.113.7", "ok").await;
         let mut moved: apps::ActiveModel = app.clone().into();
-        moved.adopted_server_id = sea_orm::ActiveValue::Set(Some(7));
+        moved.server_id = sea_orm::ActiveValue::Set(Some(edge));
         sea_orm::ActiveModelTrait::update(moved, &ctx.db)
             .await
             .unwrap();
         assert_eq!(
             roolify::adopt::adopted(&ctx.db).await.unwrap(),
-            vec![(Some(7), PG.to_string(), app.id)]
+            vec![(Some(edge), PG.to_string(), app.id)]
         );
         let mut back: apps::ActiveModel = app.clone().into();
-        back.adopted_server_id = sea_orm::ActiveValue::Set(None);
+        back.server_id = sea_orm::ActiveValue::Set(None);
         sea_orm::ActiveModelTrait::update(back, &ctx.db)
             .await
             .unwrap();
@@ -162,9 +183,14 @@ async fn a_deploy_of_an_adopted_database_is_refused_until_released() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let engine = fakes(&ctx, &[PG]);
         let t = signed_in(&mut server, &ctx).await;
+        app(&ctx, "stack").await;
         server
             .post("/projects/default/databases/adopt")
-            .form(&[("authenticity_token", t.as_str()), ("container", PG)])
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("container", PG),
+                ("app", "stack"),
+            ])
             .await;
         let app = adopted(&ctx).await;
         let count = || async {
@@ -221,6 +247,9 @@ async fn the_coolify_import_adopts_a_ticked_database_instead_of_making_it() {
         let preview = res.header("location").to_str().unwrap().to_string();
         let html = server.get(&preview).await.text();
         assert!(html.contains(&format!("name=\"adopt\" value=\"{SHOP_DB}\"")));
+        // Each item names its App, by its own name until told otherwise.
+        assert!(html.contains(&format!("name=\"item\" value=\"{SHOP_DB}\"")));
+        assert!(html.contains("name=\"app\""));
         let res = server
             .post(&preview)
             .form(&[
@@ -228,11 +257,14 @@ async fn the_coolify_import_adopts_a_ticked_database_instead_of_making_it() {
                 ("pick", SHOP_DB),
                 ("adopt", SHOP_DB),
                 ("copy", SHOP_DB),
+                ("item", SHOP_DB),
+                ("app", "stack"),
             ])
             .await;
         res.assert_status_ok();
         let app = adopted(&ctx).await;
         assert_eq!(app.adopted_container.as_deref(), Some(SHOP_DB));
+        assert!(app.slug.starts_with("stack-"), "{}", app.slug);
         assert_eq!(
             apps::Entity::find()
                 .filter(apps::Column::Kind.eq("postgres"))
@@ -280,7 +312,7 @@ async fn the_api_plan_offers_adopt_and_apply_adopts_instead_of_making() {
                 plan["id"].as_str().unwrap()
             ))
             .authorization_bearer(&admin)
-            .json(&json!({"keys": [SHOP_DB], "adopt": [SHOP_DB]}))
+            .json(&json!({"keys": [SHOP_DB], "adopt": [SHOP_DB], "apps": {SHOP_DB: "stack"}}))
             .await;
         assert_eq!(res.status_code(), 200, "{}", res.text());
         let out: Value = res.json();

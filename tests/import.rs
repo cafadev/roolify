@@ -31,6 +31,7 @@ fn item(key: &str, slug: &str, make: Make) -> Item {
         notes: Vec::new(),
         make,
         project_name: "Default".into(),
+        app: String::new(),
         joins: None,
         imported: None,
     }
@@ -345,4 +346,61 @@ async fn a_joined_item_is_named_after_its_settled_parent() {
     import::settle(&ctx.db, &mut p).await.unwrap();
     assert_eq!(p.items[1].slug, "web-2");
     assert_eq!(p.items[0].slug, "web-2-worker");
+}
+
+#[tokio::test]
+#[serial]
+async fn an_item_goes_in_the_app_it_is_given() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context;
+    let read = || {
+        let mut p = plan(vec![
+            item("web", "web", image_app("nginx:1.27", Vec::new())),
+            item(
+                "db",
+                "db",
+                Make::Database {
+                    kind: "postgres",
+                    image: "postgres:16-alpine".into(),
+                },
+            ),
+            item("api", "api", image_app("nginx:1.27", Vec::new())),
+        ]);
+        p.items[2].project = "side".into();
+        p
+    };
+    let mut p = read();
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    assert_eq!(p.items[0].app, "web", "an App of its own until told");
+    // One new App for two of them; the third keeps its own.
+    p.assign(
+        &[("web", "shop"), ("db", "shop")]
+            .map(|(k, a)| (k.into(), a.into()))
+            .into(),
+    );
+    let report = import::apply(&ctx, &p, &keys(&p), None).await.unwrap();
+    for o in &report {
+        assert_eq!(o.status, Status::Made, "{}: {:?}", o.name, o.problem);
+    }
+    let web = find(&ctx, "shop-web").await;
+    assert_eq!(web.name.as_deref(), Some("web"));
+    assert_eq!(find(&ctx, "shop-db").await.group_id, web.group_id);
+    assert_ne!(find(&ctx, "api").await.group_id, web.group_id);
+
+    // What cannot be made leaves no App behind, and an item needs one.
+    let apps_before = app_groups::Entity::find().count(&ctx.db).await.unwrap();
+    let mut p = plan(vec![item("late", "late", image_app("", Vec::new()))]);
+    import::settle(&ctx.db, &mut p).await.unwrap();
+    let report = import::apply(&ctx, &p, &keys(&p), None).await.unwrap();
+    assert_eq!(report[0].status, Status::Failed, "it has no image");
+    p.assign(&[("late".to_string(), " ".to_string())].into());
+    let report = import::apply(&ctx, &p, &keys(&p), None).await.unwrap();
+    assert_eq!(
+        report[0].problem.as_deref(),
+        Some("Name the App it goes in.")
+    );
+    assert_eq!(
+        app_groups::Entity::find().count(&ctx.db).await.unwrap(),
+        apps_before
+    );
 }

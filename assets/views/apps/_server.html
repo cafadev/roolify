@@ -1,0 +1,8 @@
+{#- Where a new service runs; shown only once a server exists. -#}
+{% if servers | length > 0 or server_error %}<label class="evh-field"><span>Server</span>
+  <select class="evh-select" name="server"{% if server_error %} aria-invalid="true"{% endif %}>
+    <option value="">This server (the panel's)</option>
+    {% for s in servers %}<option value="{{ s.id }}"{% if s.selected %} selected{% endif %}>{{ s.name }}, {{ s.host }}</option>{% endfor %}
+  </select>
+  {% if server_error %}<span class="evh-field__error">{{ server_error }}</span>{% else %}<span class="evh-field__help">Services of an App reach each other by name only on the same server.</span>{% endif %}
+</label>{% endif %}

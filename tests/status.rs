@@ -1,6 +1,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::Alone;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -20,7 +21,7 @@ async fn app(ctx: &AppContext, slug: &str) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -153,7 +154,10 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         running(&engine, "roolify-up-1", "up");
         let calm = server.get("/projects").await.text();
         assert!(!calm.contains("alert--run") && !calm.contains("alert--down"));
-        assert!(calm.contains("1<small>/ 1</small>"), "apps up / total");
+        assert!(
+            calm.contains("1 <span class=\"evh-muted\">/ 1</span>"),
+            "apps up / total"
+        );
 
         let gone = app(&ctx, "gone").await;
         let d = deployment(&ctx, gone.id, "succeeded", Some("roolify-gone-1")).await;
@@ -162,21 +166,30 @@ async fn overview_shows_accent_tiles_only_when_something_happens() {
         let busy = server.get("/tiles").await.text();
         assert_eq!(busy.matches("alert--run").count(), 1);
         assert_eq!(busy.matches("alert--down").count(), 1);
-        assert!(busy.contains("1<small>/ 2</small>"));
+        assert!(busy.contains("1 <span class=\"evh-muted\">/ 2</span>"));
         // The counts lead, then the alerts; projects follow.
         let (alert, stats, projects) = (
             busy.find("alert--down").unwrap(),
-            busy.find("Apps<br>up").unwrap(),
-            busy.find("class=\"evh-label is-full\">Projects").unwrap(),
+            busy.find("<dt>Apps up</dt>").unwrap(),
+            busy.find("class=\"projs\"").unwrap(),
         );
         assert!(stats < alert && alert < projects);
-        assert!(busy.contains("<b>1</b><span>Apps<br>down</span>"), "{busy}");
+        assert!(
+            busy.contains("<dt>Apps down</dt><dd class=\"is-bad\">1</dd>"),
+            "{busy}"
+        );
         assert!(busy.contains("gone is down</b>"), "{busy}");
         assert!(busy.contains("Its container stopped"));
         assert!(busy.contains("Deploying up #"));
         assert!(busy.contains("the previous version is still serving"));
+        // The project map carries no alert: the nodes say it.
         let project = server.get("/projects/default/tiles").await.text();
-        assert!(project.contains("alert--down") && project.contains("alert--run"));
+        assert!(!project.contains("alert--down") && !project.contains("alert--run"));
+        assert!(project.contains("class=\"node is-public is-down\" href=\"/apps/gone\""));
+        assert!(
+            project.contains("is-deploying\" href=\"/apps/up\""),
+            "{project}"
+        );
         // The app's own page carries its alert too.
         let page = server.get("/apps/gone").await.text();
         assert!(page.contains("gone is down</b>"));
@@ -247,7 +260,7 @@ async fn project_tiles_check_only_that_projects_apps() {
                 project_id: Set(project),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
             let d = deployment(&ctx, a.id, "succeeded", Some(&format!("roolify-{slug}-1"))).await;
@@ -264,7 +277,7 @@ async fn project_tiles_check_only_that_projects_apps() {
         let page = server.get("/projects").await.text();
         assert!(page.contains("every 15s [document.visibilityState=='visible']"));
         // State is readable without color.
-        assert!(page.contains("(Down)</span>"), "{page}");
+        assert!(page.contains(">Down</span>"), "{page}");
     })
     .await;
 }
@@ -385,7 +398,7 @@ async fn a_job_reads_from_its_last_finished_run_and_runs_are_not_deploys() {
         role: Set("job".into()),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
     .id;

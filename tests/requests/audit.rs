@@ -1,10 +1,11 @@
 //! The audit log: who changed what, from the panel, the API and MCP.
+use super::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
     models::{_entities::apps, audit_events},
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, EntityTrait};
 use serde_json::json;
 use serial_test::serial;
 
@@ -21,7 +22,7 @@ async fn blog(ctx: &loco_rs::app::AppContext) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -38,8 +39,7 @@ async fn a_change_in_the_panel_is_recorded_with_who_what_target_and_ip() {
             .add_header("x-forwarded-for", "203.0.113.9, 198.51.100.7")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("key", "API_KEY"),
-                ("value", "hunter2"),
+                ("text", "API_KEY=hunter2"),
             ])
             .await;
         let all = events(&ctx).await;

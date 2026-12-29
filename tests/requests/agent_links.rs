@@ -1,5 +1,6 @@
 //! An agent wires a database into an App without seeing its password, and
 //! finds projects and a component's deploys.
+use super::fakes::alone::Alone;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
@@ -50,10 +51,16 @@ async fn password(ctx: &AppContext) -> String {
 
 /// App `shop` with a web component and a Postgres `shop-db`.
 async fn shop(server: &axum_test::TestServer, tok: &str) {
-    let web = server
+    server
         .post("/api/apps")
         .authorization_bearer(tok)
-        .json(&json!({"slug": "shop", "image": "x:1", "port": 80}))
+        .json(&json!({"name": "shop"}))
+        .await
+        .assert_status(axum::http::StatusCode::CREATED);
+    let web = server
+        .post("/api/components")
+        .authorization_bearer(tok)
+        .json(&json!({"app": "shop", "name": "shop", "image": "x:1", "port": 80}))
         .await;
     assert_eq!(web.status_code(), 201, "{}", web.text());
     let db = server
@@ -124,10 +131,16 @@ async fn a_database_is_linked_without_its_password_leaving_the_panel() {
         .insert(&ctx.db)
         .await
         .unwrap();
+        server
+            .post("/api/apps")
+            .authorization_bearer(&tok)
+            .json(&json!({"name": "faraway", "project": "other"}))
+            .await
+            .assert_status(axum::http::StatusCode::CREATED);
         let far = server
             .post("/api/databases")
             .authorization_bearer(&tok)
-            .json(&json!({"name": "faraway", "kind": "postgres", "project": "other"}))
+            .json(&json!({"app": "faraway", "name": "faraway", "kind": "postgres"}))
             .await;
         assert_eq!(far.status_code(), 201, "{}", far.text());
         for (body, want) in [
@@ -237,7 +250,7 @@ async fn projects_and_deployments_are_listed() {
             port: Set(80),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let mut ids = Vec::new();

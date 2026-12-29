@@ -1,14 +1,11 @@
-//! Apps group components; a component inserted alone gets an App of one.
+//! Apps group components; a component never exists without one.
+use crate::requests::fakes::alone::Alone;
 use loco_rs::testing::prelude::*;
 use roolify::{
     app::App,
-    models::{
-        _entities::{app_groups, apps},
-        apps::Role,
-        projects::DEFAULT_ID,
-    },
+    models::{_entities::apps, apps::Role},
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 use serial_test::serial;
 
 async fn insert(db: &sea_orm::DatabaseConnection, slug: &str, kind: &str) -> apps::Model {
@@ -19,26 +16,9 @@ async fn insert(db: &sea_orm::DatabaseConnection, slug: &str, kind: &str) -> app
         kind: Set(kind.into()),
         ..Default::default()
     }
-    .insert(db)
+    .insert_alone(db)
     .await
     .unwrap()
-}
-
-#[tokio::test]
-#[serial]
-async fn a_component_inserted_alone_gets_an_app_of_one() {
-    let boot = boot_test::<App>().await.unwrap();
-    let db = &boot.app_context.db;
-    let web = insert(db, "web", "app").await;
-    let g = app_groups::Entity::find_by_id(web.group_id.unwrap())
-        .one(db)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!((g.slug.as_str(), g.name.as_str()), ("web", "web"));
-    assert_eq!(g.project_id, DEFAULT_ID);
-    assert_eq!(web.name.as_deref(), Some("web"));
-    assert_eq!(web.role(), Role::Public);
 }
 
 #[tokio::test]
@@ -101,4 +81,22 @@ async fn image_from_stays_inside_the_app_and_one_level_deep() {
             .is_err(),
         "itself"
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_component_without_an_app_is_refused() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let loose = apps::ActiveModel {
+        slug: Set("loose".into()),
+        image: Set("img".into()),
+        port: Set(80),
+        ..Default::default()
+    };
+    assert!(loose.insert(db).await.is_err());
+    assert!(roolify::models::groups::find_by_slug(db, "loose")
+        .await
+        .unwrap()
+        .is_none());
 }

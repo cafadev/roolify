@@ -1,5 +1,6 @@
 //! The Build server card: a Git component builds on another server and
 //! pushes to a registry it has a login for.
+use super::fakes::alone::Alone;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
@@ -25,7 +26,7 @@ async fn world(ctx: &AppContext) -> i64 {
         git_branch: Set(Some("main".into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let key: SecretKey = ctx.shared_store.get().unwrap();
@@ -137,7 +138,7 @@ async fn components_sharing_a_repository_never_share_a_tag_prefix() {
                     git_url: Set(Some("https://example.com/acme/web.git".into())),
                     ..Default::default()
                 }
-                .insert(&ctx.db)
+                .insert_alone(&ctx.db)
                 .await
                 .unwrap(),
             };

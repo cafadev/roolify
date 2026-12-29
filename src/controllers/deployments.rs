@@ -356,27 +356,28 @@ async fn delete_app(
     if let Some(r) = super::session::locked(member.0.role(), &app) {
         return Ok(r);
     }
-    match delete_component(&ctx, &app).await? {
+    match delete_component(&ctx, &app, false).await? {
         Ok(()) => super::navigate(&headers, "/apps"),
         Err(why) => Ok((StatusCode::UNPROCESSABLE_ENTITY, why).into_response()),
     }
 }
 
 /// Remove component `app`: its route, rows and containers, and its App
-/// with its last component. Caddy loads the config without it before the
-/// rows are committed. `Err` says why not: another component runs its
-/// image. For the panel and the API alike.
+/// with its last component, unless `keep_app`. Caddy loads the config
+/// without it before the rows are committed. `Err` says why not: another
+/// component runs its image. For the panel and the API alike.
 ///
 /// # Errors
 /// Database, Docker or Caddy failure.
 pub(crate) async fn delete_component(
     ctx: &AppContext,
     app: &apps::Model,
+    keep_app: bool,
 ) -> Result<std::result::Result<(), String>> {
     // In a task of its own: a caller that hangs up after the rows are
     // committed must not leave the containers running.
     let (ctx, app) = (ctx.clone(), app.clone());
-    tokio::spawn(async move { delete_now(&ctx, &app).await })
+    tokio::spawn(async move { delete_now(&ctx, &app, keep_app).await })
         .await
         .map_err(|e| Error::string(&format!("the delete stopped: {e}")))?
 }
@@ -384,6 +385,7 @@ pub(crate) async fn delete_component(
 async fn delete_now(
     ctx: &AppContext,
     app: &apps::Model,
+    keep_app: bool,
 ) -> Result<std::result::Result<(), String>> {
     let users: Vec<String> = apps::Entity::find()
         .filter(apps::Column::ImageFrom.eq(app.id))
@@ -425,7 +427,7 @@ async fn delete_now(
     let txn = ctx.db.begin().await?;
     crate::backup::forget_app(&txn, app.id).await?;
     apps::Entity::delete_by_id(app.id).exec(&txn).await?;
-    if let Some(g) = app.group_id {
+    if let Some(g) = app.group_id.filter(|_| !keep_app) {
         crate::models::groups::delete_if_empty(&txn, g).await?;
     }
     deps.sync_proxy(&txn).await?;
@@ -437,14 +439,11 @@ async fn delete_now(
     if deps.server.as_ref().is_some_and(|s| s.swarm) {
         deps.engine.remove_service(&app.slug).await?;
     }
-    // The App's own network goes with its last component, on the server it
-    // ran on. Best effort: Docker keeps a network a container still uses.
+    // The App's own network goes from a server with its last component there.
+    // Best effort: Docker keeps a network a container still uses.
     if let Some(g) = app.group_id {
-        if crate::models::groups::Entity::find_by_id(g)
-            .one(&ctx.db)
-            .await?
-            .is_none()
-        {
+        let left = crate::models::groups::components(&ctx.db, g).await?;
+        if left.iter().all(|c| c.server_id != app.server_id) {
             let net = crate::models::groups::network(g);
             if let Err(e) = deps.engine.remove_network(&net).await {
                 tracing::warn!(network = net, error = %e, "could not remove the App's network");

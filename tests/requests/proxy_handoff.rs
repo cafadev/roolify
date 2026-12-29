@@ -1,5 +1,6 @@
 //! Settings > Proxy: taking 80/443 from Coolify's proxy, routing what is
 //! not moved yet to it, moving domains one by one, and putting it back.
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -316,7 +317,7 @@ async fn a_plain_http_domain_stays_plain_when_roolify_serves_it() {
                 domain: Set(Some(domain.into())),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
             let d = deployments::ActiveModel {

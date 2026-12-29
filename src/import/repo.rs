@@ -289,6 +289,7 @@ impl Component {
                 links: self.links,
             },
             project_name: at.project_name.clone(),
+            app: String::new(),
             joins: self.joins,
             imported: None,
         });
@@ -345,6 +346,7 @@ fn database(at: &At, key: String, name: &str, kind: &str, version: Option<&str>)
             image,
         },
         project_name: at.project_name.clone(),
+        app: String::new(),
         joins: None,
         imported: None,
     }

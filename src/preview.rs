@@ -271,8 +271,6 @@ async fn copy(
         slug: Set(slug.to_string()),
         preview_of: Set(Some(app.id)),
         preview_number: Set(Some(pr.number)),
-        // On its App's server.
-        server_id: Set(app.server_id),
         ..Default::default()
     }
     .insert(&txn)
@@ -313,6 +311,8 @@ async fn copy(
             compose: Set(c.compose.clone()),
             compose_service: Set(c.compose_service.clone()),
             group_id: Set(Some(preview.id)),
+            // Where the original runs.
+            server_id: Set(c.server_id),
             name: Set(c.name.clone()),
             role: Set(c.role.clone()),
             command: Set(c.command.clone()),
@@ -373,17 +373,12 @@ async fn copy(
 /// # Errors
 /// Docker, Caddy or database failure.
 pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
-    let server = match preview.server_id {
-        Some(id) => {
-            crate::models::servers::Entity::find_by_id(id)
-                .one(&ctx.db)
-                .await?
-        }
-        None => None,
-    };
-    let deps = Deps::from_ctx(ctx)?.on(server).await?;
     let members = groups::components(&ctx.db, preview.id).await?;
+    let on = Deps::from_ctx(ctx)?
+        .for_each(members.iter().map(|c| c.server_id).collect())
+        .await?;
     for c in &members {
+        let deps = &on[&c.server_id];
         if c.kind == "compose" {
             let dir = deploy::compose_dir(&deps.settings, &c.slug);
             if dir.exists() {
@@ -408,9 +403,11 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
             }
         }
     }
-    deps.engine
-        .remove_network(&groups::network(preview.id))
-        .await?;
+    for deps in on.values() {
+        deps.engine
+            .remove_network(&groups::network(preview.id))
+            .await?;
+    }
     let txn = ctx.db.begin().await?;
     for c in &members {
         crate::backup::forget_app(&txn, c.id).await?;
@@ -420,7 +417,9 @@ pub async fn remove(ctx: &AppContext, preview: &groups::Model) -> Result<()> {
         .exec(&txn)
         .await?;
     groups::delete_if_empty(&txn, preview.id).await?;
-    deps.sync_proxy(&txn).await?;
+    for deps in on.values() {
+        deps.sync_proxy(&txn).await?;
+    }
     txn.commit().await?;
     Ok(())
 }

@@ -20,7 +20,7 @@ use crate::{
     deploy::{Deps, NETWORK},
     import::{Make, Outcome, Plan, Source, Status as Made},
     models::{
-        _entities::{app_groups, apps, deployments, env_vars},
+        _entities::{apps, deployments, env_vars},
         databases,
         deployments::Status,
         groups, servers,
@@ -73,13 +73,7 @@ pub async fn adopted(
         .all(db)
         .await?
         .into_iter()
-        .map(|a| {
-            (
-                a.adopted_server_id,
-                a.adopted_container.unwrap_or_default(),
-                a.id,
-            )
-        })
+        .map(|a| (a.server_id, a.adopted_container.unwrap_or_default(), a.id))
         .collect())
 }
 
@@ -205,11 +199,11 @@ fn valid_name(name: &str) -> bool {
 
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Bind a new database component of project `project_id`, named `slug`
+/// Bind a new database component of App `group`, called `name` there
 /// (empty: after the container), to the running `container` on `server_id`.
 /// Its credentials are read from the container's environment once and
-/// stored sealed. The container joins Roolify's network under the slug, so
-/// Apps reach it by name; it keeps its own networks and is not restarted.
+/// stored sealed. The container joins Roolify's network under the slug and
+/// the App's under its name, so services reach it; it keeps its own networks and is not restarted.
 /// The inner `Err` says why not.
 ///
 /// # Errors
@@ -218,8 +212,8 @@ pub async fn adopt(
     ctx: &AppContext,
     server_id: Option<i64>,
     container: &str,
-    project_id: i64,
-    slug: &str,
+    group: &groups::Model,
+    name: &str,
 ) -> Result<std::result::Result<apps::Model, String>> {
     // One adoption at a time, so two cannot bind the same container.
     let _turn = TURN.lock().await;
@@ -229,12 +223,7 @@ pub async fn adopt(
             "{container} is not a running PostgreSQL or Redis container Roolify can adopt there."
         )));
     };
-    let Some(project) = crate::models::projects::Entity::find_by_id(project_id)
-        .one(&ctx.db)
-        .await?
-    else {
-        return Ok(Err("Pick a project.".into()));
-    };
+    let members = groups::components(&ctx.db, group.id).await?;
     let deps = Deps::from_ctx(ctx)?
         .on(server(ctx, server_id).await?)
         .await?;
@@ -245,43 +234,39 @@ pub async fn adopt(
         .ok_or_else(|| Error::string("the container is gone"))?;
     let image = record["Image"].as_str().unwrap_or_default().to_string();
     let kind = databases::find(&c.engine).ok_or_else(|| Error::string("unknown engine"))?;
-    let slug = match slug.trim() {
-        "" => {
-            let base = crate::import::slugify(container, 40);
-            let base = if base.is_empty() {
-                kind.kind.into()
-            } else {
-                base
-            };
-            crate::import::free_slug(&ctx.db, &base, &mut HashSet::new()).await?
-        }
-        s => {
-            if let Err(e) = crate::models::apps::validate_slug(s) {
-                return Ok(Err(e.to_string()));
-            }
-            if crate::models::apps::Model::slug_taken(&ctx.db, s, None).await?
-                || groups::find_by_slug(&ctx.db, s).await?.is_some()
-            {
-                return Ok(Err(format!("{s} is already taken.")));
-            }
-            s.to_string()
-        }
+    let name = match name.trim() {
+        "" => match crate::import::slugify(container, 40) {
+            base if base.is_empty() => kind.kind.to_string(),
+            base => base,
+        },
+        n => n.to_string(),
     };
+    let slug = groups::component_slug(&group.slug, &name);
+    if let Err(e) = crate::models::apps::validate_slug(&slug) {
+        return Ok(Err(format!("{slug}: {e}")));
+    }
+    if members.iter().any(|c| c.name.as_deref() == Some(&name)) {
+        return Ok(Err(format!("{name} is already used in this App.")));
+    }
+    if crate::models::apps::Model::slug_taken(&ctx.db, &slug, None).await? {
+        return Ok(Err(format!("{slug} is already taken.")));
+    }
     let key = ctx
         .shared_store
         .get::<SecretKey>()
         .ok_or_else(|| Error::string("secret key missing"))?;
-    // All or nothing: a refused placement leaves no half-adopted component.
+    // All or nothing: a failure leaves no half-adopted component.
     let txn = ctx.db.begin().await?;
     let app = apps::ActiveModel {
         slug: Set(slug.clone()),
-        name: Set(Some(slug.clone())),
+        name: Set(Some(name.clone())),
+        group_id: Set(Some(group.id)),
         kind: Set(kind.kind.to_string()),
         image: Set(image.clone()),
         port: Set(i64::from(kind.port)),
-        project_id: Set(project.id),
+        project_id: Set(group.project_id),
         adopted_container: Set(Some(container.to_string())),
-        adopted_server_id: Set(server_id),
+        server_id: Set(server_id),
         ..Default::default()
     }
     .insert(&txn)
@@ -300,15 +285,6 @@ pub async fn adopt(
         .one(&txn)
         .await?
         .ok_or(Error::NotFound)?;
-    if let Some(g) = app_groups::Entity::find_by_id(app.group_id.unwrap_or_default())
-        .one(&txn)
-        .await?
-    {
-        if let Err(why) = servers::place_app(&txn, &g, server_id).await? {
-            txn.rollback().await?;
-            return Ok(Err(why));
-        }
-    }
     let now = chrono::Utc::now();
     let d = deployments::ActiveModel {
         app_id: Set(app.id),
@@ -330,6 +306,11 @@ pub async fn adopt(
         deps.engine.ensure_network(NETWORK).await?;
         deps.engine
             .connect(container, NETWORK, std::slice::from_ref(&slug))
+            .await?;
+        let own = groups::network(group.id);
+        deps.engine.ensure_network(&own).await?;
+        deps.engine
+            .connect(container, &own, std::slice::from_ref(&name))
             .await
     }
     .await
@@ -347,7 +328,6 @@ pub async fn adopt(
 pub async fn release(db: &DatabaseConnection, app: apps::Model) -> Result<apps::Model> {
     let mut row: apps::ActiveModel = app.into();
     row.adopted_container = Set(None);
-    row.adopted_server_id = Set(None);
     Ok(row.update(db).await?)
 }
 
@@ -410,15 +390,19 @@ pub async fn import_items(
             slug: None,
             problem: None,
         };
-        let project = match crate::import::project(ctx, item).await? {
-            Ok(p) => p,
+        let (group, fresh) = match crate::import::home(ctx, item).await? {
+            Ok(found) => found,
             Err(why) => {
                 o.problem = Some(why);
                 outcomes.push(o);
                 continue;
             }
         };
-        match adopt(ctx, *server, &item.key, project.id, &item.slug).await {
+        let adopted = adopt(ctx, *server, &item.key, &group, &item.slug).await;
+        if fresh && !matches!(adopted, Ok(Ok(_))) {
+            groups::delete_if_empty(&ctx.db, group.id).await?;
+        }
+        match adopted {
             Ok(Ok(app)) => {
                 if let Err(e) = crate::import::remember(&ctx.db, plan, item, app.id).await {
                     tracing::error!(error = %e, item = item.key, "could not record an adoption");

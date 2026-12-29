@@ -3,6 +3,7 @@
 mod support;
 
 use std::{collections::BTreeMap, sync::Arc};
+use support::alone::{place_on, Alone};
 
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
@@ -14,7 +15,7 @@ use roolify::{
         ServiceState, SwarmState,
     },
     models::{
-        _entities::{app_groups, apps, deployments},
+        _entities::{apps, deployments},
         deployment_logs,
         servers::{self, NewServer},
     },
@@ -41,7 +42,7 @@ async fn component(ctx: &AppContext, slug: &str, kind: &str, role: &str) -> apps
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -273,14 +274,7 @@ async fn new_server(ctx: &AppContext, name: &str) -> servers::Model {
 }
 
 async fn place(ctx: &AppContext, app: &apps::Model, server: &servers::Model) {
-    let mut g: app_groups::ActiveModel = app_groups::Entity::find_by_id(app.group_id.unwrap())
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap()
-        .into();
-    g.server_id = Set(Some(server.id));
-    g.update(&ctx.db).await.unwrap();
+    place_on(&ctx.db, app.group_id, Some(server.id)).await;
 }
 
 /// Component "blog" (image `img:1`, 3 replicas) on server "edge", serving
@@ -306,7 +300,7 @@ async fn world(swarm_on: bool) -> World {
         replicas: Set(3),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     place(&ctx, &app, &server).await;

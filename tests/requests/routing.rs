@@ -1,5 +1,6 @@
 //! The Routing card: redirects, basic auth and uploaded certificates reach
 //! Caddy when saved.
+use super::fakes::alone::Alone;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use std::sync::Arc;
 
@@ -34,7 +35,7 @@ async fn live_shop(ctx: &AppContext) -> FakeProxy {
         domain: Set(Some("shop.example.com".into())),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap();
     let d = deployments::ActiveModel {
@@ -106,12 +107,14 @@ async fn www_redirects_to_the_apex_when_saved() {
         );
 
         // The other name is taken: no app can use it as its domain.
+        super::support::app(&ctx, "blog").await;
         let res = server
             .post("/apps")
             .form(&form(
                 &t,
                 &[
-                    ("slug", "blog"),
+                    ("group", "blog"),
+                    ("name", "web"),
                     ("image", "img"),
                     ("port", "80"),
                     ("domain", "www.shop.example.com"),
@@ -295,12 +298,14 @@ async fn a_domain_change_keeps_the_redirect_off_other_apps() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let proxy = live_shop(&ctx).await;
         let t = signed_in(&mut server, &ctx).await;
+        super::support::app(&ctx, "blog").await;
         server
             .post("/apps")
             .form(&form(
                 &t,
                 &[
-                    ("slug", "blog"),
+                    ("group", "blog"),
+                    ("name", "web"),
                     ("image", "img"),
                     ("port", "80"),
                     ("domain", "www.blog.example.com"),
@@ -330,7 +335,7 @@ async fn a_domain_change_keeps_the_redirect_off_other_apps() {
         assert_eq!(res.status_code(), 422);
         assert!(res
             .text()
-            .contains("Its redirect needs www.blog.example.com, already used by blog."));
+            .contains("Its redirect needs www.blog.example.com, already used by blog-web."));
         assert_eq!(shop(&ctx).await.domain.as_deref(), Some("shop.example.com"));
 
         // The mirrored mode fits the new domain: the redirect flips and says so.
@@ -422,7 +427,7 @@ async fn the_api_runs_the_same_redirect_checks_as_the_form() {
                 domain: Set(domain.map(String::from)),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
         }

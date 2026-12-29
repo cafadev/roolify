@@ -74,7 +74,7 @@ async fn an_sftp_target_gets_a_key_of_its_own_and_shows_only_its_public_half() {
         assert_eq!(saved.kind, "sftp");
         let public = saved.public_key.clone().unwrap();
         assert!(public.starts_with("ssh-ed25519 "));
-        let page = server.get("/settings").await.text();
+        let page = server.get("/settings/backups").await.text();
         assert!(page.contains(&public) && page.contains("box.example.com:2222"));
         assert!(!page.contains("PRIVATE KEY"));
 
@@ -119,7 +119,7 @@ async fn switching_kinds_asks_for_that_kinds_secret() {
             ))
             .await
             .assert_status_see_other();
-        let page = server.get("/settings").await.text();
+        let page = server.get("/settings/backups").await.text();
         // The panel's key dies with the panel; the page says so, and how to re-pin.
         assert!(page.contains("lost with the panel"));
         assert!(page.contains("ssh-keygen -R"));
@@ -149,7 +149,11 @@ async fn switching_kinds_asks_for_that_kinds_secret() {
             (saved.kind.as_str(), saved.public_key.as_deref()),
             ("s3", None)
         );
-        assert!(!server.get("/settings").await.text().contains("SK-s3cr3t"));
+        assert!(!server
+            .get("/settings/backups")
+            .await
+            .text()
+            .contains("SK-s3cr3t"));
 
         // An unknown kind is refused.
         let res = server
@@ -208,7 +212,7 @@ async fn a_webdav_target_keeps_its_password_sealed_and_warns_over_public_http() 
         assert_eq!(saved.kind, "webdav");
         assert_eq!(saved.bucket, "roolify");
         assert!(!String::from_utf8_lossy(&saved.secret_sealed).contains("pa55word"));
-        let page = server.get("/settings").await.text();
+        let page = server.get("/settings/backups").await.text();
         assert!(page.contains("WebDAV"));
         assert!(!page.contains("pa55word"));
         assert!(!page.contains("crosses the internet readable"));
@@ -222,7 +226,7 @@ async fn a_webdav_target_keeps_its_password_sealed_and_warns_over_public_http() 
             .assert_status_see_other();
         assert_eq!(target(&ctx).await.secret_sealed, saved.secret_sealed);
         assert!(server
-            .get("/settings")
+            .get("/settings/backups")
             .await
             .text()
             .contains("crosses the internet readable"));

@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::{
     engine::Engine,
     models::{
-        _entities::{app_groups, apps, deployments},
+        _entities::{apps, deployments},
         apps::Role,
         deployments::{Status, Step},
         servers,
@@ -163,32 +163,25 @@ pub async fn states(
     check(db, Some(engine), list).await
 }
 
-/// The server of every App placed on one, by App (group) id.
+/// Every server, by id, for [`server_of`].
 ///
 /// # Errors
 /// Database failure.
-pub async fn placements(db: &DatabaseConnection) -> Result<HashMap<i64, servers::Model>> {
-    let all: HashMap<i64, servers::Model> = servers::all(db)
+pub async fn servers_by_id(db: &DatabaseConnection) -> Result<HashMap<i64, servers::Model>> {
+    Ok(servers::all(db)
         .await?
         .into_iter()
         .map(|s| (s.id, s))
-        .collect();
-    Ok(app_groups::Entity::find()
-        .filter(app_groups::Column::ServerId.is_not_null())
-        .all(db)
-        .await?
-        .into_iter()
-        .filter_map(|g| Some((g.id, all.get(&g.server_id?)?.clone())))
         .collect())
 }
 
 /// The server component `a` runs on, `None` for the panel host.
 #[must_use]
 pub fn server_of<'a>(
-    placed: &'a HashMap<i64, servers::Model>,
+    servers: &'a HashMap<i64, servers::Model>,
     a: &apps::Model,
 ) -> Option<&'a servers::Model> {
-    a.group_id.and_then(|g| placed.get(&g))
+    a.server_id.and_then(|id| servers.get(&id))
 }
 
 /// [`states`], each component checked on the server it runs on. A server
@@ -200,18 +193,15 @@ pub async fn states_everywhere(
     deps: &crate::deploy::Deps,
     list: &[apps::Model],
 ) -> Result<HashMap<i64, AppStatus>> {
-    let placed = placements(&deps.db).await?;
+    let all = servers_by_id(&deps.db).await?;
     let mut by_server: std::collections::BTreeMap<Option<i64>, Vec<apps::Model>> =
         std::collections::BTreeMap::new();
     for a in list {
-        by_server
-            .entry(server_of(&placed, a).map(|s| s.id))
-            .or_default()
-            .push(a.clone());
+        by_server.entry(a.server_id).or_default().push(a.clone());
     }
     let mut out = HashMap::new();
     for (server, members) in by_server {
-        let server = server.and_then(|id| placed.values().find(|s| s.id == id).cloned());
+        let server = server.and_then(|id| all.get(&id).cloned());
         let aimed = match server {
             None => Some(deps.clone()),
             Some(s) => tokio::time::timeout(INSPECT_TIMEOUT, deps.on(Some(s)))

@@ -1,6 +1,7 @@
 //! Settings > Servers > Coolify leftovers, against a fake shell and a
 //! fake Coolify. Reads only.
 
+use super::fakes::alone::Alone;
 use std::sync::Arc;
 
 use loco_rs::testing::prelude::*;
@@ -207,7 +208,7 @@ async fn an_adopted_database_with_a_roolify_schedule_is_in_use_and_not_warned() 
             adopted_container: Set(Some("d0shopdb0000000000000001".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         backup_jobs::ActiveModel {

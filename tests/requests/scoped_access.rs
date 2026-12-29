@@ -1,10 +1,11 @@
 //! Project-scoped members and API tokens.
+use super::fakes::alone::Alone;
 use axum_test::TestServer;
 use loco_rs::{app::AppContext, testing::prelude::*};
 use roolify::{
     app::App,
     models::{
-        _entities::{apps, invites as invite_rows, metrics, projects},
+        _entities::{apps, invites as invite_rows, metrics, projects, servers},
         api_tokens, invites,
         users::{Model, RegisterParams, Role},
     },
@@ -35,7 +36,7 @@ async fn two_projects(ctx: &AppContext) -> (i64, i64) {
             project_id: Set(p.id),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         ids.push(p.id);
@@ -129,11 +130,7 @@ async fn a_scoped_member_sees_and_changes_only_their_projects() {
         let t = csrf(&server.get("/apps/shop-web").await.text());
         let res = server
             .post("/apps/blog-web/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "A"),
-                ("value", "1"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "A=1")])
             .await;
         assert_eq!(res.status_code(), 404);
         // Nor a project of their own, out of sight of everyone like them.
@@ -297,7 +294,7 @@ async fn a_scoped_token_reaches_only_its_projects() {
         let res = server
             .post("/api/apps")
             .authorization_bearer(&tok)
-            .json(&json!({"slug": "sneaky", "image": "nginx:1", "port": 80, "project": "blog"}))
+            .json(&json!({"name": "sneaky", "project": "blog"}))
             .await;
         assert_eq!(res.status_code(), 404, "{}", res.text());
 
@@ -404,13 +401,13 @@ async fn the_sidebar_lists_only_the_members_projects_and_marks_the_current_one()
         let page = rail(&server.get("/apps").await.text());
         assert!(page.contains("href=\"/projects/shop\""), "{page}");
         assert!(!page.contains("/projects/blog"), "{page}");
-        assert!(page.contains(">Dashboard</a>"), "Dashboard link");
+        assert!(page.contains(">All projects</a>"), "All projects link");
         assert!(!page.contains("aria-current=\"page\" href=\"/projects/shop\""));
         for (path, current) in [("/projects/shop", "page"), ("/apps/shop-web", "true")] {
             let page = rail(&server.get(path).await.text());
             assert!(
                 page.contains(&format!(
-                    "class=\"on\" aria-current=\"{current}\" href=\"/projects/shop\""
+                    "class=\"evh-menu__item on\" aria-current=\"{current}\" href=\"/projects/shop\""
                 )),
                 "{path}: {page}"
             );
@@ -419,6 +416,65 @@ async fn the_sidebar_lists_only_the_members_projects_and_marks_the_current_one()
                 usize::from(current == "page"),
                 "{path}"
             );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_scoped_member_sees_only_the_servers_of_their_apps() {
+    request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
+        let (shop, blog) = two_projects(&ctx).await;
+        for (name, host, projects) in [
+            ("shared", "203.0.113.7", vec![shop, blog]),
+            ("secret", "203.0.113.8", vec![blog]),
+        ] {
+            let s = servers::ActiveModel {
+                name: Set(name.into()),
+                host: Set(host.into()),
+                port: Set(22),
+                user: Set("root".into()),
+                ssh_key: Set(vec![1]),
+                ssh_key_pub: Set("ssh-ed25519 AAAA".into()),
+                status: Set("ok".into()),
+                ..Default::default()
+            }
+            .insert(&ctx.db)
+            .await
+            .unwrap();
+            for p in projects {
+                apps::ActiveModel {
+                    project_id: Set(p),
+                    slug: Set(format!("{name}-{p}")),
+                    image: Set("img:1".into()),
+                    port: Set(80),
+                    server_id: Set(Some(s.id)),
+                    ..Default::default()
+                }
+                .insert_alone(&ctx.db)
+                .await
+                .unwrap();
+            }
+        }
+        let dev = shop_developer(&ctx, shop).await;
+        sign_in(&mut server, &ctx, dev.pid.to_string())
+            .await
+            .unwrap();
+        for path in ["/projects", "/tiles"] {
+            let html = server.get(path).await.text();
+            let card = html
+                .split("aria-label=\"Server shared\"")
+                .nth(1)
+                .expect("the server of their service")
+                .split("</article>")
+                .next()
+                .unwrap();
+            // Another project's service on it is not counted.
+            assert!(card.contains("1 service in 1 project"), "{card}");
+            assert!(!card.contains("/settings/servers"), "{card}");
+            assert!(!html.contains("secret"), "{path}");
+            assert!(!html.contains("203.0.113."), "{path}: an address");
         }
     })
     .await;

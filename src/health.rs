@@ -20,7 +20,6 @@ use crate::{
     models::{
         _entities::{alerts, apps, backup_jobs, backups, deployments},
         apps::Role,
-        servers,
     },
 };
 
@@ -182,7 +181,6 @@ pub async fn round(deps: &Deps, watch: &mut Watch, now: i64) -> Result<Vec<Trans
 
 /// Each component with a container serving, checked on its own server.
 async fn containers(deps: &Deps, watch: &mut Watch, now: i64) -> Result<Vec<Finding>> {
-    let placed = crate::status::placements(&deps.db).await?;
     let mut by_server: BTreeMap<Option<i64>, Vec<(apps::Model, String)>> = BTreeMap::new();
     for a in apps::Entity::find().all(&deps.db).await? {
         let Some(id) = a.current_deployment_id else {
@@ -199,14 +197,9 @@ async fn containers(deps: &Deps, watch: &mut Watch, now: i64) -> Result<Vec<Find
         else {
             continue;
         };
-        let server = crate::status::server_of(&placed, &a).map(|s| s.id);
-        by_server.entry(server).or_default().push((a, name));
+        by_server.entry(a.server_id).or_default().push((a, name));
     }
-    let all: HashMap<i64, servers::Model> = servers::all(&deps.db)
-        .await?
-        .into_iter()
-        .map(|s| (s.id, s))
-        .collect();
+    let all = crate::status::servers_by_id(&deps.db).await?;
     // Every server is checked, the panel host too, components or not.
     by_server.entry(None).or_default();
     for id in all.keys() {

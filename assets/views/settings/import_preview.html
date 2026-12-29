@@ -3,19 +3,19 @@
 {% block body %}
 <header class="evh-page-head">
   <div><p class="evh-label"><a href="/settings/import">Import</a></p><h1 class="evh-title">From {{ host }}</h1>
-  <p class="evh-subtitle">Pick what to make. Each becomes an App of its own in the project and environment shown, made when missing. Nothing deploys: deploy each when you are ready to switch. Data is not copied unless you tick "Copy the data too" (offered for a Coolify database on this server); otherwise, after a database deploys, load its data with a dump import, then point the Apps' variables at it. This preview expires in 30 minutes.</p></div>
+  <p class="evh-subtitle">Pick what to make. Each goes in the App you name: one that exists takes it, else a new one is made in the project and environment shown. Nothing deploys: deploy each when you are ready to switch. Data is not copied unless you tick "Copy the data too" (offered for a Coolify database on this server); otherwise, after a database deploys, load its data with a dump import, then point the Apps' variables at it. This preview expires in 30 minutes.</p></div>
 </header>
 <form method="post" action="/settings/import/{{ source }}/{{ id }}">
   {{ csrf_field() | safe }}
   <div class="grid">
     <div class="evh-card is-full evh-table-wrap"><table class="evh-table">
-      <thead><tr><th>Make</th><th>In {{ label }}</th><th>Becomes</th><th>From</th><th>Domains</th><th>Variables</th></tr></thead>
+      <thead><tr><th>Make</th><th>In {{ label }}</th><th>Goes in the App</th><th>From</th><th>Domains</th><th>Variables</th></tr></thead>
       <tbody>
       {% for i in items %}
       <tr>
         <td>{% if not i.imported %}<input type="checkbox" name="pick" value="{{ i.key }}" checked aria-label="Make {{ i.name }}">{% endif %}</td>
         <td>{{ i.name }}</td>
-        <td>{% if i.imported %}Already imported as <a class="evh-mono" href="/apps/{{ i.imported }}">{{ i.imported }}</a>{% else %}<span class="evh-mono">{{ i.slug }}</span>{% endif %}<br><span class="evh-field__help">{{ i.project }} · {{ i.environment }}</span></td>
+        <td>{% if i.imported %}Already imported as <a class="evh-mono" href="/apps/{{ i.imported }}">{{ i.imported }}</a>{% elif i.joins %}<span class="evh-mono">{{ i.app }}</span>, with the item it belongs to{% else %}<input type="hidden" name="item" value="{{ i.key }}"><input class="evh-input evh-mono" name="app" value="{{ i.app }}" list="app-names" required autocomplete="off" aria-label="App for {{ i.name }}">{% endif %}<br><span class="evh-field__help">{{ i.project }} · {{ i.environment }}</span></td>
         <td class="evh-mono">{{ i.what }}</td>
         <td class="evh-mono">{% for d in i.domains %}{{ d }}{% if not loop.last %}<br>{% endif %}{% else %}·{% endfor %}</td>
         <td>{{ i.vars }}</td>
@@ -38,9 +38,10 @@
     </div>
     {% endif %}
   </div>
+  <datalist id="app-names">{% for a in app_groups %}<option value="{{ a }}"></option>{% endfor %}</datalist>
   {% if items | length > 0 and servers | length > 0 %}
   <label class="evh-field"><span>Make them on</span><select class="evh-select" name="server"><option value="">This server</option>{% for s in servers %}<option value="{{ s.id }}"{% if picked == s.id %} selected{% endif %}>{{ s.name }} ({{ s.host }})</option>{% endfor %}</select>
-    <span class="evh-field__help">Each new App runs there. Compose stacks run on this server only.</span></label>
+    <span class="evh-field__help">Compose stacks run on this server only.</span></label>
   {% endif %}
   {% if items | length > 0 %}<div class="evh-actions form-acts"><button class="evh-btn evh-btn--primary" type="submit" data-busy="Importing…">Import the picked ones</button><a class="evh-btn evh-btn--ghost" href="/settings/import">Cancel</a></div>{% endif %}
 </form>

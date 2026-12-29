@@ -1,6 +1,7 @@
 //! Environments: a project's Apps split into production, staging and
 //! others, with variables shared by every App in one, and Apps cloned
 //! from one into another.
+use super::fakes::alone::{place_on, Alone};
 use loco_rs::{app::AppContext, testing::prelude::*};
 use std::sync::Arc;
 
@@ -41,7 +42,7 @@ async fn component(ctx: &AppContext, slug: &str) -> apps::Model {
         port: Set(80),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -103,7 +104,7 @@ async fn every_app_lands_in_production_and_one_environment_looks_like_before() {
         assert!(html.contains(">shop<"));
         assert!(!html.contains("aria-label=\"Environment\""));
         assert!(!html.contains("production"));
-        let page = server.get("/groups/shop?view=app").await.text();
+        let page = server.get("/groups/shop").await.text();
         assert!(!page.contains("Clone into another environment"));
     })
     .await;
@@ -190,61 +191,69 @@ async fn a_new_app_lands_in_the_environment_it_was_made_from() {
             .text();
         assert!(form.contains("name=\"environment\" value=\"staging\""));
         server
-            .post("/apps")
+            .post("/groups")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "cart"),
-                ("image", "img:1"),
-                ("port", "80"),
+                ("name", "cart"),
+                ("project_id", "1"),
                 ("environment", "staging"),
             ])
             .await
             .assert_status_see_other();
-        let cart = apps::Model::find_by_slug(&ctx.db, "cart")
+        let cart = roolify::models::groups::find_by_slug(&ctx.db, "cart")
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            group_of(&ctx, &cart).await.environment_id,
-            Some(staging(&ctx).await.id)
-        );
+        assert_eq!(cart.environment_id, Some(staging(&ctx).await.id));
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn services_and_databases_made_from_staging_land_in_staging() {
+async fn services_and_databases_land_in_the_environment_of_their_app() {
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         fakes(&ctx);
         let t = signed_in(&mut server, &ctx).await;
         add_env(&server, &t, "staging")
             .await
             .assert_status_see_other();
-        let catalog = server
-            .get("/projects/default/services/new?env=staging")
-            .await
-            .text();
-        assert!(catalog.contains("href=\"/projects/default/services/new/n8n?env=staging\""));
-        assert!(catalog
-            .contains("href=\"/projects/default/databases/new?kind=postgres&amp;env=staging\""));
-        let form = server
-            .get("/projects/default/databases/new?kind=postgres&env=staging")
-            .await
-            .text();
-        assert!(form.contains("name=\"environment\" value=\"staging\""));
         server
-            .post("/databases")
+            .post("/groups")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("slug", "db"),
-                ("kind", "postgres"),
+                ("name", "cart"),
                 ("project_id", "1"),
                 ("environment", "staging"),
             ])
             .await
             .assert_status_see_other();
-        let db = apps::Model::find_by_slug(&ctx.db, "db")
+        // The catalog opened from an App carries it into every link.
+        let catalog = server
+            .get("/projects/default/services/new?app=cart")
+            .await
+            .text();
+        assert!(catalog.contains("href=\"/projects/default/services/new/n8n?app=cart\""));
+        assert!(
+            catalog.contains("href=\"/projects/default/databases/new?kind=postgres&amp;app=cart\"")
+        );
+        let form = server
+            .get("/projects/default/databases/new?kind=postgres&app=cart")
+            .await
+            .text();
+        assert!(form.contains("<option value=\"cart\" selected>"), "{form}");
+        server
+            .post("/databases")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("group", "cart"),
+                ("slug", "db"),
+                ("kind", "postgres"),
+                ("project_id", "1"),
+            ])
+            .await
+            .assert_status_see_other();
+        let db = apps::Model::find_by_slug(&ctx.db, "cart-db")
             .await
             .unwrap()
             .unwrap();
@@ -305,8 +314,7 @@ async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
             .post("/projects/default/environments/production/env")
             .form(&[
                 ("authenticity_token", t.as_str()),
-                ("key", "API_HOST"),
-                ("value", "api.internal.example"),
+                ("text", "API_HOST=api.internal.example"),
             ])
             .await
             .assert_status_ok();
@@ -328,19 +336,23 @@ async fn environment_variables_are_sealed_and_flag_apps_to_redeploy() {
         let after = server.get("/projects/default").await.text();
         assert_eq!(after.matches("Redeploy to apply").count(), 1, "{after}");
         assert!(server
-            .get("/groups/shop?view=app")
+            .get("/groups/shop")
             .await
             .text()
             .contains("Deploy all to apply them"));
         assert!(!server
-            .get("/groups/fresh?view=app")
+            .get("/groups/fresh")
             .await
             .text()
             .contains("Deploy all to apply them"));
 
         server
-            .delete("/projects/default/environments/production/env/API_HOST")
-            .add_header("X-CSRF-Token", &t)
+            .post("/projects/default/environments/production/env")
+            .form(&[
+                ("authenticity_token", t.as_str()),
+                ("known", "API_HOST"),
+                ("text", ""),
+            ])
             .await
             .assert_status_ok();
         assert!(environment_env_vars::Entity::find()
@@ -438,7 +450,7 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .unwrap();
         }
 
-        let app_page = server.get("/groups/shop?view=app").await.text();
+        let app_page = server.get("/groups/shop").await.text();
         assert!(app_page.contains("href=\"/groups/shop/clone\" data-drawer"));
         let page = server.get("/groups/shop/clone").await.text();
         assert!(page.contains("Clone into another environment"));
@@ -453,7 +465,7 @@ async fn a_clone_gets_new_volumes_new_secrets_no_domain_and_an_sslip_address() {
             .await;
         res.assert_status_see_other();
         // The report lives with the copy, not in the URL.
-        assert_eq!(res.header("location"), "/groups/shop-staging?view=app");
+        assert_eq!(res.header("location"), "/groups/shop-staging");
 
         let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
             .await
@@ -598,7 +610,7 @@ async fn a_clone_drops_what_reaches_outside_it_and_lists_what_it_kept() {
             port: Set(5432),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let pw = "fedcba9876543210fedcba9876543210";
@@ -745,11 +757,7 @@ async fn a_change_in_the_same_second_as_a_deploy_still_asks_for_a_redeploy() {
         .unwrap();
         server
             .post("/projects/default/environments/production/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "K"),
-                ("value", "v"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "K=v")])
             .await
             .assert_status_ok();
         let page = server.get("/projects/default").await.text();
@@ -842,7 +850,7 @@ async fn a_clone_drops_names_only_the_engine_or_compose_knows_and_outside_domain
             compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         // An App with a public domain.
@@ -937,7 +945,7 @@ async fn a_clone_is_refused_when_a_text_reaches_outside_it() {
             compose: Set(Some("services:\n  db:\n    image: postgres\n".into())),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         apps::ActiveModel {
@@ -951,7 +959,7 @@ async fn a_clone_is_refused_when_a_text_reaches_outside_it() {
             )),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let res = server
@@ -1067,7 +1075,7 @@ async fn compose_apps_sharing_service_names_and_images_still_clone() {
                 compose_service: Set(Some("web".into())),
                 ..Default::default()
             }
-            .insert(&ctx.db)
+            .insert_alone(&ctx.db)
             .await
             .unwrap();
             // Both public services answer as `web` on the shared network.
@@ -1144,7 +1152,7 @@ async fn a_clone_maps_container_names_and_drops_its_own_public_bare_service_name
                 "http://roolify-shop-staging-3:80".to_string()
             )]
         );
-        assert_eq!(to, "/groups/shop-staging?view=app");
+        assert_eq!(to, "/groups/shop-staging");
         let page = server.get(&to).await.text();
         assert!(page.contains("Set these for the new environment") && page.contains("CACHE_HOST"));
         // It stays across reloads until dismissed.
@@ -1180,7 +1188,7 @@ async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
             )),
             ..Default::default()
         }
-        .insert(&ctx.db)
+        .insert_alone(&ctx.db)
         .await
         .unwrap();
         let dev = roolify::models::users::Model::create_member(
@@ -1197,7 +1205,7 @@ async fn a_non_admin_cannot_clone_a_compose_file_that_reaches_the_host() {
         sign_in(&mut server, &ctx, dev.pid.to_string())
             .await
             .unwrap();
-        let html = server.get("/groups/shop?view=app").await.text();
+        let html = server.get("/groups/shop").await.text();
         let start = html.find("name=\"authenticity_token\" value=\"").unwrap() + 33;
         let dt = html[start..].split('"').next().unwrap().to_string();
         let res = server
@@ -1272,7 +1280,7 @@ async fn admin_compose(ctx: &AppContext) -> apps::Model {
         )),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert_alone(&ctx.db)
     .await
     .unwrap()
 }
@@ -1309,18 +1317,9 @@ async fn a_developer_cannot_set_environment_variables_an_admins_compose_file_rea
         let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
         let res = server
             .post("/projects/default/environments/production/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "DATA_DIR"),
-                ("value", "/"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "DATA_DIR=/")])
             .await;
         assert_eq!(res.status_code(), 403);
-        let del = server
-            .delete("/projects/default/environments/production/env/DATA_DIR")
-            .add_header("X-CSRF-Token", &t)
-            .await;
-        assert_eq!(del.status_code(), 403);
         assert!(environment_env_vars::Entity::find()
             .all(&ctx.db)
             .await
@@ -1334,11 +1333,7 @@ async fn a_developer_cannot_set_environment_variables_an_admins_compose_file_rea
         let t = as_role(&mut server, &ctx, roolify::models::users::Role::Developer).await;
         server
             .post("/projects/default/environments/staging/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "DATA_DIR"),
-                ("value", "/"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "DATA_DIR=/")])
             .await
             .assert_status_ok();
     })
@@ -1460,11 +1455,7 @@ async fn only_a_deploy_of_the_apps_services_clears_the_redeploy_mark() {
             .unwrap();
         server
             .post("/projects/default/environments/production/env")
-            .form(&[
-                ("authenticity_token", t.as_str()),
-                ("key", "K"),
-                ("value", "v"),
-            ])
+            .form(&[("authenticity_token", t.as_str()), ("text", "K=v")])
             .await
             .assert_status_ok();
         // A skipped push, a scheduled job run and a failed deploy apply nothing.
@@ -1528,7 +1519,7 @@ async fn a_clone_drops_a_jobs_schedule() {
 
 #[tokio::test]
 #[serial]
-async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
+async fn each_copy_stays_on_its_originals_server_and_reads_every_servers_names() {
     use roolify::{models::servers, servers::Connector};
     request_with_config::<App, _, _>(config(), |mut server, ctx| async move {
         let local = engine(&ctx);
@@ -1555,10 +1546,23 @@ async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
         .await
         .unwrap();
         let shop = component(&ctx, "shop").await;
-        let mut g: app_groups::ActiveModel = group_of(&ctx, &shop).await.into();
-        g.server_id = Set(Some(s.id));
-        g.update(&ctx.db).await.unwrap();
-        // Only the server's Docker knows this name; the panel's knows another.
+        place_on(&ctx.db, shop.group_id, Some(s.id)).await;
+        // Its database stays on the panel host.
+        apps::ActiveModel {
+            slug: Set("shop-db".into()),
+            name: Set(Some("db".into())),
+            kind: Set("postgres".into()),
+            image: Set("postgres:18".into()),
+            port: Set(5432),
+            role: Set("internal".into()),
+            public_port: Set(Some(15432)),
+            group_id: Set(shop.group_id),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+        // Each server's Docker knows names the other does not.
         on_network(
             &connector.engine(s.id),
             "roolify-cache-1",
@@ -1567,17 +1571,28 @@ async fn a_clone_stays_on_the_originals_server_and_reads_that_servers_names() {
         );
         on_network(&local, "roolify-other-1", None, &["panel-cache"]);
         shared_var(&ctx, &shop, "REDIS_URL", "redis://edge-cache:6379").await;
+        shared_var(&ctx, &shop, "CACHE_URL", "redis://panel-cache:6379").await;
+        // The original's database, by its open port: a copy must not write there.
+        shared_var(
+            &ctx,
+            &shop,
+            "DATABASE_URL",
+            "postgres://x@203.0.113.7:15432/x",
+        )
+        .await;
         shared_var(&ctx, &shop, "MODE", "live").await;
         clone_shop(&server, &t).await;
         assert_eq!(
             copied(&ctx).await,
             [("MODE".to_string(), "live".to_string())]
         );
-        let copy = roolify::models::groups::find_by_slug(&ctx.db, "shop-staging")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(copy.server_id, Some(s.id));
+        for (slug, on) in [("shop-staging", Some(s.id)), ("shop-staging-db", None)] {
+            let copy = apps::Model::find_by_slug(&ctx.db, slug)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(copy.server_id, on, "{slug}");
+        }
     })
     .await;
 }

@@ -3,6 +3,7 @@
 use axum::http::{HeaderMap, StatusCode};
 use loco_rs::prelude::*;
 use sea_orm::QueryOrder;
+use serde::Deserialize;
 
 use crate::{
     deploy,
@@ -11,8 +12,9 @@ use crate::{
             app_volumes, apps as app_rows, component_files, deployments, group_deployments,
             group_env_vars, projects,
         },
-        apps::{validate_slug, AppForm},
+        apps::{validate_slug, AppForm, FormErrors},
         databases, env_vars, environments, groups,
+        projects::DEFAULT_ID,
     },
     preview,
     secrets::SecretKey,
@@ -20,7 +22,7 @@ use crate::{
     views::Views,
 };
 
-use super::apps::{env_row, EnvForm};
+use super::apps::{EnvEditor, EnvForm, EnvRow};
 use super::session::Member;
 
 /// The 403 page when a component of the App runs an admin's Compose file
@@ -55,12 +57,19 @@ fn shared<T: Clone + Send + Sync + 'static>(ctx: &AppContext, what: &str) -> Res
         .ok_or_else(|| Error::string(&format!("{what} missing")))
 }
 
-async fn env_view(ctx: &AppContext, g: &groups::Model) -> Result<serde_json::Value> {
-    let env: Vec<_> = groups::env(&ctx.db, g.id)
-        .await?
-        .iter()
-        .map(|e| env_row(&e.key, &e.updated_at))
-        .collect();
+async fn env_rows(ctx: &AppContext, g: &groups::Model) -> Result<Vec<EnvRow>> {
+    let env = groups::env(&ctx.db, g.id).await?;
+    Ok(env
+        .into_iter()
+        .map(|e| EnvRow::new(e.key, &e.updated_at))
+        .collect())
+}
+
+async fn env_view(
+    ctx: &AppContext,
+    g: &groups::Model,
+    env: EnvEditor,
+) -> Result<serde_json::Value> {
     Ok(serde_json::json!({
         "env": env, "env_base": format!("/groups/{}", g.slug),
         "env_title": "App environment variables",
@@ -92,16 +101,8 @@ async fn show(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
-    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
-    // An App of one component opens on that component; its App-level
-    // actions stay at ?view=app, linked from the component's Settings.
-    if q.get("view").map(String::as_str) != Some("app") {
-        if let [only] = groups::components(&ctx.db, g.id).await?.as_slice() {
-            return format::redirect(&format!("/apps/{}", only.slug));
-        }
-    }
     show_view(&ctx, &v, &g, StatusCode::OK).await
 }
 
@@ -117,7 +118,7 @@ async fn dismiss_clone_report(
     }
     .update(&ctx.db)
     .await?;
-    format::redirect(&format!("/groups/{}?view=app", g.slug))
+    format::redirect(&format!("/groups/{}", g.slug))
 }
 
 /// The clone form on a page of its own, which the App page opens in the
@@ -178,17 +179,6 @@ async fn show_view(
     g: &groups::Model,
     status: StatusCode,
 ) -> Result<Response> {
-    show_view_with(ctx, v, g, status, serde_json::json!({})).await
-}
-
-/// The App page with `extra` merged into its data.
-async fn show_view_with(
-    ctx: &AppContext,
-    v: &Views,
-    g: &groups::Model,
-    status: StatusCode,
-    extra: serde_json::Value,
-) -> Result<Response> {
     let report: CloneReport = g
         .clone_report
         .as_deref()
@@ -201,14 +191,7 @@ async fn show_view_with(
     let settings: Settings = shared(ctx, "settings")?;
     let deps = deploy::Deps::from_ctx(ctx)?;
     let states = crate::status::states_everywhere(&deps, &members).await?;
-    let server = match g.server_id {
-        Some(id) => {
-            crate::models::servers::Entity::find_by_id(id)
-                .one(&ctx.db)
-                .await?
-        }
-        None => None,
-    };
+    let servers = crate::status::servers_by_id(&ctx.db).await?;
     let usage = crate::metrics::latest_by_app(&ctx.db, chrono::Utc::now().timestamp()).await?;
     let components: Vec<_> = members
         .iter()
@@ -222,14 +205,15 @@ async fn show_view_with(
                 "app": c, "name": c.name.clone().unwrap_or_else(|| c.slug.clone()),
                 "source": source, "state": s.map(|s| s.state), "deploying": s.and_then(|s| s.deploying),
                 "latest": s.and_then(|s| s.latest.clone()),
-                "address": super::projects::address(c, &settings, server.as_ref()),
+                "address": super::projects::address(c, &settings, crate::status::server_of(&servers, c)),
+                "server": super::projects::server_name(&servers, c),
                 "mem": usage.get(&c.id).map(|r| crate::metrics::memory(r.mem)),
                 "mem_pct": usage.get(&c.id).map(|r| r.mem_pct),
             })
         })
         .collect();
     let history = history(ctx, g.id, &members).await?;
-    let previews = previews(ctx, g, &settings, server.as_ref()).await?;
+    let previews = previews(ctx, g, &settings, &servers).await?;
     let preview_parent = match g.preview_of {
         Some(id) => groups::Entity::find_by_id(id).one(&ctx.db).await?,
         None => None,
@@ -261,41 +245,20 @@ async fn show_view_with(
         .collect();
     let mut data = serde_json::json!({
         "group": g, "project": project, "components": components, "history": history,
+        "has_servers": !servers.is_empty(),
         "summary": summary,
         "previews": previews, "preview_parent": preview_parent,
         "preview_max": preview::MAX_RUNNING,
-        "env_error": null, "env_key": "",
         "environment": (envs.len() > 1).then_some(here).flatten(),
         "redeploy": redeploy,
         "clone_targets": targets,
         "clone_unset": report.unset, "clone_same": report.same,
     });
-    if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) =
-        (&mut data, env_view(ctx, g).await?)
-    {
+    if let (serde_json::Value::Object(d), serde_json::Value::Object(e)) = (
+        &mut data,
+        env_view(ctx, g, EnvEditor::of(env_rows(ctx, g).await?)).await?,
+    ) {
         d.extend(e);
-    }
-    let servers = crate::models::servers::all(&ctx.db).await?;
-    let server = servers.iter().find(|s| Some(s.id) == g.server_id);
-    let movable = members.iter().all(|c| c.current_deployment_id.is_none());
-    if let serde_json::Value::Object(d) = &mut data {
-        d.insert(
-            "servers".into(),
-            serde_json::json!(servers
-                .iter()
-                .map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
-                .collect::<Vec<_>>()),
-        );
-        d.insert(
-            "server".into(),
-            serde_json::json!(
-                server.map(|s| serde_json::json!({"id": s.id, "name": s.name, "host": s.host}))
-            ),
-        );
-        d.insert("server_movable".into(), serde_json::json!(movable));
-        if let serde_json::Value::Object(e) = extra {
-            d.extend(e);
-        }
     }
     let html = format::render().view(v, "groups/show.html", data)?;
     Ok((status, html).into_response())
@@ -371,18 +334,10 @@ async fn clone_app(
     };
 
     let key = shared::<SecretKey>(&ctx, "secret key")?;
-    // The copy runs on the original's server: that is the network and the
+    // Each copy runs on its original's server: that is the network and the
     // sslip addresses it could reach.
     let deps = deploy::Deps::from_ctx(&ctx)?;
-    let server = match g.server_id {
-        Some(id) => {
-            crate::models::servers::Entity::find_by_id(id)
-                .one(&ctx.db)
-                .await?
-        }
-        None => None,
-    };
-    let ip = crate::proxy::public_ip(&deps.settings, server.as_ref());
+    let servers = crate::status::servers_by_id(&ctx.db).await?;
     let open = |sealed: &[u8]| {
         key.open(sealed)
             .map_err(|_| Error::string("an env var could not be decrypted"))
@@ -393,6 +348,7 @@ async fn clone_app(
     let mut rw = crate::clone::Rewrite::default();
     for (c, s) in members.iter().zip(&slugs) {
         rw.sibling(&c.slug, s);
+        let ip = crate::proxy::public_ip(&deps.settings, crate::status::server_of(&servers, c));
         let host = ip.map(|ip| crate::proxy::sslip_host(Some(s), ip));
         if let Some(d) = &c.domain {
             rw.address(d, host.as_deref());
@@ -409,11 +365,15 @@ async fn clone_app(
         }
     }
     let names = match async {
-        deps.on(server)
+        let mut names = Vec::new();
+        for on in deps
+            .for_each(members.iter().map(|c| c.server_id).collect())
             .await?
-            .engine
-            .network_names(deploy::NETWORK)
-            .await
+            .into_values()
+        {
+            names.extend(on.engine.network_names(deploy::NETWORK).await?);
+        }
+        Ok::<_, Error>(names)
     }
     .await
     {
@@ -437,9 +397,11 @@ async fn clone_app(
         .zip(&slugs)
         .map(|(c, s)| (c.slug.as_str(), s.as_str()))
         .collect();
-    // Other Apps answer at the panel's sslip hosts or their server's.
-    let ips: Vec<_> = ip.into_iter().chain(deps.settings.public_ip).collect();
-    outside(&ctx, &mut rw, g.id, &mine, names, &ips).await?;
+    // The original's databases answer at their public ports too.
+    for c in &members {
+        outside_port(&mut rw, &deps.settings, &servers, c);
+    }
+    outside(&ctx, &mut rw, g.id, &mine, names, &servers).await?;
     let fresh = |rw: &mut crate::clone::Rewrite, k: &str, kind: Option<&str>, old: &str| {
         let db_password = kind
             .and_then(databases::find)
@@ -572,7 +534,6 @@ async fn clone_app(
     let copy = groups::ActiveModel {
         project_id: Set(g.project_id),
         environment_id: Set(Some(env.id)),
-        server_id: Set(g.server_id),
         // "shop (staging)": told apart from the original in lists. A copy
         // of a copy drops the old suffix.
         name: Set(format!(
@@ -700,7 +661,7 @@ async fn clone_app(
         .await?;
     }
     txn.commit().await?;
-    super::navigate(&headers, &format!("/groups/{}?view=app", copy.slug))
+    super::navigate(&headers, &format!("/groups/{}", copy.slug))
 }
 
 /// The value of a catalog-generated variable named `k`, fresh, or `None`
@@ -720,6 +681,20 @@ fn compose_services(c: &app_rows::Model) -> Vec<String> {
     }
 }
 
+/// Teach `rw` the address of `c`'s open public port, if it has one: a copy
+/// that kept it would write to that database.
+fn outside_port(
+    rw: &mut crate::clone::Rewrite,
+    settings: &Settings,
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
+    c: &app_rows::Model,
+) {
+    let host = crate::proxy::host_of(settings, crate::status::server_of(servers, c));
+    if let (Some(port), Some(host)) = (c.public_port, host) {
+        rw.outside_host(&format!("{host}:{port}"));
+    }
+}
+
 /// Teach `rw` every other name the copy of App `group_id` could reach, so
 /// a value naming one is dropped. From Docker: every name and alias on the
 /// shared network; those of a component of the App (`mine`, old slug to
@@ -734,8 +709,9 @@ async fn outside(
     group_id: i64,
     mine: &[(&str, &str)],
     names: Vec<(String, Option<String>)>,
-    ips: &[std::net::Ipv4Addr],
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
 ) -> Result<()> {
+    let settings: Settings = shared(ctx, "settings")?;
     for (name, owner) in names {
         let ours = owner
             .as_deref()
@@ -778,9 +754,11 @@ async fn outside(
         for r in crate::routing::extra_routes(a) {
             rw.outside_address(&r.host);
         }
-        for ip in ips {
-            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), *ip));
+        let on = crate::status::server_of(servers, a);
+        if let Some(ip) = crate::proxy::public_ip(&settings, on) {
+            rw.outside_address(&crate::proxy::sslip_host(Some(&a.slug), ip));
         }
+        outside_port(rw, &settings, servers, a);
         if let Some(db) = databases::find(&a.kind) {
             for r in env_vars::for_app(&ctx.db, a.id).await? {
                 if r.key == db.password_var {
@@ -812,7 +790,7 @@ async fn previews(
     ctx: &AppContext,
     g: &groups::Model,
     settings: &crate::settings::Settings,
-    server: Option<&crate::models::servers::Model>,
+    servers: &std::collections::HashMap<i64, crate::models::servers::Model>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut out = Vec::new();
     for p in preview::of(&ctx.db, g.id).await? {
@@ -827,7 +805,9 @@ async fn previews(
         out.push(serde_json::json!({
             "slug": p.slug, "number": p.preview_number, "status": status,
             "branch": members.iter().find(|c| c.git_url.is_some()).and_then(|c| c.git_branch.clone()),
-            "link": members.iter().find_map(|c| super::projects::address(c, settings, server)),
+            "link": members.iter().find_map(|c| {
+                super::projects::address(c, settings, crate::status::server_of(servers, c))
+            }),
         }));
     }
     Ok(out)
@@ -870,22 +850,7 @@ async fn history(
     Ok(out)
 }
 
-async fn env_list(
-    ctx: &AppContext,
-    v: &Views,
-    g: &groups::Model,
-    status: StatusCode,
-    error: Option<String>,
-    typed_key: &str,
-) -> Result<Response> {
-    let mut data = env_view(ctx, g).await?;
-    data["env_error"] = serde_json::json!(error);
-    data["env_key"] = serde_json::json!(typed_key);
-    let html = format::render().view(v, "apps/_env_list.html", data)?;
-    Ok((status, html).into_response())
-}
-
-async fn env_upsert(
+async fn env_save(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
@@ -896,49 +861,206 @@ async fn env_upsert(
     if let Some(r) = guard_vars(&ctx, &g, &member).await? {
         return Ok(r);
     }
-    let key = form.key.trim();
-    if let Err(e) = env_vars::validate_key(key) {
-        return env_list(
-            &ctx,
-            &v,
-            &g,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Some(e.to_string()),
-            key,
-        )
-        .await;
-    }
-    let sealed = shared::<SecretKey>(&ctx, "secret key")?.seal(&form.value.replace("\r\n", "\n"));
-    groups::env_upsert(&ctx.db, g.id, key, sealed).await?;
-    env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
+    let rows = env_rows(&ctx, &g).await?;
+    let env = match form.edit(&rows) {
+        Err(why) => EnvEditor::refused(rows, form, why),
+        Ok(edit) => {
+            let secret = shared::<SecretKey>(&ctx, "secret key")?;
+            for (key, value) in &edit.set {
+                groups::env_upsert(&ctx.db, g.id, key, secret.seal(value)).await?;
+            }
+            for key in &edit.remove {
+                groups::env_remove(&ctx.db, g.id, key).await?;
+            }
+            EnvEditor::saved(env_rows(&ctx, &g).await?, &form, &edit)
+        }
+    };
+    let status = env.status();
+    let html = format::render().view(&v, "apps/_env_list.html", env_view(&ctx, &g, env).await?)?;
+    Ok((status, html).into_response())
 }
 
-async fn env_delete(
+/// The form that makes an App: a name, and the project it is in.
+#[derive(Debug, Default, Deserialize, serde::Serialize)]
+pub(crate) struct NewApp {
+    #[serde(default)]
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) project_id: String,
+    /// The environment it lands in, by name; empty for the first.
+    #[serde(default)]
+    pub(crate) environment: String,
+}
+
+async fn new_app_view(
+    ctx: &AppContext,
+    v: &Views,
+    form: &NewApp,
+    errors: &FormErrors,
+    notice: Option<&str>,
+    status: StatusCode,
+) -> Result<Response> {
+    let selected = form.project_id.trim().parse().unwrap_or(DEFAULT_ID);
+    let project = projects::Entity::find_by_id(selected).one(&ctx.db).await?;
+    let html = format::render().view(
+        v,
+        "groups/new.html",
+        data!({
+            "form": form, "errors": errors, "notice": notice,
+            "project": project, "projects": super::projects::options(ctx, selected).await?,
+        }),
+    )?;
+    Ok((status, html).into_response())
+}
+
+/// The New app form in answer to a service sent without an App.
+///
+/// # Errors
+/// Database or template failure.
+pub async fn app_first(ctx: &AppContext, v: &Views, project_id: &str) -> Result<Response> {
+    let form = NewApp {
+        project_id: project_id.into(),
+        ..NewApp::default()
+    };
+    new_app_view(
+        ctx,
+        v,
+        &form,
+        &FormErrors::new(),
+        Some("A service belongs to an App. Create the App first, then add the service to it."),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
+}
+
+async fn new(State(ctx): State<AppContext>, ViewEngine(v): ViewEngine<Views>) -> Result<Response> {
+    let form = NewApp::default();
+    new_app_view(&ctx, &v, &form, &FormErrors::new(), None, StatusCode::OK).await
+}
+
+async fn new_in_project(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
-    Path((slug, key)): Path<(String, String)>,
-    member: Member,
+    Path(slug): Path<String>,
+    Query(q): Query<super::projects::ViewQuery>,
 ) -> Result<Response> {
-    let g = group_or_404(&ctx, &slug).await?;
-    if let Some(r) = guard_vars(&ctx, &g, &member).await? {
-        return Ok(r);
+    let p = crate::models::projects::Model::find_by_slug(&ctx.db, &slug)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let form = NewApp {
+        project_id: p.id.to_string(),
+        environment: q.env.unwrap_or_default(),
+        ..NewApp::default()
+    };
+    new_app_view(&ctx, &v, &form, &FormErrors::new(), None, StatusCode::OK).await
+}
+
+/// Make the App `form` describes, with no services yet: the App, or why
+/// not, by field. For the panel, the API and the imports alike.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn create_app(
+    ctx: &AppContext,
+    form: &NewApp,
+) -> Result<std::result::Result<groups::Model, FormErrors>> {
+    let name = form.name.trim();
+    let mut errors = FormErrors::new();
+    // The name is also the slug its services start with, unique on the host.
+    if let Err(e) = validate_slug(name) {
+        errors.insert("name", e.to_string());
+    } else if groups::find_by_slug(&ctx.db, name).await?.is_some()
+        || crate::models::apps::Model::slug_taken(&ctx.db, name, None).await?
+    {
+        errors.insert("name", format!("{name} is already taken."));
     }
-    groups::env_remove(&ctx.db, g.id, &key).await?;
-    env_list(&ctx, &v, &g, StatusCode::OK, None, "").await
+    let project = match form.project_id.trim().parse::<i64>() {
+        Ok(id) => projects::Entity::find_by_id(id).one(&ctx.db).await?,
+        Err(_) => None,
+    };
+    if project.is_none() {
+        errors.insert("project_id", "Pick a project.".into());
+    }
+    let env = match (&project, form.environment.trim()) {
+        (None, _) | (_, "") => None,
+        (Some(p), name) => {
+            let found = environments::find(&ctx.db, p.id, name).await?;
+            if found.is_none() {
+                errors.insert(
+                    "environment",
+                    format!("{} has no environment {name}.", p.name),
+                );
+            }
+            found
+        }
+    };
+    let (Some(project), true) = (project, errors.is_empty()) else {
+        return Ok(Err(errors));
+    };
+    let app = groups::ActiveModel {
+        project_id: Set(project.id),
+        environment_id: Set(env.map(|e| e.id)),
+        name: Set(name.to_string()),
+        slug: Set(name.to_string()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await?;
+    Ok(Ok(app))
+}
+
+/// Make an App from the panel's form, and go to its project's map.
+async fn create(
+    State(ctx): State<AppContext>,
+    ViewEngine(v): ViewEngine<Views>,
+    headers: HeaderMap,
+    Form(form): Form<NewApp>,
+) -> Result<Response> {
+    let app = match create_app(&ctx, &form).await? {
+        Ok(app) => app,
+        Err(errors) => {
+            // The form has no field for the environment its link carried.
+            let notice = errors.get("environment").map(String::as_str);
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            return new_app_view(&ctx, &v, &form, &errors, notice, status).await;
+        }
+    };
+    let project = projects::Entity::find_by_id(app.project_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let to = match form.environment.trim() {
+        "" => format!("/projects/{}", project.slug),
+        env => format!("/projects/{}?env={env}", project.slug),
+    };
+    super::navigate(&headers, &to)
+}
+
+/// Which source the service form opens on: `image`, `git` or `compose`.
+#[derive(Debug, Default, Deserialize)]
+struct SourceQuery {
+    #[serde(default)]
+    source: String,
 }
 
 async fn new_component(
     State(ctx): State<AppContext>,
     ViewEngine(v): ViewEngine<Views>,
     Path(slug): Path<String>,
+    Query(q): Query<SourceQuery>,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
+    // The first service is the one people open; the next ones support it.
+    let first = groups::components(&ctx.db, g.id).await?.is_empty();
     let form = AppForm {
         group: g.slug,
-        role: "internal".into(),
+        // Compose runs on the panel's host only.
+        server: (q.source == "compose").then(String::new),
+        role: if first { "public" } else { "internal" }.into(),
+        source: q.source,
         ..AppForm::default()
     };
-    super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK, None).await
+    super::apps::new_view(&ctx, &v, &form, &Default::default(), StatusCode::OK).await
 }
 
 async fn deploy_all(
@@ -955,7 +1077,7 @@ async fn deploy_all(
         return Ok(r);
     }
     deploy::enqueue_group(&ctx, g.id).await?;
-    format::redirect(&format!("/groups/{}?view=app", g.slug))
+    format::redirect(&format!("/groups/{}", g.slug))
 }
 
 #[derive(serde::Deserialize)]
@@ -963,35 +1085,6 @@ struct PreviewsForm {
     /// "on", "true" or "1" means on; anything else, or none, off.
     #[serde(default)]
     previews: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct ServerForm {
-    /// A server's id, or empty for the panel host.
-    #[serde(default)]
-    server: String,
-}
-
-/// Run the App on another server, before its first deploy.
-async fn set_server(
-    State(ctx): State<AppContext>,
-    ViewEngine(v): ViewEngine<Views>,
-    Path(slug): Path<String>,
-    headers: HeaderMap,
-    Form(form): Form<ServerForm>,
-) -> Result<Response> {
-    let g = group_or_404(&ctx, &slug).await?;
-    let server = match form.server.trim() {
-        "" => None,
-        id => Some(id.parse().unwrap_or(0)),
-    };
-    match crate::models::servers::place_app(&ctx.db, &g, server).await? {
-        Ok(()) => super::navigate(&headers, &format!("/groups/{}?view=app", g.slug)),
-        Err(why) => {
-            let data = serde_json::json!({"server_error": why});
-            show_view_with(&ctx, &v, &g, StatusCode::UNPROCESSABLE_ENTITY, data).await
-        }
-    }
 }
 
 /// Turn pull request previews on or off. Off removes the open ones.
@@ -1028,20 +1121,32 @@ async fn set_previews(
             preview::retire(&ctx, &p).await?;
         }
     }
-    super::navigate(&headers, &format!("/groups/{}?view=app", g.slug))
+    super::navigate(&headers, &format!("/groups/{}", g.slug))
 }
 
 /// Remove a preview by hand, then let a waiting one start.
-async fn delete_preview(
+/// Remove a preview, or an App with no services left in it.
+async fn delete_app(
     State(ctx): State<AppContext>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let g = group_or_404(&ctx, &slug).await?;
     let Some(parent) = g.preview_of else {
+        if groups::components(&ctx.db, g.id).await?.is_empty() {
+            groups::delete_if_empty(&ctx.db, g.id).await?;
+            let to = projects::Entity::find_by_id(g.project_id)
+                .one(&ctx.db)
+                .await?
+                .map_or_else(
+                    || "/projects".to_string(),
+                    |p| format!("/projects/{}", p.slug),
+                );
+            return super::navigate(&headers, &to);
+        }
         return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Only a preview is removed here: delete an App's components from their Settings.",
+            "Delete the App's services first, each from its Settings.",
         )
             .into_response());
     };
@@ -1051,13 +1156,16 @@ async fn delete_preview(
         .await?
         .map_or_else(
             || "/projects".to_string(),
-            |p| format!("/groups/{}?view=app", p.slug),
+            |p| format!("/groups/{}", p.slug),
         );
     super::navigate(&headers, &to)
 }
 
 pub fn routes() -> Routes {
     Routes::new()
+        .add("/projects/{slug}/apps/new", get(new_in_project))
+        .add("/apps/new", get(new))
+        .add("/groups", post(create))
         .add("/groups/{slug}", get(show))
         .add("/groups/{slug}/deploy", post(deploy_all))
         .add("/groups/{slug}/clone", get(clone_form))
@@ -1067,9 +1175,7 @@ pub fn routes() -> Routes {
             post(dismiss_clone_report),
         )
         .add("/groups/{slug}/previews", post(set_previews))
-        .add("/groups/{slug}/server", post(set_server))
-        .add("/groups/{slug}/delete", post(delete_preview))
-        .add("/groups/{slug}/env", post(env_upsert))
-        .add("/groups/{slug}/env/{key}", delete(env_delete))
+        .add("/groups/{slug}/delete", post(delete_app))
+        .add("/groups/{slug}/env", post(env_save))
         .add("/groups/{slug}/components/new", get(new_component))
 }

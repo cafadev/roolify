@@ -29,15 +29,15 @@ pub struct DatabaseForm {
     pub kind: String,
     #[serde(default)]
     pub project_id: String,
-    /// An App of the project to join; empty makes a new App.
+    /// The App of the project it joins, by slug.
     #[serde(default)]
     pub group: String,
+    /// Where it runs; see [`crate::models::servers::pick`].
+    #[serde(default)]
+    pub server: Option<String>,
     /// The image to run; empty means the engine's default.
     #[serde(default)]
     pub image: String,
-    /// The environment a new App lands in, by name; empty for the first.
-    #[serde(default)]
-    pub environment: String,
 }
 
 async fn form_view(
@@ -55,14 +55,7 @@ async fn form_view(
         .iter()
         .map(|k| serde_json::json!({"kind": k.kind, "label": k.label, "selected": k.kind == form.kind}))
         .collect();
-    let app_groups: Vec<_> = crate::models::groups::Entity::find()
-        .filter(crate::models::groups::Column::ProjectId.eq(project_id))
-        .order_by_asc(crate::models::groups::Column::Name)
-        .all(&ctx.db)
-        .await?
-        .into_iter()
-        .map(|g| serde_json::json!({"slug": g.slug, "name": g.name, "selected": g.slug == form.group}))
-        .collect();
+    let app_groups = crate::models::groups::choices(&ctx.db, project_id, form.group.trim()).await?;
     // A known engine gets a page of its own: its name, its image and the
     // tags to switch to; otherwise the person picks the engine first.
     let engine = databases::find(&form.kind).map(|k| {
@@ -73,10 +66,14 @@ async fn form_view(
         ("", Some(k)) => k.image.to_string(),
         (i, _) => i.to_string(),
     };
+    let group = crate::models::groups::find_by_slug(&ctx.db, form.group.trim()).await?;
+    let servers =
+        crate::models::servers::choices(&ctx.db, form.server.as_deref(), group.map(|g| g.id))
+            .await?;
     let html = format::render().view(
         v,
         "databases/new.html",
-        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups, "engine": engine, "image": image}),
+        data!({"form": form, "errors": errors, "kinds": kinds, "project": project, "section": "apps", "app_groups": app_groups, "engine": engine, "image": image, "servers": servers, "server_error": errors.get("server")}),
     )?;
     Ok((status, html).into_response())
 }
@@ -85,8 +82,9 @@ async fn form_view(
 struct KindQuery {
     #[serde(default)]
     kind: String,
+    /// The App it joins, by slug.
     #[serde(default)]
-    env: String,
+    app: String,
 }
 
 async fn new(
@@ -101,7 +99,7 @@ async fn new(
     let form = DatabaseForm {
         kind: q.kind.trim().into(),
         project_id: p.id.to_string(),
-        environment: q.env.trim().into(),
+        group: q.app.trim().into(),
         ..DatabaseForm::default()
     };
     form_view(&ctx, &v, &form, &FormErrors::new(), StatusCode::OK).await
@@ -137,33 +135,24 @@ pub(crate) async fn create_database(
             .await?
             .filter(|g| g.project_id.to_string() == form.project_id.trim()),
     };
-    if !form.group.trim().is_empty() && group.is_none() {
-        errors.insert("group", "Pick an App of this project.".into());
-    }
-    // Inside an App the typed name is the short name; the slug gets the
-    // App's prefix so it stays unique on the host.
-    let slug = match &group {
-        Some(g) => format!("{}-{name}", g.slug),
-        None => name.to_string(),
+    // Without its App there is nothing to check the rest against.
+    let Some(group) = group else {
+        return Ok(Err(FormErrors::from([(
+            "group",
+            crate::models::groups::PICK_ONE.into(),
+        )])));
     };
+    let slug = crate::models::groups::component_slug(&group.slug, name);
     let slug = slug.as_str();
-    if let Some(g) = &group {
-        let used = crate::models::groups::components(&ctx.db, g.id)
-            .await?
-            .iter()
-            .any(|c| c.name.as_deref() == Some(name));
-        if used {
-            errors.insert("slug", format!("{name} is already used in this App."));
-        }
-    }
-    if let Err(e) = validate_slug(slug) {
+    let used = crate::models::groups::components(&ctx.db, group.id)
+        .await?
+        .iter()
+        .any(|c| c.name.as_deref() == Some(name));
+    if used {
+        errors.insert("slug", format!("{name} is already used in this App."));
+    } else if let Err(e) = validate_slug(slug) {
         errors.insert("slug", e.to_string());
-    } else if apps::Model::slug_taken(&ctx.db, slug, None).await?
-        || (group.is_none()
-            && crate::models::groups::find_by_slug(&ctx.db, slug)
-                .await?
-                .is_some())
-    {
+    } else if apps::Model::slug_taken(&ctx.db, slug, None).await? {
         errors.insert("slug", format!("{slug} is already taken."));
     }
     let kind = databases::find(form.kind.trim());
@@ -177,13 +166,15 @@ pub(crate) async fn create_database(
     if let Err(e) = apps::validate_image(image) {
         errors.insert("image", e.into());
     }
-    let project = projects::Entity::find_by_id(form.project_id.parse().unwrap_or(DEFAULT_ID))
-        .one(&ctx.db)
-        .await?;
-    if project.is_none() {
-        errors.insert("project_id", "Pick a project.".into());
-    }
-    let (Some(kind), Some(project), true) = (kind, project, errors.is_empty()) else {
+    let server_id =
+        match crate::models::servers::pick(&ctx.db, form.server.as_deref(), group.id).await? {
+            Ok(server) => server,
+            Err(why) => {
+                errors.insert("server", why);
+                None
+            }
+        };
+    let (Some(kind), true) = (kind, errors.is_empty()) else {
         return Ok(Err(errors));
     };
     let key = ctx
@@ -196,21 +187,14 @@ pub(crate) async fn create_database(
         databases::New {
             slug,
             name,
-            group_id: group.as_ref().map(|g| g.id),
+            group_id: group.id,
+            server_id,
             kind,
             image,
-            project_id: project.id,
+            project_id: group.project_id,
         },
     )
     .await?;
-    if group.is_none() {
-        crate::models::groups::place(&ctx.db, &app, form.environment.trim()).await?;
-    }
-    // Placing it set its App.
-    let app = app_rows::Entity::find_by_id(app.id)
-        .one(&ctx.db)
-        .await?
-        .ok_or(Error::NotFound)?;
     let deployment = deploy::enqueue(ctx, app.id, None).await?;
     Ok(Ok((app, deployment)))
 }
@@ -365,6 +349,9 @@ struct AdoptQuery {
     /// A server's id; empty: this server.
     #[serde(default)]
     server: String,
+    /// The App picked before coming here, by slug.
+    #[serde(default)]
+    app: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -373,8 +360,9 @@ struct AdoptForm {
     server: String,
     #[serde(default)]
     container: String,
+    /// The App it joins, by slug.
     #[serde(default)]
-    slug: String,
+    app: String,
 }
 
 fn server_id(s: &str) -> Result<Option<i64>> {
@@ -392,6 +380,7 @@ async fn adopt_view(
     v: &Views,
     project: &projects::Model,
     server: Option<i64>,
+    app: &str,
     error: Option<&str>,
     status: StatusCode,
 ) -> Result<Response> {
@@ -406,10 +395,11 @@ async fn adopt_view(
         Ok(c) => (c, None),
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
+    let app_groups = crate::models::groups::choices(&ctx.db, project.id, app).await?;
     let html = format::render().view(
         v,
         "databases/adopt.html",
-        data!({"project": project, "section": "apps", "servers": servers, "server": server,
+        data!({"app_groups": app_groups, "project": project, "section": "apps", "servers": servers, "server": server,
             "candidates": candidates, "unreachable": unreachable, "error": error}),
     )?;
     Ok((status, html).into_response())
@@ -430,7 +420,8 @@ async fn adopt_page(
     let p = projects::Model::find_by_slug(&ctx.db, &slug)
         .await?
         .ok_or(Error::NotFound)?;
-    adopt_view(&ctx, &v, &p, server_id(&q.server)?, None, StatusCode::OK).await
+    let server = server_id(&q.server)?;
+    adopt_view(&ctx, &v, &p, server, q.app.trim(), None, StatusCode::OK).await
 }
 
 async fn adopt(
@@ -448,7 +439,14 @@ async fn adopt(
         .await?
         .ok_or(Error::NotFound)?;
     let server = server_id(&form.server)?;
-    match crate::adopt::adopt(&ctx, server, form.container.trim(), p.id, &form.slug).await? {
+    let group = crate::models::groups::find_by_slug(&ctx.db, form.app.trim())
+        .await?
+        .filter(|g| g.project_id == p.id);
+    let adopted = match &group {
+        Some(g) => crate::adopt::adopt(&ctx, server, form.container.trim(), g, "").await?,
+        None => Err(crate::models::groups::PICK_ONE.into()),
+    };
+    match adopted {
         Ok(app) => {
             super::audit::target(format!("{} -> {}", form.container.trim(), app.slug));
             super::navigate(&headers, &format!("/apps/{}", app.slug))
@@ -459,6 +457,7 @@ async fn adopt(
                 &v,
                 &p,
                 server,
+                form.app.trim(),
                 Some(&why),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
